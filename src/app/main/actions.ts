@@ -42,6 +42,8 @@ export interface ActionsOptions {
 	confirm(owner: number, confirmation: Confirmation): Promise<boolean>;
 	/** A typed key's encrypted text, from the Electron process. The key itself is never kept. */
 	encrypt(text: string): Promise<{ ok: true; encrypted: string } | { ok: false; error: string }>;
+	/** Signs every agent out of a server that is being removed. Answers those it couldn't sign out. */
+	signOut(name: string): Promise<Cli[]>;
 }
 
 const CANCELED = { ok: false, error: "Canceled.", canceled: true } as const;
@@ -61,8 +63,10 @@ interface Now extends Connections, Lists { found: Found; views: McpServerView[] 
 /** Every list a change can touch, saved together. */
 interface Saved { servers: Connections & Lists; connectors: ConnectorLists }
 interface Refusal { error: string; field?: ServerField; index?: number }
-/** What a change would save, what the user must agree to first, and the definition it was worked out from. */
-type Change = Refusal | { next: Connections & Lists; confirm?: Confirmation; seen: unknown };
+/** What a change would save, what the user must agree to first, the definition it was worked out from, and what to do once they agreed, before the save. */
+type Change = Refusal | { next: Connections & Lists; confirm?: Confirmation; seen: unknown; first?: () => Promise<void> };
+/** An agent signs in to it in the browser, if it asks: at a web address, with no token. */
+const signsInTo = (server: AddedServer): boolean => "url" in server && server.token === undefined;
 
 const listOf = ({ lists }: Lists, project: string): readonly string[] => lists.find((l) => l.path === project)?.names ?? [];
 /** Where a server runs: everywhere, or in these projects. */
@@ -820,14 +824,25 @@ export class BuildActions {
 		});
 	}
 
-	/** Removes a server added here, its keys, and its name in every project's list. */
+	/**
+	 * Removes a server added here, its keys, and its name in every project's list. Every agent signs out of it first, while
+	 * Lokkit still has its address (settings README §9): one that can't is named, and doesn't keep the server.
+	 */
 	removeServer(owner: number, name: string): Promise<ServerRemoveResult> {
-		return answer<ServerRemoveResult>(async () => await this.#change(owner, (now) => {
-			const old = now.servers.find((s) => s.name === name);
-			if (!old) return { error: `There's no server named ${name} added in Lokkit now.` };
-			const next = renamedIn({ ...now, servers: now.servers.filter((s) => s !== old) }, name);
-			return { next, confirm: removeServerConfirmation(name, shownPlaces(places(now, name))), seen: old };
-		}) ?? { ok: true });
+		return answer<ServerRemoveResult>(async () => {
+			let signedIn: Cli[] = [];
+			const failed = await this.#change(owner, (now) => {
+				const old = now.servers.find((s) => s.name === name);
+				if (!old) return { error: `There's no server named ${name} added in Lokkit now.` };
+				const next = renamedIn({ ...now, servers: now.servers.filter((s) => s !== old) }, name);
+				const signsIn = signsInTo(old);
+				return { next, confirm: removeServerConfirmation(name, shownPlaces(places(now, name)), signsIn), seen: old,
+					...(signsIn ? { first: async () => void (signedIn = await this.#o.signOut(name)) } : {}) };
+			});
+			if (failed) return failed;
+			this.#o.sessions.serverChanged(name);
+			return { ok: true, ...(signedIn.length ? { signedIn } : {}) };
+		});
 	}
 
 	#now(found: Found): Now {
@@ -853,6 +868,7 @@ export class BuildActions {
 		if (change.confirm) {
 			const shown = JSON.stringify([change.confirm, change.seen]);
 			if (!await confirm(owner, change.confirm)) return CANCELED;
+			await change.first?.();
 			now = this.#now(await sessions.userMcpServers());
 			change = work(now);
 			if ("error" in change || JSON.stringify([change.confirm, change.seen]) !== shown) return { ok: false, error: MCP_CHANGED };

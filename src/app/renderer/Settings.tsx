@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import type { AppSetting, AppSettingsResult, AppSettingsView, Cli, ConnectionScope, DefaultsResult, ConnectionResult, ConnectorsResult, McpServersResult, NotifySwitch, OutsideLink, ProjectSettingsResult, ServerInput, ServerRemoveResult, ServerSaveResult, SettingsSection, SetupCommandResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved, TestCommandResult } from "../main/policy.ts";
+import type { AppSetting, AppSettingsResult, AppSettingsView, Cli, ConnectionScope, DefaultsResult, ConnectionResult, ConnectorsResult, McpServersResult, NotifySwitch, OutsideLink, ProjectSettingsResult, ServerInput, ServerRemoveResult, ServerSaveResult, SignInResult, SettingsSection, SetupCommandResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved, TestCommandResult } from "../main/policy.ts";
 import type { RecentProject } from "../main/store.ts";
 import { AgentList, type AgentListProps } from "./Agents.tsx";
 import { Icon, IconButton } from "./Icon.tsx";
@@ -45,6 +45,12 @@ export interface ProjectSettingsApi {
 	saveServer(key: string, server: ServerInput): Promise<ServerSaveResult>;
 	/** Lokkit asks before it removes it. */
 	removeServer(key: string, name: string): Promise<ServerRemoveResult>;
+	/** A web server's browser sign-in, for every project, by one agent's own CLI. `serverSignIn` answers once it has ended. */
+	serverSignInStatus(name: string, cli: Cli): Promise<SignInResult>;
+	serverSignIn(name: string, cli: Cli): Promise<SignInResult>;
+	serverSignInOpen(name: string, cli: Cli): Promise<SignInResult>;
+	serverSignInCancel(name: string, cli: Cli): Promise<SignInResult>;
+	serverSignOut(name: string, cli: Cli): Promise<SignInResult>;
 }
 
 /** The user's snippets: by name and the revision the page read, never a path. */
@@ -145,7 +151,7 @@ export function Settings({ section, projects, error, projectKey, onSection, onPr
 						{shown.id === "notifications" && (app ? <NotificationsSection {...app} onSet={onSet} onLink={onLink} /> : <Unread error={undefined} />)}
 						{shown.id === "agents" && <AgentsSection {...agents} />}
 						{shown.id === "snippets" && <SnippetsSection snippets={snippets} initialText={snippetText} hold={hold} />}
-						{shown.project && (projectKey === undefined ? <Unread error={error} /> : shown.id === "connections" ? <ConnectionsSection projectKey={projectKey} project={projects?.find((p) => p.key === projectKey)?.name ?? "This project"} api={project} saved={app} connectors={connectors} onOpenAgents={() => onSection("agents")} />
+						{shown.project && (projectKey === undefined ? <Unread error={error} /> : shown.id === "connections" ? <ConnectionsSection projectKey={projectKey} project={projects?.find((p) => p.key === projectKey)?.name ?? "This project"} api={project} saved={app} connectors={connectors} agents={agents.agents} onOpenAgents={() => onSection("agents")} />
 							: <ProjectSection section={shown.id as "defaults" | "builds"} projectKey={projectKey} api={project} agents={agents.agents} />)}
 					</div>
 				</div>

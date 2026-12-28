@@ -168,11 +168,14 @@ One project at a time. Above everything else an error line, when there is one. U
 | Not finished | The sign-in wasn't finished. (`--danger`), with the CLI's reason under it as plain text (not drawn) | Try again |
 | Refused | This server doesn't accept ‹agent›. (`--danger`) | none |
 | Can't (not drawn) | This version of Claude Code can't sign in from Lokkit. (`--danger`) | none |
+| Check failed (not drawn) | Lokkit couldn't check ‹name› in ‹agent›. | Sign in |
 
 - **Under the list,** for a server added here that refused an agent: "If the server gives you an access token, you can add that instead." and "Edit server…".
+- **Not drawn:** a sign-in that couldn't start, a page that didn't open and a sign-out that failed say why over the last button. Signing in with another agent cancels the one that waits. The dialog closes when its server is turned off or removed elsewhere.
+- **After a removal** (not drawn): "Removed ‹name›. Lokkit couldn't sign ‹agent› out of it, so it may still be signed in there.", above the lists.
 - **Last button:** "Not now" while no agent is signed in, else "Done"; primary once every agent is.
 - **One primary button at a time:** the first agent that isn't signed in, while none is waiting.
-- **Accessibility:** each line is a `status`; buttons are named with their agent: "Sign in with ‹agent›", "Try again with ‹agent›", "Sign out of ‹name› in ‹agent›". Not drawn: "Open the page again for ‹agent›" and "Cancel the sign-in with ‹agent›". Esc closes the dialog before the page and ends a sign-in that waits.
+- **Accessibility:** each line is a `status`; buttons are named with their agent: "Sign in with ‹agent›", "Try again with ‹agent›", "Sign out of ‹name› in ‹agent›". Not drawn: "Open the page again for ‹agent›" and "Cancel the sign-in with ‹agent›"; the row's button is "Sign in to ‹name›…". The focus stays on what comes next: Cancel while one waits, else the primary button, else the last one; never Sign out. It goes back to the button that opened the dialog, or to the row's "…". Esc closes the dialog before the page and ends a sign-in that waits.
 - **After Remove,** if an agent couldn't be signed out (not drawn): "Removed ‹name›. Lokkit couldn't sign out of it in ‹agent›."
 
 ## Defaults

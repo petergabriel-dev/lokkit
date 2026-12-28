@@ -94,6 +94,8 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 		/** What Sessions says is wrong with this project's servers, and the names it was told changed. */
 		trouble: new Map<string, ServerTrouble>(),
 		changed: [] as string[],
+		/** Servers the agents were signed out of, with whether each was still saved then, and those that could not sign out. */
+		signedOut: [] as [string, boolean][], stillIn: [] as ("claude" | "codex")[], duringOut: undefined as (() => void) | undefined,
 		/** The user's claude.ai account, as Sessions last listed it. */
 		account: [] as ListedConnector[],
 		/** Its answer in place of that list: signed out, or a failed read. */
@@ -151,6 +153,11 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 	};
 	const actions = new BuildActions({
 		store, builds, git,
+		signOut: async (name) => {
+			state.signedOut.push([name, store.connections().servers.some((s) => s.name === name)]);
+			state.duringOut?.();
+			return state.stillIn;
+		},
 		encrypt: async (text) => (log.push("encrypt"), state.noKeys ? { ok: false, error: "no keys" } : { ok: true, encrypted: Buffer.from(`enc:${text}`).toString("base64") }),
 		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), userMcpServers: async () => structuredClone(state.mcp), connectors: async () => state.accountRead ?? { ok: true, account: "account", connectors: state.account }, connector: async (name) => (log.push(`sessions.connector ${name}`), state.account.find((c) => c.name === name)), serverTrouble: () => state.trouble, serverChanged: (name) => void state.changed.push(name),
 			waitForCheckout: (_project, what, owner) => {
@@ -987,6 +994,32 @@ test("removing a server asks, says where it is on, and takes its keys and its na
 	state.during = () => store.setMcpAllowlist(other, ["kept"]);
 	assert.deepEqual(await actions.removeServer(7, "kept"), { ok: false, error: MCP_CHANGED });
 	assert.deepEqual(store.connections().servers, [kept]);
+});
+
+test("removing a server that signs in: every agent signs out first, after the yes, and one that can't is named but doesn't keep it", async (t) => {
+	const { project, store, actions, state, shown } = await fixture(t);
+	const web = { name: "tides", url: "https://tides.example/mcp" };
+	const token = { ...web, name: "token", token: encrypted("T") };
+	store.setConnections({ servers: [web, token], everywhere: [] });
+	store.setMcpAllowlist(project, ["tides"]);
+	assert.deepEqual(await actions.removeServer(7, "tides"), CANCELED);
+	assert.equal(shown.at(-1)!.detail, "It's on in app. Lokkit also signs out of it.");
+	assert.deepEqual([state.signedOut, state.changed], [[], []]);
+	state.answers.push(true);
+	state.stillIn = ["codex"];
+	assert.deepEqual(await actions.removeServer(7, "tides"), { ok: true, signedIn: ["codex"] });
+	assert.deepEqual([state.signedOut, state.changed, store.connections().servers, store.snapshot(project).mcpAllowlist], [[["tides", true]], ["tides"], [token], undefined]);
+	// One with a token signs in to nothing.
+	state.answers.push(true);
+	assert.deepEqual(await actions.removeServer(7, "token"), { ok: true });
+	assert.equal(shown.at(-1)!.detail, "It isn't on in any project. Lokkit also deletes its saved keys.");
+	assert.equal(state.signedOut.length, 1);
+	// Another change while the agents sign out is never undone.
+	store.setConnections({ servers: [web], everywhere: [] });
+	state.answers.push(true);
+	state.duringOut = () => store.setConnections({ servers: [{ ...web, url: "https://other.example/mcp" }], everywhere: [] });
+	assert.deepEqual(await actions.removeServer(7, "tides"), { ok: false, error: MCP_CHANGED });
+	assert.equal(store.connections().servers.length, 1);
 });
 
 // ── M8b: a Build's model and effort at approval ──

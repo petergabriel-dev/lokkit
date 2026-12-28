@@ -1707,7 +1707,8 @@ export type ServerInput = { name: string; scope: ConnectionScope; was: string | 
 /** Which field an error is under; `index` for the variable it is about. */
 export type ServerField = "name" | "command" | "url" | "token" | "variables";
 export type ServerSaveResult = ActionResult<{ name: string }> & { field?: ServerField; index?: number };
-export type ServerRemoveResult = ActionResult<object>;
+/** `signedIn`: the agents Lokkit couldn't sign out of it, so they may still be signed in. */
+export type ServerRemoveResult = ActionResult<{ signedIn?: Cli[] }>;
 
 /** `settings:server-save`: the shape and the sizes only. What's wrong with a field is said in words by serverInputError. */
 export function parseServerSave(value: unknown): { key: string; server: ServerInput } | null {
@@ -1853,9 +1854,10 @@ export function serverConfirmation({ name, command, own }: McpServerView, where:
 	};
 }
 
-export function removeServerConfirmation(name: string, where: "all" | readonly string[]): Confirmation {
+/** `signsIn`: at a web address without a token, so an agent may have signed in to it. */
+export function removeServerConfirmation(name: string, where: "all" | readonly string[], signsIn = false): Confirmation {
 	const on = where === "all" ? "It's on in all your projects." : where.length ? `It's on in ${listed(where)}.` : "It isn't on in any project.";
-	return { message: `Remove ${name}?`, detail: `${on} Lokkit also deletes its saved keys.`, confirm: "Remove" };
+	return { message: `Remove ${name}?`, detail: `${on} Lokkit also ${signsIn ? "signs out of it" : "deletes its saved keys"}.`, confirm: "Remove" };
 }
 
 /** Every server the page can list: the user's own in their agents' settings, and those added here, which win over a found one of the same name. */

@@ -31,6 +31,19 @@ async page => {
     };
   const field = (name) => page.locator("dialog.server-form").getByLabel(name, { exact: true });
   const add = async () => { await board(); await button("Add server…").click(); };
+  // A web server that signs in, over those of the pictures: what each agent says of it.
+  const TIDES = "tide-gauges";
+  const tides = async (claude, codex, own = { web: true, variables: [], hasToken: false }) => {
+    await board(); await page.evaluate(([name, claude, codex, own]) => {
+      window.lk.servers = [{ name, clis: own ? [] : ["claude", "codex"], command: "https://mcp.tide-gauges.example/mcp", ...(own ? { own } : {}) }, ...window.lk.servers.slice(0, 3)];
+      window.lk.settings["1".padStart(32, "0")].allowed.push(name); window.lk.signIns = { [`claude ${name}`]: claude, [`codex ${name}`]: codex };
+      window.lk.tell({ ...window.lk.app });
+    }, [TIDES, claude, codex, own]);
+    await wait(200);
+  };
+  const signIn = async (claude = "needed", codex = "needed") => { await tides(claude, codex); await button(`Sign in to ${TIDES}…`).click(); await wait(); };
+  const ends = async (state, reason) => { await page.evaluate(([state, reason]) => window.lk.signInEnds(state, reason), [state, reason]); await wait(); };
+  const row = async () => { await tides("signedIn", "needed"); await page.setViewportSize({ width: 900, height: 560 }); await page.locator(".settings-body").evaluate((el) => el.scrollTo(0, el.scrollHeight)); };
   // Each state: its name, the fixture's query, the section, and what to do there.
   const states = [
     ["general", "", "general"],
@@ -69,6 +82,18 @@ async page => {
     }); await button("Agents").click(); await button("Connections").click(); await wait(150); await button("2 more need sign-in on claude.ai").click(); }],
     ["connections-none", "", "connections", async () => { await page.evaluate(() => { window.lk.connectors = { ok: true, account: "account", connectors: [] }; window.lk.alsoOn = {}; window.lk.servers = []; window.lk.settings = {}; }); await button("Agents").click(); await button("Connections").click(); }],
     ["connections-failed", "", "connections", async () => { await page.evaluate(() => { window.lk.answers.getConnections = { ok: false, error: "Codex didn't answer." }; }); await button("Agents").click(); await button("Connections").click(); }],
+    ["sign-in-needed", "", "connections", async () => { await tides("needed", "needed"); }],
+    ["sign-in-row", "", "connections", row],
+    ["sign-in-checking", "", "connections", async () => { await page.evaluate(() => { window.lk.answers.serverSignInStatus = () => new Promise(() => {}); }); await tides("needed", "needed"); }],
+    ["sign-in", "", "connections", () => signIn()],
+    ["sign-in-waiting", "", "connections", async () => { await signIn(); await button("Sign in with Claude Code").click(); }],
+    ["sign-in-one-left", "", "connections", () => signIn("signedIn")],
+    ["sign-in-failed", "", "connections", async () => { await signIn(); await button("Sign in with Codex").click(); await wait(); await ends("refused"); await button("Sign in with Claude Code").click(); await wait(); await ends("unfinished"); }],
+    ["sign-in-reasons", "", "connections", async () => { await signIn("needed", "cant"); await button("Sign in with Claude Code").click(); await wait(); await ends("unfinished", `The server answered HTTP 500. ${"a-long-reason-".repeat(18)}`); await page.evaluate(() => { window.lk.answers.serverSignIn = { ok: false, error: "A sign-in to tide-gauges is already waiting. Finish it or cancel it first." }; }); await button("Try again with Claude Code").click(); await wait(); await button("Sign in with Claude Code").click(); await wait(); await ends("unfinished", `The server answered HTTP 500. ${"a-long-reason-".repeat(18)}`); }],
+    ["sign-ins-menu", "", "connections", async () => { await tides("signedIn", "signedIn"); await button(`More for ${TIDES}`).click(); }],
+    ["sign-ins-menu-found", "", "connections", async () => { await tides("signedIn", "signedIn", null); await button(`More for ${TIDES}`).click(); }],
+    ["sign-out", "", "connections", async () => { await tides("signedIn", "signedIn"); await button(`More for ${TIDES}`).click(); await page.getByRole("menuitem", { name: "Sign-ins…" }).click(); }],
+    ["sign-in-long", "", "connections", async () => { await page.evaluate(() => { const name = "a-name-as-long-as-lokkit-allows-it-to-be-which-is-64-characters-"; window.lk.servers = [{ name, clis: [], command: `https://${"a-very-long-host-name.".repeat(8)}example/mcp`, own: { web: true, variables: [], hasToken: false } }]; window.lk.settings["1".padStart(32, "0")].allowed = [name]; window.lk.signIns = { [`claude ${name}`]: "signedIn", [`codex ${name}`]: "needed" }; window.lk.tell({ ...window.lk.app }); }); await wait(200); await page.getByRole("button", { name: /^Sign in to a-name/ }).click(); await wait(); await button("Sign in with Codex").click(); }],
     ["defaults", "", "defaults"],
     ["builds", "", "builds"],
     ["builds-both", "", "builds", async () => { await page.evaluate(() => { window.lk.settings["1".padStart(32, "0")].testCommand = "npm test"; window.lk.answers.setTestCommand = { ok: false, error: "Lokkit couldn't save the test command." }; }); await button("Agents").click(); await button("Builds").click(); await wait(150); const field = page.getByRole("region", { name: "Test command", exact: true }).getByLabel("Command", { exact: true }); await field.fill("npm run a-long-test-script -- --reporter=dot --concurrency=4 && npm run lint && npm run typecheck && npm run build"); await field.press("Enter"); }],
@@ -88,7 +113,7 @@ async page => {
       if (act) { await act(); await wait(150); }
       for (const [width, height] of [[900, 560], [1280, 760], [1680, 1010]]) for (const [look, scheme, solid] of [["dark", "dark"], ["light", "light"], ["solid-dark", "dark", true], ["solid-light", "light", true]]) {
         await page.setViewportSize({ width, height }); await media(scheme, solid); await wait(150);
-        if (await page.evaluate(() => [document.documentElement, ...document.querySelectorAll(".settings-body, .settings-part > *, .server-fields, .row-menu:popover-open")].some((el) => el.scrollWidth > el.clientWidth + 1))) wide.push(`${width} ${look}`);
+        if (await page.evaluate(() => [document.documentElement, ...document.querySelectorAll(".settings-body, .settings-part > *, .server-fields, .sign-ins, .row-menu:popover-open")].some((el) => el.scrollWidth > el.clientWidth + 1))) wide.push(`${width} ${look}`);
         await page.screenshot({ path: `shots/settings-${name}-${width}-${look}.png` });
       }
       out.push(`${wide.length ? "FAIL" : "PASS"} ${name}${wide.length ? `: wider than its box at ${wide.join(", ")}` : ""}`);

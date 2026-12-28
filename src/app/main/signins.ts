@@ -20,6 +20,8 @@ export class CantSignIn extends Error {}
 export interface SignInsOptions {
 	/** What this agent's process runs with, or null for a server that takes no browser sign-in. Throws with Lokkit's own words. */
 	input(name: string, cli: Cli): Promise<SignInInput | null>;
+	/** Whether this agent's CLI is on this Mac. */
+	installed(cli: Cli): Promise<boolean>;
 	/** On in a project or in all of them. No agent reaches one that is off (rule 2). */
 	on(name: string): boolean;
 	agents: Readonly<Record<Cli, (input: SignInInput) => AgentSignIn>>;
@@ -33,6 +35,7 @@ export interface SignInsOptions {
 export const SIGN_IN_LIMITS = { waitMs: 5 * 60_000, checkMs: 30_000 };
 
 const STOPPED: SignInResult = { ok: false, error: "Lokkit is quitting." };
+const CLIS = ["claude", "codex"] as const satisfies readonly Cli[];
 const keyOf = (name: string, cli: Cli) => `${cli} ${name}`;
 
 interface Running {
@@ -71,10 +74,12 @@ export class SignIns {
 		this.#known.set(keyOf(name, cli), state);
 	}
 
-	/** The server was edited, removed or turned off: what was known of it may not hold. */
+	/** The server was edited, removed or turned off: what was known of it may not hold, nor what a check still running finds. */
 	forget(name: string): void {
-		this.#known.delete(keyOf(name, "claude"));
-		this.#known.delete(keyOf(name, "codex"));
+		for (const cli of CLIS) {
+			this.#known.delete(keyOf(name, cli));
+			this.#checks.delete(keyOf(name, cli));
+		}
 	}
 
 	/** Whether this agent needs a sign-in to this server: what is known, or a short process that asks. */
@@ -83,15 +88,15 @@ export class SignIns {
 		if (this.#running.get(name)?.cli === cli) return Promise.resolve({ ok: true, state: "waiting" });
 		const known = this.#known.get(key);
 		if (known) return Promise.resolve({ ok: true, state: known });
-		let check = this.#checks.get(key);
-		if (!check) {
-			check = this.#short(name, cli, async (agent) => {
-				const state = await agent.state();
-				this.#known.set(key, state);
-				return { ok: true, state };
-			}).finally(() => this.#checks.delete(key));
-			this.#checks.set(key, check);
-		}
+		const running = this.#checks.get(key);
+		if (running) return running;
+		const mine = () => this.#checks.get(key) === check;
+		const check: Promise<SignInResult> = this.#short(name, cli, async (agent) => {
+			const state = await agent.state();
+			if (mine()) this.#known.set(key, state);
+			return { ok: true, state };
+		}).finally(() => mine() && this.#checks.delete(key));
+		this.#checks.set(key, check);
 		return check;
 	}
 
@@ -136,6 +141,22 @@ export class SignIns {
 			this.#finished(name, cli, "needed");
 			return { ok: true, state: "needed" };
 		}, `Lokkit couldn't sign ${CLI_NAMES[cli]} out of ${name}.`, true);
+	}
+
+	/**
+	 * The user is removing a server added in Lokkit: a sign-in to it that waits ends, and every agent on this Mac signs
+	 * out of it. Answers the agents that couldn't, and may still be signed in.
+	 */
+	async leave(name: string): Promise<Cli[]> {
+		const running = this.#running.get(name);
+		running?.stop.abort();
+		await running?.result;
+		const left = await Promise.all(CLIS.map(async (cli) => {
+			if (!await this.#o.installed(cli)) return [];
+			const result = await this.out(name, cli);
+			return result.ok && result.state !== "cant" ? [] : [cli];
+		}));
+		return left.flat();
 	}
 
 	/** Quit: every process ends, and no new one starts. */

@@ -1,11 +1,14 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
+import type { AgentSignIn, ServerSignIns } from "./SettingsConnections.tsx";
 import type { ActionResult, ConnectorRow, ConnectorsResult, McpServerRow } from "../main/policy.ts";
 import { render } from "./render.ts";
 
-const { connectorRows, Connectors, foundIn, ServerForm, serverNameError, Servers } = await import("./SettingsConnections.tsx");
+const { agentSignIns, connectorRows, SignInDialog, Connectors, foundIn, ServerForm, serverNameError, Servers } = await import("./SettingsConnections.tsx");
 
-const draw = (read: ActionResult<{ servers: McpServerRow[] }> | undefined) => render(Servers, { project: "tidepool", read, onAgain: () => {}, onSwitch: async () => {}, onSave: async () => ({ ok: false, error: "" }), onRemove: async () => {} });
+/** No sign-in runs in these: `of` says what each agent's state is. */
+const signInsOf = (all: readonly AgentSignIn[]): ServerSignIns => ({ of: () => [...all], open: undefined, error: undefined, show() {}, close() {}, check() {}, start() {}, openAgain() {}, cancel() {}, signOut() {} });
+const draw = (read: ActionResult<{ servers: McpServerRow[] }> | undefined, signIns: readonly AgentSignIn[] = []) => render(Servers, { project: "tidepool", read, signIns: signInsOf(signIns), onAgain: () => {}, onSwitch: async () => {}, onSave: async () => ({ ok: false, error: "" }), onRemove: async () => {} });
 const drawForm = (server?: McpServerRow, project = "tidepool") => render(ServerForm, { ...(server ? { server } : {}), project, taken: ["playwright"], fallback: { current: null }, onSave: async () => ({ ok: false, error: "" }), onCancel: () => {} });
 const ADDED: McpServerRow = { name: "weather", clis: [], command: "npx weather-mcp", scope: "one", alsoOn: [], own: { web: false, variables: [{ name: "API_KEY", hasValue: true }], hasToken: false } };
 const SERVERS = [{ name: "playwright", clis: ["claude" as const], command: "npx @playwright/mcp@latest", scope: "off" as const, alsoOn: [] }, { name: "postgres", clis: ["codex" as const], command: "/bin/pg", scope: "one" as const, alsoOn: [] }];
@@ -71,6 +74,55 @@ test("the form: a name's errors, and what an edit starts with; a saved key or to
 	assert.deepEqual(choices(drawForm({ ...ADDED, scope: "off" }), "Turn it on for"), ["[Off]", "tidepool", "All projects"]);
 	const web = drawForm({ ...ADDED, command: "https://x.example/mcp", own: { web: true, variables: [], hasToken: true } });
 	assert.ok(web.includes('value="https://x.example/mcp"') && web.includes("Leave empty to keep it") && !web.includes("Keys and other variables"));
+});
+
+const TIDES: McpServerRow = { name: "tide-gauges", clis: [], command: "https://mcp.tide-gauges.example/mcp", scope: "one", alsoOn: [], own: { web: true, variables: [], hasToken: false } };
+
+test("which agents sign in to a server: those that run it and the user is signed in to, for one at a web address that is on and has no token", () => {
+	const both = { claude: { signedIn: true }, codex: { signedIn: true } };
+	const { own: _, ...found } = { ...TIDES, clis: ["codex" as const] };
+	const of = (server: McpServerRow, known = {}, agents: Parameters<typeof agentSignIns>[1] = both) => agentSignIns(server, agents, known).map((a) => [a.cli, a.state]);
+	assert.deepEqual(of(TIDES), [["claude", undefined], ["codex", undefined]], "checked first");
+	assert.deepEqual(of(found), [["codex", undefined]]);
+	assert.deepEqual(of(TIDES, {}, { claude: { signedIn: true }, codex: { signedIn: false } }), [["claude", undefined]]);
+	assert.deepEqual([{ ...TIDES, scope: "off" as const }, { ...TIDES, own: { ...TIDES.own!, hasToken: true } }, ADDED, { ...found, command: "npx https://x.example" }, { ...found, gone: true as const }].map((s) => of(s)), [[], [], [], [], []]);
+	const ok = (state: string) => ({ ok: true, state });
+	assert.deepEqual(of(TIDES, { "claude tide-gauges": ok("waiting"), "codex tide-gauges": { ok: false, error: "no" } }), [["claude", "needed"], ["codex", "unchecked"]], "another window's sign-in, and a check that failed");
+	assert.deepEqual(of(TIDES, { "claude tide-gauges": ok("signedIn"), "codex tide-gauges": ok("none") }), [], "open to all");
+	assert.deepEqual(of({ ...found, clis: ["claude", "codex"] }, { "claude tide-gauges": ok("none"), "codex tide-gauges": ok("needed") }), [["codex", "needed"]], "a found one may differ in each agent's settings");
+});
+
+test("a server's row: whether it needs a sign-in, and the button and menu item for it", () => {
+	const row = (...all: AgentSignIn[]) => {
+		const html = draw({ ok: true, servers: [TIDES] }, all);
+		return [/data-attention="true">([^<]+)</.exec(html)?.[1], html.includes(">Checking…<"), html.includes(">Sign in…</button>"), html.includes(">Sign-ins…</button>")];
+	};
+	assert.deepEqual(row(), [undefined, false, false, false]);
+	assert.deepEqual(row({ cli: "claude", state: "needed" }, { cli: "codex" }), [undefined, true, false, false]);
+	assert.deepEqual(row({ cli: "claude", state: "needed" }, { cli: "codex", state: "needed" }), ["Needs sign-in", false, true, true]);
+	assert.deepEqual(row({ cli: "claude", state: "needed" }), ["Needs sign-in", false, true, true]);
+	assert.deepEqual(row({ cli: "claude", state: "signedIn" }, { cli: "codex", state: "needed" }), ["Codex needs sign-in", false, true, true]);
+	assert.deepEqual(row({ cli: "claude", state: "signedIn" }, { cli: "codex", state: "unchecked" }), [undefined, false, false, true]);
+});
+
+test("the sign-in dialog: each agent's line is a status, at most one primary button, and what the last one says", () => {
+	const dialog = (own: boolean, ...agents: AgentSignIn[]) => {
+		const none = () => {};
+		const html = render(SignInDialog, { server: TIDES, agents, own, fallback: { current: null }, onStart: none, onOpenAgain: none, onCancel: none, onSignOut: none, onEdit: none, onClose: none });
+		return { html, lines: [...html.matchAll(/role="status">(.*?)<\/div>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|").replaceAll("&#x27;", "'")),
+			buttons: [...html.matchAll(/<button([^>]*)>([^<]*)/g)].map(([, at, text]) => `${/aria-label="([^"]+)"/.exec(at!)?.[1] ?? text}${at!.includes("button-primary") ? "*" : ""}`) };
+	};
+	const first = dialog(true, { cli: "claude", state: "needed" }, { cli: "codex", state: "needed" });
+	assert.deepEqual([first.lines, first.buttons], [["|Not signed in|", "|Not signed in|"], ["Sign in with Claude Code*", "Sign in with Codex", "Not now"]]);
+	assert.ok(first.html.includes('Your browser opens the sign-in page for <span translate="no">mcp.tide-gauges.example</span>. Each agent keeps its own sign-in, and uses it in all your projects.'));
+	const waiting = dialog(true, { cli: "claude", state: "waiting" }, { cli: "codex", state: "needed" });
+	assert.deepEqual([waiting.lines[0], waiting.buttons], ["|Waiting for your browser…|", ["Open the page again for Claude Code", "Cancel the sign-in with Claude Code", "Sign in with Codex", "Not now"]]);
+	const failed = dialog(true, { cli: "claude", state: "unfinished", reason: "HTTP 500 <b>" }, { cli: "codex", state: "refused" });
+	assert.deepEqual([failed.lines, failed.buttons], [["|The sign-in wasn't finished.|HTTP 500 &lt;b&gt;|", "|This server doesn't accept Codex.|"], ["Try again with Claude Code", "Edit server…", "Not now"]]);
+	assert.ok(!dialog(false, { cli: "codex", state: "refused" }).html.includes("Edit server…"), "a found server is edited in its agent's settings");
+	const all = dialog(true, { cli: "claude", state: "signedIn" }, { cli: "codex", state: "signedIn" });
+	assert.deepEqual([all.buttons, all.html.includes("Signed in to"), all.html.includes("Your browser")], [["Sign out of tide-gauges in Claude Code", "Sign out of tide-gauges in Codex", "Done*"], true, false]);
+	assert.deepEqual(dialog(false, { cli: "claude", state: "signedIn" }, { cli: "codex", state: "cant" }).buttons, ["Done"], "a found server has no Sign out here");
 });
 
 test("loading, none, and a read that failed", () => {

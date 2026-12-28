@@ -1583,6 +1583,11 @@ export class Sessions {
 		return pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined, this.#options.pathNote?.());
 	}
 
+	/** Whether the CLI is on this Mac. */
+	installed(cli: Cli): Promise<boolean> {
+		return this.#bin(cli).then(() => true, () => false);
+	}
+
 	/**
 	 * Whether the CLI is signed in, and its version. A program that isn't found reads as missing (L30); one whose
 	 * status can't be read, as not signed in and `unknown`. Both are asked at once, so it answers within one limit.

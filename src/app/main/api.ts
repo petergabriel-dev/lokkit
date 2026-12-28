@@ -370,16 +370,18 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			// Browser sign-ins to servers: only the window's own requests below reach this, never a tool (rule 1).
 			signIns = new SignIns({
 				input: (name, cli) => sessions.signInInput(name, cli),
+				installed: (cli) => sessions.installed(cli),
 				on: (name) => store.serverOn(name),
 				agents: options.signIns ?? { claude: claudeSignIn, codex: codexSignIn },
 				open: async (address) => await peer.request("signin:open", address).catch(() => false) === true,
 				changed: () => peer.emit("settings:changed", store.appSettings()),
 			});
+			const leaving = signIns;
 			// Builds: starting, merging and discarding go through `actions`, each behind the user's
 			// confirmation in a native dialog in the Electron process (invariants 1 and 10).
 			orders = new Orders({ store, sessions, notify: (project, title, kind) => notify(project, kind, notificationBody(basename(project), title, kind)), push: pushState });
 			// ADR-0042: the ordered approve and merge mark what's in flight and stop orders through orders.ts.
-			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secrets.encrypt });
+			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secrets.encrypt, signOut: (name) => leaving.leave(name) });
 			offers = new Offers({ store, git, sessions });
 			const offered = offers;
 			const ordering = orders;

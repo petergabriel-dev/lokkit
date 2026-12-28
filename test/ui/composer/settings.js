@@ -373,6 +373,122 @@ async page => {
   check("Cancel closes it", [await form.count(), await focus()], [0, "More for chrome-devtools"]);
   await page.evaluate(() => { window.lk.servers = [{ name: "playwright", clis: ["claude"], command: "/bin/pw" }, { name: "postgres", clis: ["codex"], command: "/bin/pg" }]; });
 
+  // ── Sign-ins to web servers ──
+  const TIDES = "tide-gauges", ADDRESS = "https://mcp.tide-gauges.example/mcp";
+  const dialog = page.getByRole("dialog", { name: /^Sign(ed)? in to / });
+  const lines = () => dialog.locator("li").evaluateAll((all) => all.map((li) => [li.querySelector("p"), ...li.querySelectorAll("[role=status] p")].map((p) => p.textContent).join("|")));
+  const buttons = () => dialog.getByRole("button").evaluateAll((all) => all.map((b) => `${b.getAttribute("aria-label") ?? b.textContent}${b.classList.contains("button-primary") ? "*" : ""}`));
+  const inDialog = (name) => dialog.getByRole("button", { name, exact: true });
+  const ends = async (state, reason) => { await page.evaluate(([state, reason]) => window.lk.signInEnds(state, reason), [state, reason]); await wait(150); };
+  const row = (name) => page.locator(".servers .settings-row").filter({ has: page.locator(`p[title="${name}"]`) });
+  const rowLines = (name) => row(name).locator(".settings-row-line").allTextContents();
+  /** One web server, on here, and what each agent says of it. */
+  const tides = async (says, own = { web: true, variables: [], hasToken: false }, clis = []) => {
+    await load(); await page.evaluate(([name, command, says, own, clis]) => {
+      window.lk.servers = [{ name, clis, command, ...(own ? { own } : {}) }, { name: "playwright", clis: ["claude"], command: "/bin/pw" }];
+      window.lk.settings["1".padStart(32, "0")].allowed = [name]; window.lk.signIns = says;
+    }, [TIDES, ADDRESS, says, own, clis]);
+  };
+  const BOTH = { "claude tide-gauges": "needed", "codex tide-gauges": "needed" };
+  await tides(BOTH);
+  await page.evaluate(() => { let done; const wait = new Promise((ok) => (done = ok)); window.lk.checked = () => done({ ok: true, state: "needed" }); window.lk.answers.serverSignInStatus = () => wait; });
+  await toggle("connections"); await wait(150);
+  check("while Lokkit checks, the row says so and has no button", [await rowLines(TIDES), await row(TIDES).getByRole("button").count()], [["Checking…", `Added here ${ADDRESS}`], 1]);
+  await page.evaluate(() => window.lk.checked()); await wait();
+  check("needs a sign-in: its line, and Sign in… before the scope", [await rowLines(TIDES), await row(TIDES).locator("button, [role=radiogroup]").evaluateAll((all) => all.filter((b) => b.role !== "radio" && !b.closest("[popover]") && !b.closest("[role=radiogroup] *")).map((b) => b.getAttribute("aria-label")))], [["Needs sign-in", `Added here ${ADDRESS}`], [`Sign in to ${TIDES}…`, TIDES, `More for ${TIDES}`]]);
+  check("the page asked for each agent by name", await page.evaluate(() => window.lk.calls.filter((c) => c.name === "serverSignInStatus").map((c) => c.args.join(" ")).sort()), ["tide-gauges claude", "tide-gauges codex"]);
+  await press(`Sign in to ${TIDES}…`);
+  check("the dialog: where the browser goes, each agent, and one primary button, which has the focus", [await dialog.getByRole("heading").textContent(), await dialog.locator(".server-fields > .muted").textContent(), await lines(), await buttons(), await focus()],
+    [`Sign in to ${TIDES}`, "Your browser opens the sign-in page for mcp.tide-gauges.example. Each agent keeps its own sign-in, and uses it in all your projects.", ["Claude Code|Not signed in", "Codex|Not signed in"], ["Sign in with Claude Code*", "Sign in with Codex", "Not now"], "Sign in with Claude Code"]);
+  await page.keyboard.press("Enter"); await wait();
+  check("waiting: Open the page again and Cancel, no primary button, the focus on Cancel", [await lines(), await buttons(), await focus()], [["Claude Code|Waiting for your browser…", "Codex|Not signed in"], ["Open the page again for Claude Code", "Cancel the sign-in with Claude Code", "Sign in with Codex", "Not now"], "Cancel the sign-in with Claude Code"]);
+  await inDialog("Open the page again for Claude Code").click(); await wait();
+  check("the page opens again by the server's name and the agent alone", await page.evaluate(() => window.lk.calls.filter((c) => c.name === "serverSignInOpen").map((c) => c.args)), [[TIDES, "claude"]]);
+  await answer("serverSignInOpen", { ok: false, error: "Lokkit couldn't open the page. Cancel, then sign in again." });
+  await inDialog("Open the page again for Claude Code").click(); await wait();
+  check("a page that didn't open says so", await dialog.getByRole("alert").allTextContents(), ["Lokkit couldn't open the page. Cancel, then sign in again."]);
+  await inDialog("Cancel the sign-in with Claude Code").press("Enter"); await wait(150);
+  check("Cancel: as before, the focus on the primary button", [await lines(), await focus(), await count("serverSignInCancel"), await dialog.getByRole("alert").count()], [["Claude Code|Not signed in", "Codex|Not signed in"], "Sign in with Claude Code", 1, 0]);
+  await page.keyboard.press("Enter"); await wait();
+  await inDialog("Sign in with Codex").click(); await wait(150);
+  check("another agent's sign-in ends the one that waits first", [await lines(), await page.evaluate(() => window.lk.calls.filter((c) => /^serverSignIn(Cancel)?$/.test(c.name)).slice(-3).map((c) => `${c.name} ${c.args[1]}`))], [["Claude Code|Not signed in", "Codex|Waiting for your browser…"], ["serverSignIn claude", "serverSignInCancel claude", "serverSignIn codex"]]);
+  await ends("signedIn");
+  check("one agent in: Sign out, the next is primary with the focus, and the last button says Done", [await dialog.getByRole("heading").textContent(), await lines(), await buttons(), await focus()], [`Sign in to ${TIDES}`, ["Claude Code|Not signed in", "Codex|Signed in"], ["Sign in with Claude Code*", `Sign out of ${TIDES} in Codex`, "Done"], "Sign in with Claude Code"]);
+  await page.keyboard.press("Escape"); await wait();
+  check("Escape closes the dialog, not the page; the row names the agent that is left, and the focus is back", [await dialog.count(), await open(), await rowLines(TIDES), await focus()], [0, 1, ["Claude Code needs sign-in", `Added here ${ADDRESS}`], `Sign in to ${TIDES}…`]);
+  await page.keyboard.press("Enter"); await wait(); await page.keyboard.press("Enter"); await wait();
+  await ends("unfinished", "It took longer than 5 minutes. (an address) <b>x</b>");
+  check("not finished: why, as plain text, and Try again; it isn't the primary button", [await lines(), await buttons(), await focus()], [["Claude Code|The sign-in wasn't finished.|It took longer than 5 minutes. (an address) <b>x</b>", "Codex|Signed in"], ["Try again with Claude Code", `Sign out of ${TIDES} in Codex`, "Done"], "Done"]);
+  await inDialog("Try again with Claude Code").press("Enter"); await wait(); await ends("signedIn");
+  check("both in: its title, only the second sentence, and Done is primary with the focus", [await dialog.getByRole("heading").textContent(), await dialog.locator(".server-fields > .muted").textContent(), await buttons(), await focus()], [`Signed in to ${TIDES}`, "Each agent keeps its own sign-in, and uses it in all your projects.", [`Sign out of ${TIDES} in Claude Code`, `Sign out of ${TIDES} in Codex`, "Done*"], "Done"]);
+  await page.keyboard.press("Enter"); await wait();
+  check("Done closes it; the button that opened it is gone, so the focus is on the row's menu", [await dialog.count(), await rowLines(TIDES), await focus()], [0, [`Added here ${ADDRESS}`], `More for ${TIDES}`]);
+  await page.keyboard.press("Enter"); await wait();
+  const signItems = [await focus()]; for (let i = 0; i < 3; i++) { await page.keyboard.press("ArrowDown"); signItems.push(await focus()); }
+  check("the menu has Sign-ins… first", signItems, ["Sign-ins…", "Edit…", "Remove…", "Sign-ins…"]);
+  await page.keyboard.press("Enter"); await wait();
+  await answer("serverSignOut", { ok: false, error: `Lokkit couldn't sign Codex out of ${TIDES}.` });
+  await inDialog(`Sign out of ${TIDES} in Codex`).click(); await wait(150);
+  check("a sign-out that failed says so", [await dialog.getByRole("alert").allTextContents(), (await lines())[1]], [[`Lokkit couldn't sign Codex out of ${TIDES}.`], "Codex|Signed in"]);
+  await inDialog(`Sign out of ${TIDES} in Codex`).press("Enter"); await wait(150);
+  check("signed out: that agent needs a sign-in again", [await lines(), await dialog.getByRole("alert").count(), await focus()], [["Claude Code|Signed in", "Codex|Not signed in"], 0, "Sign in with Codex"]);
+  await page.keyboard.press("Enter"); await wait(); const canceled = await count("serverSignInCancel");
+  await page.keyboard.press("Escape"); await wait(150);
+  check("closing the dialog ends a sign-in that waits", [await dialog.count(), await count("serverSignInCancel"), await focus()], [0, canceled + 1, `More for ${TIDES}`]);
+  await press(`Sign in to ${TIDES}…`); await page.keyboard.press("Enter"); await wait(); await ends("refused");
+  check("one the server doesn't accept: no button, and a token instead", [await lines(), await buttons(), await dialog.locator(".settings-folder p").textContent()], [["Claude Code|Signed in", "Codex|This server doesn't accept Codex."], [`Sign out of ${TIDES} in Claude Code`, "Edit server…", "Done"], "If the server gives you an access token, you can add that instead."]);
+  await inDialog("Edit server…").click(); await wait();
+  check("Edit server… opens the form instead", [await dialog.count(), await form.getByRole("heading").textContent(), await form.locator(".server-hint").textContent()], [0, `Edit ${TIDES}`, "Leave it empty if the server signs you in through your browser. Lokkit asks you to sign in after you add it."]);
+  await type("Access token, if it needs one", "SECRET-TOKEN"); await page.keyboard.press("Enter"); await wait(200);
+  check("with a token, there is nothing to sign in to", [await rowLines(TIDES), await dialog.count(), await row(TIDES).getByRole("button").count(), (await page_()).includes("SECRET-TOKEN")], [[`Added here ${ADDRESS}`], 0, 1, false]);
+  await tides({ ...BOTH, "claude tide-gauges": "cant" }); await toggle("connections"); await wait(150);
+  await press(`Sign in to ${TIDES}…`);
+  check("a Claude Code that can't sign in from here says so", [await rowLines(TIDES), await lines(), await buttons()], [["Codex needs sign-in", `Added here ${ADDRESS}`], ["Claude Code|This version of Claude Code can't sign in from Lokkit.", "Codex|Not signed in"], ["Sign in with Codex*", "Not now"]]);
+  await answer("serverSignIn", { ok: false, error: `A sign-in to ${TIDES} is already waiting. Finish it or cancel it first.` });
+  await page.keyboard.press("Enter"); await wait(150);
+  check("one that couldn't start says why", [await dialog.getByRole("alert").allTextContents(), (await lines())[1], await focus()], [[`A sign-in to ${TIDES} is already waiting. Finish it or cancel it first.`], "Codex|Not signed in", "Sign in with Codex"]);
+  await tides(BOTH); await answer("serverSignInStatus", { ok: false, error: `Lokkit couldn't check ${TIDES} in Claude Code.` }); await toggle("connections"); await wait(150);
+  await press(`Sign in to ${TIDES}…`);
+  check("a check that failed: the row names the other agent, and the dialog says why with a way on", [await rowLines(TIDES), await lines(), await buttons()], [["Codex needs sign-in", `Added here ${ADDRESS}`], [`Claude Code|Lokkit couldn't check ${TIDES} in Claude Code.`, "Codex|Not signed in"], ["Sign in with Claude Code*", "Sign in with Codex", "Not now"]]);
+
+  // Added without a token, or at another address: checked, then the dialog.
+  await tides({}); await page.evaluate(() => { window.lk.servers = []; window.lk.settings["1".padStart(32, "0")].allowed = []; window.lk.signIns = { "claude tide-gauges": "needed", "codex tide-gauges": "needed" }; }); await toggle("connections"); await wait(150);
+  const addWeb = async (name, address) => { await press("Add server…"); await form.getByRole("radio", { name: "At a web address" }).click(); await type("Name", name); await type("Address", address); await page.keyboard.press("Enter"); await wait(300); };
+  await addWeb(TIDES, ADDRESS);
+  check("added without a token: it is checked, and the dialog opens", [await form.count(), await lines(), await focus()], [1, ["Claude Code|Not signed in", "Codex|Not signed in"], "Sign in with Claude Code"]);
+  await page.keyboard.press("Escape"); await wait();
+  check("Not now: the row keeps the line", [await dialog.count(), await rowLines(TIDES)], [0, ["Needs sign-in", `Added here ${ADDRESS}`]]);
+  await addWeb("open-docs", "https://docs.example/mcp");
+  check("one open to all opens nothing, and says nothing", [await dialog.count(), await rowLines("open-docs"), await row("open-docs").getByRole("button").count()], [0, ["Added here https://docs.example/mcp"], 1]);
+  await page.evaluate(() => { window.lk.signIns = { "claude tide-gauges": "signedIn", "codex tide-gauges": "signedIn" }; window.lk.tell({ ...window.lk.app }); }); await wait(150);
+  const edit = async (address) => { await more(TIDES).click(); await wait(); await pane.getByRole("menuitem", { name: "Edit…" }).click(); await wait(); if (address) await type("Address", address); await form.getByRole("button", { name: "Save…" }).click(); await wait(300); };
+  await edit();
+  check("saved with nothing else changed: no dialog", [await dialog.count(), await rowLines(TIDES)], [0, [`Added here ${ADDRESS}`]]);
+  await page.evaluate(() => { window.lk.signIns = { "claude tide-gauges": "needed", "codex tide-gauges": "needed" }; });
+  await edit("https://two.tide-gauges.example/mcp");
+  check("at another address: checked again, and the dialog names the new one", [await dialog.count(), (await dialog.locator(".server-fields > .muted").textContent()).slice(0, 63)], [1, "Your browser opens the sign-in page for two.tide-gauges.example"]);
+  await page.keyboard.press("Enter"); await wait(); const before = await count("serverSignInCancel");
+  await page.evaluate(() => { window.lk.settings["1".padStart(32, "0")].allowed = []; window.lk.tell({ ...window.lk.app }); }); await wait(200);
+  check("turned off elsewhere: the dialog closes, and the sign-in ends", [await dialog.count(), await count("serverSignInCancel")], [0, before + 1]);
+  await answer("removeServer", { ok: true, signedIn: ["codex"] });
+  await more(TIDES).focus(); await page.keyboard.press("Enter"); await wait(); await page.keyboard.press("End"); await page.keyboard.press("Enter"); await wait(200);
+  check("removed, and which agent couldn't sign out", await alerts(), [`Removed ${TIDES}. Lokkit couldn't sign Codex out of it, so it may still be signed in there.`]);
+
+  // One from an agent's own settings, and an agent the user isn't signed in to.
+  await tides({ "codex tide-gauges": "signedIn" }, null, ["codex"]); await toggle("connections"); await wait(150);
+  await more(TIDES).click(); await wait();
+  check("a found server's menu: Sign-ins…, then where to edit it", [await pane.getAttribute("role"), await pane.getByRole("menuitem").allTextContents(), await pane.locator("p").textContent()], ["menu", ["Sign-ins…"], "Lokkit found it in Codex's settings. Edit or remove it there."]);
+  await page.keyboard.press("Enter"); await wait();
+  check("its dialog has that agent alone, and no Sign out", [await lines(), await buttons()], [["Codex|Signed in"], ["Done*"]]);
+  await page.keyboard.press("Escape"); await wait();
+  await load("signedout=codex"); await page.evaluate(([name, command]) => { window.lk.servers = [{ name, clis: [], command, own: { web: true, variables: [], hasToken: false } }]; window.lk.settings["1".padStart(32, "0")].allowed = [name]; window.lk.signIns = { [`claude ${name}`]: "needed", [`codex ${name}`]: "needed" }; }, [TIDES, ADDRESS]);
+  await toggle("connections"); await wait(150);
+  check("an agent the user isn't signed in to is left out", [await rowLines(TIDES), await page.evaluate(() => window.lk.calls.filter((c) => c.name === "serverSignInStatus").map((c) => c.args[1]))], [["Needs sign-in", `Added here ${ADDRESS}`], ["claude"]]);
+  await press(`Sign in to ${TIDES}…`); await page.keyboard.press("Enter"); await wait(); const last_ = await count("serverSignInCancel");
+  await page.evaluate(() => window.lk.menu({ type: "close-settings" })); await wait(150);
+  check("Settings closed: a sign-in that waits ends", [await open(), await count("serverSignInCancel")], [0, last_ + 1]);
+  await load(); await page.evaluate(() => { window.lk.servers = [{ name: "playwright", clis: ["claude"], command: "/bin/pw" }, { name: "postgres", clis: ["codex"], command: "/bin/pg" }]; }); await toggle("connections"); await wait(150);
+
   // ── Builds ──
   await page.evaluate(() => { window.lk.settings["1".padStart(32, "0")].setupCommand = "npm ci"; });
   await toggle(); await toggle("builds"); await wait();

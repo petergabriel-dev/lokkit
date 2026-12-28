@@ -260,6 +260,10 @@ function fixture() {
 			// `alsoOn` and `trouble` as the server process would say them.
 		] as (McpServerView & Partial<McpServerRow>)[],
 		everywhere: [] as string[],
+		/** What each agent says of a web server's sign-in, by "claude tide-gauges"; one that isn't here is open to all. */
+		signIns: {} as Record<string, string>,
+		/** Ends the sign-in that waits, as the user would in the browser: `state` is what it came to. */
+		signInEnds: (_state: string, _reason?: string) => {},
 		/** The claude.ai account's connectors, as the server process lists them; one on without being here is gone from it. */
 		connectors: { ok: true, account: "account", connectors: [
 			{ name: "claude.ai Gmail", needsSignIn: false, showsEmail: true }, { name: "claude.ai Google Calendar", needsSignIn: false }, { name: "claude.ai Google Drive", needsSignIn: false }, { name: "claude.ai Linear", needsSignIn: false },
@@ -356,6 +360,26 @@ function fixture() {
 			lk.servers = lk.servers.filter((s) => s.name !== name);
 			putOn(key, name, "off");
 			return { ok: true };
+		},
+		serverSignInStatus: (name: string, cli: Cli) => ({ ok: true, state: lk.signIns[`${cli} ${name}`] ?? "none" }),
+		serverSignIn: (name: string, cli: Cli) => new Promise((done) => {
+			lk.signInEnds = (state, reason) => {
+				if (state === "signedIn") {
+					lk.signIns[`${cli} ${name}`] = state;
+					say("settings", { ...lk.app });
+				}
+				done({ ok: true, state, ...(reason ? { reason } : {}) });
+			};
+		}),
+		serverSignInOpen: () => ({ ok: true, state: "waiting" }),
+		serverSignInCancel: () => {
+			lk.signInEnds("needed");
+			return { ok: true, state: "needed" };
+		},
+		serverSignOut: (name: string, cli: Cli) => {
+			lk.signIns[`${cli} ${name}`] = "needed";
+			say("settings", { ...lk.app });
+			return { ok: true, state: "needed" };
 		},
 		setSetupCommand: (key: string, setupCommand: string) => ({ ok: true, setupCommand: ((lk.settings[key] ??= {}).setupCommand = setupCommand) }),
 		setTestCommand: (key: string, testCommand: string) => ({ ok: true, testCommand: ((lk.settings[key] ??= {}).testCommand = testCommand) }),

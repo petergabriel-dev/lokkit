@@ -85,11 +85,11 @@ function setup(t: TestContext, envExtra: (dir: string) => Record<string, string 
 	}
 	const launches: Launch[] = [];
 	// No test signs in to a real server: `signing.done` settles the fake CLI's.
-	const signing = { done: Promise.withResolvers<void>(), left: 0, asked: [] as string[] };
+	const signing = { done: Promise.withResolvers<void>(), left: 0, asked: [] as string[], outs: [] as string[] };
 	const signer = (cli: Cli) => (input: SignInInput): AgentSignIn => {
 		signing.asked.push(`${cli} ${input.name} ${input.url}`);
 		signing.left++;
-		return { state: async () => "needed", start: async () => ({ address: SIGN_IN_PAGE, done: signing.done.promise }), out: async () => {}, end: async () => void signing.left-- };
+		return { state: async () => "needed", start: async () => ({ address: SIGN_IN_PAGE, done: signing.done.promise }), out: async () => void signing.outs.push(`${cli} ${input.name}`), end: async () => void signing.left-- };
 	};
 	const fake = (cli: Cli): StartDriver => (input, onEvent) => {
 		const child = spawn(input.bin, [], { cwd: input.cwd, detached: true, stdio: ["pipe", "ignore", "ignore"] });
@@ -356,6 +356,12 @@ test("api: a server's sign-in and sign-out: the page sends a name and an agent, 
 	assert.deepEqual(events.slice(before).map((e) => e.event), ["settings:changed"]);
 	assert.deepEqual(await call("signin:out", 1, notes), { ok: true, state: "needed" });
 
+	// Removing it signs both agents out, once the user agreed.
+	signing.outs.length = 0;
+	assert.deepEqual(await call("settings:server-remove", 1, { key, name: "notes" }), { ok: true });
+	assert.deepEqual([[...signing.outs].sort(), signing.left], [["claude notes", "codex notes"], 0]);
+	assert.deepEqual(await call("settings:server-save", 1, { key, was: null, name: "notes", scope: "one", url: "https://mcp.example/mcp", token: "" }), { ok: true, name: "notes" });
+
 	// A reload and a quit end the one that waits.
 	for (const end of [() => electron.request("owner:closed", { owner: 1, final: false }), () => server.shutdown()]) {
 		signing.done = Promise.withResolvers();
@@ -364,7 +370,7 @@ test("api: a server's sign-in and sign-out: the page sends a name and an agent, 
 		await end();
 		assert.deepEqual([await waiting, signing.left], [{ ok: true, state: "needed" }, 0]);
 	}
-	assert.deepEqual([...new Set(signing.asked)], ["claude notes https://mcp.example/mcp"]);
+	assert.deepEqual([...new Set(signing.asked)], ["claude notes https://mcp.example/mcp", "codex notes https://mcp.example/mcp"]);
 	assert.doesNotMatch(JSON.stringify([events, logged, readFileSync(join(userData, "projects", "settings.json"), "utf8")]), /auth\.example|hush/, "in no event, log or file");
 });
 

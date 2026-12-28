@@ -697,6 +697,7 @@ test("invariants 1 and 10, row 43: a server's switch is { key, name, scope } exa
 	assert.deepEqual(removeServerConfirmation("a", "all"), { message: "Remove a?", detail: `It's on in all your projects. ${keys}`, confirm: "Remove" });
 	assert.equal(removeServerConfirmation("a", ["x", "y"]).detail, `It's on in x and y. ${keys}`);
 	assert.equal(removeServerConfirmation("a", []).detail, `It isn't on in any project. ${keys}`);
+	assert.equal(removeServerConfirmation("a", ["x"], true).detail, "It's on in x. Lokkit also signs out of it.");
 	// Cancel is the default button, as for every confirmation.
 	assert.deepEqual(confirmOptions(allow).buttons, ["Allow", "Cancel"]);
 	assert.equal(confirmOptions(allow).defaultId, 1);
@@ -1085,7 +1086,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	assert.ok(main.includes('peer.handle("confirm", (params) => {') && main.includes("return confirm(owner, confirmation);"));
 	// The server asks through confirmOver, where only a true answer is yes.
 	assert.ok(api.includes('return await peer.request("confirm", { owner, confirmation }) === true;'));
-	assert.ok(api.includes("new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secrets.encrypt })") && api.includes("const secrets = secretsOver(peer);") && api.includes("const confirm = confirmOver(peer);"));
+	assert.ok(api.includes("new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secrets.encrypt, signOut: (name) => leaving.leave(name) })") && api.includes("const secrets = secretsOver(peer);") && api.includes("const confirm = confirmOver(peer);"));
 	// Docs setup: the window sends nothing, and the server reads its project; the state is sent again after.
 	const docs = api.slice(api.indexOf('window("docs:init"'), api.indexOf("\n\t});", api.indexOf('window("docs:init"')));
 	assert.ok(docs.includes("build(owner, project, payload === undefined, (owner, project) => actions.initDocs(owner, project))") && docs.includes("pushState(project)"), docs);

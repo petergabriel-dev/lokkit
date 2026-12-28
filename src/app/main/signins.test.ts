@@ -17,6 +17,7 @@ function make(agent: Partial<AgentSignIn> = {}, options: Partial<SignInsOptions>
 	};
 	const signIns = new SignIns({
 		input: async (name) => (name === "local" ? null : { name, bin: "/x", cwd: "/", dataDir: "/data", env: {}, ...(name === "found" ? {} : { url: "https://mcp.example/mcp" }) }),
+		installed: async () => true,
 		on: (name) => name !== "off",
 		agents: { claude: make("claude"), codex: make("codex") },
 		open: async (address) => Boolean(seen.opened.push(address)),
@@ -151,6 +152,33 @@ test("a sign-out counts as a change; one that fails says so; a server from the u
 	assert.deepEqual(await failing.signIns.out("notes", "codex"), { ok: false, error: "Lokkit couldn't sign Codex out of notes." });
 	assert.deepEqual([failing.seen.changed, failing.seen.left], [0, 0]);
 	assert.deepEqual(await make({ out: async () => { throw new CantSignIn(); } }).signIns.out("notes", "claude"), { ok: true, state: "cant" });
+});
+
+test("removing a server: a sign-in that waits ends, every agent on this Mac signs out, and those that couldn't are named", async () => {
+	const { signIns, seen } = make(waits);
+	const waiting = signIns.start(1, "notes", "claude");
+	await tick();
+	assert.deepEqual(await signIns.leave("notes"), []);
+	assert.deepEqual([await waiting, seen.left, [...seen.started].sort()], [{ ok: true, state: "needed" }, 0, ["claude notes", "claude notes", "codex notes"]]);
+	const failing = async (options: Partial<SignInsOptions>) => {
+		const { signIns, seen } = make({ out: async () => { throw new Error("no"); } }, options);
+		return [await signIns.leave("notes"), seen.left];
+	};
+	assert.deepEqual(await failing({}), [["claude", "codex"], 0]);
+	assert.deepEqual(await failing({ installed: async (cli) => cli === "claude" }), [["claude"], 0], "one that isn't here holds no sign-in");
+	assert.deepEqual(await make({ out: async () => { throw new CantSignIn(); } }).signIns.leave("notes"), ["claude", "codex"]);
+});
+
+test("a check still running when its server changed isn't kept", async () => {
+	const first = Promise.withResolvers<"signedIn">();
+	const states = [first.promise, Promise.resolve("needed" as const)];
+	const { signIns } = make({ state: () => states.shift()! });
+	const old = signIns.status("notes", "claude");
+	await tick();
+	signIns.forget("notes");
+	const now = signIns.status("notes", "claude");
+	first.resolve("signedIn");
+	assert.deepEqual([await old, await now, await signIns.status("notes", "claude")].map((r) => r.ok && r.state), ["signedIn", "needed", "needed"]);
 });
 
 test("rule 1 and rule 6: no tool reaches a sign-in, and nothing here logs or stores one", () => {

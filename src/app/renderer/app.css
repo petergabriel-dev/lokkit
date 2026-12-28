@@ -2067,6 +2067,42 @@ fieldset.settings-part {
 	padding: 0 var(--space-6) var(--space-6);
 }
 
+/* A server's agents: a row's buttons go under its words when both don't fit beside them. */
+.sign-ins {
+	flex: none;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+}
+
+.sign-ins > li {
+	box-sizing: border-box;
+	flex-wrap: wrap;
+	min-height: var(--size-setting-row);
+	padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+}
+
+.sign-ins > li + li {
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.sign-ins .settings-row-name {
+	flex-basis: 10rem;
+}
+
+.sign-in-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+.server-hint {
+	font: var(--type-detail);
+	color: var(--ink-muted);
+}
+
 .server-label {
 	font: var(--type-caption);
 	color: var(--ink-muted);
