@@ -3,7 +3,7 @@ id: ADR-0043
 title: Settings is one page, and each request names its project by key
 status: Active
 date: 2026-12-28
-readWhen: touching Settings.tsx or SettingsConnections.tsx, the settings:* requests, the gear, ⌘, or how a command opens or closes Settings, leaving(), a per-project setting, or what the / list's Defaults…, Build Setup Command…, Connections… and Save as Snippet… open
+readWhen: touching Settings.tsx or SettingsConnections.tsx, the settings:* requests, the gear, ⌘, or how a command opens or closes Settings, leaving(), a per-project setting, settings.json, the theme, Keep the Mac awake, a link that leaves Lokkit, or what the / list's Defaults…, Build Setup Command…, Connections… and Save as Snippet… open
 ---
 
 # ADR-0043: Settings is one page, and each request names its project by key
@@ -25,7 +25,15 @@ readWhen: touching Settings.tsx or SettingsConnections.tsx, the settings:* reque
   - per project, in its `state.json`: the defaults, the away time, the setup command and the MCP allowlist, as before;
   - for the user, on this Mac: snippets, as Markdown files ([ADR-0035](ADR-0035-native-agent-commands-and-personal-snippets.md)), and the agents' sign-ins, which are the agents' own ([ADR-0002](ADR-0002-users-sign-in-to-their-own-agents.md));
   - in the page's `localStorage`: only the section used last, checked when read. Nothing that decides behaviour goes there.
-  - Settings for every project come in the plan's step 2, in the server's own `settings.json`.
+  - for every project: `settings.json`, below.
+- **`settings.json` holds the whole app's settings,** beside `models.json` in the store's root: `{ version: 1, appearance, keepAwake, quiet }`, where `quiet` lists the notification switches turned off ([ADR-0019](ADR-0019-notifications-from-lokkits-own-build-state.md)).
+  - Only the server writes it (`Store.setAppSetting`), one named value per request (`settings:set { name, value }`, checked by `parseAppSetting`). No tool reaches it.
+  - It fails closed. A missing file gives the start values (`START_SETTINGS`). A damaged file, another version, or a name or value Lokkit doesn't know gives them too, with an error line on the page. Reading never writes; the user's next change replaces the file.
+  - After a save the server sends `settings:changed` to main, which applies it and sends it to every tab. A failed save sends nothing, so nothing on screen changes.
+  - A later field is optional, with a start value and a case in `isAppSetting`.
+- **Appearance** sets `nativeTheme.themeSource`. `init`'s answer carries the settings, so main sets it before the first window. The CSS didn't change: it reads `prefers-color-scheme`.
+- **Keep the Mac awake** (off at first) holds one `prevent-app-suspension` blocker while an agent works in any tab, open or closed (`KeepAwake` and `Tabs.working` in `tabs.ts`). Main decides again after each change to a tab or a setting, and lets go at quit.
+- **Two links leave Lokkit,** by name: `settings:link { name }` opens claude.ai's connectors page or the Mac's Notifications settings, from the fixed list `OUTSIDE_LINKS` in `policy.ts`. It is the only `shell.openExternal`, and no page sends an address.
 
 ## Why
 
@@ -43,7 +51,7 @@ Docs:
 Code:
 
 - `src/app/renderer/Settings.tsx`, `SettingsConnections.tsx`, `Agents.tsx` (`AgentList`, shared with Welcome), `App.tsx` (`openSettings`, `leaving`, `withoutSending`, `onCommand`), `attach.ts`, `Strip.tsx`, `app.css`, `tokens.css`
-- `src/app/main/api.ts` (`settings()`), `actions.ts` (`setConnection`), `policy.ts` (`SETTINGS_SECTIONS`, `MenuCommand`, the parsers), `store.ts` (`savedPath`, `recentProjects`), `tabs.ts` (`TabReport.settings`), `main.ts`, `src/app/preload/`
+- `src/app/main/api.ts` (`settings()`), `actions.ts` (`setConnection`), `policy.ts` (`SETTINGS_SECTIONS`, `MenuCommand`, the parsers), `store.ts` (`savedPath`, `recentProjects`, `appSettings`, `setAppSetting`), `tabs.ts` (`TabReport.settings`, `KeepAwake`), `main.ts`, `src/app/preload/`
 - Removed: `SetupCommandDialog.tsx`, `McpServersDialog.tsx`, `DefaultsDialog.tsx`, `SnippetsDialog.tsx`, their CSS and specs, and `setupCommand` in the project state a page gets
 
 Evidence:
@@ -52,6 +60,11 @@ Evidence:
 - `actions.test.ts`: "settings: a server's switch changes that server only, asks, and is refused past 16; a change during the reads is never undone".
 - `tabs.test.ts`: "settings: a project under Settings is out of view: its tab says what needs the user, and closing Settings is looking at it".
 - `App.test.ts`: "Settings: opens over the mounted project or open screen at the last section, closes with the focus back, and never in a hidden dialog".
+- `store.test.ts`: "settings.json: a missing file gives the start values; a damaged one, another version or an unknown value gives them with an error, and only a change writes".
+- `api.test.ts`: "settings.json: settings:set saves one setting, then tells main once, for every tab; a failed write answers an error and tells no one".
+- `tabs.test.ts`: "Keep the Mac awake: one blocker at most, held only while the switch is on and an agent works in any tab, open or closed".
+- `policy.test.ts`: "settings.json: settings:set takes exactly { name, value } with a value that setting can have; a change goes to every tab, whatever its project" and "General: the theme is set from init's answer before the first window, and one blocker is updated on every change and let go at quit". The links are in "invariants 1 and 10: main.ts checks each sender, …".
+- Not checked yet: the theme at launch and the macOS link in the real app (checklist §37).
 - `test/ui/composer/settings.js` and `settings-snippets.js`: opening, closing, the focus, each section, and the question before typed text is lost, in Chromium on fixtures.
 
 ## Consequences
@@ -59,11 +72,13 @@ Evidence:
 - Good: every setting has one place, and any saved project's settings can be changed without opening it.
 - Good: a new option is a row in a section, not a dialog and a menu item.
 - Bad/risk: a page can name any saved project, so a page taken over by an attacker could change another project's defaults, which grant nothing. The setup command and a server's switch still need the native dialog, which names what will run.
+- Bad/risk: a `settings.json` from a newer Lokkit reads as unknown, and the next change replaces it. The page says so first.
+- Bad/risk: Apple doesn't document the Notifications settings address, so a macOS update could break that link.
 - Bad/risk: the page covers the conversation. What needs the user shows only on the tab until Settings closes.
 
 ## Read when
 
-- touching the Settings page, the `settings:*` requests, a per-project setting, the gear or ⌘,, or how Settings opens and closes
+- touching the Settings page, the `settings:*` requests, a per-project or whole-app setting, a link out of Lokkit, the gear or ⌘,, or how Settings opens and closes
 
 ## Supersedes
 

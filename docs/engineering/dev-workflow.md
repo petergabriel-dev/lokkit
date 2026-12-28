@@ -76,6 +76,7 @@ For live checks that must not touch your own Lokkit's data. Used for §28.3 of t
 - **Where:** `~/Library/Application Support/Lokkit/` (Electron's `userData`). `npm start` names it `lokkit`; on a case-insensitive disk, as on this Mac, that's the same folder, so a dev run and the packaged app share state.
   - `projects/<key>/`: one folder per project, `<key>` being the first 32 hex characters of the SHA-256 of its real path. It holds `project.json` (the path), `state.json` (threads, plans and notes; since M10a a planner's thread names its conversation in `startedBy`) and `plans/<id>.md`, and since M8b `conversations/<thread>.jsonl`: each conversation's log, one chat event per line (`user`, `text`, `tool`, `question`, `notice`), appended as it happens.
   - `projects/models.json` (M8b): each agent's last reported model list, used by the Model selects and Build approval.
+  - `projects/settings.json`: the whole app's settings. Deleting it while Lokkit is closed brings back the start values.
   - `run/mcp.sock`: the socket, present only while Lokkit runs.
 - **Finding a project's folder:** `grep -H '"path"' ~/Library/Application\ Support/Lokkit/projects/*/project.json`.
 - **Reading its state:** `node -e 'const s=require(process.argv[1]);console.log({version:s.version,threads:s.threads.length,plans:s.plans.map(p=>p.status+" "+p.title),notes:s.notes.length})' "<folder>/state.json"`.

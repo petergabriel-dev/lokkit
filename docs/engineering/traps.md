@@ -1196,3 +1196,15 @@
 - **What goes wrong:** macOS's disk is case-insensitive by default, so two files whose names differ only by case, such as `preview.ts` and `Preview.tsx`, overwrite each other.
 - **What to do:** give a pure module a different name from its component (`previewText.ts` beside `Preview.tsx`).
 - **Source:** the project tabs Build; plan risk R8.
+
+### A crashed page never says its agents ended
+
+- **What goes wrong:** a tab's state is its page's last report. When the page crashes, the server ends its sessions, but no page is left to report it, so the tab would read "working" for good, and Keep the Mac awake would never let go.
+- **What to do:** `render-process-gone` in `src/app/main/main.ts` calls `Tabs.crashed`. Anything new that main decides from `TabReport` needs the same case.
+- **Source:** `src/app/main/tabs.test.ts` ("Keep the Mac awake: one blocker at most, …").
+
+### A setting saved whole loses the click before it
+
+- **What goes wrong:** `quiet` is saved as one list. A second switch clicked before the first is saved sends a list made from the old value, and undoes the first.
+- **What to do:** queue the saves, and build each from the last answer, as `NotificationsSection` and `DefaultsSection` in `src/app/renderer/Settings.tsx` do.
+- **Source:** `test/ui/composer/settings.js` ("two switched before the first saved: both are kept").
