@@ -1005,3 +1005,14 @@ Frozen in the chat previews plan (`p-8585ba6d6720`), task 2 (2026-12-27), for ta
 - **Motion:** none, and no scroll jump; nothing to reduce under `prefers-reduced-motion`.
 - **Accessibility:** the view never moves away from the row the user just opened. The "needs you ↓" marker is unchanged.
 - **Verification viewports:** 900×600 and 1280×800.
+
+## Settings and connections (2026-12-28)
+
+Frozen in the Settings plan (`p-e5c8ea570120`), task 2 (2026-12-28). Everything not named here stays as above.
+
+- **Three new rows,** specified in [ApprovalCards](ApprovalCards.md): the EmailCard (step 5), the ConnectionCard (step 6) and the SignInLine (step 7), plus the "Settings not changed" line (step 6). Each is a chat event of its own, with every label Lokkit's.
+- **They sit** in the order they arrived, as wide as the transcript's column. A saved transcript draws them without buttons.
+- **Needs you:** a waiting card makes the conversation's status `waiting`, as an open question does. The status region says once "An email is waiting for you" or "A settings change is waiting for you". The two lines don't count and say themselves once as a `status`.
+- **A failed test command** (step 3): a command row with "failed", whose line is the project's test command and whose block is the end of its output: plain text, at most 4 KB, opened as any command's output ([Chat previews](#chat-previews-2026-12-27)).
+- **The `/` list's actions:** "MCP Servers…" becomes "Connections…". Defaults…, Connections…, Snippets… and Build Setup Command… open their [Settings](Settings.md) sections, and Save as Snippet… opens a new snippet there.
+- **A refused restart** (step 4): when Lokkit can't restart the agent to apply a change, the message stays in the Composer and the reason shows as the Composer's error does.

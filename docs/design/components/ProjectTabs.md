@@ -72,6 +72,20 @@ Projects open as tabs in one Lokkit window. The strip replaces macOS's title bar
 - **Accessibility:** `aria-haspopup="dialog"`, `aria-expanded`, and the accessible name from `projectsSummary`: "Projects", then each part, joined by ", ": "Projects, 1 needs you, 2 more, 1 working in background".
 - **Motion:** fill over `--duration-fade`; none under `prefers-reduced-motion`.
 
+## The gear (2026-12-28)
+
+From the Settings plan (`p-e5c8ea570120`), step 1, and [`reference/settings/`](../reference/settings/README.md) `images/01`–`03`. It opens and closes the [Settings](Settings.md) page.
+
+- **File path:** `src/app/renderer/Strip.tsx`, `strip.css`; the icon in `Icon.tsx`.
+- **Base component:** reuses `IconButton` (quiet, `settings`).
+- **Design delta:** the strip's end: the ProjectsButton only → the ProjectsButton, then the gear. Everything else is unchanged.
+- **Props/types:** `TabsView.settings: boolean`; `onSettings()`. It sends `tabs:settings` with no payload.
+- **Name** "Settings", tooltip "Settings ⌘,", `aria-pressed` while the page is open in the selected tab. While it is open no tab is drawn selected, as in the pictures: the tab reads as an unselected one, with its mark and state. `aria-selected` stays on it.
+- **States:** default, hover, focus-visible (the inset ring), active, pressed (`--glass-fill` with `--ink`). Hidden on Welcome and agents. No disabled, loading, empty or error state.
+- **Place:** always at the strip's right end, in the `no-drag` list, after the ProjectsButton in the Tab order.
+- **Motion:** the fill over `--duration-fade`; none under `prefers-reduced-motion`.
+- **Verification viewports:** 900, 1280 and 1680 px wide.
+
 ## The fit rule (task 11)
 
 From `boards/Main.dc.html`. Every number is named in `stripFit.ts` and here:
@@ -82,13 +96,15 @@ From `boards/Main.dc.html`. Every number is named in `stripFit.ts` and here:
 | + | 32 px | The + button's slot |
 | end, with words | 168 px | The ProjectsButton when it has words |
 | end, arrow only | 48 px | The ProjectsButton as the arrow alone |
+| gear | 32 px | The gear's slot, `--size-button` and a `--space-1` gap (2026-12-28) |
 | slot | 140 px | `--size-tab-min` plus the `--space-1` gap |
 
-- `room = width − window buttons − + − (text ? 168 : 48)`. `text` is true when there are tabs that don't fit or closed tabs.
+- `room = width − window buttons − + − (text ? 168 : 48) − gear`. *(The gear since 2026-12-28.)* `text` is true when there are tabs that don't fit or closed tabs.
 - The number of tabs that fit is `⌊(room + 4) / 140⌋`.
 - The tabs shown are the first that fit, in strip order. The selected tab is always shown: if it isn't among them, it takes the last slot.
 - The tab width is `⌊min(212, (room − 4 × (n − 1)) / n)⌋`; under 190 px the tabs are slim.
 - At 1,440 px with three tabs they are 212 px wide and wide; at 900 px with six they are slim (`images/12`).
+- *Since 2026-12-28, with the gear:* at 900 px with six tabs, the first four fit (3 of them and the selected one when it is further on), and none is covered.
 
 ## ProjectsList
 
@@ -134,7 +150,8 @@ Once each, politely:
 ## Menus (native; macOS draws them)
 
 - **A tab's menu:** Close Tab (⇧⌘W), Stop Agents and Close (⌥⇧⌘W), a separator, Close Other Tabs.
-- **File menu** (`images/8-file-menu.png`, without its "New" labels): Open Project… ⌘O, Open Recent ▸ (a submenu of recent projects, rebuilt when the list changes), …, and at its end Close Tab ⇧⌘W, Stop Agents and Close ⌥⇧⌘W, Close Window with no shortcut.
+- **File menu** (`images/8-file-menu.png`, without its "New" labels): Open Project… ⌘O, Open Recent ▸ (a submenu of recent projects, rebuilt when the list changes), New Session ⌘T, Attach Files… ⇧⌘A, Save as Snippet… ⌥⌘S, Set Up Engineering Docs…, Re-link Moved Project… *(since 2026-12-28; Snippets…, Build Setup Command…, MCP Servers… and Defaults… moved to [Settings](Settings.md))*, and at its end Close Tab ⇧⌘W, Stop Agents and Close ⌥⇧⌘W, Close Window with no shortcut.
+- **Lokkit menu** (2026-12-28, [`reference/settings/`](../reference/settings/README.md) `images/03`): About Lokkit, Settings… ⌘,, Services ▸, Hide Lokkit ⌘H, Hide Others ⌥⌘H, Show All, Quit Lokkit ⌘Q, with separators as drawn. On Welcome and agents Settings… does nothing.
 - **Window menu:** Minimize, Zoom, Bring All to Front, plus Show Next Tab ⌃Tab and Show Previous Tab ⌃⇧Tab. ⌘1 to ⌘8 pick that tab in strip order, tabs that don't fit included; ⌘9 picks the last.
 - ⌘T, ⌘W and ⇧⌘[ ] stay with conversations.
 

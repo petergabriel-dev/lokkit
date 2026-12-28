@@ -16,6 +16,9 @@ Icons for everyday controls, the button that holds one, and its tooltip. Frozen 
 
   - *Since the worker window (2026-12-27, [WorkerModal](WorkerModal.md#worker-window-2026-12-27)):* also `ellipsis` (Lucide, from [`reference/worker-window/icons/`](../reference/worker-window/icons/); Feather drew it as `more-horizontal`, so it joins that licence's list): one more. Review's diff ([DiffView](DiffView.md)) uses the same `copy`.
 
+  - *Since the Settings page (2026-12-28, [Settings](Settings.md)):* also `settings` and `external-link` (Lucide, from [`reference/settings/icons/`](../reference/settings/icons/); Feather drew both, so they join that licence's list): two more. Only their shapes are copied.
+  - *Since 2026-12-28* `IconButton` also takes `shortcut?: string`, shown in the tooltip after the name and nowhere else.
+
 ## Icon
 
 - Inline SVG from the handoff's paths, `aria-hidden`, drawn in `currentColor` with a stroke width of 1.75. The icons' ISC licence text is in the file. No package.
@@ -39,7 +42,7 @@ Icons for everyday controls, the button that holds one, and its tooltip. Frozen 
 
 ## Tooltip
 
-- **Content:** the button's name, and nothing else.
+- **Content:** the button's name, and nothing else. *Since 2026-12-28 a button with a `shortcut` shows it after the name: "Settings ⌘,". The accessible name stays the name alone.*
 - **When:** the pointer rests on the button for 350 ms, or the keyboard focuses it. The pointer can move onto the tooltip and it stays; 150 ms after the pointer leaves both, it hides ([WCAG 1.4.13](https://www.w3.org/WAI/WCAG22/Understanding/content-on-hover-or-focus)).
 - **Escape** hides an open tooltip and does nothing else: the agent keeps working, and an open dialog or pane stays open, wherever the focus is. The next Escape does what it does without a tooltip.
 - **Place:** in the top layer, so no scrolling pane clips it: `--space-1` above the button, or below when there is no room above. It never leaves the window.
@@ -66,6 +69,10 @@ Icons for everyday controls, the button that holds one, and its tooltip. Frozen 
 | Copy, on a preview row and on a block (2026-12-27, [Chat previews](Chat.md#chat-previews-2026-12-27)), quiet | `copy`; `check` in `--build` for 1.6 s after a copy | Per the Copy table: Copy command, Copy new code, Copy code, Copy text, Copy output; then Copied, or Couldn't copy |
 | Copy a file's new code, in a diff block (2026-12-27, [DiffView](DiffView.md)) | `copy`; `check` once copied | Copy new code; Copied; Couldn't copy |
 | Details and actions, in the worker window's header (2026-12-27, [WorkerModal](WorkerModal.md#worker-window-2026-12-27)) | `ellipsis`, with `aria-haspopup` | Details and actions |
+| Settings, at the strip's end (2026-12-28, [ProjectTabs](ProjectTabs.md#the-gear-2026-12-28)) | `settings`, with `aria-pressed` | Settings |
+| Close, on the Settings page (2026-12-28, [Settings](Settings.md)) | `x` | Close settings |
+| A server's menu, in Settings (2026-12-28) | `ellipsis`, with `aria-haspopup` | More for ‹name›; its tooltip reads More |
+| Remove a variable, in the server form (2026-12-28) | `x` | Remove variable |
 | Stop the turn, in the worker window's message box (2026-12-27) | `square`, filled, round | Stop this turn |
 
 While a send is pending the button keeps `aria-busy`, and "Starting…" or "Sending…" is its name.
@@ -79,6 +86,8 @@ In place of words that aren't buttons:
 | A tool that finished | `check` | "ok" is hidden text. "running" and "failed" stay words, never an icon. |
 | Code in a reply or a plan (2026-12-27, [Chat previews](Chat.md#chat-previews-2026-12-27)) | `code`, line size | The row's line and "N lines" say what it is. |
 | A project tab while an agent works (2026-12-27, [ProjectTabs](ProjectTabs.md)) | `loader-circle`, the working ring, turning | In place of `folder`. "working" is in the tab's accessible name. Still under Reduce motion. |
+| A button that leaves Lokkit (2026-12-28, [Settings](Settings.md)) | `external-link`, line size, after the words | The words say where it goes: "Open claude.ai", "Open macOS settings". |
+| A refused change and a sign-in line (2026-12-28, [ApprovalCards](ApprovalCards.md)) | `circle-alert`; `check` once signed in, line size | The words say it. |
 | An order line (2026-12-27, [OrderLine](OrderLine.md)) | `git-merge` (open, next), `loader-circle` turning (checks), `clock` (waits), `circle-alert` (stopped), line size | The phase is in the line's words. The ring is still under Reduce motion. |
 
 `chevron-down` is the agent picker's, and also marks a preview row as open or closed (it turns 180° when open), `chevron-right` a fold's arrow, and `check` also a chosen option's.

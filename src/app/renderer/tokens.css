@@ -141,6 +141,21 @@
 	--size-tab-min: 136px;
 	--size-tab-max: 212px;
 	--size-window-buttons: 76px;
+	/* Settings (Settings.md): a row in its lists, the Project select's narrowest, a server's menu (added here, and found),
+	   the server form, the away time's field, a line of help under a heading and a longer note, and one choice in a
+	   segmented control. */
+	--size-setting-row: 52px;
+	--size-select-min: 148px;
+	--size-row-menu: 160px;
+	--size-row-menu-wide: 240px;
+	--size-server-form: 520px;
+	--size-away: 88px;
+	--size-setting-copy: 60ch;
+	--size-setting-note: 64ch;
+	--radius-segment: 7px;
+	--space-segment: 10px;
+	/* The email card's labels (ApprovalCards.md). */
+	--size-mail-label: 56px;
 	--blur-glass: 0px;
 	--font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
 	--type-display: 600 28px/34px var(--font-sans);
@@ -156,6 +171,8 @@
 	--type-reading: 400 14px/22px var(--font-sans);
 	--type-code-line: 400 12px/18px var(--font-mono);
 	--type-note: 400 12px/18px var(--font-sans);
+	/* The lines under a setting's name (Settings.md). */
+	--type-detail: 400 12px/16px var(--font-sans);
 	--duration-modal: 200ms;
 	/* The cards' slide from Welcome and agents into First run's folder, and the folder's fade behind them. */
 	--duration-slide: 480ms;
