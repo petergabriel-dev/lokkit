@@ -766,6 +766,8 @@ export const WINDOW_METHODS = [
 	"docs:init", "checkout:cancel-wait",
 	// Settings (ADR-0043): one project's settings, named by its key. No tool reaches a setter.
 	"settings:project", "settings:defaults", "settings:setup-command", "settings:connections", "settings:connection",
+	// The whole app's settings (settings.json), for every project: read them, and change one by its name.
+	"settings:get", "settings:set",
 	"offer:commit", "offer:decline",
 	// ADR-0042: the order line's Cancel order. No tool reaches it.
 	"order:cancel",
@@ -1062,6 +1064,46 @@ export function parseSettingsDefaults(value: unknown): { key: string; defaults: 
 	const r = record(value, ["key", "defaults"]);
 	return r && isProjectKey(r.key) ? { key: r.key, defaults: r.defaults } : null;
 }
+
+/** The Notifications section's four switches. notify.ts says which events each one covers. */
+export const NOTIFY_SWITCHES = ["needs", "ready", "plan", "merged"] as const;
+export type NotifySwitch = (typeof NOTIFY_SWITCHES)[number];
+
+/** settings.json's values, for the whole app. `quiet` is the notification switches turned off. */
+export interface AppSettings {
+	appearance: "system" | "light" | "dark";
+	keepAwake: boolean;
+	quiet: NotifySwitch[];
+}
+/** What applies until the user changes something, and when the file can't be read. */
+export const START_SETTINGS: Readonly<AppSettings> = { appearance: "system", keepAwake: false, quiet: [] };
+
+/** One setting by its name, with a value it can have. */
+export type AppSetting = { [K in keyof AppSettings]: { name: K; value: AppSettings[K] } }[keyof AppSettings];
+
+/** Checks a setting's name and value: for a window's change, and for what settings.json holds. */
+export function isAppSetting(name: unknown, value: unknown): boolean {
+	switch (name) {
+		case "appearance":
+			return value === "system" || value === "light" || value === "dark";
+		case "keepAwake":
+			return typeof value === "boolean";
+		case "quiet":
+			return Array.isArray(value) && new Set(value).size === value.length && value.every((v) => (NOTIFY_SWITCHES as readonly unknown[]).includes(v));
+		default:
+			return false;
+	}
+}
+
+/** `settings:set`: `{ name, value }` exactly. */
+export function parseAppSetting(value: unknown): AppSetting | null {
+	const r = record(value, ["name", "value"]);
+	return r && isAppSetting(r.name, r.value) ? { name: r.name, value: r.value } as AppSetting : null;
+}
+
+/** The settings as a page shows them; `error` when the file couldn't be read, so these are the start values. */
+export type AppSettingsView = AppSettings & { error?: string };
+export type AppSettingsResult = ActionResult<{ settings: AppSettingsView }>;
 
 /**
  * What a project page reports of its tab (`tab:state`): how many things need the user, how many ended badly, whether

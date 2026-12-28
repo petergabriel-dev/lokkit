@@ -13,7 +13,7 @@ import {
 	tomlKey, viewOptions, windowOptions, parseNoteAction, parseTabId, parseTabReport, MAX_TAB_COUNT, SETTINGS_SECTIONS, STRIP_HEIGHT, type Form, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, relinkConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
-	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseConnection, parseSettingsDefaults, readClaudeServers,
+	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseAppSetting, parseConnection, parseSettingsDefaults, readClaudeServers,
 	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
@@ -1357,8 +1357,9 @@ test("M8a: refused(method) is each window request's refusal from before the serv
 	// M11a: attachment:save-image and files:search (T2). M11b: skills:list (T2) and object:snapshot (T3).
 	// M11c T5: commands:list and commands:run, and the five snippets:* requests. Onboarding: auth:cancel and git:check. The Usage panel: usage:get.
 	// Settings (ADR-0043): five settings:* requests, in place of defaults:set, setup-command:set, mcp-servers:get and mcp-servers:set.
-	assert.equal(WINDOW_METHODS.length, 53);
-	assert.equal(new Set(WINDOW_METHODS).size, 53);
+	// settings.json: settings:get and settings:set.
+	assert.equal(WINDOW_METHODS.length, 55);
+	assert.equal(new Set(WINDOW_METHODS).size, 55);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1589,8 +1590,8 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	assert.deepEqual(Object.keys(ALLOWED).sort(), ["build", "home", "plan"]);
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
 	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list and T3 object:snapshot, reads;
-	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; the Usage panel usage:get, a read; settings:*, by a project's key; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 53);
+	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; the Usage panel usage:get, a read; settings:*, by a project's key, and the whole app's settings:get and settings:set; still no mode switch.
+	assert.equal(WINDOW_METHODS.length, 55);
 	assert.ok(!WINDOW_METHODS.some((m) => /(^|[:-])mode($|[:-])|switch-to/.test(m)), "no mode request (set-model is the model picker)");
 });
 
@@ -2206,6 +2207,24 @@ test("project tabs: File's order and accelerators, Open Recent by key, the Windo
 	assert.ok(main.includes('{ label: "Next Session", accelerator: "Shift+CmdOrCtrl+]", click: toFocused({ type: "next-session" }) },'));
 	assert.ok(main.includes('{ label: "Previous Session", accelerator: "Shift+CmdOrCtrl+[", click: toFocused({ type: "previous-session" }) },'));
 	for (const key of ["CmdOrCtrl+T", "CmdOrCtrl+W", "Shift+CmdOrCtrl+]", "Shift+CmdOrCtrl+["]) assert.equal(main.split(`"${key}"`).length, 2, `${key} once`);
+});
+
+test("settings.json: settings:set takes exactly { name, value } with a value that setting can have; a change goes to every tab, whatever its project", () => {
+	for (const good of [
+		{ name: "appearance", value: "system" }, { name: "appearance", value: "light" }, { name: "appearance", value: "dark" },
+		{ name: "keepAwake", value: true }, { name: "keepAwake", value: false },
+		{ name: "quiet", value: [] }, { name: "quiet", value: ["needs", "ready", "plan", "merged"] },
+	]) assert.deepEqual(parseAppSetting(good), good);
+	for (const bad of [
+		undefined, null, "appearance", [], {}, { name: "appearance" }, { name: "appearance", value: "blue" }, { name: "appearance", value: "dark", path: "/x" },
+		{ name: "keepAwake", value: "true" }, { name: "keepAwake", value: 1 }, { name: "quiet", value: "needs" }, { name: "quiet", value: ["needs", "needs"] }, { name: "quiet", value: ["other"] }, { name: "quiet", value: [1] },
+		{ name: "version", value: 2 }, { name: "__proto__", value: {} }, { name: "constructor", value: true }, { name: 7, value: true },
+	]) assert.equal(parseAppSetting(bad), null, JSON.stringify(bad));
+	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
+	assert.ok(main.includes('peer.on("settings:changed", (settings) => {\n\t\tfor (const tab of tabs.all()) send(tab.id, "settings:changed", settings);\n\t});'), "no filter by project or by selection");
+	for (const method of ["settings:get", "settings:set"]) assert.ok(!main.includes(`"${method}"`), `${method} is named in main.ts only through WINDOW_METHODS`);
+	const preload = readFileSync(join(REPO, "src/app/preload/preload.ts"), "utf8");
+	assert.ok(preload.includes('subscribe("settings:changed", callback)'));
 });
 
 test("settings: the Lokkit menu is written out in macOS's order with Settings… ⌘, after About; the menu and the gear send one command, and a picked tab closes Settings", () => {

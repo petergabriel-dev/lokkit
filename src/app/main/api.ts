@@ -19,8 +19,8 @@ import { diffPlans } from "./plans.ts";
 import {
 	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
-	parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseConnection, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
-	type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
+	parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseAppSetting, parseConnection, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
+	type AppSettingsResult, type AppSettingsView, type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type FileSearchResult, type GitCheckResult, type McpAllowlistResult, type McpServersResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
 	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
@@ -87,7 +87,7 @@ interface Ready {
 	snippets: Snippets;
 }
 
-export type InitResult = { ok: true } | { ok: false; error: string };
+export type InitResult = { ok: true; settings: AppSettingsView } | { ok: false; error: string };
 
 /** The order tools' refusal for a session that has ended. */
 const NOT_RUNNING = "This conversation isn't running.";
@@ -363,7 +363,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			// Before any window: a session started without the channel would have tools that can't save.
 			await channel.listen(SOCKET);
 			ready = { store, sessions, builds, actions, offers, orders, channel, git, dataDir, snippets: new Snippets(join(dataDir, "snippets")) };
-			return { ok: true };
+			// Main needs them before the first window: its theme.
+			return { ok: true, settings: store.appSettings() };
 		} catch (error) {
 			starting = false;
 			return { ok: false, error: errorText(error) };
@@ -900,6 +901,23 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 
 	window("settings:connection", (ready, { owner, project, payload }): Promise<McpAllowlistResult> => settings(ready, project, parseConnection(payload), (path, request) =>
 		ready.actions.setConnection(owner, path, request)));
+
+	// The whole app's settings. A change is saved first, then told to main, which tells every tab: a failed write tells no one.
+	window("settings:get", ({ store }, { payload }): AppSettingsResult =>
+		payload === undefined ? { ok: true, settings: store.appSettings() } : { ok: false, error: REFUSED });
+
+	window("settings:set", ({ store }, { payload }): AppSettingsResult => {
+		const setting = parseAppSetting(payload);
+		if (setting === null) return { ok: false, error: REFUSED };
+		try {
+			const settings = store.setAppSetting(setting);
+			peer.emit("settings:changed", settings);
+			return { ok: true, settings };
+		} catch (error) {
+			console.error(error);
+			return { ok: false, error: "Lokkit couldn't save that. Nothing changed." };
+		}
+	});
 
 	// File → Re-link Moved Project…: the Electron process shows the list and the confirmation, then names
 	// the saved state to move into its window's project.

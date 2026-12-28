@@ -12,7 +12,7 @@ import { applyInit, planInit } from "../../docs/docs.ts";
 import { confirmOver, serve } from "./api.ts";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
-import { EMPTY_PROJECT_STATE, HOME_WHAT_NOW, ORDER_BUILD_READY, ORDER_PLAN_READY, REFUSED, refused, WHAT_NOW_NOTICE, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type WindowMethod } from "./policy.ts";
+import { EMPTY_PROJECT_STATE, HOME_WHAT_NOW, ORDER_BUILD_READY, ORDER_PLAN_READY, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type WindowMethod } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
 import { ATTACH_REFUSED, NOT_A_REPOSITORY } from "./attachments.ts";
@@ -145,7 +145,7 @@ function setup(t: TestContext, envExtra: (dir: string) => Record<string, string 
 	});
 	const electron = new Peer(electronSide);
 	const events: { event: string; payload: Record<string, unknown> }[] = [];
-	for (const event of ["session:event", "session:exit", "session:opened", "auth:line", "state:changed", "notify"]) {
+	for (const event of ["session:event", "session:exit", "session:opened", "auth:line", "state:changed", "settings:changed", "notify"]) {
 		electron.on(event, (payload) => events.push({ event, payload: payload as Record<string, unknown> }));
 	}
 	const userData = join(dir, "data");
@@ -181,7 +181,7 @@ test("api: every window method is refused before init, and init opens the data f
 		assert.deepEqual(await call(method, 1, {}), refused(method), method);
 	}
 	const start = performance.now();
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: { appearance: "system", keepAwake: false, quiet: [] } });
 	const took = performance.now() - start;
 	assert.ok(took < 500, `init took ${took.toFixed(1)} ms`);
 	assert.equal(statSync(userData).mode & 0o777, 0o700);
@@ -851,6 +851,37 @@ test("settings: each request names one saved project by its key: another project
 	assert.deepEqual((await electron.request("recent:list") as { projects: { key: string }[] }).projects.map((p) => p.key), [key], "the open screen's list is as before");
 });
 
+test("settings.json: settings:set saves one setting, then tells main once, for every tab; a failed write answers an error and tells no one", async (t) => {
+	const { userData, electron, call, events } = setup(t);
+	const root = join(userData, "projects");
+	mkdirSync(root, { recursive: true });
+	writeFileSync(join(root, "settings.json"), "{broken");
+	const start = { appearance: "system", keepAwake: false, quiet: [] };
+	const error = "Lokkit couldn't read your settings, so it's using the start values. Your next change replaces the file.";
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: { ...start, error } }, "a damaged file doesn't stop the app");
+	assert.deepEqual(await call("settings:get", 1), { ok: true, settings: { ...start, error } });
+	assert.deepEqual(await call("settings:get", 1, undefined, null), { ok: true, settings: { ...start, error } }, "a tab with no project has them too");
+	const changes = () => events.filter((e) => e.event === "settings:changed").map((e) => e.payload);
+	for (const bad of [undefined, {}, { name: "appearance", value: "blue" }, { name: "keepAwake", value: true, key: "x" }]) assert.deepEqual(await call("settings:set", 1, bad), refused("settings:set"));
+	assert.deepEqual(await call("settings:get", 1, {}), refused("settings:get"));
+	assert.equal(readFileSync(join(root, "settings.json"), "utf8"), "{broken");
+	assert.deepEqual(changes(), []);
+	const dark = { ...start, appearance: "dark" };
+	assert.deepEqual(await call("settings:set", 1, { name: "appearance", value: "dark" }), { ok: true, settings: dark });
+	assert.deepEqual(changes(), [dark], "once, with no owner or project: main sends it to every tab");
+	assert.deepEqual(await call("settings:get", 2, undefined, "/work/other"), { ok: true, settings: dark });
+	const saved = readFileSync(join(root, "settings.json"), "utf8");
+	chmodSync(root, 0o500);
+	try {
+		assert.deepEqual(await call("settings:set", 1, { name: "keepAwake", value: true }), { ok: false, error: "Lokkit couldn't save that. Nothing changed." });
+	} finally {
+		chmodSync(root, 0o700);
+	}
+	assert.deepEqual(changes(), [dark]);
+	assert.equal(readFileSync(join(root, "settings.json"), "utf8"), saved);
+	assert.deepEqual(await call("settings:get", 1), { ok: true, settings: dark });
+});
+
 test("M9c T4: session:what-now asks the window's own Home, takes exactly { id }, and is skipped while a Build of the project is ready to review", async (t) => {
 	const { userData, electron, call, launches, events } = setup(t);
 	await electron.request("init", { userData });
@@ -1006,7 +1037,7 @@ test("M10c T6: offer:commit and offer:decline refuse a bad payload and a missing
 
 test("M11a T5: attachment:save-image saves a pasted image for the window's project and refuses the rest", async (t) => {
 	const { dir, userData, electron, call } = setup(t);
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: START_SETTINGS });
 	const png = new Uint8Array(64);
 	png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 16, 0, 0, 0, 16]);
 	const saved = await call("attachment:save-image", 1, { bytes: png }) as { ok: true; path: string };
@@ -1023,7 +1054,7 @@ test("M11a T5: attachment:save-image saves a pasted image for the window's proje
 
 test("M11a T5: files:search lists the project's files, or a session's own folder for this window only", async (t) => {
 	const { dir, userData, electron, call } = setup(t);
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: START_SETTINGS });
 	const found = await call("files:search", 1, { query: "main/api.ts" }) as { ok: true; hits: { path: string; kind: string }[]; more: boolean };
 	assert.equal(found.ok, true, JSON.stringify(found));
 	assert.equal(found.hits[0]!.path, "src/app/main/api.ts");
@@ -1049,7 +1080,7 @@ test("M11a T5: files:search lists the project's files, or a session's own folder
 
 test("M11a T5: session:send carries attachments to the driver; a bad list is refused and nothing is sent", async (t) => {
 	const { userData, electron, call, launches } = setup(t);
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: START_SETTINGS });
 	const started = await call("session:start", 7, { cli: "codex", message: "", attachments: [join(PROJECT, "package.json")] }) as { ok: true; session: { id: string } };
 	assert.ok(started.ok, JSON.stringify(started));
 	const id = started.session.id;
@@ -1063,7 +1094,7 @@ test("M11a T5: session:send carries attachments to the driver; a bad list is ref
 
 test("M11b T2: skills:list lists labels for the window's project or its own session's folder, starts nothing, and refuses another window's session", async (t) => {
 	const { dir, home, userData, electron, call, launches } = setup(t);
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: START_SETTINGS });
 	const { path } = await project(dir, home, userData);
 	const skill = (folder: string) => {
 		mkdirSync(folder, { recursive: true });
@@ -1107,7 +1138,7 @@ test("M11b T2: skills:list lists labels for the window's project or its own sess
 
 test("M11b T3, T4: object:snapshot reads the window's own project only; a message's objects must still be its project's, or nothing is sent", async (t) => {
 	const { dir, home, userData, electron, call, launches } = setup(t);
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: START_SETTINGS });
 	const { path, plan } = await project(dir, home, userData);
 	const taken = await call("object:snapshot", 1, { kind: "plan", id: plan.id }, path) as { ok: true; snapshot: { kind: string; id: string; at: string; name: string; status: string; summary: string } };
 	assert.equal(taken.ok, true, JSON.stringify(taken));
@@ -1140,7 +1171,7 @@ test("M11b T3, T4: object:snapshot reads the window's own project only; a messag
 
 test("M11b T4: session:send with a personal skill answers ok, and the driver gets the readable row and the exact-file request", async (t) => {
 	const { dir, userData, electron, call, launches } = setup(t);
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: START_SETTINGS });
 	const folder = join(dir, "codex-home", "skills", "mine");
 	mkdirSync(folder, { recursive: true });
 	writeFileSync(join(folder, "SKILL.md"), "---\nname: mine\ndescription: Mine.\n---\n");
@@ -1159,7 +1190,7 @@ test("M11b T4: session:send with a personal skill answers ok, and the driver get
 
 test("M11c T5: snippets are by name and revision in <data>/snippets; a delete asks the owner window natively, and Cancel or a change during the dialog deletes nothing", async (t) => {
 	const { userData, electron, call } = setup(t);
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: START_SETTINGS });
 	const folder = join(realpathSync(userData), "snippets");
 	let answer: () => unknown = () => false;
 	const asked: { owner: number; confirmation: { message: string; confirm: string } }[] = [];
@@ -1218,7 +1249,7 @@ test("M11c T5: snippets are by name and revision in <data>/snippets; a delete as
 
 test("M11c T5: commands:list and commands:run act only for the window's own session; other windows, forged ids and bad payloads run nothing", async (t) => {
 	const { userData, electron, call, launches } = setup(t);
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: START_SETTINGS });
 	const started = await call("session:start", 1, { cli: "claude", message: "hi" }) as { ok: true; session: { id: string } };
 	assert.ok(started.ok, JSON.stringify(started));
 	const id = started.session.id;
@@ -1237,7 +1268,7 @@ test("M11c T5: commands:list and commands:run act only for the window's own sess
 
 test("M11c T8, Section 2: a sentence saved in project A, edited outside Lokkit, reads fresh in project B's window; A's stale save is a conflict that overwrites nothing", async (t) => {
 	const { dir, home, userData, electron, call } = setup(t);
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: START_SETTINGS });
 	const a = await project(dir, home, userData, "a");
 	const b = await project(dir, home, userData, "b");
 	const folder = join(realpathSync(userData), "snippets");

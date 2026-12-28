@@ -166,6 +166,10 @@ async function startServer(): Promise<string | undefined> {
 		const { project, state } = payload as { project: string; state: unknown };
 		for (const tab of tabs.all()) if (tab.project?.path === project) send(tab.id, "state:changed", state);
 	});
+	// The whole app's settings changed: every tab shows them, whatever its project.
+	peer.on("settings:changed", (settings) => {
+		for (const tab of tabs.all()) send(tab.id, "settings:changed", settings);
+	});
 	// A Build or (M9b) planner event, as Lokkit's own text: only for a project in a tab, open or closed.
 	peer.on("notify", (payload) => {
 		const { project, body } = payload as { project: string; body: string };

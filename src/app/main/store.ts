@@ -9,6 +9,7 @@
 //   plans/<id>.md  each plan body, written once and never changed (invariant 9)
 //   conversations/<thread>.jsonl   each conversation's log, one chat event per line, appended (M8b)
 // <root>/models.json   { version, claude?, codex? }: each agent's last reported model list (M8b)
+// <root>/settings.json { version, appearance?, keepAwake?, quiet? }: the whole app's settings (ADR-0043)
 // <root>/last.json     { version, path }: the project Lokkit reopens at launch
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -16,7 +17,7 @@ import { basename, isAbsolute, join } from "node:path";
 import { applyEdits, carryOver, checkPlan, type PlanEdit, type PlanTask } from "./plans.ts";
 import type { NotifyKind } from "./notify.ts";
 import { AWAY_MINUTES, conversationName, isAwayMinutes } from "../renderer/labels.ts";
-import { chatEvent, EFFORT, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOWLIST, MODEL_ID, ORDER_ID, PART_LIMITS, type BuildView, type ChatEvent, type LoggedEvent, type MessagePart, type ModelOption, type ObjectKind, type ObjectSnapshot } from "./policy.ts";
+import { chatEvent, EFFORT, isAppSetting, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOWLIST, MODEL_ID, ORDER_ID, PART_LIMITS, START_SETTINGS, type AppSetting, type AppSettingsView, type BuildView, type ChatEvent, type LoggedEvent, type MessagePart, type ModelOption, type ObjectKind, type ObjectSnapshot } from "./policy.ts";
 
 /**
  * state.json's version. Version 1 (M3) had no Builds; version 2 had no Code threads and no
@@ -29,6 +30,9 @@ import { chatEvent, EFFORT, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOW
 export const STATE_VERSION = 7;
 /** models.json's version. */
 const MODELS_VERSION = 1;
+/** settings.json's version. */
+const SETTINGS_VERSION = 1;
+const SETTINGS_UNREAD = "Lokkit couldn't read your settings, so it's using the start values. Your next change replaces the file.";
 /** last.json's version. */
 const LAST_VERSION = 1;
 /** The open screen's list: this many projects, each with this many conversations. */
@@ -1035,6 +1039,32 @@ export class Store {
 			if (isObject(entry) && isModelList(entry.list) && isText(entry.at)) saved[cli] = { list: entry.list, at: entry.at as string };
 		}
 		return saved;
+	}
+
+	/**
+	 * The whole app's settings. With no settings.json, the start values. A file that is damaged, of another version, or
+	 * holds anything Lokkit doesn't know gives the start values with an error, and stays as it is until the user's next change.
+	 */
+	appSettings(): AppSettingsView {
+		const start = { ...START_SETTINGS, quiet: [...START_SETTINGS.quiet] };
+		try {
+			const parsed: unknown = JSON.parse(readFileSync(join(this.#root, "settings.json"), "utf8"));
+			if (!isObject(parsed)) throw new Error("not an object");
+			const { version, ...saved } = parsed;
+			if (version !== SETTINGS_VERSION || !Object.entries(saved).every(([name, value]) => isAppSetting(name, value))) throw new Error("not known");
+			return { ...start, ...saved };
+		} catch (error) {
+			return code(error) === "ENOENT" ? start : { ...start, error: SETTINGS_UNREAD };
+		}
+	}
+
+	/** Saves one of the whole app's settings, and answers them all. A failed write leaves the file as it was. */
+	setAppSetting({ name, value }: AppSetting): AppSettingsView {
+		if (!isAppSetting(name, value)) throw new StoreError("That isn't a setting Lokkit has.");
+		const { error: _, ...saved } = this.appSettings();
+		const settings = { ...saved, [name]: value };
+		this.#writeRoot("settings.json", { version: SETTINGS_VERSION, ...settings }, "your settings");
+		return settings;
 	}
 
 	/** Remembers the project to reopen at launch. The same path again writes nothing. */

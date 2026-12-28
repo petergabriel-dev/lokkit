@@ -1130,6 +1130,43 @@ test("model lists: setModels keeps each agent's last list in models.json; a bad 
 	assert.deepEqual(store.models(), { codex: { list: claude, at: "y" } });
 });
 
+test("settings.json: a missing file gives the start values; a damaged one, another version or an unknown value gives them with an error, and only a change writes", (t) => {
+	const { root, store } = setup(t);
+	const path = join(root, "settings.json");
+	const start = { appearance: "system", keepAwake: false, quiet: [] };
+	assert.deepEqual(store.appSettings(), start);
+	assert.equal(existsSync(path), false, "a read writes nothing");
+	assert.deepEqual(store.setAppSetting({ name: "appearance", value: "dark" }), { ...start, appearance: "dark" });
+	assert.deepEqual(store.setAppSetting({ name: "quiet", value: ["plan"] }), { appearance: "dark", keepAwake: false, quiet: ["plan"] }, "one setting changes, the others stay");
+	assert.deepEqual(new Store(root).appSettings(), { appearance: "dark", keepAwake: false, quiet: ["plan"] });
+	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { version: 1, appearance: "dark", keepAwake: false, quiet: ["plan"] });
+	assert.equal(mode(path), 0o600);
+	for (const [what, text] of Object.entries({
+		damaged: "{broken", empty: "", "not an object": "[]", "no version": '{"appearance":"dark"}', "a later version": '{"version":2,"appearance":"dark"}',
+		"an unknown value": '{"version":1,"appearance":"blue","keepAwake":true}', "an unknown switch": '{"version":1,"quiet":["other"]}', "an unknown setting": '{"version":1,"appearance":"dark","later":true}',
+	})) {
+		writeFileSync(path, text);
+		const { error, ...values } = store.appSettings();
+		assert.deepEqual(values, start, what);
+		assert.equal(error, "Lokkit couldn't read your settings, so it's using the start values. Your next change replaces the file.", what);
+		assert.equal(readFileSync(path, "utf8"), text, `${what}: left as it is`);
+	}
+	// A setting the file doesn't name has its start value.
+	writeFileSync(path, '{"version":1,"keepAwake":true}');
+	assert.deepEqual(store.appSettings(), { ...start, keepAwake: true });
+	writeFileSync(path, "{broken");
+	assert.deepEqual(store.setAppSetting({ name: "keepAwake", value: true }), { ...start, keepAwake: true }, "the user's change replaces it, and the error is gone");
+	assert.deepEqual(store.appSettings(), { ...start, keepAwake: true });
+	const saved = readFileSync(path, "utf8");
+	assert.throws(() => store.setAppSetting({ name: "version", value: 2 } as never), StoreError);
+	assert.throws(() => store.setAppSetting({ name: "appearance", value: "blue" } as never), StoreError);
+	assert.equal(readFileSync(path, "utf8"), saved);
+	// The start values are never shared, so no caller can change them.
+	rmSync(path);
+	store.appSettings().quiet.push("needs");
+	assert.deepEqual(store.appSettings(), start);
+});
+
 test("timed: appending one event to a 10 MiB log takes under 5 ms; reading a 5 MiB log under 500 ms", (t) => {
 	const { project, store, dir } = setup(t);
 	store.appendConversation(project, A, { type: "user", id: "u-0", text: "start" });

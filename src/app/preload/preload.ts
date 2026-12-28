@@ -4,7 +4,7 @@
 // available here).
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 import type {
-	ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
+	AppSetting, AppSettingsResult, AppSettingsView, ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	CommandListResult, CommandRunResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved,
 	FileSearchResult, GitCheckResult, McpAllowlistResult, McpServersResult, OfferResult, OrderCancelResult, ConnectionScope, ProjectSettingsResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
 } from "../main/policy.ts";
@@ -146,6 +146,11 @@ const api = {
 	dismissPlanChange: (buildId: string): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId }),
 	/** Sets up the project's engineering docs, after main's native confirmation lists the files. Sends nothing: main reads the project. */
 	initDocs: (): Promise<DocsInitResult> => ipcRenderer.invoke("docs:init"),
+	/** The whole app's settings (settings.json); with `error`, the start values, because the file couldn't be read. */
+	getSettings: (): Promise<AppSettingsResult> => ipcRenderer.invoke("settings:get"),
+	/** Changes one of them; every tab hears of it through onSettings. */
+	setSetting: ({ name, value }: AppSetting): Promise<AppSettingsResult> => ipcRenderer.invoke("settings:set", { name, value }),
+	onSettings: (callback: (settings: AppSettingsView) => void): (() => void) => subscribe("settings:changed", callback),
 	// Settings (ADR-0043): each names one saved project by its key, never a path. It need not be this tab's.
 	/** A project's defaults, away time, setup command, and each agent's saved models. */
 	projectSettings: (key: string): Promise<ProjectSettingsResult> => ipcRenderer.invoke("settings:project", { key }),
