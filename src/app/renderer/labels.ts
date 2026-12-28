@@ -1,4 +1,4 @@
-import type { CheckoutView, CheckoutWait, Cli, Mode } from "../main/policy.ts";
+import type { CheckoutView, CheckoutWait, Cli, Mode, OrderPhase } from "../main/policy.ts";
 
 export const CLI_LABELS: Record<Cli, string> = { claude: "Claude Code", codex: "Codex" };
 /** The agents, in the order they're listed. */
@@ -133,19 +133,30 @@ export const BUILD_STATE_WORDS: Readonly<Record<BuildState, string>> = {
 };
 
 /**
+ * Orders: a Build's state in words, with its order's phase: a finished Build an order merges is "Done" (`open`,
+ * `next`, `checks`) or "Waiting for you" (`waits`); a stopped order leaves "Ready to review". `BUILD_STATE_WORDS`
+ * stays as it is, since `get_work` uses it.
+ */
+export function buildWords(state: BuildState, order?: OrderPhase): string {
+	if (state !== "ready to review" || order === undefined || order === "stopped") return BUILD_STATE_WORDS[state];
+	return order === "waits" ? "Waiting for you" : "Done";
+}
+
+/**
  * A plan's status in the Plans pane, in words, with its Build's: "Build requested · Codex",
  * "Building · 2/7", "Paused · 2/7", "Needs you · 2/7", "Plan change · 2/7", "Ready to review · 3/3",
  * "Built · merged Dec 11, 4:10 PM", or "Revision for a Build · waiting for your approval".
  */
 export function planStatus(
 	plan: { status: "draft" | "active" | "completed" | "cleared"; buildRequest?: { cli: Cli } },
-	build: (BuildProgress & { live?: boolean; mergedAt?: string }) | undefined,
+	/** With its order's phase, if it has one (Orders). */
+	build: (BuildProgress & { live?: boolean; mergedAt?: string; order?: OrderPhase | undefined }) | undefined,
 	revision: boolean,
 	format: Intl.DateTimeFormat = WHEN,
 ): string {
 	if (plan.status === "draft" && revision) return "Revision for a Build · waiting for your approval";
 	if (plan.status === "draft" && plan.buildRequest) return `Build requested · ${CLI_LABELS[plan.buildRequest.cli]}`;
-	if (plan.status === "active" && build) return `${BUILD_STATE_WORDS[buildState(build, build.live ?? false)]} · ${build.done}/${build.total}`;
+	if (plan.status === "active" && build) return `${buildWords(buildState(build, build.live ?? false), build.order)} · ${build.done}/${build.total}`;
 	if (plan.status === "completed" && build?.mergedAt) return `Built · merged ${when(build.mergedAt, format)}`;
 	return { draft: "Draft", active: "Active", completed: "Completed", cleared: "Cleared" }[plan.status];
 }

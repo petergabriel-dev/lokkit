@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import type { CommandSpec } from "./commands.ts";
-import { claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type ProjectStateView, type SessionInfo, type UsageInput, type UsageResult } from "./policy.ts";
+import { claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type ProjectStateView, type SessionInfo, type UsageInput, type UsageResult } from "./policy.ts";
 import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { readCodexUsage } from "./codex.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
@@ -123,6 +123,8 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	// M9b: each planner event, as "<owner> <project> <kind>".
 	const planner: string[] = [];
 	const plannerThrows = { on: false };
+	// Orders: each idle event, as "<owner> <id> <mode>".
+	const idles: string[] = [];
 	// Each conversation's log, in a real store in the test's folder.
 	const store = new Store(join(dir, "store"));
 	// What each driver's history() returns, and the sessions it was asked for.
@@ -232,6 +234,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 				if (plannerThrows.on) throw new Error("boom");
 				planner.push(`${owner} ${project} ${kind}`);
 			},
+			idle: (owner, _project, id, mode) => idles.push(`${owner} ${id} ${mode}`),
 		},
 		log: store,
 		saveModels: (cli, models) => store.setModels(cli, models),
@@ -271,7 +274,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		assert.ok(found, `no launch of ${id}`);
 		return found;
 	};
-	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst, userLoggedFirst, opened, planner, plannerThrows, released };
+	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst, userLoggedFirst, opened, planner, plannerThrows, released, idles };
 }
 
 /** A Build of this project with an empty folder where Lokkit would have made its worktree. */
@@ -3037,4 +3040,238 @@ test("usage: quitting ends a read's process and refuses later ones; an agent tha
 	child = undefined;
 	assert.deepEqual(await sessions.usage("codex"), { ok: false, error: "Lokkit stopped reading the limits." });
 	assert.equal(child, undefined, "nothing starts after quit");
+});
+
+// ── Orders (ADR-0042): the message an order comes from, the idle signal, notices and the wake ──
+
+const NOT_IN_TURN = "Lokkit takes an order only in the turn of the user's message.";
+const NO_MESSAGE = "This conversation has no message from the user yet, so there's no order.";
+const LOKKIT_TURN = "Lokkit started this turn, so it gives no order. Wait for the user's next message.";
+const ONE_ORDER = "This message already gave an order. One message gives one order: wait for the user's next message.";
+const ONLY_HOME = "Only a conversation takes an order.";
+
+test("Orders T6: no order context without a user message, from a Lokkit-started turn, twice from one message, outside a turn, or in Plan and Build", async (t) => {
+	const { dir, sessions, last } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	const launch = last(id);
+	assert.equal(sessions.orderMessage(id), NOT_IN_TURN, "idle, before anything");
+	launch.emit({ type: "status", status: "working" });
+	assert.equal(sessions.orderMessage(id), NO_MESSAGE);
+	launch.emit({ type: "status", status: "idle" });
+	sessions.send(1, id, "  Merge it\nplease  ");
+	assert.equal(sessions.orderMessage(id), NOT_IN_TURN, "sent, but its turn hasn't started");
+	launch.emit({ type: "status", status: "working" });
+	assert.deepEqual(sessions.orderMessage(id), { owner: 1, project: PROJECT, userTurns: 1, named: [], text: "  Merge it\nplease  ", said: "Merge it please" });
+	sessions.markOrder(id);
+	assert.equal(sessions.orderMessage(id), ONE_ORDER, "one order per message");
+	launch.emit({ type: "status", status: "waiting", turnEnded: true });
+	assert.equal(sessions.orderMessage(id), NOT_IN_TURN, "a question whose turn is over isn't a turn");
+	launch.emit({ type: "status", status: "idle" });
+	// Lokkit's own message starts a turn that gives none; the user's next message does.
+	assert.equal(sessions.whatNow(1, id).ok, true);
+	launch.emit({ type: "status", status: "working" });
+	assert.equal(sessions.orderMessage(id), LOKKIT_TURN);
+	launch.emit({ type: "status", status: "idle" });
+	sessions.send(1, id, "x".repeat(250));
+	launch.emit({ type: "status", status: "working" });
+	const long = sessions.orderMessage(id);
+	assert.ok(typeof long !== "string");
+	assert.equal(long.said, `${"x".repeat(199)}…`);
+	assert.equal(long.userTurns, 2);
+	// A planner and a Build never give one.
+	const plan = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }));
+	assert.ok(plan.ok);
+	sessions.send(1, plan.session.id, "build it");
+	last(plan.session.id).emit({ type: "status", status: "working" });
+	assert.equal(sessions.orderMessage(plan.session.id), ONLY_HOME);
+	const build = target(dir);
+	assert.ok((await sessions.startBuild(1, PROJECT, build, "start")).ok);
+	last(build.thread).emit({ type: "status", status: "working" });
+	assert.equal(sessions.orderMessage(build.thread), ONLY_HOME);
+	assert.equal(sessions.orderMessage(randomUUID()), ONLY_HOME);
+	await sessions.close(1, id);
+	assert.equal(sessions.orderMessage(id), ONLY_HOME, "a closed conversation isn't held");
+});
+
+test("Orders T6: a switch copies orderTurn and the message, and a resume starts fresh with nothing named", async (t) => {
+	const { sessions, last } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	assert.deepEqual(await sessions.sendParts(1, id, [{ type: "text", text: "Merge " }, { type: "object", ...SNAPSHOT }]), { ok: true });
+	last(id).emit({ type: "status", status: "working" });
+	sessions.markOrder(id);
+	last(id).emit({ type: "status", status: "idle" });
+	const switched = await sessions.switchSession(1, id, { cli: "codex" });
+	assert.ok(switched.ok, JSON.stringify(switched));
+	last(id).emit({ type: "status", status: "working" });
+	assert.equal(sessions.orderMessage(id), ONE_ORDER, "the switch kept this message's order");
+	last(id).emit({ type: "status", status: "idle" });
+	sessions.send(1, id, "and this one");
+	last(id).emit({ type: "status", status: "working" });
+	const after = sessions.orderMessage(id);
+	assert.ok(typeof after !== "string", String(after));
+	assert.deepEqual([after.userTurns, after.named, after.text], [2, [], "and this one"]);
+	last(id).emit({ type: "status", status: "idle" });
+	// A switch before the order keeps what the message named.
+	assert.deepEqual(await sessions.sendParts(1, id, [{ type: "object", ...SNAPSHOT }]), { ok: true });
+	assert.ok((await sessions.switchSession(1, id, { cli: "claude" })).ok);
+	last(id).emit({ type: "status", status: "working" });
+	assert.deepEqual((sessions.orderMessage(id) as { named: unknown }).named, [{ kind: "plan", id: SNAPSHOT.id }]);
+	last(id).emit({ type: "status", status: "idle" });
+	await sessions.close(1, id);
+	const resumed = await sessions.resume(1, PROJECT, savedThread({ id, cli: "claude", mode: "home", claudeSessionId: randomUUID() }));
+	assert.ok(resumed.ok, JSON.stringify(resumed));
+	last(id).emit({ type: "status", status: "working" });
+	assert.equal(sessions.orderMessage(id), NO_MESSAGE, "a resume needs a new message");
+});
+
+test("Orders T6: the @ objects are kept for their message only; a question's answer names nothing; handedTo is the planner this message started", async (t) => {
+	const { sessions, last } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	const working = () => last(id).emit({ type: "status", status: "working" });
+	const idle = () => last(id).emit({ type: "status", status: "idle" });
+	assert.deepEqual(await sessions.sendParts(1, id, [{ type: "text", text: "Build " }, { type: "object", ...SNAPSHOT }, { type: "object", ...SNAPSHOT, kind: "build", id: "b-0123456789ab" }]), { ok: true });
+	working();
+	const named = sessions.orderMessage(id);
+	assert.ok(typeof named !== "string");
+	assert.deepEqual(named.named, [{ kind: "plan", id: SNAPSHOT.id }, { kind: "build", id: "b-0123456789ab" }]);
+	assert.match(named.text, /^Build /);
+	// An answer to a question card isn't a message: it counts none and names nothing new.
+	last(id).emit({ type: "question", id: "ask-1", questions: [{ id: "q", question: "Which?", options: [{ label: "A" }] }] as never });
+	assert.equal(sessions.answer(1, id, "ask-1", { q: "A" }), true);
+	assert.deepEqual(sessions.orderMessage(id), named);
+	idle();
+	sessions.send(1, id, "plan this, build it and merge it");
+	working();
+	assert.deepEqual((sessions.orderMessage(id) as { named: unknown }).named, [], "the next message names nothing");
+	const planner = await sessions.planHandoff(undefined, id, {});
+	assert.ok(planner.ok, JSON.stringify(planner));
+	assert.equal((sessions.orderMessage(id) as { handedTo?: string }).handedTo, planner.session.id);
+	idle();
+	sessions.send(1, id, "and another");
+	working();
+	assert.equal((sessions.orderMessage(id) as { handedTo?: string }).handedTo, undefined, "for that message only");
+});
+
+test("Orders T6: idle fires once when a turn ends idle, and once when a resumed conversation's agent is ready; never at a start", async (t) => {
+	const { sessions, last, idles } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	const emit = (status: "working" | "waiting" | "idle") => last(id).emit({ type: "status", status });
+	assert.deepEqual(idles, [], "a start's first idle is its launch");
+	emit("working");
+	emit("idle");
+	emit("idle");
+	assert.deepEqual(idles, [`1 ${id} home`]);
+	emit("waiting");
+	emit("idle");
+	assert.equal(idles.length, 2, "a question answered, then idle: its turn's end");
+	await sessions.close(1, id);
+	const resumed = await sessions.resume(1, PROJECT, savedThread({ id, cli: "claude", mode: "home", claudeSessionId: randomUUID() }));
+	assert.ok(resumed.ok);
+	assert.deepEqual(idles.slice(2), [`1 ${id} home`], "ready after a resume");
+	emit("idle");
+	assert.equal(idles.length, 3, "once");
+	await sessions.close(1, id);
+	// A resume with the user's reply isn't ready-idle: its turn's end is.
+	const replied = await sessions.resume(1, PROJECT, savedThread({ id, cli: "claude", mode: "home", claudeSessionId: randomUUID() }), "hello again");
+	assert.ok(replied.ok);
+	assert.equal(idles.length, 3);
+	emit("working");
+	emit("idle");
+	assert.equal(idles.length, 4);
+	// A planner's turn reports its mode.
+	const plan = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }), "go on");
+	assert.ok(plan.ok);
+	last(plan.session.id).emit({ type: "status", status: "working" });
+	last(plan.session.id).emit({ type: "status", status: "idle" });
+	assert.equal(idles.at(-1), `1 ${plan.session.id} plan`);
+});
+
+test("Orders T6: orderWake sends only to a live, idle conversation with nothing queued: the fixed text, its notice logged, no user row, no user message counted, and its turn gives no order", async (t) => {
+	for (const cli of ["claude", "codex"] as const) {
+		const { sessions, last, events, store } = setup(t);
+		const home = await sessions.start(1, PROJECT, { cli });
+		assert.ok(home.ok);
+		const { id } = home.session;
+		assert.equal(sessions.orderWake(id, "WAKE", "Lokkit asked this conversation to check the Build."), false, "no message yet");
+		sessions.send(1, id, "merge it when it's done");
+		const launch = last(id);
+		launch.emit({ type: "status", status: "working" });
+		assert.equal(sessions.orderWake(id, "WAKE", "n"), false, "working");
+		launch.emit({ type: "status", status: "waiting" });
+		assert.equal(sessions.orderWake(id, "WAKE", "n"), false, "waiting");
+		launch.emit({ type: "status", status: "idle" });
+		const queued = sessions.sendParts(1, id, [{ type: "text", text: "held" }]);
+		assert.equal(sessions.orderWake(id, "WAKE", "n"), false, "something queued");
+		await queued;
+		launch.emit({ type: "status", status: "idle" });
+		const before = events.get(id)!.length;
+		assert.equal(sessions.orderWake(id, "WAKE", "Lokkit asked this conversation to check the Build."), true, cli);
+		assert.equal(launch.sent.at(-1), "WAKE");
+		const added = events.get(id)!.slice(before);
+		assert.deepEqual(added.map((e) => [e.type, (e as { text?: string }).text]), [["notice", "Lokkit asked this conversation to check the Build."]]);
+		const logged = store.readConversation(PROJECT, id);
+		assert.equal(logged.filter((e) => e.type === "user").length, 2, "no user row for it");
+		assert.ok(logged.some((e) => e.type === "notice" && e.text === "Lokkit asked this conversation to check the Build."));
+		launch.emit({ type: "status", status: "working" });
+		assert.equal(sessions.orderMessage(id), LOKKIT_TURN, "the woken turn gives no order");
+		launch.emit({ type: "status", status: "idle" });
+		sessions.send(1, id, "now merge it");
+		launch.emit({ type: "status", status: "working" });
+		assert.equal((sessions.orderMessage(id) as { userTurns: number }).userTurns, 3, "the wake counted no user message");
+		const plan = await sessions.resume(1, PROJECT, savedThread({ cli, mode: "plan", ...(cli === "claude" ? { claudeSessionId: randomUUID() } : { codexThreadId: randomUUID() }) }), "go");
+		assert.ok(plan.ok);
+		last(plan.session.id).emit({ type: "status", status: "idle" });
+		assert.equal(sessions.orderWake(plan.session.id, "WAKE", "n"), false, "a planner");
+		await sessions.close(1, id);
+		assert.equal(sessions.orderWake(id, "WAKE", "n"), false, "closed");
+	}
+});
+
+test("Orders T6: postNotice and postAgentNote are logged before they're shown, capped and plain, and do nothing for a session that isn't held", async (t) => {
+	const { sessions, events, store } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude", message: "hi" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	sessions.postNotice(id, "Order: merge “Importer”. From your message: “merge it”");
+	sessions.postAgentNote(id, "Tests pass; the diff matches the plan.");
+	const shown = events.get(id)!.slice(-2);
+	assert.deepEqual(shown.map((e) => [e.type, (e as { text: string }).text]), [["notice", "Order: merge “Importer”. From your message: “merge it”"], ["text", "Tests pass; the diff matches the plan."]]);
+	const logged = store.readConversation(PROJECT, id).slice(-2);
+	assert.deepEqual(logged.map((e) => e.type), ["notice", "text"]);
+	const count = events.get(id)!.length;
+	sessions.postNotice(randomUUID(), "nobody");
+	await sessions.close(1, id);
+	sessions.postNotice(id, "after close");
+	sessions.postAgentNote(id, "after close");
+	assert.equal(events.get(id)!.filter((e) => (e as { text?: string }).text === "after close").length, 0);
+	assert.ok(events.get(id)!.length >= count);
+});
+
+test("Orders T15: what orders.ts reads: liveSessions gives a planner's status (working, a question waiting, idle) and drops it once closed; the wake sends the fixed text", async (t) => {
+	const { sessions, last } = setup(t);
+	const plan = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }), "plan it");
+	assert.ok(plan.ok);
+	const id = plan.session.id;
+	const status = () => sessions.liveSessions(PROJECT).find((s) => s.thread === id)?.status;
+	for (const now of ["working", "waiting", "idle"] as const) {
+		last(id).emit({ type: "status", status: now });
+		assert.equal(status(), now);
+	}
+	await sessions.close(1, id);
+	assert.equal(status(), undefined, "not live: its turn has ended");
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	sessions.send(1, home.session.id, "build it when it's saved");
+	last(home.session.id).emit({ type: "status", status: "working" });
+	last(home.session.id).emit({ type: "status", status: "idle" });
+	assert.equal(sessions.orderWake(home.session.id, ORDER_PLAN_READY, ORDER_PLAN_NOTICE), true);
+	assert.equal(last(home.session.id).sent.at(-1), ORDER_PLAN_READY);
 });

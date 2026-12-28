@@ -1760,6 +1760,11 @@ body {
 	color: var(--danger);
 }
 
+/* Orders (OrderLine.md): the order line, between the refusal and the tabs, on every tab. */
+.worker-modal .order {
+	margin: 0 var(--space-6) var(--space-2);
+}
+
 .worker-tabs {
 	display: flex;
 	flex: none;
@@ -4144,6 +4149,91 @@ button.preview-line:active {
 	overflow-wrap: break-word;
 }
 
+/* Orders (OrderLine.md, ADR-0042): one flex row, the icon, the words (never cut), the text beside them (filling the
+   rest, cut first), then the buttons. Waits and stopped take the attention colours, and their text wraps. On a row
+   it's the card's last line, across its inner width, with the Reply box under it. */
+.work-card .order {
+	margin-top: var(--space-2);
+}
+
+.order-line {
+	display: flex;
+	gap: var(--space-2);
+	align-items: center;
+	box-sizing: border-box;
+	min-height: var(--size-button-large);
+	padding: 0 var(--space-1) 0 var(--space-3);
+	background: var(--order-fill);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-md);
+}
+
+.order-line > .icon {
+	flex: none;
+	color: var(--ink-muted);
+}
+
+.order-words {
+	flex: 0 1 auto;
+	min-width: 0;
+	padding: var(--space-1) 0;
+	font: var(--type-body-strong);
+	color: var(--ink);
+	overflow-wrap: anywhere;
+}
+
+.order-beside {
+	flex: 1 1 0;
+	min-width: 0;
+	padding: var(--space-1) 0;
+	overflow: hidden;
+	font: var(--type-body);
+	color: var(--ink-muted);
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.order-line[data-attention] {
+	background: var(--attention-tint);
+	border-color: var(--attention);
+}
+
+.order-line[data-attention] > .icon,
+.order-line[data-attention] .order-words {
+	color: var(--attention);
+}
+
+.order-line[data-attention] .order-beside {
+	min-width: 12ch;
+	overflow: visible;
+	color: var(--ink);
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.order-actions {
+	display: flex;
+	flex: none;
+	gap: var(--space-1);
+	margin-left: auto;
+}
+
+.order-line[data-phase="checks"] > .icon {
+	animation: order-spin var(--duration-spin) linear infinite;
+}
+
+@keyframes order-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.order-error {
+	margin: var(--space-1) 0 0;
+	font: var(--type-body);
+	color: var(--danger);
+}
+
 /* M8c: a proposal card (docs/design/components/Chat.md#proposalcard-m8c). OpenUI's two wrapper divs
    set their own inline position and opacity (accepted 2026-12-16); nothing here relies on them. */
 .chat-proposal {
@@ -4543,6 +4633,14 @@ button.preview-line:active {
 		background: linear-gradient(var(--attention-tint), var(--attention-tint)), var(--surface-solid-raised);
 	}
 
+	.order-line {
+		background: var(--surface-solid);
+	}
+
+	.order-line[data-attention] {
+		background: linear-gradient(var(--attention-tint), var(--attention-tint)), var(--surface-solid);
+	}
+
 	.thread-item[data-selected],
 	.thread-item:hover,
 	.thread-close:hover,
@@ -4569,6 +4667,11 @@ button.preview-line:active {
 	.pane-fold > .icon,
 	.folder .folder-card {
 		transition: none;
+	}
+
+	/* The order line's checking icon stands still (as specific as the rule that turns it). */
+	.order-line[data-phase="checks"] > .icon {
+		animation: none;
 	}
 
 	/* First run is just there. */

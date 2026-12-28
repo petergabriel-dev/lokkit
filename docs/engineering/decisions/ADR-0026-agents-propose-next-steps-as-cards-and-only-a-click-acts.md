@@ -32,6 +32,8 @@ readWhen: touching the propose tool, proposals.ts, the proposal chat event, Prop
 - `start_plan`, the relay's nineteenth tool, is the one tool that starts a conversation: a Plan conversation from its own Home's record, after the user's yes, at most once per user message. It is refused in every other mode.
 - The rejections above of a dispatcher agent and of a self-advancing pipeline stand for Builds and merges: no tool or card approves, merges or advances a Build, and Approve Build and Merge stay the user's clicks.
 
+- **Amended on 2026-12-27 by [ADR-0042](ADR-0042-the-orchestrator-approves-and-merges-on-the-users-order.md)**: a conversation approves and merges on the user's order.
+
 ## Why
 
 - The agent often knows when the work has changed shape (shaped enough to plan, too large for Code, better suited to the other agent), and the user had to notice and use the menus. A card puts the suggestion where the user is reading, as one click.

@@ -30,7 +30,7 @@ const thread = (id: string, extra: Partial<ThreadRecord> = {}): ThreadRecord =>
 
 test("a project with no saved state reads as empty and creates nothing", (t) => {
 	const { root, project, store } = setup(t);
-	assert.deepEqual(store.snapshot(project), { version: 6, threads: [], plans: [], notes: [], builds: [] });
+	assert.deepEqual(store.snapshot(project), { version: 7, threads: [], plans: [], notes: [], builds: [] });
 	assert.equal(existsSync(root), false);
 });
 
@@ -276,7 +276,7 @@ test("a corrupt or unknown state.json is never overwritten", (t) => {
 	const { project, store, dir } = setup(t);
 	store.savePlan(project, A, plan());
 	const path = join(dir, "state.json");
-	for (const bad of ["{not json", JSON.stringify({ version: 7, threads: [], plans: [], notes: [], builds: [] }), JSON.stringify({ version: 2, threads: [], plans: [], notes: [] })]) {
+	for (const bad of ["{not json", JSON.stringify({ version: 8, threads: [], plans: [], notes: [], builds: [] }), JSON.stringify({ version: 2, threads: [], plans: [], notes: [] })]) {
 		writeFileSync(path, bad);
 		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/);
 		assert.throws(() => store.savePlan(project, A, plan("new")), StoreError);
@@ -392,14 +392,14 @@ test("version 1 → 4 round trip without loss", (t) => {
 	const v1 = `${JSON.stringify({ version: 1, threads, plans, notes })}\n`;
 	writeFileSync(path, v1);
 
-	assert.deepEqual(store.snapshot(project), { version: 6, threads, plans, notes, builds: [] });
+	assert.deepEqual(store.snapshot(project), { version: 7, threads, plans, notes, builds: [] });
 	assert.equal(store.getPlan(project, saved.id).text, plan());
 	assert.equal(readFileSync(path, "utf8"), v1, "reading rewrites nothing");
 
 	// The next write saves version 4, with every old record as it was.
 	store.addNotes(project, A, [{ type: "lesson", text: "added under version 4" }]);
 	const written = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(written.version, 6);
+	assert.equal(written.version, 7);
 	assert.deepEqual(written.builds, []);
 	assert.deepEqual(written.threads, threads);
 	assert.deepEqual(written.plans, plans);
@@ -985,11 +985,11 @@ test("version 2 → 4: a version 2 file reads as 4, keeps every record, and the 
 	const v2 = `${JSON.stringify({ ...now, version: 2 })}\n`;
 	writeFileSync(path, v2);
 
-	assert.deepEqual(store.snapshot(project), { ...now, version: 6 });
+	assert.deepEqual(store.snapshot(project), { ...now, version: 7 });
 	assert.equal(readFileSync(path, "utf8"), v2, "reading rewrites nothing");
 	store.upsertThread(project, thread(B, { mode: "code", cli: "codex", model: "gpt-6.2-sol", effort: "medium" }));
 	const written = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(written.version, 6);
+	assert.equal(written.version, 7);
 	assert.deepEqual(written.threads[0], now.threads[0]);
 	assert.deepEqual(written.threads[1], thread(B, { mode: "code", cli: "codex", model: "gpt-6.2-sol", effort: "medium" }));
 
@@ -1177,7 +1177,7 @@ test("M9a T3: version 3 → 4 without loss; Home threads and defaults come only 
 	store.addNotes(project, A, [{ type: "decision", text: "kept" }]);
 	const path = join(dir, "state.json");
 	const now = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(now.version, 6);
+	assert.equal(now.version, 7);
 	const v3 = `${JSON.stringify({ ...now, version: 3 })}\n`;
 	writeFileSync(path, v3);
 	assert.deepEqual(store.snapshot(project), now);
@@ -1185,7 +1185,7 @@ test("M9a T3: version 3 → 4 without loss; Home threads and defaults come only 
 	// The next write saves version 4, with a Home thread beside the old records.
 	store.upsertThread(project, thread(B, { mode: "home", cli: "codex" }));
 	const written = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(written.version, 6);
+	assert.equal(written.version, 7);
 	assert.deepEqual(written.threads, [now.threads[0], thread(B, { mode: "home", cli: "codex" })]);
 	assert.deepEqual(written.notes, now.notes);
 	// An older file holding a Home thread or defaults isn't one Lokkit wrote: refused whole, never rewritten.
@@ -1313,7 +1313,7 @@ test("M9c T2: the away time saves a whole number from 1 to 240, removes 5 or a l
 	assert.deepEqual(store.setDefault(project, "home", { cli: "claude" }), { home: { cli: "claude" }, planner: { cli: "codex" }, awayMinutes: 30 });
 	store.setDefault(project, "home", undefined);
 	assert.deepEqual(store.setDefault(project, "planner", undefined), { awayMinutes: 30 });
-	assert.equal(JSON.parse(readFileSync(path, "utf8")).version, 6);
+	assert.equal(JSON.parse(readFileSync(path, "utf8")).version, 7);
 });
 
 test("M9c T2: the away time in the file is checked, and a version 4 file without it round-trips unchanged", (t) => {
@@ -1443,7 +1443,7 @@ test("M10c T3: version 6 adds offers; every older version migrates; a bad offer 
 	assert.deepEqual(offer, { id: offer.id, conversation: A, files: ["src/a.ts", "docs/b.md"], message: "Fix the a and b", state: "offered", at: "2026-12-10T12:00:00.000Z", taken: [] });
 	const path = join(dir, "state.json");
 	const written = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(written.version, 6);
+	assert.equal(written.version, 7);
 	assert.deepEqual(written.offers, [offer]);
 	assert.deepEqual(store.snapshot(project).offers, [offer]);
 
@@ -1451,7 +1451,7 @@ test("M10c T3: version 6 adds offers; every older version migrates; a bad offer 
 	const v5 = { version: 5, threads: [thread(A, { mode: "home" }), thread(B, { mode: "plan", startedBy: A })], plans: [], notes: [], builds: [] };
 	writeFileSync(path, JSON.stringify(v5));
 	const read = store.snapshot(project);
-	assert.equal(read.version, 6);
+	assert.equal(read.version, 7);
 	assert.equal(read.offers, undefined);
 	assert.equal(read.threads[1].startedBy, A);
 
@@ -1825,4 +1825,326 @@ test("open screen: savedPath answers only for a saved project's own key", (t) =>
 	const key = projectKey(path);
 	assert.equal(store.savedPath(key), path);
 	for (const bad of [projectKey("/other"), key.toUpperCase(), `${key}0`, `../${key}`, "", path, "last.json", undefined, { key }]) assert.equal(store.savedPath(bad as never), undefined, String(bad));
+});
+
+// ── Orders (ADR-0042): version 7 ──
+
+const H = "33333333-3333-4333-8333-333333333333";
+const P = "44444444-4444-4444-8444-444444444444";
+
+/** A project with conversation H, its planner P and P's draft; `take` gives orders, `refused` checks a refusal wrote nothing. */
+function ordering(t: TestContext) {
+	const fx = setup(t);
+	fx.store.upsertThread(fx.project, thread(H, { mode: "home" }));
+	fx.store.upsertThread(fx.project, thread(P, { mode: "plan", startedBy: H }));
+	const draft = fx.store.savePlan(fx.project, P, plan()).plan;
+	const path = join(fx.dir, "state.json");
+	const take = (extra: Record<string, unknown> = {}) => fx.store.takeOrder(fx.project, { conversation: H, build: true, merge: false, said: "Build it", plan: draft.id, ...extra } as never);
+	const refused = (call: () => unknown, message: RegExp) => {
+		const before = readFileSync(path, "utf8");
+		assert.throws(call, message);
+		assert.equal(readFileSync(path, "utf8"), before, "a refusal writes nothing");
+	};
+	/** A new plan from P, built as Build n. */
+	const buildOf = (n: number) => fx.store.createBuild(fx.project, buildInput(fx.store.savePlan(fx.project, P, plan(`n${n}`)).plan.id, n)).build;
+	const order = (id: string) => fx.store.snapshot(fx.project).orders!.find((o) => o.id === id)!;
+	return { ...fx, draft, path, take, refused, buildOf, order };
+}
+
+test("Orders T4: a version 6 file with offers and planners reads as 7 with no orders; orders come only with version 7", (t) => {
+	const { project, store, path } = ordering(t);
+	const offer = store.addOffer(project, H, ["src/a.ts"], "Fix a").offer!;
+	const v6 = { ...JSON.parse(readFileSync(path, "utf8")), version: 6 };
+	delete v6.orders;
+	writeFileSync(path, JSON.stringify(v6));
+	const read = store.snapshot(project);
+	assert.equal(read.version, 7);
+	assert.equal(read.orders, undefined);
+	assert.deepEqual(read.offers, [offer]);
+	assert.equal(read.threads.find((x) => x.id === P)!.startedBy, H);
+	store.renameThread(project, H, "Kept");
+	assert.equal(JSON.parse(readFileSync(path, "utf8")).version, 7, "the next write saves 7");
+	for (const version of [6, 5]) {
+		const bad = JSON.stringify({ ...v6, version, offers: version === 6 ? v6.offers : undefined, orders: [] });
+		writeFileSync(path, bad);
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, `version ${version}`);
+		assert.equal(readFileSync(path, "utf8"), bad);
+	}
+});
+
+test("Orders T4: a damaged order, or two orders with one id, refuses the whole file, which is never overwritten", (t) => {
+	const { project, store, path, take } = ordering(t);
+	const order = take();
+	const good = JSON.parse(readFileSync(path, "utf8"));
+	assert.equal(good.version, 7);
+	assert.deepEqual(good.orders, [order]);
+	const ended = { ...order, state: "stopped", endedAt: "2026-12-10T12:00:00.000Z", reason: "Gone" };
+	const broken = [
+		{ ...order, id: "o-000000000000" },
+		{ ...order, conversation: P },
+		{ ...order, build: false, merge: false },
+		{ ...order, build: "yes" },
+		{ ...order, plan: undefined },
+		{ ...order, plan: "../x" },
+		{ ...order, planner: "not-a-uuid" },
+		{ ...order, buildId: "b-000000000001", plan: undefined, planner: P },
+		{ ...order, head: sha("c") },
+		{ ...order, merge: true, head: "c".repeat(39) },
+		{ ...order, said: "" },
+		{ ...order, said: "x".repeat(201) },
+		{ ...order, said: "two\nlines" },
+		{ ...order, state: "paused" },
+		{ ...order, endedAt: "2026-12-10T12:00:00.000Z" },
+		{ ...order, reason: "Why" },
+		{ ...ended, endedAt: undefined },
+		{ ...ended, reason: undefined },
+		{ ...ended, state: "done" },
+		{ ...ended, reason: "a\u0007b" },
+		{ ...order, extra: 1 },
+	];
+	for (const bad of broken) {
+		const text = JSON.stringify({ ...good, orders: [JSON.parse(JSON.stringify(bad))] });
+		writeFileSync(path, text);
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, JSON.stringify(bad));
+		assert.throws(() => take(), StoreError);
+		assert.equal(readFileSync(path, "utf8"), text);
+	}
+	for (const orders of [[order, order], [order, { ...ended, id: order.id }], "x", Array(501).fill(order)]) {
+		const text = JSON.stringify({ ...good, orders });
+		writeFileSync(path, text);
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/);
+		assert.equal(readFileSync(path, "utf8"), text);
+	}
+	writeFileSync(path, JSON.stringify({ ...good, orders: [ended] }));
+	assert.deepEqual(store.snapshot(project).orders, [ended], "an ended order reads back");
+});
+
+test("Orders T4: takeOrder records one open order for a target in this project, and every refusal writes nothing", (t) => {
+	const { project, store, draft, take, refused, buildOf, changes } = ordering(t);
+	const before = changes.length;
+	const order = take();
+	assert.match(order.id, /^r-[0-9a-f]{12}$/);
+	assert.deepEqual(order, { id: order.id, conversation: H, build: true, merge: false, plan: draft.id, said: "Build it", state: "open", at: "2026-12-10T12:00:00.000Z" });
+	assert.equal(changes.length, before + 1, "one write");
+	const ahead = take({ plan: undefined, planner: P, merge: true });
+	assert.deepEqual([ahead.planner, ahead.plan, ahead.merge], [P, undefined, true]);
+	const build = buildOf(1);
+	refused(() => take({ conversation: P }), /can't record this order/);
+	refused(() => take({ conversation: B }), /can't record this order/);
+	refused(() => take({ build: false, merge: false }), /can't record this order/);
+	refused(() => take({ plan: undefined }), /can't record this order/);
+	refused(() => take({ said: "" }), /can't record this order/);
+	refused(() => take({ said: "a\nb" }), /can't record this order/);
+	refused(() => take({ head: sha("c") }), /can't record this order/);
+	refused(() => take({ plan: "p-000000000000" }), /no plan/);
+	refused(() => take({ plan: undefined, planner: H }), /no such planner/);
+	refused(() => take({ plan: draft.id, buildId: build.id, merge: true }), /no Build/);
+	refused(() => take({ plan: build.plan, buildId: "b-999999999999", merge: true }), /no Build/);
+	assert.equal(store.snapshot(project).orders!.length, 2);
+});
+
+test("Orders T4: a newer order for the same planner, plan or Build stops the older one, \"Replaced by a newer order\", in one write", (t) => {
+	const { project, store, draft, take, order, buildOf, changes } = ordering(t);
+	const first = take({ plan: undefined, planner: P });
+	const second = take({ merge: true });
+	assert.deepEqual([order(first.id).state, order(first.id).reason, order(first.id).endedAt], ["stopped", "Replaced by a newer order", "2026-12-10T12:00:00.000Z"], "a plan the planner saved is the planner's work");
+	const before = changes.length;
+	const third = take();
+	assert.equal(changes.length, before + 1);
+	assert.equal(order(second.id).reason, "Replaced by a newer order");
+	assert.equal(order(third.id).state, "open");
+	const build = buildOf(2);
+	const merge = take({ build: false, merge: true, plan: build.plan, buildId: build.id });
+	const again = take({ build: false, merge: true, plan: build.plan, buildId: build.id, head: sha("a") });
+	assert.equal(order(merge.id).reason, "Replaced by a newer order");
+	assert.equal(order(again.id).state, "open");
+	assert.equal(order(third.id).state, "stopped", "Build 2's plan came from the same planner");
+	assert.equal(store.snapshot(project).orders!.filter((o) => o.state === "open").length, 1);
+	assert.ok(draft);
+});
+
+test("Orders T4: at most 50 open orders (D9), and at 500 kept the oldest ended one goes; refusals write nothing", (t) => {
+	const { project, store, path, take, refused } = ordering(t);
+	const template = take();
+	const good = JSON.parse(readFileSync(path, "utf8"));
+	const many = (open: number, ended: number) => [
+		...Array.from({ length: ended }, (_, i) => ({ ...template, id: `r-e${String(i).padStart(11, "0")}`, plan: undefined, planner: P, state: "done", endedAt: "2026-12-10T12:00:00.000Z" })),
+		...Array.from({ length: open }, (_, i) => ({ ...template, id: `r-a${String(i).padStart(11, "0")}`, plan: undefined, planner: randomPlanner(i) })),
+	];
+	const randomPlanner = (i: number) => `55555555-5555-4555-8555-${String(i).padStart(12, "0")}`;
+	const planners = Array.from({ length: 60 }, (_, i) => thread(randomPlanner(i), { mode: "plan", startedBy: H }));
+	writeFileSync(path, JSON.stringify({ ...good, threads: [...good.threads, ...planners], orders: many(50, 0) }));
+	refused(() => take(), /: This project already has 50 open orders\. Cancel or finish some first\.$/);
+	writeFileSync(path, JSON.stringify({ ...good, threads: [...good.threads, ...planners], orders: many(49, 451) }));
+	const newest = take();
+	const orders = store.snapshot(project).orders!;
+	assert.equal(orders.length, 500);
+	assert.equal(orders.some((o) => o.id === "r-e00000000000"), false, "the oldest ended order went");
+	assert.equal(orders.at(-1)!.id, newest.id);
+	assert.equal(orders.filter((o) => o.state === "open").length, 50);
+});
+
+test("Orders T4: Approve Build (any way) names the Build on the order in createBuild's write; an order to build only is done", (t) => {
+	const { project, store, draft, take, order, changes } = ordering(t);
+	const byPlan = take();
+	const before = changes.length;
+	const { build } = store.createBuild(project, buildInput(draft.id, 1));
+	assert.equal(changes.length, before + 1, "the same write");
+	assert.deepEqual([order(byPlan.id).state, order(byPlan.id).buildId, order(byPlan.id).endedAt], ["done", build.id, "2026-12-10T12:00:00.000Z"]);
+	// Given before the plan: it follows the planner's current draft, and the merge part goes on (D5).
+	const ahead = take({ plan: undefined, planner: P, merge: true });
+	const next = store.savePlan(project, P, plan("next")).plan;
+	assert.equal(order(ahead.id).state, "open", "a planner's order follows its new draft");
+	const second = store.createBuild(project, buildInput(next.id, 2)).build;
+	assert.deepEqual([order(ahead.id).state, order(ahead.id).plan, order(ahead.id).buildId], ["open", next.id, second.id]);
+	// orderBuilt: an order that already names the Build writes nothing; another Build is refused.
+	const count = changes.length;
+	assert.equal(store.orderBuilt(project, ahead.id, next.id, second.id).buildId, second.id);
+	assert.equal(changes.length, count);
+	assert.throws(() => store.orderBuilt(project, ahead.id, draft.id, build.id), /isn't the one/);
+	assert.throws(() => store.orderBuilt(project, "r-000000000000", draft.id, build.id), /no longer kept/);
+});
+
+test("Orders T4: orderBuilt names the Build on an open order that doesn't yet, and finishes an order to build only", (t) => {
+	const { project, store, draft, path, take, order } = ordering(t);
+	const { build } = store.createBuild(project, buildInput(draft.id, 1));
+	const state = JSON.parse(readFileSync(path, "utf8"));
+	state.orders = [{ id: "r-000000000001", conversation: H, build: true, merge: false, plan: draft.id, said: "Build it", state: "open", at: "2026-12-10T12:00:00.000Z" }];
+	writeFileSync(path, JSON.stringify(state));
+	assert.equal(store.orderBuilt(project, "r-000000000001", draft.id, build.id).state, "done");
+	assert.equal(order("r-000000000001").buildId, build.id);
+	assert.ok(take);
+});
+
+test("Orders T4: each store row of what ends an order, in the same write as the change", (t) => {
+	const { project, store, take, order, buildOf, changes } = ordering(t);
+	const merging = (n: number, extra: Record<string, unknown> = {}) => {
+		const build = buildOf(n);
+		return { build, order: take({ build: false, merge: true, plan: build.plan, buildId: build.id, ...extra }) };
+	};
+	const once = (call: () => unknown) => {
+		const before = changes.length;
+		call();
+		assert.equal(changes.length, before + 1);
+	};
+	const ended = (id: string, state: string, reason?: string) => {
+		const o = order(id);
+		assert.deepEqual([o.state, o.reason, o.endedAt], [state, reason, "2026-12-10T12:00:00.000Z"]);
+	};
+	const merged = merging(1);
+	once(() => store.finishMerge(project, merged.build.id, sha("d")));
+	ended(merged.order.id, "done");
+	const discarded = merging(2);
+	once(() => store.discardBuild(project, discarded.build.id));
+	ended(discarded.order.id, "stopped", "You discarded the Build");
+	const changed = merging(3);
+	once(() => store.setPendingChange(project, changed.build.id, "Fix it"));
+	ended(changed.order.id, "stopped", "You asked for changes");
+	const needs = merging(4);
+	once(() => store.setNeedsUser(project, needs.build.id, "Which one?"));
+	ended(needs.order.id, "stopped", "The Build needs you");
+	const proposing = merging(5);
+	once(() => store.setPlanChange(project, proposing.build.id, "It must change", "Add a task"));
+	ended(proposing.order.id, "stopped", "The Build proposes a plan change");
+	// A commit recorded past the order's head, by a tick or a follow-up.
+	const headed = merging(6, { head: sha("a") });
+	const task = store.tracker(project, headed.build.id).next!.id;
+	once(() => store.tick(project, headed.build.id, task, sha("e")));
+	ended(headed.order.id, "stopped", "The Build changed after your order");
+	const ahead = merging(7);
+	store.tick(project, ahead.build.id, store.tracker(project, ahead.build.id).next!.id, sha("e"));
+	assert.equal(order(ahead.order.id).state, "open", "an order given ahead holds no head");
+	const follow = merging(8, { head: sha("a") });
+	for (const _ of [1, 2]) store.tick(project, follow.build.id, store.tracker(project, follow.build.id).next!.id, sha("f"));
+	assert.equal(order(follow.order.id).state, "stopped");
+	const late = merging(9);
+	for (const _ of [1, 2]) store.tick(project, late.build.id, store.tracker(project, late.build.id).next!.id, sha("f"));
+	const bound = take({ build: false, merge: true, plan: late.build.plan, buildId: late.build.id, head: sha("f") });
+	once(() => store.addFollowUp(project, late.build.id, sha("9"), "more"));
+	ended(bound.id, "stopped", "The Build changed after your order");
+	// An order that names a plan with no Build: clearing or replacing the plan stops it.
+	const cleared = store.savePlan(project, P, plan("to clear")).plan;
+	const onCleared = take({ plan: cleared.id });
+	once(() => store.clearPlan(project, cleared.id, "user"));
+	ended(onCleared.id, "stopped", "The plan was cleared");
+	const restored = store.restorePlan(project, cleared.id, "user");
+	const onRestored = take({ plan: restored.id });
+	once(() => store.savePlan(project, P, plan("replacement")));
+	ended(onRestored.id, "stopped", "The plan was replaced");
+	const onReplacement = take({ plan: store.snapshot(project).plans.find((p) => p.status === "draft")!.id });
+	once(() => store.restorePlan(project, cleared.id, "user"));
+	ended(onReplacement.id, "stopped", "The plan was replaced");
+	// One that names only the planner follows its current draft.
+	const planner = take({ plan: undefined, planner: P });
+	store.savePlan(project, P, plan("newest"));
+	store.clearPlan(project, store.snapshot(project).plans.find((p) => p.status === "draft")!.id, "user");
+	assert.equal(order(planner.id).state, "open");
+});
+
+test("Orders T4: endOrder ends an open order once, as done, canceled, or stopped with one line", (t) => {
+	const { project, store, take, refused } = ordering(t);
+	const a = take();
+	refused(() => store.endOrder(project, a.id, "stopped"), /needs its reason/);
+	refused(() => store.endOrder(project, a.id, "canceled", "why"), /needs its reason/);
+	refused(() => store.endOrder(project, a.id, "open" as never), /ends as done/);
+	refused(() => store.endOrder(project, a.id, "stopped", "x".repeat(201)), /one line of 1 to 200/);
+	refused(() => store.endOrder(project, "r-000000000000", "canceled"), /no longer kept/);
+	assert.deepEqual(store.endOrder(project, a.id, "stopped", "  Tests\n failed  "), { ...a, state: "stopped", endedAt: "2026-12-10T12:00:00.000Z", reason: "Tests failed" });
+	refused(() => store.endOrder(project, a.id, "canceled"), /already ended/);
+	assert.equal(store.endOrder(project, take().id, "canceled").state, "canceled");
+	assert.equal(store.endOrder(project, take().id, "done").reason, undefined);
+});
+
+test("Orders T4: relink stops every open order from the old folder, and counts orders and offers against the limits", (t) => {
+	const { base, project, store, take, path } = ordering(t);
+	const done = store.endOrder(project, take({ plan: undefined, planner: P }).id, "canceled");
+	const open = take();
+	const moved = join(base, "work", "moved");
+	renameSync(project, moved);
+	const merged = store.relink(projectKey(project), moved);
+	assert.deepEqual(merged.orders!.map((o) => [o.id, o.state, o.reason]), [[done.id, "canceled", undefined], [open.id, "stopped", "The project moved, so its Builds can't go on"]]);
+	assert.deepEqual(store.snapshot(moved).orders, merged.orders);
+
+	// Two projects whose orders together pass the limit: refused, and nothing moves.
+	const second = join(base, "work", "second");
+	mkdirSync(second);
+	store.upsertThread(second, thread(H, { mode: "home" }));
+	store.upsertThread(second, thread(P, { mode: "plan", startedBy: H }));
+	const plan2 = store.savePlan(second, P, plan()).plan;
+	const one = store.takeOrder(second, { conversation: H, build: true, merge: false, plan: plan2.id, said: "go" });
+	const secondPath = join(base, "projects", projectKey(second), "state.json");
+	const state = JSON.parse(readFileSync(secondPath, "utf8"));
+	state.orders = Array.from({ length: 300 }, (_, i) => ({ ...one, id: `r-${String(i).padStart(12, "0")}`, state: "canceled", endedAt: one.at }));
+	writeFileSync(secondPath, JSON.stringify(state));
+	const target = JSON.parse(readFileSync(join(base, "projects", projectKey(moved), "state.json"), "utf8"));
+	target.orders = Array.from({ length: 300 }, (_, i) => ({ ...one, plan: open.plan, id: `r-f${String(i).padStart(11, "0")}`, state: "canceled", endedAt: one.at }));
+	writeFileSync(join(base, "projects", projectKey(moved), "state.json"), JSON.stringify(target));
+	const gone = join(base, "work", "gone");
+	renameSync(second, gone);
+	const before = readFileSync(join(base, "projects", projectKey(moved), "state.json"), "utf8");
+	assert.throws(() => store.relink(projectKey(second), moved), /limits on plans, notes, Builds, commit offers or orders/);
+	assert.equal(readFileSync(join(base, "projects", projectKey(moved), "state.json"), "utf8"), before);
+	assert.ok(path);
+});
+
+test("Orders T4: unverified on ticks and follow-ups round-trips, and only true is kept", (t) => {
+	const { project, store, path, buildOf } = ordering(t);
+	const build = buildOf(1);
+	store.tick(project, build.id, store.tracker(project, build.id).next!.id, sha("b"), true);
+	store.tick(project, build.id, store.tracker(project, build.id).next!.id, sha("c"));
+	store.addFollowUp(project, build.id, sha("d"), "more", true);
+	store.addFollowUp(project, build.id, sha("e"), "again");
+	const saved = store.snapshot(project).builds[0]!;
+	assert.deepEqual(saved.ticks.map((x) => x.unverified), [true, undefined]);
+	assert.deepEqual(saved.followUps.map((x) => x.unverified), [true, undefined]);
+	assert.equal("unverified" in saved.ticks[1]!, false);
+	const good = JSON.parse(readFileSync(path, "utf8"));
+	for (const value of [false, "yes", 1]) {
+		const text = JSON.stringify({ ...good, builds: [{ ...good.builds[0], ticks: [{ ...good.builds[0].ticks[0], unverified: value }, good.builds[0].ticks[1]] }] });
+		writeFileSync(path, text);
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, String(value));
+		const follow = JSON.stringify({ ...good, builds: [{ ...good.builds[0], followUps: [{ ...good.builds[0].followUps[0], unverified: value }] }] });
+		writeFileSync(path, follow);
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, String(value));
+	}
 });

@@ -49,6 +49,7 @@
 	--black-a75: rgb(0 0 0 / 0.75);
 	--steel-990-a92: rgb(4 6 10 / 0.92);
 	--steel-900-a28: rgb(31 45 61 / 0.28);
+	--steel-950-a04: rgb(14 22 33 / 0.04);
 	--steel-950-a05: rgb(14 22 33 / 0.05);
 	--steel-950-a07: rgb(14 22 33 / 0.07);
 	--steel-950-a10: rgb(14 22 33 / 0.10);
@@ -167,6 +168,8 @@
 	/* A selected or hovered row on a float pane, where the strong fill would be white on white. */
 	--float-selected: var(--steel-950-a07);
 	--float-hover: var(--steel-950-a05);
+	/* The order line's ground (OrderLine.md), in the worker window and on a chat card. */
+	--order-fill: var(--steel-950-a04);
 	--glass-edge: var(--white-a95);
 	--glass-stroke: var(--steel-950-a10);
 	--scrim: var(--steel-950-a30);
@@ -207,6 +210,7 @@
 		--glass-sheen: var(--white-a04);
 		--float-selected: var(--white-a10);
 		--float-hover: var(--white-a06);
+		--order-fill: var(--white-a06);
 		--glass-edge: var(--white-a22);
 		--glass-stroke: var(--white-a10);
 		--scrim: var(--steel-990-a92);

@@ -5,8 +5,8 @@
 // passes the calls in, so this runs under plain Node.
 import { plain } from "../renderer/labels.ts";
 
-/** What happened to a Build. Discuss and Plan never notify. */
-export type NotifyKind = "needsUser" | "ready" | "stopped" | "planChange" | "revision";
+/** What happened to a Build. Discuss and Plan never notify. ADR-0042: an order merged it, or an order stopped. */
+export type NotifyKind = "needsUser" | "ready" | "stopped" | "planChange" | "revision" | "orderMerged" | "orderStopped" | "orderWaits";
 
 export const NOTIFY_WORDS: Readonly<Record<NotifyKind, string>> = {
 	needsUser: "needs you",
@@ -14,6 +14,11 @@ export const NOTIFY_WORDS: Readonly<Record<NotifyKind, string>> = {
 	stopped: "stopped",
 	planChange: "proposes a plan change; its planner may ask you something",
 	revision: "has a revision waiting for your approval",
+	// Never the order's reason: the window's order line and the conversation carry it (invariant 10).
+	orderMerged: "was merged on your order",
+	orderStopped: "order stopped",
+	// An order is due and its conversation is closed: it can't go on by itself (D10).
+	orderWaits: "is waiting for you to open its conversation",
 };
 
 export const NOTIFY_TITLE = "Lokkit";

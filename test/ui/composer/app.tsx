@@ -11,9 +11,11 @@
 // `previews` adds the chat previews' rows to "Fix the header" (PREVIEWS) and a saved plan with code to its planner.
 // `usage` is what each agent's limits are, Claude Code's then Codex's, of "ok", "near", "weekly", "low", "reached", "none", "failed" and "long"
 // ("ok,ok" without it); window.lk.usage is what the next read finds.
+// Orders: window.lk.orders(phase, extra) gives the header conversation a finished Build, a Build request and its closed
+// planner, each with an order in that phase (OrderLine.md's table), and sends them; extra changes each order.
 import type { AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
 import type { RecentProjects } from "../../../src/app/main/opening.ts";
-import type { ChatEvent, OpenProjectResult, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
+import type { ChatEvent, OpenProjectResult, OrderPhase, OrderView, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
 import type { SectionDiff } from "../../../src/app/main/plans.ts";
 import type { LokkitApi } from "../../../src/app/preload/preload.ts";
 import { useEffect, useState } from "react";
@@ -36,6 +38,8 @@ export const HEADER = "123e4567-e89b-42d3-a456-426614174000";
 export const LOGIN = "123e4567-e89b-42d3-a456-426614174001";
 export const PLANNER = "123e4567-e89b-42d3-a456-426614174002";
 export const OTHER = "123e4567-e89b-42d3-a456-426614174003";
+export const ORDER_BUILD = "b-0000000000a1";
+export const ORDER_PLANS = { build: "p-0000000000a1", request: "p-0000000000a2" };
 const at = (minute: number) => `2026-12-22T09:${String(minute).padStart(2, "0")}:00.000Z`;
 
 // The chat previews' rows (Chat.md, "Chat previews"), one of each kind, with their ids for previews.js.
@@ -204,6 +208,19 @@ function fixture() {
 		/** The same for an agent picker: `picks` holds what it answered. `started` makes it a started conversation's. */
 		picks: [] as unknown[],
 		picker: (parent: string, props: Omit<AgentPickerProps, "onChange" | "onSwitch"> & { started?: boolean }, corner?: string) => place(parent, corner).render(<PickerHarness {...props} />),
+		orders: (phase: OrderPhase, extra: Partial<OrderView> = {}) => {
+			const plan = (id: string, title: string, more = {}) => ({ id, thread: `th-${id}`, conversation: HEADER, title, status: "active" as const, sha256: "x", bytes: 1, taskCount: 3, createdAt: at(5), ...more });
+			state.plans = [plan(ORDER_PLANS.build, "Ship search"), plan(ORDER_PLANS.request, "Add filters", { status: "draft", buildRequest: { cli: "claude", at: at(6) } })];
+			state.builds = [{ id: ORDER_BUILD, plan: ORDER_PLANS.build, thread: `th-${ORDER_BUILD}`, cli: "claude", status: "active", baseBranch: "main", branch: `lokkit/${ORDER_BUILD}`, done: 3, total: 3,
+				ticks: [], ready: true, live: false, conversation: HEADER }];
+			const order = (id: string, more: Partial<OrderView>): OrderView => ({ id, phase, build: false, merge: true, conversation: "Fix the header", conversationId: HEADER, said: "merge it when it's done", reason: "The Build needs you", ...more, ...extra });
+			state.orders = [
+				order("r-00000000000a", { buildId: ORDER_BUILD, plan: ORDER_PLANS.build }),
+				order("r-00000000000b", { build: true, merge: false, plan: ORDER_PLANS.request, said: "build it" }),
+				order("r-00000000000c", { build: true, merge: true, planner: PLANNER, said: "plan it, build it and merge it" }),
+			];
+			lk.push();
+		},
 	};
 	const own: Record<string, (...args: any[]) => unknown> = {
 		getProject: () => project,
@@ -237,6 +254,12 @@ function fixture() {
 		pickAttachments: () => [],
 		thumb: () => null,
 		getPlan: (id: string) => (plan(id) && id in texts ? { ok: true, plan: structuredClone(plan(id)), text: texts[id], tasks: [], warnings: [] } : { ok: false, error: `The fixture has no plan ${id}.` }),
+		// Orders: Cancel order takes the order out of the state and sends it, as main does.
+		cancelOrder: (id: string) => {
+			state.orders = (state.orders ?? []).filter((o) => o.id !== id);
+			lk.push();
+			return { ok: true };
+		},
 		diffPlan: (id: string) => (id in diffs ? { ok: true, plan: structuredClone(plan(id)), base: structuredClone(plan(plan(id)!.basedOn!)), sections: diffs[id] } : { ok: false, error: `The fixture has no changes for ${id}.` }),
 	};
 	const events: Record<string, string> = { onMenuCommand: "menu", onEvent: "event", onOpened: "opened", onAuthLine: "auth", onExit: "exit", onState: "state" };

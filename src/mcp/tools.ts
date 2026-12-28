@@ -2,8 +2,9 @@
 // `tools/list` from this list and forwards each call to the app, which handles it
 // (`src/app/main/tools.ts`). Node's standard library only, and nothing from `src/app/`.
 //
-// Invariant 1: these are the only things an agent can ask of Lokkit. None approves, merges or discards
-// a Build, switches it to a revised plan, or changes a launch limit. An agent changes only its own thread's drafts and notes, and a
+// Invariant 1: these are the only things an agent can ask of Lokkit. None discards a Build, switches it to a
+// revised plan, or changes a launch limit, and none approves or merges one except approve_build and merge_build,
+// which act only on an open order the user's own message gave (ADR-0042). An agent changes only its own thread's drafts and notes, and a
 // Build's agent signals only its own Build: no tool takes a Build's id, a commit or a path. Lokkit
 // does the committing (invariant 4). read_conversation reads the calling session's own conversation;
 // only Home may name another thread of its project, read-only (M9c). get_work only reads.
@@ -17,6 +18,8 @@ export interface ToolDefinition {
 
 const PLAN_TEXT = { type: "string", minLength: 1, maxLength: 262_144, description: "The whole plan, in the Structured Plan Template (at most 256 KiB)." };
 const PLAN_ID = { type: "string", pattern: "^p-[0-9a-f]{12}$", description: "A plan id, such as p-0123456789ab." };
+const UUID = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
+const PLANNER = { type: "string", pattern: UUID, description: "One of this conversation's planners, by the thread id start_plan or get_work gives, for a plan it hasn't saved yet." };
 const NOTE_TYPES = ["requirement", "decision", "constraint", "question", "preference", "implementation", "lesson"];
 
 const tool = (name: string, description: string, properties: Record<string, unknown> = {}, required: string[] = []): ToolDefinition =>
@@ -122,6 +125,32 @@ export const TOOLS: readonly ToolDefinition[] = [
 			model: { type: "string", maxLength: 128, description: "A model id from that agent's saved list. Only with cli." },
 			effort: { type: "string", maxLength: 32, description: "An effort that model offers. Only with model." },
 		}),
+	tool("take_order",
+		"Conversations only. Record the user's order from their message in this turn: build a plan, merge its Build, or both. Only when the user tells you to in their own words, and with only what they asked for. One message gives one order. Name exactly one of plan and planner. Lokkit refuses when more than one plan or Build could be meant: then ask the user to name it with @. It starts and merges nothing itself: the answer says what to call next.",
+		{
+			what: { type: "string", enum: ["build", "merge", "build_and_merge"], description: "What the user ordered: build, merge, or build_and_merge." },
+			plan: { ...PLAN_ID, description: "The plan the order is for, by its id." },
+			planner: PLANNER,
+		}, ["what"]),
+	tool("approve_build",
+		"Conversations only. Start the Build of a saved plan on the user's open order to build it, which take_order recorded. Lokkit runs its own checks first; without such an order nothing happens.",
+		{ plan: PLAN_ID }, ["plan"]),
+	tool("merge_build",
+		"Conversations only. Merge the plan's finished Build on the user's open order to merge it. checked is the head get_work gives, which you checked. tests is \"passed\" only when you ran the project's tests and they passed; note is one line for the user on what you checked. Lokkit runs its own checks again; without such an order nothing happens.",
+		{
+			plan: PLAN_ID,
+			checked: { type: "string", pattern: "^[0-9a-f]{40}$", description: "The full head get_work gave, which you checked." },
+			tests: { type: "string", enum: ["passed", "none"], description: "passed only when the project's tests ran and passed; else none." },
+			note: { type: "string", maxLength: 200, description: "One line for the user on what you checked." },
+		}, ["plan", "checked", "tests", "note"]),
+	tool("stop_order",
+		"Conversations only. End this conversation's open order for a plan or planner: why \"user\" when the user takes it back, \"problem\" when you found a reason not to go on. Then tell the user why.",
+		{
+			plan: { ...PLAN_ID, description: "The plan the order is for." },
+			planner: PLANNER,
+			why: { type: "string", enum: ["user", "problem"], description: "user: the user took the order back. problem: you found a reason not to go on." },
+			reason: { type: "string", minLength: 1, maxLength: 200, description: "One line on why, for the user." },
+		}, ["why", "reason"]),
 ];
 
 export const TOOL_NAMES: readonly string[] = TOOLS.map((t) => t.name);

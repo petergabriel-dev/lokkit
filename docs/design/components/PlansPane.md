@@ -362,3 +362,12 @@ Matches `plans-and-notes.png`. Supersedes M10b's tabs, "follows no selection" an
 - **Accessibility:** each group is a `section` named by its `h3`; folds are buttons with `aria-expanded`, at least `--size-control` high.
 - **Tokens:** `--size-pane`, `--glass-stroke`, `--radius-lg`, `--radius-sm`, `--ink`, `--ink-muted`, `--attention`, `--build`, `--focus`, `--size-control`, `--size-icon-line`, `--type-body`, `--type-body-strong`, `--type-caption`, `--space-1` to `--space-4`, `--duration-fade` and `--ease-out`.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.
+
+## Orders (2026-12-27)
+
+Frozen in the Orders plan (`p-5f7496e2275b`), task 2 (2026-12-27), from the handoff's section 6.2 ([`reference/orders/`](../reference/orders/README.md)). Everything not named here stays as above.
+
+- **The state words** (`planStatus`) are the rows' and the worker window's: a Build that is ready to review reads "Done" with an order in `open`, `next` or `checks`, "Waiting for you" with one in `waits`, and stays "Ready to review" with a stopped one.
+- **Needs you:** a plan whose item has an order in `waits` or `stopped` is in "Needs you"; one whose order is `open`, `next` or `checks` isn't, because the conversations' count leaves it out.
+- **No order line** here: the list stays read-only, with no Cancel order.
+- **Tokens, layout, motion:** unchanged.

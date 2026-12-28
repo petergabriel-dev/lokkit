@@ -8,10 +8,15 @@
 // native dialog whose text is built in policy.ts from this process's own data. Nothing else in the app
 // calls Builds.start, merge, discard or switchPlan, or Store.setSetupCommand or setMcpAllowlist (a test checks). Every
 // answer is a result: nothing throws.
+//
+// ADR-0042: the one other way to start or merge a Build is the user's order. `approveOrdered` and `mergeOrdered` run
+// only for an open order the user's own message gave (orders.ts), with no dialog: the order is the user's yes. Each
+// checks the order is still open just before `builds.start` or `builds.merge`, which re-run every check of their own.
 import { applyInit, planInit, type InitPlan } from "../../docs/docs.ts";
 import { SPOKE_FILES } from "../../docs/format.ts";
 import type { Builds } from "./builds.ts";
 import type { Git } from "./git.ts";
+import { mergedNotice, startedNotice, type Orders } from "./orders.ts";
 import {
 	approveConfirmation, discardConfirmation, docsInitConfirmation, isMcpAllowlist, MAX_MCP_ALLOWLIST, mcpConfirmation, mcpServerViews, mergeConfirmation, revisionConfirmation, setupConfirmation,
 	type Cli, type McpAllowlistResult, type McpServerView,
@@ -19,13 +24,15 @@ import {
 	type RevisionResult, type SessionResult, type SetupCommandResult,
 } from "./policy.ts";
 import type { BuildTarget, Sessions } from "./sessions.ts";
-import { MAX_SETUP_COMMAND, StoreError, type BuildRecord, type Store } from "./store.ts";
+import { lastRecorded, MAX_SETUP_COMMAND, StoreError, type BuildRecord, type OrderRecord, type Store } from "./store.ts";
 
 export interface ActionsOptions {
 	store: Store;
 	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "merge" | "discard"
 		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
-	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "waitForCheckout">;
+	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "waitForCheckout" | "postNotice" | "postAgentNote">;
+	/** ADR-0042: what's in flight, and stopping an order with its notice. */
+	orders: Pick<Orders, "fly" | "landed" | "acted" | "stop">;
 	/** Docs setup's reads, and its one commit. */
 	git: Pick<Git, "repoState" | "untracked" | "commitPaths">;
 	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
@@ -36,6 +43,8 @@ const CANCELED = { ok: false, error: "Canceled.", canceled: true } as const;
 const CHANGED = "The project changed while the confirmation was open, so nothing was started. Approve the plan again.";
 const DOCS_CHANGED = "The project's files changed while the confirmation was open, so Lokkit wrote nothing. Set up the docs again.";
 const REVISION_CHANGED = "The revision or the Build changed while the confirmation was open, so nothing was switched. Read the revision again.";
+const NO_ORDER = "There's no open order from the user for that. Ask the user, and take their order with take_order first.";
+const IN_FLIGHT = "Lokkit is already acting on that order.";
 const MCP_CHANGED = "Your MCP servers or this project's list changed while the confirmation was open, so nothing was saved. Open MCP Servers again.";
 
 export class BuildActions {
@@ -122,6 +131,137 @@ export class BuildActions {
 				release();
 			}
 		});
+	}
+
+	// ── Orders (ADR-0042): the conversation's approve_build and merge_build ──
+
+	/**
+	 * approve_build: starts the plan's Build on the user's order, with no dialog. Answers once the preflight
+	 * passes; the Build starts behind the answer, with the conversation's own window as its owner. A preflight
+	 * or start refusal stops the order with Lokkit's own reason.
+	 */
+	approveOrdered(owner: number, project: string, sessionId: string, planId: string): Promise<OrderedResult> {
+		return answer<OrderedResult>(async () => {
+			const { store, builds, orders } = this.#o;
+			const state = store.snapshot(project);
+			const plan = state.plans.find((p) => p.id === planId);
+			// The order for this plan, or for the planner whose current draft it is.
+			const order = plan && (state.orders ?? []).find((o) => o.conversation === sessionId && o.state === "open" && o.build && o.buildId === undefined
+				&& (o.plan === plan.id || (o.plan === undefined && o.planner === plan.thread && plan.status === "draft")));
+			if (!plan || !order) return { ok: false, error: NO_ORDER };
+			if (!orders.fly(order.id)) return { ok: false, error: IN_FLIGHT };
+			let handed = false;
+			try {
+				// D4: the planner's request if it made one, else the planner's agent on its default model.
+				const request = plan.buildRequest;
+				const choice = request ? { cli: request.cli, ...(request.model !== undefined ? { model: request.model } : {}), ...(request.effort !== undefined ? { effort: request.effort } : {}) } : {};
+				const shown = await builds.preflight(project, planId, choice);
+				if (!shown.ok) return this.#stopped(project, order, shown.error);
+				handed = true;
+				orders.acted(order.id);
+				void this.#startOrdered(owner, project, order, planId, shown.preflight.build, choice).finally(() => orders.landed(order.id));
+				return { ok: true, text: "Lokkit is starting it." };
+			} finally {
+				if (!handed) orders.landed(order.id);
+			}
+		});
+	}
+
+	async #startOrdered(owner: number, project: string, order: OrderRecord, planId: string, buildId: string, choice: { cli?: Cli; model?: string; effort?: string }): Promise<void> {
+		const { store, builds, sessions, orders } = this.#o;
+		try {
+			// The open-order gate: a Cancel order or a newer order while the preflight ran starts nothing.
+			if (!this.#stillOpen(project, order.id)) return;
+			const started = await builds.start(project, planId, buildId, choice);
+			if (!started.ok) {
+				orders.stop(project, order.id, reasonLine(started.error));
+				return;
+			}
+			sessions.postNotice(order.conversation, startedNotice(store.snapshot(project).plans.find((p) => p.id === planId)?.title ?? planId));
+			// A session that can't launch leaves the Build paused, and a paused Build keeps its order (Resume tries again).
+			await sessions.startBuild(owner, project, this.#target(project, started.build.id).target, "start");
+			// createBuild already named the Build on the order in its own write; this writes only if it didn't.
+			store.orderBuilt(project, order.id, planId, started.build.id);
+		} catch (error) {
+			orders.stop(project, order.id, reasonLine(error instanceof Error ? error.message : String(error)));
+		}
+	}
+
+	/**
+	 * merge_build: merges the plan's Build at `checked` on the user's order, with no dialog. An order that holds
+	 * the Build's commit merges only that commit; one given ahead needs passed tests and no unverified task.
+	 * Answers once the preflight passes; the merge waits for the checkout behind the answer, as a Merge does.
+	 */
+	mergeOrdered(owner: number, project: string, sessionId: string, planId: string, { checked, tests, note }: { checked: string; tests: "passed" | "none"; note: string }): Promise<OrderedResult> {
+		return answer<OrderedResult>(async () => {
+			const { store, builds, orders } = this.#o;
+			const state = store.snapshot(project);
+			const build = state.builds.find((b) => b.plan === planId && b.status === "active");
+			const order = build && (state.orders ?? []).find((o) => o.conversation === sessionId && o.state === "open" && o.merge && o.buildId === build.id);
+			if (!build || !order) return { ok: false, error: NO_ORDER };
+			if (!orders.fly(order.id)) return { ok: false, error: IN_FLIGHT };
+			let handed = false;
+			try {
+				if (order.head !== undefined && checked !== order.head) {
+					return { ok: false, error: `The user's order is to merge the Build at ${order.head}, so Lokkit merges only that commit.` };
+				}
+				if (order.head === undefined) {
+					// D2 and D3: an order given ahead merges only code whose tests passed and whose every task was checked.
+					if (tests !== "passed") return this.#stopped(project, order, "The tests didn't pass or couldn't run");
+					if ([...build.ticks, ...build.followUps].some((c) => c.unverified)) return this.#stopped(project, order, "A task was committed unverified");
+				}
+				// A wrong commit, or a Build not finished yet, only refuses the call: the order stays open.
+				const tracker = store.tracker(project, build.id);
+				if (!tracker.ready) return { ok: false, error: "The Build isn't finished yet, so there's nothing to merge." };
+				if (checked !== lastRecorded(tracker.build)) return { ok: false, error: "That isn't the Build's last commit. Read it again with get_work." };
+				// What the user must settle (a conflict, uncommitted files, the wrong branch) stops the order.
+				const shown = await builds.mergePreflight(project, build.id, checked);
+				if (!shown.ok) return this.#stopped(project, order, shown.error);
+				handed = true;
+				orders.acted(order.id);
+				void this.#mergeOrdered(owner, project, order, build, checked, note).finally(() => orders.landed(order.id));
+				return { ok: true, text: "Lokkit is merging it." };
+			} finally {
+				if (!handed) orders.landed(order.id);
+			}
+		});
+	}
+
+	async #mergeOrdered(owner: number, project: string, order: OrderRecord, build: BuildRecord, checked: string, note: string): Promise<void> {
+		const { store, builds, sessions, orders } = this.#o;
+		// Nothing back: the user canceled the wait (api.ts cancels the order), the user's own Merge of this Build is
+		// already waiting (it goes on), or the window closed (the order stays open). Each merges nothing here.
+		const release = await sessions.waitForCheckout(project, { build: build.id }, owner);
+		if (!release) return;
+		try {
+			// The open-order gate: a Cancel order, a newer commit or a Discard while waiting merges nothing.
+			if (!this.#stillOpen(project, order.id)) return;
+			// One writer per worktree (invariant 5): the agent is gone before Lokkit merges and removes it.
+			await sessions.endBuild(build.thread);
+			const merged = await builds.merge(project, build.id, checked);
+			if (!merged.ok) {
+				orders.stop(project, order.id, reasonLine(merged.error));
+				return;
+			}
+			const title = store.snapshot(project).plans.find((p) => p.id === build.plan)?.title ?? build.plan;
+			sessions.postNotice(order.conversation, mergedNotice(title, merged.commit, order.said));
+			if (note.trim()) sessions.postAgentNote(order.conversation, note);
+		} catch (error) {
+			orders.stop(project, order.id, reasonLine(error instanceof Error ? error.message : String(error)));
+		} finally {
+			release();
+		}
+	}
+
+	/** Whether the order is still open: read from the store just before the call it allows. */
+	#stillOpen(project: string, orderId: string): boolean {
+		return this.#o.store.snapshot(project).orders?.some((o) => o.id === orderId && o.state === "open") === true;
+	}
+
+	/** Stops the order with Lokkit's own reason, and refuses the call with the same words. */
+	#stopped(project: string, order: OrderRecord, reason: string): OrderedResult {
+		this.#o.orders.stop(project, order.id, reasonLine(reason));
+		return { ok: false, error: `${/[.!?]$/.test(reason) ? reason : `${reason}.`} Lokkit stopped the order; tell the user.` };
 	}
 
 	discard(owner: number, project: string, buildId: string): Promise<DiscardResult> {
@@ -328,10 +468,15 @@ function samePlan(a: InitPlan, b: InitPlan): boolean {
 	return key(a) === key(b);
 }
 
-/** A session's refusal as the one line a plan change records. */
-function oneLine(text: string): string {
-	return text.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200).toWellFormed().trim() || "Lokkit couldn't open the planner.";
+/** What approve_build and merge_build answer: Lokkit's words for the agent, or why nothing happened. */
+export type OrderedResult = { ok: true; text: string } | { ok: false; error: string };
+
+/** A refusal as one line of at most 200 characters: what a plan change or a stopped order records. */
+function oneLine(text: string, fallback = "Lokkit couldn't open the planner."): string {
+	return text.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200).toWellFormed().trim() || fallback;
 }
+
+const reasonLine = (text: string) => oneLine(text, "Lokkit couldn't do that");
 
 /** Turns anything thrown into a refusal, so an action always answers. */
 async function answer<R extends ActionResult<object> | SessionResult>(work: () => Promise<R> | R): Promise<R> {

@@ -10,6 +10,7 @@ import { buildState, conversationName } from "../renderer/labels.ts";
 import { BuildActions } from "./actions.ts";
 import { FILE_LIST_MS, LIST_FAILED, NOT_A_REPOSITORY, saveImage, searchFiles } from "./attachments.ts";
 import { Offers } from "./offers.ts";
+import { mergeOrdered, Orders } from "./orders.ts";
 import { Builds } from "./builds.ts";
 import { Channel } from "./channel.ts";
 import { Git, GitError, type Where } from "./git.ts";
@@ -18,10 +19,10 @@ import { diffPlans } from "./plans.ts";
 import {
 	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
-	parseCancelWait, parseOfferCommit, parseOfferDecline, parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
+	parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type FileSearchResult, type GitCheckResult, type McpAllowlistResult, type McpServersResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
-	type DefaultsResult, type OfferResult, type OfferView, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
+	type DefaultsResult, type OfferResult, type OfferView, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import { readLoginPath, Sessions, type ReadUsage, type StartDriver, type TokenSession } from "./sessions.ts";
@@ -75,6 +76,8 @@ interface Ready {
 	actions: BuildActions;
 	/** M10c: commit offers; the window's Commit reaches `commit`, and no tool does (invariant 1). */
 	offers: Offers;
+	/** ADR-0042: orders, taken and ended through the conversation's tools and the window's Cancel order. */
+	orders: Orders;
 	channel: Channel<TokenSession>;
 	/** M11a: lists a folder's files for the @ list. Reads only. */
 	git: Git;
@@ -86,6 +89,8 @@ interface Ready {
 
 export type InitResult = { ok: true } | { ok: false; error: string };
 
+/** The order tools' refusal for a session that has ended. */
+const NOT_RUNNING = "This conversation isn't running.";
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -166,9 +171,10 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			// The cap (M6): counted here, so the window never counts on its own. Builds.start checks it again.
 			const cap = buildCap(state.builds);
 			const offers = offerViews(state);
+			const orders = ready.orders.views(project, state);
 			return {
 				checkout: ready.sessions.checkout(project), threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(setupCommand !== undefined ? { setupCommand } : {}), ...(defaults !== undefined ? { defaults } : {}), ...(docsMissing ? { docsMissing } : {}),
-				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}),
+				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}), ...(orders.length ? { orders } : {}),
 			};
 		} catch (error) {
 			return { ...EMPTY_PROJECT_STATE, error: errorText(error) };
@@ -187,6 +193,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				const state = ready.store.snapshot(project);
 				const build = buildViews(state).find((b) => b.id === buildId);
 				if (!build || (kind === "stopped" && buildState(build, false) !== "paused")) return;
+				// D8: a Build the user ordered merged isn't "ready" for them: the conversation checks it first.
+				if (kind === "ready" && mergeOrdered(state, buildId)) return;
 				const title = state.plans.find((p) => p.id === build.plan)?.title ?? "Untitled plan";
 				peer.emit("notify", { project, body: notificationBody(basename(project), title, kind) });
 			} catch (error) {
@@ -220,7 +228,13 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const worktrees = options.worktrees ?? { root: worktreesRoot(homedir()) };
 			// Saved plans, threads and notes. Only this process writes them; agents reach them only through the
 			// MCP tools, each acting for the session its token was issued to (invariant 1).
-			const store = new Store(join(userData, "projects"), { onChange: pushState, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind) });
+			// Orders (ADR-0042) is made once Sessions exists; a change reaches it through this binding.
+			let orders: Orders | undefined;
+			const store = new Store(join(userData, "projects"), {
+				onChange: (project) => {
+					orders?.changed(project);
+					pushState(project);
+				}, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind) });
 			// Lokkit's only way to run git.
 			const git = new Git(env);
 			const builds = new Builds({ store, git, env, root: worktrees.root, ...(worktrees.temps ? { temps: worktrees.temps } : {}), pathNote: note, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind) });
@@ -232,8 +246,19 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				events: {
 					checkout: pushState,
 					released: (project, id) => void offers?.released(project, id),
-					event: (owner, id, event) => peer.emit("session:event", { owner, id, event }),
-					exit: (owner, id, exitCode) => peer.emit("session:exit", { owner, id, exitCode }),
+					// D7: a conversation's turn ended; an order it took or was woken for and never acted on stops. Then
+					// Lokkit looks for what's due (a planner's turn ending makes its plan ready; a resume wakes once).
+					idle: (_owner, project, id, mode) => orders?.idle(project, id, mode),
+					event: (owner, id, event) => {
+						// ADR-0042: get_work lists the orders that ended since the user's last message.
+						if (event.type === "user") orders?.messaged(id);
+						peer.emit("session:event", { owner, id, event });
+					},
+					exit: (owner, id, exitCode) => {
+						// ADR-0042: its wakes are forgotten, and a due order whose conversation closed now waits for the user.
+						orders?.exited(id);
+						peer.emit("session:exit", { owner, id, exitCode });
+					},
 					thread: (_owner, project, thread) => {
 						try {
 							store.upsertThread(project, thread);
@@ -283,9 +308,12 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			});
 			// Builds: starting, merging and discarding go through `actions`, each behind the user's
 			// confirmation in a native dialog in the Electron process (invariants 1 and 10).
-			const actions = new BuildActions({ store, builds, sessions, git, confirm });
+			orders = new Orders({ store, sessions, notify: (project, title, kind) => peer.emit("notify", { project, body: notificationBody(basename(project), title, kind) }) });
+			// ADR-0042: the ordered approve and merge mark what's in flight and stop orders through orders.ts.
+			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders });
 			offers = new Offers({ store, git, sessions });
 			const offered = offers;
+			const ordering = orders;
 			const channel = new Channel<TokenSession>({
 				session: (token) => sessions.byToken(token),
 				// propose's sink (M8c): a running session's context and one checked card. Nothing else of Sessions.
@@ -314,11 +342,25 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				}, {
 					// save_plan's sink: the notice that names the saved plan, in the calling session's chat only.
 					planSaved: (id, plan) => sessions.postPlanSaved(id, plan),
+				}, {
+					// The order tools' sink (ADR-0042), for the calling session only: each path checks its own order,
+					// and a Build it starts belongs to the conversation's own window.
+					take: (id, input) => ordering.take(id, input),
+					approvePlan: async (id, plan) => {
+						const owner = sessions.ownerOf(id);
+						return owner === undefined ? { ok: false, error: NOT_RUNNING } : actions.approveOrdered(owner, session.project, id, plan);
+					},
+					mergeChecked: async (id, plan, checked) => {
+						const owner = sessions.ownerOf(id);
+						return owner === undefined ? { ok: false, error: NOT_RUNNING } : actions.mergeOrdered(owner, session.project, id, plan, checked);
+					},
+					end: (id, input) => ordering.end(session.project, id, input),
+					list: (id) => ordering.list(session.project, id),
 				}),
 			});
 			// Before any window: a session started without the channel would have tools that can't save.
 			await channel.listen(SOCKET);
-			ready = { store, sessions, builds, actions, offers, channel, git, dataDir, snippets: new Snippets(join(dataDir, "snippets")) };
+			ready = { store, sessions, builds, actions, offers, orders, channel, git, dataDir, snippets: new Snippets(join(dataDir, "snippets")) };
 			return { ok: true };
 		} catch (error) {
 			starting = false;
@@ -793,9 +835,22 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		return { ok: true as const };
 	}));
 
-	window("checkout:cancel-wait", ({ sessions }, { project, payload }) => guard(() => false, () => {
+	// ADR-0042: the order line's Cancel order, for an order of the window's own project. No tool reaches it.
+	window("order:cancel", ({ orders }, { project, payload }) => guard((error): OrderCancelResult => ({ ok: false, error }), (): OrderCancelResult => {
+		const id = parseOrderCancel(payload);
+		if (id === null) return { ok: false, error: REFUSED };
+		if (project === undefined) return { ok: false, error: "Open a project first." };
+		const result = orders.cancel(project, id);
+		pushState(project);
+		return result;
+	}));
+
+	window("checkout:cancel-wait", ({ sessions, orders }, { project, payload }) => guard(() => false, () => {
 		const what = parseCancelWait(payload);
-		return what !== null && project !== undefined && sessions.cancelWait(project, what);
+		if (what === null || project === undefined || !sessions.cancelWait(project, what)) return false;
+		// ADR-0042: the user canceled a merge's wait, so an order to merge that Build is canceled with it.
+		if ("build" in what) orders.waitCanceled(project, what.build);
+		return true;
 	}));
 
 	window("setup-command:set", ({ actions }, { owner, project, payload }): Promise<SetupCommandResult> => {
