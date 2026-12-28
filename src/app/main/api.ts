@@ -19,7 +19,7 @@ import { diffPlans } from "./plans.ts";
 import {
 	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
-	parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseAppSetting, parseConnection, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
+	KEY_NOT_SAVED, KEY_UNREADABLE, parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseAppSetting, parseConnection, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type AppSettingsResult, type AppSettingsView, type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type FileSearchResult, type GitCheckResult, type McpAllowlistResult, type McpServersResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
 	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
@@ -121,6 +121,43 @@ export function confirmOver(peer: Peer): (owner: number, confirmation: Confirmat
 		} catch {
 			return false;
 		}
+	};
+}
+
+/** How long a key's request may take. macOS can ask the user for the Mac's password first. */
+const SECRET_TIMEOUT_MS = 2 * 60_000;
+
+/** The server process's half: a key's encrypted text, which it keeps, or a key's text, which the caller uses once and never keeps. */
+export interface Secrets {
+	encrypt(text: string): Promise<{ ok: true; encrypted: string } | { ok: false; error: string }>;
+	decrypt(encrypted: string): Promise<{ ok: true; text: string } | { ok: false; error: string }>;
+}
+
+/**
+ * Encrypting and decrypting, done by the Electron process over the private channel, as `confirmOver` asks. A refusal, a
+ * failure, a closed channel and no answer in time are all the same fixed words: no error's text is passed on or logged.
+ */
+export function secretsOver(peer: Peer, timeoutMs = SECRET_TIMEOUT_MS): Secrets {
+	const ask = async (method: "secret:encrypt" | "secret:decrypt", value: string): Promise<string | undefined> => {
+		let timer: NodeJS.Timeout | undefined;
+		try {
+			const answer = await Promise.race([peer.request(method, value), new Promise((resolve) => void (timer = setTimeout(resolve, timeoutMs)))]);
+			return typeof answer === "string" && answer ? answer : undefined;
+		} catch {
+			return undefined;
+		} finally {
+			clearTimeout(timer);
+		}
+	};
+	return {
+		encrypt: async (text) => {
+			const encrypted = await ask("secret:encrypt", text);
+			return encrypted === undefined ? { ok: false, error: KEY_NOT_SAVED } : { ok: true, encrypted };
+		},
+		decrypt: async (encrypted) => {
+			const text = await ask("secret:decrypt", encrypted);
+			return text === undefined ? { ok: false, error: KEY_UNREADABLE } : { ok: true, text };
+		},
 	};
 }
 

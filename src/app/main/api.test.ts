@@ -9,10 +9,10 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { applyInit, planInit } from "../../docs/docs.ts";
-import { confirmOver, serve } from "./api.ts";
+import { confirmOver, secretsOver, serve } from "./api.ts";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
-import { EMPTY_PROJECT_STATE, HOME_WHAT_NOW, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type WindowMethod } from "./policy.ts";
+import { decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type SecretStorage, type WindowMethod } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
 import { ATTACH_REFUSED, NOT_A_REPOSITORY } from "./attachments.ts";
@@ -491,6 +491,97 @@ test("api: the plan, thread, Build and docs methods refuse a bad payload and a m
 		const missing = kind === "stored" ? REFUSED : "Open a project first.";
 		assert.deepEqual(await call(method, 1, valid, null), { ok: false, error: missing }, `${method}: no project`);
 	}
+});
+
+/** safeStorage as Electron has it, with a cipher of its own: `available` and `readable` steer it, and `broken` puts the text in its error. */
+function fakeStorage() {
+	const state = { available: true, readable: true, broken: false };
+	const turned = (bytes: Uint8Array) => Buffer.from(bytes.map((b) => b ^ 0x5a));
+	const storage: SecretStorage = {
+		isAsyncEncryptionAvailable: async () => state.available,
+		encryptStringAsync: async (text) => {
+			if (state.broken) throw new Error(`couldn't encrypt ${text}`);
+			return turned(Buffer.from(text));
+		},
+		decryptStringAsync: async (encrypted) => {
+			if (!state.readable) throw new Error(`couldn't decrypt ${turned(encrypted).toString()}`);
+			return { result: turned(encrypted).toString("utf8") };
+		},
+	};
+	return { storage, state };
+}
+
+/** Everything written to the console while `work` runs. */
+async function logged(work: () => Promise<void>): Promise<string> {
+	const lines: unknown[] = [];
+	const names = ["log", "info", "warn", "error", "debug"] as const;
+	const real = names.map((name) => console[name]);
+	for (const name of names) console[name] = (...args: unknown[]) => void lines.push(args.map((a) => (a instanceof Error ? a.stack : typeof a === "string" ? a : JSON.stringify(a))).join(" "));
+	try {
+		await work();
+	} finally {
+		names.forEach((name, i) => (console[name] = real[i]!));
+	}
+	return lines.join("\n");
+}
+
+test("rule 6: a key is encrypted and read back by the Electron process; unavailable, unreadable, a failure, no answer and a closed channel give fixed words, and the key's text is in no answer, error or log", async () => {
+	const KEY = "sk-known-KEY-0123456789-é";
+	const [a, b, close] = pair();
+	const electron = new Peer(a);
+	const secrets = secretsOver(new Peer(b), 50);
+	const { storage, state } = fakeStorage();
+	const seen: unknown[] = [];
+	const log = await logged(async () => {
+		// An Electron process without the handlers: "Unknown method", with nothing of what was sent.
+		seen.push(await secrets.encrypt(KEY));
+		electron.handle("secret:encrypt", (text) => encryptSecret(storage, text));
+		electron.handle("secret:decrypt", (encrypted) => decryptSecret(storage, encrypted));
+		const kept = await secrets.encrypt(KEY);
+		assert.ok(kept.ok);
+		seen.push(kept);
+		assert.match(kept.encrypted, /^[A-Za-z0-9+/]+={0,2}$/);
+		assert.deepEqual(await secrets.decrypt(kept.encrypted), { ok: true, text: KEY });
+		// Unreadable later: another Mac, a lost Keychain item, a damaged file.
+		state.readable = false;
+		assert.deepEqual(await secrets.decrypt(kept.encrypted), { ok: false, error: KEY_UNREADABLE });
+		state.readable = true;
+		for (const bad of ["", "not base64!", "a".repeat(MAX_SECRET * 8 + 4)]) assert.deepEqual(await secrets.decrypt(bad), { ok: false, error: KEY_UNREADABLE });
+		// Encryption fails, or isn't there: never plain text.
+		state.broken = true;
+		seen.push(await secrets.encrypt(KEY));
+		Object.assign(state, { broken: false, available: false });
+		seen.push(await secrets.encrypt(KEY));
+		assert.deepEqual(await secrets.decrypt(kept.encrypted), { ok: false, error: KEY_UNREADABLE });
+		state.available = true;
+		seen.push(await secrets.encrypt(KEY.repeat(1000)), await secrets.encrypt(""));
+		// No answer in time, then a late one; an answer that isn't text; the channel closed while it waits, and after.
+		electron.handle("secret:encrypt", (text) => new Promise((resolve) => setTimeout(() => resolve(text), 80)));
+		seen.push(await secrets.encrypt(KEY));
+		await new Promise((r) => setTimeout(r, 60));
+		electron.handle("secret:encrypt", () => ({ ok: true }));
+		seen.push(await secrets.encrypt(KEY));
+		electron.handle("secret:encrypt", () => new Promise(() => {}));
+		const waiting = secrets.encrypt(KEY);
+		await new Promise((r) => setTimeout(r, 5));
+		close();
+		seen.push(await waiting, await secrets.encrypt(KEY));
+	});
+	assert.deepEqual(seen.filter((r) => !(r as { ok: boolean }).ok), Array(9).fill({ ok: false, error: KEY_NOT_SAVED }));
+	assert.equal(log, "", "nothing is logged");
+	assert.doesNotMatch(JSON.stringify(seen), /known-KEY/);
+	assert.doesNotMatch(KEY_NOT_SAVED + KEY_UNREADABLE, /\$\{/);
+});
+
+test("rule 6: only the server process can ask for a key: no window request names one, and only safeStorage's async calls are used", () => {
+	const read = (path: string) => readFileSync(join(PROJECT, "src/app", path), "utf8");
+	const main = read("main/main.ts");
+	assert.deepEqual(main.match(/"secret:[a-z]+"/g), ['"secret:encrypt"', '"secret:decrypt"']);
+	assert.ok(main.includes('peer.handle("secret:encrypt", (text) => encryptSecret(safeStorage, text));') && main.includes('peer.handle("secret:decrypt", (encrypted) => decryptSecret(safeStorage, encrypted));'));
+	assert.equal(main.match(/\bsafeStorage\b/g)!.length, 3, "the import and the two handlers");
+	assert.ok(!WINDOW_METHODS.some((method) => method.startsWith("secret")));
+	for (const file of ["preload/preload.ts", "preload/strip.ts", "renderer/App.tsx", "renderer/Settings.tsx", "renderer/SettingsConnections.tsx"]) assert.ok(!read(file).includes("secret:"), file);
+	assert.doesNotMatch(read("main/policy.ts"), /\.(?:encryptString|decryptString|isEncryptionAvailable|setUsePlainTextEncryption)\(/);
 });
 
 test("api: confirmOver counts only a true answer; false, other values, a failure and a closed channel are no", async () => {

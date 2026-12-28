@@ -5,7 +5,7 @@
 // open windows, and gets no permissions. Every IPC message is checked: a project request must come from a
 // tab's own page, carry a valid payload, and touch only that tab's sessions; a strip request only from the
 // strip (invariant 10).
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerSaveBlocker, session, shell, WebContentsView, webContents, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerSaveBlocker, safeStorage, session, shell, WebContentsView, webContents, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { spawn } from "node:child_process";
 import { lstat, open, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -13,7 +13,7 @@ import inspector from "node:inspector";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-	ATTACHMENT_LIMITS, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, OUTSIDE_LINKS, parseNoteAction, parseOutsideLink, parseSwitchMenu, parseTabId, parseTabReport, parseThumb, refused, REFUSED, STRIP_HEIGHT, switchMenuItems,
+	ATTACHMENT_LIMITS, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, decryptSecret, encryptSecret, isAllowedNavigation, OUTSIDE_LINKS, parseNoteAction, parseOutsideLink, parseSwitchMenu, parseTabId, parseTabReport, parseThumb, refused, REFUSED, STRIP_HEIGHT, switchMenuItems,
 	START_SETTINGS, viewOptions, WINDOW_METHODS, windowOptions, withoutTelemetry,
 	type AppSettings, type AttachmentKind, type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type WindowMethod,
 } from "./policy.ts";
@@ -196,6 +196,10 @@ async function startServer(): Promise<string | undefined> {
 		const { owner, confirmation } = params as { owner: number; confirmation: Confirmation };
 		return confirm(owner, confirmation);
 	});
+	// A key the user typed for a server they added: encrypted for the server to keep, or read back for a launch. Only the
+	// server can ask: no page's request reaches this channel by name (rule 6).
+	peer.handle("secret:encrypt", (text) => encryptSecret(safeStorage, text));
+	peer.handle("secret:decrypt", (encrypted) => decryptSecret(safeStorage, encrypted));
 	// The server gone, or never started: the app can't work without it.
 	const lost = (why: string) => {
 		if (quitting) return;

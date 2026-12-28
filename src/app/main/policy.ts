@@ -864,6 +864,46 @@ export function confirmOptions({ message, detail, confirm }: Confirmation): { ty
 	return { type: "question", buttons: [confirm, "Cancel"], defaultId: 1, cancelId: 1, message, detail };
 }
 
+// ── Keys the user types for a server they add (rule 6; settings README §4) ──
+
+/** What Lokkit uses of Electron's safeStorage: its async calls only. The older ones go away in Electron 46. */
+export interface SecretStorage {
+	isAsyncEncryptionAvailable(): Promise<boolean>;
+	encryptStringAsync(text: string): Promise<Uint8Array>;
+	decryptStringAsync(encrypted: Buffer): Promise<{ result: string }>;
+}
+
+/** The characters a key can have; its encrypted form, in base64, is a little longer. */
+export const MAX_SECRET = 16_384;
+export const KEY_NOT_SAVED = "Lokkit can't encrypt keys on this Mac right now, so nothing was saved. It never saves a key as plain text.";
+export const KEY_UNREADABLE = "Lokkit can't read this server's key. Edit it to enter it again.";
+
+/**
+ * The Electron process's half of `secret:encrypt` and `secret:decrypt`, which only the server process can send: it has
+ * safeStorage, and the server has the files. Null when it can't be done. It never throws, since an error's text would
+ * go back over the channel, and it logs nothing: what it was given may be a key.
+ */
+export async function encryptSecret(storage: SecretStorage, text: unknown): Promise<string | null> {
+	if (typeof text !== "string" || !text || text.length > MAX_SECRET) return null;
+	try {
+		if (!await storage.isAsyncEncryptionAvailable()) return null;
+		return Buffer.from(await storage.encryptStringAsync(text)).toString("base64");
+	} catch {
+		return null;
+	}
+}
+
+export async function decryptSecret(storage: SecretStorage, encrypted: unknown): Promise<string | null> {
+	if (typeof encrypted !== "string" || !encrypted || encrypted.length > MAX_SECRET * 8 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encrypted)) return null;
+	try {
+		if (!await storage.isAsyncEncryptionAvailable()) return null;
+		const { result } = await storage.decryptStringAsync(Buffer.from(encrypted, "base64"));
+		return typeof result === "string" && result ? result : null;
+	} catch {
+		return null;
+	}
+}
+
 export const CLI_NAMES: Readonly<Record<Cli, string>> = { claude: "Claude Code", codex: "Codex" };
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** Agent-written text on one line of a dialog, so it can't pass for a line of Lokkit's own. */
