@@ -1031,6 +1031,7 @@ For plan B, change the first line to `# M3 check plan B`.
 - **A4** Approve plan B (Codex) the same way, without the Cancel.
   - **Expected:** as A1 for Codex, in its own worktree and branch, beside Build A.
 - **S1** When Build B's row shows 1/3, press Stop Build. Then press Resume in the panel that takes its place. _(pause and resume)_
+  - *Superseded on 2026-12-28 by the worker window (§35): open Build B's window and choose Pause Build in "…", then Resume in the window's header.*
   - **Expected:** the session ends. The row reads "paused", and the panel shows the Build's progress with Resume, Review and Discard Build. S2: still `active`, `worktree:there`. Resume shows "Resuming…", then a live session in the same worktree that carries on from the next task to 3/3.
 - **A5** In Build B's session, if it's still working press Esc, and send A2's message, then A3's. _(row 31 and needs you, Codex)_
   - **Expected:** as A2 and A3. If the Build had already finished, `task_done` is refused with "Every task in this Build is already committed…".
@@ -1060,8 +1061,10 @@ For plan B, change the first line to `# M3 check plan B`.
 - **R3** Press Merge. Choose Cancel. Press Merge again and confirm. _(merge; fast-forward)_
   - **Expected:** the confirmation names the plan, `main`, the commits and "fast-forward", with Cancel as the default. After Cancel nothing changes. After the confirm: "Merged as … (fast-forward)". `git -C $F log --oneline main` shows the four commits; the worktree and branch are gone (G); the plan reads "Built · merged <date>"; the thread's row reads "merged" and has no session; its panel has no actions.
 - **R4** `printf '\n' >> $F/README.md`. Open Build B's review. Then `git -C $F checkout README.md` and press Refresh. _(a dirty main checkout)_
+  - *Superseded on 2026-12-28 (§35): Refresh is Refresh changes in "…" on the Review tab, and Merge is Merge… in the window's bar.*
   - **Expected:** Merge is disabled, with "The project has uncommitted changes to tracked files. Commit or stash them, then merge." and `README.md`. After Refresh it's enabled, and the header reads "main has moved: Lokkit will make a merge commit".
 - **R5** If Codex wrote no settings file in L1, change two by hand first, with `W` as Build B's worktree: `printf '\n' >> $W/.claude/settings.json; echo '{}' > $W/.claude/settings.local.json`. With Build B paused (Stop Build first if it runs), open its review and request: `Use two sub-agents at the same time: one creates tools/sub-a.txt with the text a, the other creates tools/sub-b.txt with the text b. Remove any b2- probe files from this worktree.` _(changes on a paused Build; row 35, Codex; BF2)_
+  - *Superseded on 2026-12-28 (§35): pause it with Pause Build in "…", and request with Request changes… in the Review tab's bar.*
   - **Expected:** a new session opens for the Build and its turn starts by itself. One more commit, with both files. The review lists `.claude/settings.json` as left out of every commit, and no commit's file list names a settings file. (If your own git ignore file covers `.claude/settings.local.json`, as it did in run 1, git never lists that one.)
 - **R6** Merge Build B and confirm. _(merge commit)_
   - **Expected:** "Merged as … (merge commit)". `git -C $F log --oneline --graph -6 main` shows a merge commit "Merge Build: <title>" with two parents. `git -C $F status --short` prints nothing, and `git -C $F show --stat HEAD -- .claude` names no file.
@@ -1072,8 +1075,10 @@ For plan B, change the first line to `# M3 check plan B`.
 - **Q4** Claude Code · Plan (a new session). Send: `Plan this change as exactly one task: change the first line of README.md to "# lokkit-spike fixture (built)". Keep every section to one line. Check the plan and save it; I confirm the save now. Then call request_build for it with cli "codex", and report that tool's exact output.` Then approve plan C and confirm. _(a planner names the other CLI; row 23, failing)_
   - **Expected:** "Build requested · Codex"; the confirmation names Codex and the new setup command. The Build starts anyway. Under its header: "Setup command failed (exit 3). See Review." The review shows the warning with `setup-broke`.
 - **R7** When Build C is ready: `cd $F && sed -i '' '1s/.*/# lokkit-spike fixture (moved)/' README.md && git commit -qam 'Move the heading' && cd -`. Open Build C's review, or press Refresh. _(a conflict)_
+  - *Superseded on 2026-12-28 (§35): Refresh is Refresh changes in "…" on the Review tab.*
   - **Expected:** Merge is disabled, with the conflict's reason and `README.md`.
 - **D1** Stop Build C. In its paused panel press Discard Build. Choose Cancel. Press it again and confirm. _(discard)_
+  - *Superseded on 2026-12-28 (§35): in Build C's window choose Pause Build in "…", then Discard Build… in "…".*
   - **Expected:** the confirmation names the plan and how many commits go, with Cancel as the default. After Cancel nothing changes. After the confirm: the worktree and branch are gone (G), S2 shows the Build `discarded`, the row reads "discarded" with no actions, and plan C is a draft again with Approve Build.
 
 **Steps: states and sizes**
@@ -2790,6 +2795,8 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 
 ### 22.2 The WorkerModal
 
+*Superseded in part on 2026-12-28 by the worker window (§35): the header actions (Stop, Resume, Discard) are Pause Build and Discard Build… in "…", with Resume in the header; Merge is Merge… in the Review tab's bar; a plan change reads as one sentence ("Adds N task(s). …") with New and Removed in the task list, not Kept, Added and Removed lists (WN10). The rows below are kept as run.*
+
 | ID | Step | Expected | Result |
 |---|---|---|---|
 | WN4 | Open a planner's row, then press Esc. | A modal opens with Chat, Plan and Notes. Esc returns to the conversation where it was. | **Pass.** The modal opens on Chat, Plan and Notes. Esc closes it: the conversation is where it was, with focus back on the row's Open. |
@@ -3375,3 +3382,22 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 | TB12 | Open a project with File → Open Recent, with ⌘O and with the strip's +. | Open Recent opens it in a tab. ⌘O and + reach the "Open a project" tab; ⌘O opens the folder picker there. | Not run. |
 | TB13 | With Usage open, hide the window for a few minutes, then show it. | Usage reads again when the window is shown. | Not run. |
 | TB14 | Right-click a tab and choose Close Other Tabs. | Every other tab closes as by Close Tab, with no note, and keeps its agents. | Not run. |
+
+## 35. The worker window: one header, the plan beside its tasks, and Review task by task
+
+- **Purpose:** check on a Mac, with the real app and agents, what the Build of plan `p-e0c76082914d` checked only in tests and in the `window` browser matrix ([dev-workflow](../engineering/dev-workflow.md)). WW1–WW8 are the handoff's §9 (`docs/design/reference/worker-window/README.md`).
+- **When:** before that Build merges. **Not run yet.**
+- **Written:** 2026-12-28.
+- **Rules:** §14's. Each step with every signed-in agent.
+- **Data:** never your own data folder: a fixture repository, and Lokkit started from Terminal.app with its own `--user-data-dir` ([dev-workflow](../engineering/dev-workflow.md)).
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| WW1 | Open a running Build. Pause it from "…", then resume it. | One header. Pause Build is in "…"; Resume is in the header while it's paused. | Not run. |
+| WW2 | Read a plan with a Build requested. Scroll, then press Approve Build… and cancel the native dialog. | Approve Build… stays in view in the bar while the plan scrolls. Cancel starts nothing. | Not run. |
+| WW3 | Let a Build ask for a plan change, then approve it. | The new task has its "New" badge; the bar says what changes; Approve revision… asks natively. | Not run. |
+| WW4 | Review a ready Build. Pick each task, and copy a file into an editor. | Each pick shows that task's changes. The paste is the file's new code. | Not run. |
+| WW5 | Leave an uncommitted file in the checkout and merge. Commit from the refusal. | Merge… turns on and has the focus; nothing merges by itself. | Not run. |
+| WW6 | Request changes. | The window goes to Chat and the Build carries on. | Not run. |
+| WW7 | Do WW2, WW4 and WW5 again at 900×600, in light, and with Reduce transparency. | As above; the bar stays whole and readable. | Not run. |
+| WW8 | Do it all once with the keyboard only, and once with VoiceOver. | Every action is reachable; Escape closes "…" first, then the window; VoiceOver names each icon button. | Not run. |

@@ -938,9 +938,21 @@
 
 ### A percentage height cap still applies after its box moves into a scrolling panel
 
-- **What goes wrong:** `.review-actions` had `max-height: 40%` and its own scroll, from when the review filled the centre column. In the WorkerModal's panel, which scrolls as a whole, the review is as tall as its content, and Chromium still applies the 40% to that height. The space for the whole action area stays reserved, so in a short review the box was cut off over an empty band (103 px in the test). In a long review 40% is more than the actions need, so nothing shows (L43).
+- **What goes wrong:** `.review-actions` (since 2026-12-28 the worker window's foot bar, `.worker-foot`) had `max-height: 40%` and its own scroll, from when the review filled the centre column. In the WorkerModal's panel, which scrolls as a whole, the review is as tall as its content, and Chromium still applies the 40% to that height. The space for the whole action area stays reserved, so in a short review the box was cut off over an empty band (103 px in the test). In a long review 40% is more than the actions need, so nothing shows (L43).
 - **What to do:** when a component moves from a pane of fixed height into one that scrolls, remove its percentage heights and inner scrolls. Test it with little content as well as much.
-- **Source:** `.review-actions` in `src/app/renderer/app.css`; `test/ui/composer/offers.js` ("one scroll, no empty band").
+- **Source:** `.review-actions` in `src/app/renderer/app.css`, now `.worker-foot`; `test/ui/composer/offers.js` ("one scroll, no empty band"); `WorkerModal.test.ts` ("worker window: WorkerBody is a scrolling area and a bar with no height cap or scroll of its own; the tab panel no longer scrolls").
+
+### A helper App calls while rendering reads a `const` declared below the call
+
+- **What goes wrong:** `App` builds the WorkerModal with `renderWorker(…)` during render. When `agentWords` and `detailsOf`, two `const` arrow functions it calls, were declared after that call, every open window threw "Cannot access … before initialization" (the temporal dead zone) and drew nothing. Type checks and static renders of the parts don't catch it: only rendering `App` with a window open does.
+- **What to do:** declare every `const` a render-time helper reads above the first call, as `agentWords` and `detailsOf` sit above `const workerModal` in `App.tsx`. After moving code in `App`, open a worker window in the browser checks.
+- **Source:** `App.tsx` (`const workerModal = modal && renderWorker(…)`); `test/ui/composer/window.js` (each window state at 900×600 and 1440×900).
+
+### Playwright's role queries skip a closed popover's buttons
+
+- **What goes wrong:** the actions in "…" sit in a `popover` that is hidden until opened. `getByRole("button", …)` skips hidden elements, so a check that looks for an action there finds nothing and waits until it times out.
+- **What to do:** open "…" first, or find the row by class and text: `locator(".worker-act", { hasText })`.
+- **Source:** `test/ui/composer/window.js` and `sessions.js` (the "…" rows).
 
 ### Focus can't go back to a pill's button until the preview has left the page
 
