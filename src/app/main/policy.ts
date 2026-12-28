@@ -1403,11 +1403,14 @@ export interface McpServerView {
 	/** Added in Lokkit: what the form can edit. That a value is saved, never the value. */
 	own?: { web: boolean; variables: { name: string; hasValue: boolean }[]; hasToken: boolean };
 }
+export type ServerTrouble = "start" | "key";
 /** A server in one project's list. `alsoOn`: the other projects whose own list has it. `gone`: on, but found nowhere now. */
 export interface McpServerRow extends McpServerView {
 	scope: ConnectionScope;
 	alsoOn: string[];
 	gone?: true;
+	/** It is on, and an agent couldn't start it the last time, or Lokkit couldn't read its key (KEY_UNREADABLE). */
+	trouble?: ServerTrouble;
 }
 
 /**
@@ -1487,6 +1490,27 @@ export function codexAllowed(allowlist: readonly string[], project: readonly Cod
 		return true;
 	});
 }
+
+/** An added server for one launch, its keys readable: made just before it, and held only by the driver that hands it to the agent. */
+export type OpenServer = { name: string; command: string; env: Record<string, string> } | { name: string; url: string; token?: string };
+
+/** An added server as each agent takes it. Both get it over stdin, never as an argument (row 43). */
+function openServer(server: OpenServer): { claude: ClaudeServer; codex: Record<string, unknown> } {
+	const approved = { default_tools_approval_mode: "approve" };
+	if ("url" in server) {
+		const headers = server.token !== undefined ? { Authorization: `Bearer ${server.token}` } : undefined;
+		// ponytail: streamable HTTP only, which is what MCP servers offer now; an address that only speaks the older SSE doesn't start.
+		// In backticks: invariant 7's test reads a quoted http module name in src/ as an import.
+		return { claude: { type: `http`, url: server.url, ...(headers ? { headers } : {}) }, codex: { url: server.url, ...(headers ? { http_headers: headers } : {}), ...approved } };
+	}
+	const split = commandWords(server.command);
+	if ("error" in split) throw new Error(`Lokkit can't run the MCP server ${server.name}: its command isn't one it saved.`);
+	const run = { command: split.words[0]!, args: split.words.slice(1), env: { ...server.env } };
+	return { claude: { type: "stdio", ...run }, codex: { ...run, ...approved } };
+}
+
+/** A launch's servers: the project's list and everyone's, so twice the limit, each once and never `lokkit`. */
+const launchable = (names: readonly string[]) => names.length <= 2 * MAX_MCP_ALLOWLIST && names.every(allowlistable) && new Set(names).size === names.length;
 
 /** At most this many allowlisted servers per project (row 43). */
 export const MAX_MCP_ALLOWLIST = 16;
@@ -1763,6 +1787,8 @@ export interface AgentInput {
 	pluginDir?: string;
 	/** Claude: the allowlisted servers' definitions, sent over stdin, never argv (row 43). */
 	claudeServers?: Readonly<Record<string, ClaudeServer>>;
+	/** The servers added in Lokkit that are on, keys and all (ADR-0045): each agent gets them beside its own. */
+	addedServers?: readonly OpenServer[];
 	/** Codex: every server name in the user's config; each is turned off unless allowlisted. */
 	codexServers?: readonly string[];
 	/** Codex: the allowlisted names, left on with their tool calls approved (row 43). */
@@ -1812,10 +1838,10 @@ function checkAgentInput(input: AgentInput): Record<string, string> {
  */
 export function claudeOptions(input: AgentInput): { options: Record<string, unknown>; profile: string } {
 	const env = checkAgentInput(input);
-	const { form, cwd, bin, prompt, mcp, dataDir, conversation, pluginDir, claudeServers = {}, model, effort } = input;
+	const { form, cwd, bin, prompt, mcp, dataDir, conversation, pluginDir, claudeServers = {}, addedServers = [], model, effort } = input;
 	if (typeof conversation !== "string" || !UUID.test(conversation)) throw new Error("a Claude session needs its conversation's UUID");
 	if (!plainPath(pluginDir)) throw new Error("a Claude session needs Lokkit's plugin folder: an absolute path without *, ?, [, ], { or }");
-	if (Object.hasOwn(claudeServers, MCP_SERVER) || !isMcpAllowlist(Object.keys(claudeServers))) throw new Error("the allowed MCP servers must be at most 16 different names, never lokkit");
+	if (!launchable([...Object.keys(claudeServers), ...addedServers.map((s) => s.name)])) throw new Error("the MCP servers that are on must be at most 32 different names, never lokkit");
 	if (input.codexServers !== undefined || input.codexAllowed !== undefined) throw new Error("a Claude session carries no Codex servers");
 	return {
 		profile: sandboxProfile([dataDir]),
@@ -1830,7 +1856,7 @@ export function claudeOptions(input: AgentInput): { options: Record<string, unkn
 			settings: CLAUDE_SETTINGS,
 			settingsDelivery: "initialize",
 			strictMcpConfig: true,
-			mcpServers: { ...claudeServers, [MCP_SERVER]: { type: "stdio", command: mcp.command, args: [...mcp.args], env: { ...mcp.env } } },
+			mcpServers: { ...claudeServers, ...Object.fromEntries(addedServers.map((s) => [s.name, openServer(s).claude])), [MCP_SERVER]: { type: "stdio", command: mcp.command, args: [...mcp.args], env: { ...mcp.env } } },
 			mcpServersDelivery: "initialize",
 			plugins: [{ type: "local", path: pluginDir }],
 			systemPrompt: { type: "preset", preset: "claude_code", append: prompt },
@@ -1847,23 +1873,28 @@ export function claudeOptions(input: AgentInput): { options: Record<string, unkn
  * How Lokkit starts `codex app-server` under the sandbox rule, and the thread request that opens the
  * session: `thread/start` with danger-full-access, approval never and the mode prompt, or
  * `thread/resume` of the saved thread. One `config.mcp_servers` table holds the relay and every
- * server from the user's config turned off, except allowlisted ones: a second nested table would
- * replace the first (M7 task 3, P8).
+ * server from the user's config turned off, except allowlisted ones, and those added in Lokkit: a second
+ * nested table would replace the first (M7 task 3, P8). It goes over stdin, so no key is an argument.
  */
 export function codexLaunch(input: AgentInput): { command: string; args: string[]; cwd: string; env: Record<string, string>; method: "thread/start" | "thread/resume"; params: Record<string, unknown> } {
 	const env = checkAgentInput(input);
-	const { form, cwd, bin, prompt, mcp, dataDir, conversation, codexServers, codexAllowed = [], model, effort } = input;
+	const { form, cwd, bin, prompt, mcp, dataDir, conversation, codexServers, codexAllowed = [], addedServers = [], model, effort } = input;
 	if (input.pluginDir !== undefined || input.claudeServers !== undefined) throw new Error("a Codex session carries no plugin folder or Claude servers");
 	if (!Array.isArray(codexServers)) throw new Error("codexServers must be the list of configured server names");
 	if (codexServers.includes(MCP_SERVER)) {
 		throw new Error(`Your Codex configuration already has an MCP server named "${MCP_SERVER}", which Lokkit needs for its own. Rename or remove it to use Codex in Lokkit.`);
 	}
-	if (codexAllowed.length > 0 && (!isMcpAllowlist(codexAllowed) || !codexAllowed.every((name) => codexServers.includes(name)))) throw new Error("an allowed MCP server isn't in Codex's list");
+	const added = addedServers.map((s) => s.name);
+	if (!launchable([...codexAllowed, ...added]) || !codexAllowed.every((name) => codexServers.includes(name))) throw new Error("an allowed MCP server isn't in Codex's list");
+	// Codex merges a table with its own of the same name, so a project's file could add to the user's server.
+	const taken = added.find((name) => codexServers.includes(name));
+	if (taken !== undefined) throw new Error(`Codex's settings, yours or this project's, also have an MCP server named ${taken}, so Lokkit won't start Codex with the one you added. Rename or remove one of them.`);
 	if (form === "resume" ? typeof conversation !== "string" || !UUID.test(conversation) : conversation !== undefined) {
 		throw new Error(form === "resume" ? "a Codex resume needs the thread's id" : "a new Codex thread gets its id from Codex");
 	}
 	const servers: Record<string, unknown> = {};
 	for (const name of codexServers) servers[tomlKey(name)] = codexAllowed.includes(name) ? { default_tools_approval_mode: "approve" } : { enabled: false };
+	for (const server of addedServers) servers[tomlKey(server.name)] = openServer(server).codex;
 	servers[MCP_SERVER] = { command: mcp.command, args: [...mcp.args], env: { ...mcp.env }, default_tools_approval_mode: "approve" };
 	// The conversation's model goes on thread/start and thread/resume, and its effort through config on a
 	// new thread (probe P14). codex.ts also sends both on every turn/start: a resume that changes the

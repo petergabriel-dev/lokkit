@@ -1251,6 +1251,10 @@ test("settings.json: added servers and those on for all projects are kept beside
 	store.setMcpAllowlist("/tmp/one", ["b", "a"]);
 	store.snapshot("/tmp/two");
 	assert.deepEqual(store.allowlists(), [{ path: "/tmp/one", names: ["a", "b"] }]);
+	// What runs in a project: its own list, then everyone's. A file that can't be read turns on nothing for all.
+	assert.deepEqual([store.serversOn("/tmp/one"), store.serversOn("/tmp/two")], [["a", "b"], []]);
+	store.setConnections({ servers: [], everywhere: ["b", "c"] });
+	assert.deepEqual([store.serversOn("/tmp/one"), store.serversOn("/tmp/two")], [["a", "b", "c"], ["b", "c"]]);
 });
 
 test("timed: appending one event to a 10 MiB log takes under 5 ms; reading a 5 MiB log under 500 ms", (t) => {

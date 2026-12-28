@@ -10,7 +10,7 @@ import { BuildActions } from "./actions.ts";
 import { Builds, UNCOMMITTED_REFUSAL } from "./builds.ts";
 import { Git } from "./git.ts";
 import { Orders } from "./orders.ts";
-import { worktreesRoot, type ClaudeServer, type CodexServer, type Confirmation, type ConnectionScope, type ServerInput, type SessionResult } from "./policy.ts";
+import { worktreesRoot, type ClaudeServer, type CodexServer, type Confirmation, type ConnectionScope, type ServerInput, type ServerTrouble, type SessionResult } from "./policy.ts";
 import type { BuildTarget } from "./sessions.ts";
 import { projectKey, Store } from "./store.ts";
 
@@ -91,6 +91,9 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 	const state = {
 		/** The Electron process refuses to encrypt. */
 		noKeys: false,
+		/** What Sessions says is wrong with this project's servers, and the names it was told changed. */
+		trouble: new Map<string, ServerTrouble>(),
+		changed: [] as string[],
 		session: SESSION as SessionResult, answers: [] as (boolean | Error)[], during: undefined as (() => unknown) | undefined,
 		// The user's own MCP servers, as Sessions.userMcpServers reads them (row 43).
 		mcp: { claude: {} as Record<string, ClaudeServer>, codex: [] as CodexServer[] },
@@ -139,7 +142,7 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 	const actions = new BuildActions({
 		store, builds, git,
 		encrypt: async (text) => (log.push("encrypt"), state.noKeys ? { ok: false, error: "no keys" } : { ok: true, encrypted: Buffer.from(`enc:${text}`).toString("base64") }),
-		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), userMcpServers: async () => structuredClone(state.mcp),
+		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), userMcpServers: async () => structuredClone(state.mcp), serverTrouble: () => state.trouble, serverChanged: (name) => void state.changed.push(name),
 			waitForCheckout: (_project, what, owner) => {
 				log.push("sessions.waitForCheckout");
 				const key = "build" in what ? what.build : "docs";
@@ -715,6 +718,11 @@ test("a server on for all projects: the project lists stay as they were under it
 	assert.deepEqual(await scopes(project), [["docs", "off", "app-other", "app-third"], ["github", "all"]]);
 	assert.deepEqual((await scopes(`${project}-later`)).at(-1), ["github", "all"], "one opened later too");
 
+	// What's wrong with a server shows where it is on.
+	state.trouble = new Map([["github", "start"], ["docs", "key"]]);
+	const rows = await actions.connections(project);
+	assert.deepEqual(rows.ok && rows.servers.map((s) => [s.name, s.trouble]), [["docs", undefined], ["github", "start"]]);
+
 	// To this project: narrower, so nothing is asked, here or for the list that comes back.
 	assert.deepEqual(await actions.setConnection(7, project, { name: "github", scope: "one" }), { ok: true, scope: "one" });
 	assert.deepEqual(await scopes(other), [["docs", "one", "app-third"], ["github", "one", "app"]]);
@@ -723,6 +731,7 @@ test("a server on for all projects: the project lists stay as they were under it
 	assert.deepEqual(await actions.setConnection(7, project, { name: "github", scope: "off" }), { ok: true, scope: "off" });
 	assert.deepEqual([store.connections().everywhere, store.snapshot(project).mcpAllowlist, store.snapshot(other).mcpAllowlist], [[], undefined, ["docs", "github"]]);
 	assert.equal(count("confirm"), 2);
+	assert.deepEqual(state.changed, ["github", "github", "github", "github"], "each saved change ends what was wrong with it");
 });
 
 test("both limits: 16 servers on in one project, 16 more for all, refused before any dialog", async (t) => {

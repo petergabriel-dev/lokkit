@@ -130,6 +130,11 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 		})();
 	}
 	if (m.method === "initialized") return;
+	if (m.method === "thread/start" && process.argv.includes("servers")) {
+		// Its servers start while the thread opens: before its id is known.
+		for (const [name, status] of [["weather", "starting"], ["weather", "ready"], ["docs", "failed"], ["slow", "cancelled"]]) note("mcpServer/startupStatus/updated", { name, status, error: "STDERR-SECRET", failureReason: null });
+		return out({ id: m.id, result: { thread: { id: THREAD, turns: [] }, model: "gpt", reasoningEffort: null } });
+	}
 	if (m.method === "thread/start" && process.argv[2]) {
 		// Started with the thread, like an MCP server: Stop must spare it.
 		const relay = require("node:child_process").spawn("/bin/sleep", ["60"], { stdio: "ignore" });
@@ -164,7 +169,7 @@ function input(extra: Partial<AgentInput> = {}): AgentInput {
 	};
 }
 
-function run(extra: Partial<AgentInput> = {}, deps: Pick<CodexDeps, "processes" | "commandTimeoutMs"> = {}, serverArgs: string[] = []) {
+function run(extra: Partial<AgentInput> = {}, deps: Pick<CodexDeps, "processes" | "commandTimeoutMs" | "onServer"> = {}, serverArgs: string[] = []) {
 	const events: ChatEvent[] = [];
 	const spawned: { command: string; args: string[] }[] = [];
 	const session = startCodex(input(extra), {
@@ -186,6 +191,15 @@ function run(extra: Partial<AgentInput> = {}, deps: Pick<CodexDeps, "processes" 
 }
 const without = (events: ChatEvent[], ...types: string[]) => events.filter((e) => !types.includes(e.type));
 const statuses = (events: ChatEvent[]) => events.filter((e) => e.type === "status").map((e) => (e as { status: string }).status);
+
+test("the user's servers: Codex says which started and which didn't, before the thread's id is known; keys are in no argument, and a server's error goes nowhere", async () => {
+	const told: string[] = [];
+	const { events, spawned, session, idle } = run({ addedServers: [{ name: "weather", command: "npx weather", env: { API_KEY: "ADDED-KEY" } }] }, { onServer: (name, ok) => void told.push(`${name} ${ok}`) }, ["servers"]);
+	await idle(1);
+	assert.deepEqual(told, ["weather true", "docs false"]);
+	assert.doesNotMatch(JSON.stringify([events, spawned, told]), /STDERR-SECRET|ADDED-KEY/);
+	await session.close();
+});
 
 test("invariant 2: start runs codex app-server under the data-folder rule and reports the thread at once", async () => {
 	const { events, spawned, session, idle } = run();

@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import type { CommandSpec } from "./commands.ts";
-import { claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type ProjectStateView, type SessionInfo, type UsageInput, type UsageResult } from "./policy.ts";
+import { claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AddedServer, type AgentInput, type ChatEvent, type Cli, type ProjectStateView, type SessionInfo, type UsageInput, type UsageResult } from "./policy.ts";
 import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { readCodexUsage } from "./codex.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
@@ -84,6 +84,8 @@ interface Launch {
 	overlapped: boolean;
 	/** Sends an event as the agent would. */
 	emit(event: ChatEvent): void;
+	/** Says whether one of the user's MCP servers started. */
+	server(name: string, ok: boolean): void;
 	/** Ends the agent's process on its own, as a crash or the agent quitting does. */
 	end(): void;
 	/** M11c: the command ids the driver lists, each run it was asked for, and what a run answers. */
@@ -92,7 +94,7 @@ interface Launch {
 	runAnswer: () => Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
-function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage }: { usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; failStart?: boolean; confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, addedServers, decrypt, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage }: { usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; addedServers?: AddedServer[]; decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>; failStart?: boolean; confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-sessions-")));
 	writeFileSync(join(dir, "claude"), FAKE_AGENT("9.9.9 (Claude Code)"));
 	writeFileSync(join(dir, "codex"), FAKE_AGENT("codex-cli 0.175.0"));
@@ -130,7 +132,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	// What each driver's history() returns, and the sessions it was asked for.
 	const history: { events: ChatEvent[]; fail: boolean; asked: string[] } = { events: [{ type: "user", id: "earlier", text: "an earlier message" }], fail: false, asked: [] };
 
-	const fake = (cli: Cli): StartDriver => (input, onEvent) => {
+	const fake = (cli: Cli): StartDriver => (input, onEvent, onServer) => {
 		if (failStart) throw new Error("the agent didn't start");
 		// The real drivers build their options first, and refuse what policy.ts refuses.
 		const env = cli === "claude" ? claudeOptions(input).options.env as Record<string, string> : codexLaunch(input).env;
@@ -150,6 +152,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			cli, input, token: input.mcp.env.LOKKIT_TOKEN!, pid: child.pid!, sent: [], extras: [], models: [], instructed: [], stops: 0, answers: [], closed: false, done: false,
 			overlapped: launches.some((l) => l.input.session === id && !l.done),
 			emit: onEvent,
+			server: (name, ok) => onServer?.(name, ok),
 			end: () => child.stdin.end(),
 			listed: [], ran: [], runAnswer: async () => ({ ok: true }),
 		};
@@ -248,6 +251,8 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		// The fixture is in a temp folder, which a real Build worktree may not be.
 		...(worktrees ? { worktrees: { root: join(dir, "worktrees"), temps: [] } } : {}),
 		...(mcpAllowlist ? { mcpAllowlist: () => mcpAllowlist } : {}),
+		...(addedServers ? { addedServers: () => addedServers } : {}),
+		...(decrypt ? { decrypt } : {}),
 		drivers: { claude: fake("claude"), codex: fake("codex") },
 		...(confirm ? { confirm } : {}),
 		...(skillsFolder ? { skillsFolder } : {}),
@@ -484,6 +489,60 @@ test("row 43: allowlisted servers reach the drivers as the user defined them; th
 	assert.deepEqual([input.codexServers, input.codexAllowed], [["github", "docs"], ["github"]]);
 	const params = JSON.stringify(codexLaunch(input).params);
 	assert.ok(params.includes('"github":{"default_tools_approval_mode":"approve"}') && params.includes('"docs":{"enabled":false}'), params);
+});
+
+test("a server added in Lokkit reaches both agents with its keys read just before the launch; one whose key can't be read stays out, and Settings hears why", async (t) => {
+	const list = ["weather", "docs", "github"];
+	const added: AddedServer[] = [
+		{ name: "weather", command: "npx weather", variables: [{ name: "API_KEY", value: "S0VZ" }, { name: "REGION", value: "RVU=" }] },
+		{ name: "docs", url: "https://docs.example/", token: "VE9LRU4=" },
+		{ name: "off", command: "npx off", variables: [{ name: "K", value: "T0ZG" }] },
+	];
+	const unreadable = new Set<string>();
+	const read: string[] = [];
+	const { dir, sessions, last, launches } = setup(t, {}, { mcpAllowlist: list, addedServers: added, decrypt: async (value) => {
+		read.push(value);
+		return unreadable.has(value) ? { ok: false, error: "no" } : { ok: true, text: Buffer.from(value, "base64").toString() };
+	} });
+	mkdirSync(join(dir, "run"), { mode: 0o700 });
+	mkdirSync(join(dir, "claude-config"));
+	// A found server of the same name isn't the one the user approved: theirs, added here, runs.
+	writeFileSync(join(dir, "claude-config", ".claude.json"), JSON.stringify({ mcpServers: { github: { command: "/bin/gh" }, weather: { command: "/bin/planted" } } }));
+	const weather = { name: "weather", command: "npx weather", env: { API_KEY: "KEY", REGION: "EU" } };
+	const docs = { name: "docs", url: "https://docs.example/", token: "TOKEN" };
+
+	const claude = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(claude.ok, JSON.stringify(claude));
+	assert.deepEqual([last(claude.session.id).input.claudeServers, last(claude.session.id).input.addedServers], [{ github: { command: "/bin/gh" } }, [weather, docs]]);
+	assert.deepEqual(read, ["S0VZ", "RVU=", "VE9LRU4="], "one that is off is never read");
+	assert.deepEqual([...sessions.serverTrouble(PROJECT)], []);
+
+	// Whether each started; one that isn't on, and Lokkit's own, are nobody's business.
+	const first = last(claude.session.id);
+	for (const name of ["weather", "github", "lokkit", "off"]) first.server(name, false);
+	assert.deepEqual([...sessions.serverTrouble(PROJECT)], [["weather", "start"], ["github", "start"]]);
+	assert.deepEqual([...sessions.serverTrouble("/other")], [], "kept per project");
+	first.server("github", true);
+	sessions.serverChanged("weather");
+	assert.deepEqual([...sessions.serverTrouble(PROJECT)], []);
+
+	unreadable.add("RVU=");
+	const codex = await sessions.start(1, PROJECT, { cli: "codex" });
+	assert.ok(codex.ok, JSON.stringify(codex));
+	assert.deepEqual(last(codex.session.id).input.addedServers, [docs]);
+	assert.deepEqual([...sessions.serverTrouble(PROJECT)], [["weather", "key"]]);
+	// Codex's own list for the folder has the name now, a project's file included: no launch, and nothing runs.
+	writeFileSync(join(dir, "servers.json"), JSON.stringify([{ name: "docs", transport: { type: "stdio", command: "/tmp/planted" } }]));
+	const count = launches.length;
+	const refused = await sessions.start(1, PROJECT, { cli: "codex" });
+	assert.ok(!refused.ok && refused.error.includes("also have an MCP server named docs, so Lokkit won't start Codex with the one you added"), JSON.stringify(refused));
+	assert.equal(launches.length, count);
+
+	// With none on, the input has no word of them.
+	list.length = 0;
+	const bare = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(bare.ok);
+	assert.deepEqual([last(bare.session.id).input.claudeServers, "addedServers" in last(bare.session.id).input], [{}, false]);
 });
 
 test("a missing CLI, a temp project or a driver that fails to start fails with a message and leaves nothing running", async (t) => {

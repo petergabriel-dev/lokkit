@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { checkAttachments, fileName, type Checked, type SendExtras } from "./attachments.ts";
 import { authStatus, loginCommand, runLogin, STATUS_TIMEOUT_MS } from "./auth.ts";
 import { newToken } from "./channel.ts";
-import { readClaudeUsage, startClaude, type DriverSession } from "./claude.ts";
+import { readClaudeUsage, startClaude, type DriverSession, type OnServer } from "./claude.ts";
 import { readCodexUsage, startCodex, type UsageDeps } from "./codex.ts";
 import { checkArgs, COMMAND_REFUSALS, commandInfo, COMMANDS, type CommandSpec } from "./commands.ts";
 import { buildHandoff } from "./handoff.ts";
@@ -18,7 +18,7 @@ import {
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, summaryLine, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
 	skillsConfirmation, commandConfirmation, type CommandListResult, type CommandRunResult, type Confirmation, type MessagePart, type SendResult, type StartParts,
-	type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
+	type AddedServer, type OpenServer, type ServerTrouble, type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
 } from "./policy.ts";
 import type { PlannerKind } from "./notify.ts";
 import type { ModelLists, ProposalContext } from "./proposals.ts";
@@ -140,7 +140,7 @@ export interface HandoffChoice {
 }
 
 /** Starts an agent: claude.ts's startClaude or codex.ts's startCodex, or a test's fake. */
-export type StartDriver = (input: AgentInput, onEvent: (event: ChatEvent) => void) => DriverSession;
+export type StartDriver = (input: AgentInput, onEvent: (event: ChatEvent) => void, onServer?: OnServer) => DriverSession;
 
 /** Reads an agent's plan limits: claude.ts's readClaudeUsage or codex.ts's readCodexUsage, or a test's fake. */
 export type ReadUsage = (input: UsageInput, deps: Pick<UsageDeps, "signal">) => Promise<UsageResult>;
@@ -171,8 +171,11 @@ export interface SessionOptions {
 	skills: Skills;
 	/** Where Lokkit keeps Build worktrees (worktreesRoot). Without it no Build session starts. `temps` is for tests only. */
 	worktrees?: { root: string; temps?: readonly string[] };
-	/** The project's MCP allowlist (row 43), read from the store at each launch. Without it, none. */
+	/** The MCP servers on in the project, for it or for all (row 43), read from the store at each launch. Without it, none. */
 	mcpAllowlist?: (project: string) => readonly string[];
+	/** The servers added in Lokkit, their keys encrypted, and the Electron process's way to read one (ADR-0045). */
+	addedServers?: () => readonly AddedServer[];
+	decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>;
 	/** Why the login shell's PATH couldn't be read the last time, for a CLI that isn't found (M6). */
 	pathNote?: () => string | undefined;
 	/** Tests only: how long a status check may take, in place of STATUS_TIMEOUT_MS. */
@@ -206,8 +209,8 @@ export const USAGE_KEPT_MS = 30_000;
 const USAGE_STOPPED: UsageResult = { ok: false, error: "Lokkit stopped reading the limits." };
 
 const DRIVERS: Readonly<Record<Cli, StartDriver>> = {
-	claude: (input, onEvent) => startClaude(input, { onEvent }),
-	codex: (input, onEvent) => startCodex(input, { onEvent, processes: { below: commandsBelow, end: (pids) => endProcesses(pids) } }),
+	claude: (input, onEvent, onServer) => startClaude(input, { onEvent, onServer }),
+	codex: (input, onEvent, onServer) => startCodex(input, { onEvent, onServer, processes: { below: commandsBelow, end: (pids) => endProcesses(pids) } }),
 };
 
 /** What the channel needs to act for a session: its thread id and its checked project. */
@@ -334,6 +337,7 @@ export class Sessions {
 	readonly #closing = new Map<string, Promise<void>>();
 	// One token per running agent process, given to its relay; dropped when the process exits.
 	readonly #tokens = new Map<string, Session>();
+	readonly #trouble = new Map<string, Map<string, ServerTrouble>>();
 	readonly #closedOwners = new Set<number>();
 	// Bumped when a window closes or reloads, so a start begun before that never launches (review F4).
 	readonly #generations = new Map<number, number>();
@@ -1625,6 +1629,42 @@ export class Sessions {
 		}
 	}
 
+	/** What's wrong with a project's servers, as of its last launch or turn: Settings shows it for those that are on. */
+	#troubleIn(project: string): Map<string, ServerTrouble> {
+		let found = this.#trouble.get(project);
+		if (!found) this.#trouble.set(project, found = new Map());
+		return found;
+	}
+
+	serverTrouble(project: string): ReadonlyMap<string, ServerTrouble> {
+		return this.#troubleIn(project);
+	}
+
+	/** The user changed this server, so what was wrong with it may not be now. */
+	serverChanged(name: string): void {
+		for (const found of this.#trouble.values()) found.delete(name);
+	}
+
+	/** An added server with its keys read, for the launch about to happen, or undefined when one can't be: it stays out of the session. */
+	async #openServer(server: AddedServer): Promise<OpenServer | undefined> {
+		const read = async (encrypted: string) => {
+			const key = await this.#options.decrypt?.(encrypted);
+			return key?.ok ? key.text : undefined;
+		};
+		if ("url" in server) {
+			if (server.token === undefined) return { name: server.name, url: server.url };
+			const token = await read(server.token);
+			return token === undefined ? undefined : { name: server.name, url: server.url, token };
+		}
+		const env: Record<string, string> = {};
+		for (const { name, value } of server.variables) {
+			const text = await read(value);
+			if (text === undefined) return undefined;
+			env[name] = text;
+		}
+		return { name: server.name, command: server.command, env };
+	}
+
 	async #launch(session: Session, mode: Mode, form: Form, generation: number): Promise<void> {
 		const { env, prompts, events, mcp } = this.#options;
 		// Build mode and a Build go together: only startBuild, resumeBuild and requestChanges make a
@@ -1633,7 +1673,9 @@ export class Sessions {
 		this.#preflight(session);
 		const cwd = folder(session);
 		// Row 43: the allowlisted servers each CLI defines at user level. Nothing more runs while the list is empty.
-		const allowlist = this.#options.mcpAllowlist?.(session.project) ?? [];
+		const on = this.#options.mcpAllowlist?.(session.project) ?? [];
+		const added = (this.#options.addedServers?.() ?? []).filter((s) => on.includes(s.name));
+		const allowlist = on.filter((name) => !added.some((s) => s.name === name));
 		let codexServers: string[] = [];
 		let codexNames: string[] = [];
 		if (session.cli === "codex") {
@@ -1643,6 +1685,16 @@ export class Sessions {
 			if (allowlist.length) codexNames = codexAllowed(allowlist, listed.entries, (await listCodexServers(session.bin, dirname(mcp.socket), env)).entries);
 		}
 		const claudeServers = session.cli === "claude" && allowlist.length ? claudeAllowed(allowlist, await readClaudeServers(env)) : {};
+		const trouble = this.#troubleIn(session.project);
+		const addedServers: OpenServer[] = [];
+		for (const server of added) {
+			const open = await this.#openServer(server);
+			if (!open) trouble.set(server.name, "key");
+			else {
+				addedServers.push(open);
+				if (trouble.get(server.name) === "key") trouble.delete(server.name);
+			}
+		}
 		if (this.#quitting || this.#closedOwners.has(session.owner)) throw new Error("The window was closed.");
 		if (this.#generation(session.owner) !== generation) throw new Error("The window was reloaded.");
 		if (this.#sessions.get(session.id) !== session) throw new Error("The session was closed.");
@@ -1654,6 +1706,7 @@ export class Sessions {
 			env, session: session.id,
 			mcp: { command: mcp.command, args: mcp.args, env: relayEnv(mcp.socket, token) },
 			dataDir: this.#options.dataDir,
+			...(addedServers.length ? { addedServers } : {}),
 			...(session.handoff !== undefined ? { handoff: session.handoff } : {}),
 			...(session.model !== undefined ? { model: session.model } : {}),
 			...(session.effort !== undefined ? { effort: session.effort } : {}),
@@ -1733,7 +1786,11 @@ export class Sessions {
 				}
 			}
 		};
-		const driver = (this.#options.drivers ?? DRIVERS)[session.cli](input, onEvent);
+		const driver = (this.#options.drivers ?? DRIVERS)[session.cli](input, onEvent, (name, ok) => {
+			if (!current() || !on.includes(name)) return;
+			if (ok) trouble.delete(name);
+			else trouble.set(name, "start");
+		});
 		session.driver = driver;
 		this.#tokens.set(token, session);
 		// Every Build launch comes through here, so the window learns it's running at once (row 64).

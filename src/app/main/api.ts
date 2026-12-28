@@ -174,6 +174,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	let pathNote: string | undefined;
 	let stopping: Promise<void> | undefined;
 	const confirm = confirmOver(peer);
+	const secrets = secretsOver(peer);
 
 	/**
 	 * Reads the login shell's PATH again, for a program installed since the last read. A failure keeps the PATH and
@@ -339,7 +340,9 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				skills: options.skills,
 				worktrees,
 				// Row 43: set only through actions.ts, after the user confirms a wider choice.
-				mcpAllowlist: (project) => store.snapshot(project).mcpAllowlist ?? [],
+				mcpAllowlist: (project) => store.serversOn(project),
+				addedServers: () => store.connections().servers,
+				decrypt: secrets.decrypt,
 				// M9a: what Home's PlanHandoff card offers first; set through the window's requests only.
 				plannerDefault: (project) => store.snapshot(project).defaults?.planner,
 				pathNote: note,
@@ -352,7 +355,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			// confirmation in a native dialog in the Electron process (invariants 1 and 10).
 			orders = new Orders({ store, sessions, notify: (project, title, kind) => notify(project, kind, notificationBody(basename(project), title, kind)), push: pushState });
 			// ADR-0042: the ordered approve and merge mark what's in flight and stop orders through orders.ts.
-			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secretsOver(peer).encrypt });
+			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secrets.encrypt });
 			offers = new Offers({ store, git, sessions });
 			const offered = offers;
 			const ordering = orders;

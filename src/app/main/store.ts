@@ -1086,6 +1086,11 @@ export class Store {
 		this.#writeSettings(this.#settings().settings, { servers, everywhere: [...everywhere].sort() });
 	}
 
+	/** The servers that run in a project: its own list, then those on for all projects. */
+	serversOn(project: string): string[] {
+		return [...new Set([...this.snapshot(project).mcpAllowlist ?? [], ...this.#settings().everywhere])];
+	}
+
 	/** Every saved project's own list of servers that are on, for "Also on in". One whose state can't be read has none here. */
 	allowlists(): { path: string; names: string[] }[] {
 		return this.#saved().flatMap(({ path, state }) => state?.mcpAllowlist ? [{ path, names: state.mcpAllowlist }] : []);

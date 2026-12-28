@@ -6,6 +6,7 @@
 import { getSessionMessages, query, type EffortLevel, type Options, type PermissionResult, type SDKMessage, type SDKUserMessage, type SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { sentText, userEvent, type SendExtras } from "./attachments.ts";
 import { checkArgs, claudeCommands, claudeCommandText, COMMAND_REFUSALS, COMMAND_TIMEOUT_MS, commandSpec, slashLeading, type CommandResult, type RunningCommand } from "./commands.ts";
 import { readUsage, type UsageDeps } from "./codex.ts";
@@ -54,9 +55,15 @@ export interface DriverSession {
 	readonly exited: Promise<void>;
 }
 
+/** Told that one of the user's MCP servers started, or didn't. Its error stays in the driver: it can hold what the server printed. */
+export type OnServer = (name: string, ok: boolean) => void;
+
 export interface ClaudeDeps {
 	/** Every event, already checked by chatEvent. */
 	onEvent(event: ChatEvent): void;
+	onServer?: OnServer;
+	/** Tests shorten it: the wait between two reads while a server is still starting. */
+	serverWaitMs?: number;
 	/** Tests inject fakes; Lokkit uses the SDK's. */
 	query?: typeof query;
 	getSessionMessages?: typeof getSessionMessages;
@@ -160,6 +167,26 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 		emit({ type: "command", id: run.row, name: run.name, state, ...(detail ? { detail } : {}), ...(error ? { error } : {}) });
 	};
 
+	// How the user's own servers are, until none is still starting, at most 30 reads: at the launch, then after each turn.
+	const servers = new Set([...Object.keys(input.claudeServers ?? {}), ...(input.addedServers ?? []).map((s) => s.name)]);
+	let checking = servers.size === 0 || !deps.onServer;
+	const checkServers = async () => {
+		if (checking) return;
+		checking = true;
+		try {
+			for (let tries = 0; tries < 30 && !ended; tries++) {
+				const mine = (await q.mcpServerStatus()).filter((s) => servers.has(s.name));
+				for (const { name, status } of mine) if (status === "connected" || status === "failed") deps.onServer!(name, status === "connected");
+				if (!mine.some((s) => s.status === "pending")) break;
+				await delay(deps.serverWaitMs ?? 1000, undefined, { ref: false });
+			}
+		} catch {
+			// No answer, or the session ended: nothing to say about them.
+		}
+		checking = false;
+	};
+	void checkServers();
+
 	const push = (text: string, images: SendExtras["images"] = []) => {
 		working = true;
 		// Text that would dispatch as a command reaches the model as written (P20a, P20b).
@@ -169,6 +196,7 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 	const endTurn = () => {
 		working = false;
 		stopping = false;
+		void checkServers();
 		const next = held.shift();
 		if (next !== undefined) push(next.text, next.images);
 		else status("idle");

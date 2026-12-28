@@ -31,7 +31,7 @@ export interface ActionsOptions {
 	store: Store;
 	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard"
 		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
-	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests">;
+	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests">;
 	/** ADR-0042: what's in flight, and stopping an order with its notice. */
 	orders: Pick<Orders, "fly" | "landed" | "acted" | "stop" | "testing" | "tested">;
 	/** Docs setup's reads, and its one commit. */
@@ -510,10 +510,12 @@ export class BuildActions {
 			const now = this.#now(found);
 			const views = serverViews(found.claude, found.codex, now.servers);
 			const gone = [...new Set([...now.everywhere, ...listOf(now, project)])].filter((name) => !views.some((v) => v.name === name)).sort();
+			const troubles = this.#o.sessions.serverTrouble(project);
 			const row = (view: McpServerView) => {
 				const on = places(now, view.name);
-				return on === "all" ? { ...view, scope: "all" as const, alsoOn: [] }
-					: { ...view, scope: on.includes(project) ? "one" as const : "off" as const, alsoOn: on.filter((path) => path !== project).map((path) => basename(path)) };
+				const trouble = on === "all" || on.includes(project) ? troubles.get(view.name) : undefined;
+				return on === "all" ? { ...view, scope: "all" as const, alsoOn: [], ...(trouble ? { trouble } : {}) }
+					: { ...view, ...(trouble ? { trouble } : {}), scope: on.includes(project) ? "one" as const : "off" as const, alsoOn: on.filter((path) => path !== project).map((path) => basename(path)) };
 			};
 			return { ok: true, servers: [...views.map(row), ...gone.map((name) => ({ ...row({ name, clis: [], command: "" }), gone: true as const }))] };
 		});
@@ -534,6 +536,7 @@ export class BuildActions {
 				const where = wider(places(now, name), places(next, name));
 				return { next, ...(view && where.length ? { confirm: serverConfirmation(view, shownPlaces(where)) } : {}), seen: definition(now, name) };
 			});
+			if (!failed) this.#o.sessions.serverChanged(name);
 			return failed ?? { ok: true, scope };
 		});
 	}
@@ -578,6 +581,7 @@ export class BuildActions {
 				const where = JSON.stringify(old) === JSON.stringify(server) ? wider(places(now, name), after) : after;
 				return { next, ...(where.length ? { confirm: serverConfirmation(serverViews({}, [], [server])[0]!, shownPlaces(where)) } : {}), seen: old ?? null };
 			});
+			if (!failed) this.#o.sessions.serverChanged(name);
 			return failed ?? { ok: true, name };
 		});
 	}

@@ -13,7 +13,7 @@ import {
 	tomlKey, viewOptions, windowOptions, parseNoteAction, parseTabId, parseTabReport, MAX_TAB_COUNT, SETTINGS_SECTIONS, STRIP_HEIGHT, type Form, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, relinkConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
-	claudeAllowed, claudeConfigPath, codexAllowed, commandWords, isServerList, MCP_NAME, mcpServerViews, parseServerRemove, parseServerSave, removeServerConfirmation, serverAddress, serverConfirmation, serverInputError, serverViews, type AddedServer, type ServerInput, parseClaudeServers, parseCodexEntries, OUTSIDE_LINKS, parseAppSetting, parseOutsideLink, parseConnection, parseSettingsDefaults, readClaudeServers,
+	claudeAllowed, claudeConfigPath, codexAllowed, commandWords, isServerList, MCP_NAME, mcpServerViews, parseServerRemove, parseServerSave, removeServerConfirmation, serverAddress, serverConfirmation, serverInputError, serverViews, type AddedServer, type OpenServer, type ServerInput, parseClaudeServers, parseCodexEntries, OUTSIDE_LINKS, parseAppSetting, parseOutsideLink, parseConnection, parseSettingsDefaults, readClaudeServers,
 	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
@@ -1063,7 +1063,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	assert.ok(main.includes('peer.handle("confirm", (params) => {') && main.includes("return confirm(owner, confirmation);"));
 	// The server asks through confirmOver, where only a true answer is yes.
 	assert.ok(api.includes('return await peer.request("confirm", { owner, confirmation }) === true;'));
-	assert.ok(api.includes("new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secretsOver(peer).encrypt })") && api.includes("const confirm = confirmOver(peer);"));
+	assert.ok(api.includes("new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secrets.encrypt })") && api.includes("const secrets = secretsOver(peer);") && api.includes("const confirm = confirmOver(peer);"));
 	// Docs setup: the window sends nothing, and the server reads its project; the state is sent again after.
 	const docs = api.slice(api.indexOf('window("docs:init"'), api.indexOf("\n\t});", api.indexOf('window("docs:init"')));
 	assert.ok(docs.includes("build(owner, project, payload === undefined, (owner, project) => actions.initDocs(owner, project))") && docs.includes("pushState(project)"), docs);
@@ -1177,7 +1177,8 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	]) assert.ok(preload.includes(call), call);
 	// Row 43: a definition is read in actions.ts only, which answers a page with its own views: never env, args, headers or a key.
 	assert.equal(api.split("userMcpServers(").length, 1, "api.ts never reads them");
-	assert.ok(!api.includes("store.connections(") && !api.includes("allowlists("), "nor the saved ones");
+	assert.equal(api.split("store.connections(").length, 2, "the saved ones are read here for a launch only");
+	assert.ok(api.includes("addedServers: () => store.connections().servers,") && !api.includes("allowlists("));
 	assert.equal(main.split("userMcpServers(").length, 1, "main never reads them");
 });
 
@@ -1327,6 +1328,49 @@ test("invariant 2: every Codex app-server starts under the rule, with full acces
 			}
 		}
 	}
+});
+
+test("rules 2 and 6: both agents get exactly the servers that are on, keys included and only over stdin; with nothing on, their options are as before", () => {
+	const github = { type: "stdio", command: "/usr/local/bin/gh-mcp", args: ["--x"], env: { TOKEN: "FOUND-KEY" } };
+	const weather: OpenServer = { name: "weather", command: "npx -y 'weather mcp' --k=v", env: { API_KEY: "ADDED-KEY" } };
+	const docs: OpenServer = { name: "docs", url: "https://docs.example/mcp", token: "ADDED-TOKEN" };
+	const open: OpenServer = { name: "open", url: "http://open.example/" };
+	const relay = { command: MCP.command, args: MCP.args, env: MCP.env };
+	const approve = { default_tools_approval_mode: "approve" };
+	for (const mode of LAUNCH_MODES) for (const form of FORMS) {
+		// Nothing on.
+		assert.deepEqual(claudeOptions(claudeAgent(mode, form, { claudeServers: {}, addedServers: [] })), claudeOptions(claudeAgent(mode, form)));
+		assert.deepEqual(codexLaunch(codexAgent(mode, form, { codexAllowed: [], addedServers: [] })), codexLaunch(codexAgent(mode, form)));
+
+		const claude: Record<string, unknown> = claudeOptions(claudeAgent(mode, form, { claudeServers: { github }, addedServers: [weather, docs, open] })).options;
+		assert.deepEqual(claude.mcpServers, {
+			github, weather: { type: "stdio", command: "npx", args: ["-y", "weather mcp", "--k=v"], env: { API_KEY: "ADDED-KEY" } },
+			docs: { type: "http", url: "https://docs.example/mcp", headers: { Authorization: "Bearer ADDED-TOKEN" } }, open: { type: "http", url: "http://open.example/" },
+			lokkit: { type: "stdio", ...relay },
+		});
+		assert.deepEqual([claude.strictMcpConfig, claude.mcpServersDelivery], [true, "initialize"]);
+		assert.deepEqual({ ...claude, mcpServers: 0 }, { ...claudeOptions(claudeAgent(mode, form)).options, mcpServers: 0 }, "nothing else changes");
+
+		const bare = codexLaunch(codexAgent(mode, form));
+		const codex = codexLaunch(codexAgent(mode, form, { codexAllowed: ["github"], addedServers: [weather, docs, open] }));
+		assert.deepEqual(codex.params.config, { mcp_servers: {
+			github: approve, "my-server_2": { enabled: false },
+			weather: { command: "npx", args: ["-y", "weather mcp", "--k=v"], env: { API_KEY: "ADDED-KEY" }, ...approve },
+			docs: { url: "https://docs.example/mcp", http_headers: { Authorization: "Bearer ADDED-TOKEN" }, ...approve }, open: { url: "http://open.example/", ...approve },
+			lokkit: { ...relay, ...approve },
+		} });
+		assert.deepEqual([codex.command, codex.args, codex.env], [bare.command, bare.args, bare.env], "no key is an argument or in the agent's own environment");
+	}
+	// Each name once, never lokkit, at most the two lists' limits together.
+	const many = (n: number) => Array.from({ length: n }, (_, i): OpenServer => ({ ...weather, name: `s${i}` }));
+	assert.equal(Object.keys(claudeOptions(claudeAgent("home", "start", { addedServers: many(32) })).options.mcpServers as object).length, 33);
+	for (const [claudeServers, addedServers] of [[{}, many(33)], [{ github }, [{ ...weather, name: "github" }]], [{}, [weather, weather]], [{}, [{ ...weather, name: "lokkit" }]]] as const) {
+		assert.throws(() => claudeOptions(claudeAgent("home", "start", { claudeServers, addedServers })), /at most 32 different names, never lokkit/);
+		assert.throws(() => codexLaunch(codexAgent("home", "start", { codexAllowed: Object.keys(claudeServers), addedServers })), /isn't in Codex's list/);
+	}
+	assert.throws(() => claudeOptions(claudeAgent("home", "start", { addedServers: [{ ...weather, command: "a | b" }] })), /weather: its command isn't one it saved/);
+	// Codex merges two tables of one name, so a project's file could add to the user's server.
+	assert.throws(() => codexLaunch(codexAgent("home", "start", { addedServers: [{ ...weather, name: "github" }] })), /also have an MCP server named github, so Lokkit won't start Codex/);
 });
 
 test("invariant 2, row 43: Codex's allowlisted servers stay on with their calls approved; everything else is refused", () => {

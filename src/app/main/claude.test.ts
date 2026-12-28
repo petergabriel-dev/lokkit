@@ -38,6 +38,8 @@ function fakeSdk() {
 		/** M11c: each user message whole, to see client_composed. */
 		messages: [] as Record<string, unknown>[],
 		calls: [] as unknown[][],
+		/** What each mcpServerStatus() returns, the last one again and again: a status by name. */
+		servers: [] as Record<string, string>[],
 		push(...messages: Out[]) {
 			this.queue.push(...messages);
 			this.wake?.();
@@ -68,6 +70,13 @@ function fakeSdk() {
 			supportedModels: async () => {
 				if (!fake.models) throw new Error("no list");
 				return fake.models;
+			},
+			mcpServerStatus: async () => {
+				fake.calls.push(["mcpServerStatus"]);
+				await new Promise((resolve) => setImmediate(resolve));
+				const next = fake.servers.length > 1 ? fake.servers.shift() : fake.servers[0];
+				if (!next) throw new Error("no answer");
+				return Object.entries(next).map(([name, status]) => ({ name, status, error: "STDERR-SECRET" }));
 			},
 			supportedCommands: async () => {
 				if (!fake.commands) throw new Error("no list");
@@ -121,6 +130,57 @@ test("invariant 2: the driver starts the user's claude itself, under the data-fo
 	fake.push(null);
 	child.emit("exit", 0, null);
 	await session.exited;
+});
+
+test("rule 6: the keys of servers added in Lokkit go to claude over stdin, and are in no argument, environment or event", async () => {
+	const spawned: { command: string; args: string[]; env: object }[] = [];
+	const stdin = new PassThrough();
+	let written = "";
+	stdin.on("data", (chunk: Buffer) => (written += chunk.toString()));
+	const child = Object.assign(new EventEmitter(), { pid: 4242, stdin, stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null as number | null, signalCode: null, killed: false, kill: () => true });
+	const events: ChatEvent[] = [];
+	// The SDK itself builds the command line; no process starts.
+	const session = startClaude({ ...INPUT, addedServers: [{ name: "weather", command: "npx weather", env: { API_KEY: "ADDED-KEY" } }, { name: "docs", url: "https://docs.example/", token: "ADDED-TOKEN" }] }, {
+		onEvent: (e) => events.push(e), launch: "L",
+		spawn: ((command: string, args: string[], { env }: { env: object }) => (spawned.push({ command, args, env }), child)) as never,
+	});
+	for (let i = 0; i < 200 && !written.includes("ADDED-TOKEN"); i++) await new Promise((r) => setTimeout(r, 10));
+	assert.ok(written.includes('"API_KEY":"ADDED-KEY"') && written.includes('"Authorization":"Bearer ADDED-TOKEN"'), "both arrive over stdin");
+	assert.equal(spawned.length, 1);
+	assert.ok(spawned[0]!.args.length > 5);
+	assert.doesNotMatch(JSON.stringify([spawned, events]), /ADDED-KEY|ADDED-TOKEN/);
+	child.exitCode = 0;
+	child.stdout.end();
+	child.emit("exit", 0, null);
+	await session.close();
+});
+
+test("the user's servers: whether each started is told until none is still starting, then after each turn; without any, nothing is asked", async () => {
+	const told: string[] = [];
+	const onServer = (name: string, ok: boolean) => void told.push(`${name} ${ok}`);
+	const none = run({ onServer });
+	await tick();
+	assert.deepEqual(none.fake.calls, [], "nothing on: nothing asked");
+	await none.session.close();
+
+	const { fake, events, session } = run({ onServer, serverWaitMs: 1 }, undefined, { ...INPUT, claudeServers: { github: { command: "/x" } }, addedServers: [{ name: "weather", command: "npx weather", env: {} }] });
+	fake.servers.push({ github: "pending", weather: "failed", lokkit: "connected" }, { github: "connected", weather: "needs-auth", lokkit: "failed", other: "failed" });
+	for (let i = 0; i < 100 && told.length < 2; i++) await new Promise((r) => setTimeout(r, 2));
+	assert.deepEqual(told, ["weather false", "github true"], "only the user's own, and only a start or a failure");
+	const asked = fake.calls.length;
+	await new Promise((r) => setTimeout(r, 20));
+	assert.equal(fake.calls.length, asked, "none is still starting: no more reads");
+	fake.servers = [{ github: "failed" }];
+	session.send("Hello?");
+	fake.push(result());
+	for (let i = 0; i < 100 && told.length < 3; i++) await new Promise((r) => setTimeout(r, 2));
+	assert.equal(told.at(-1), "github false");
+	fake.servers = [];
+	session.send("Again?");
+	fake.push(result());
+	await tick();
+	assert.doesNotMatch(JSON.stringify([events, told]), /STDERR-SECRET/, "a server's own error goes nowhere");
+	await session.close();
 });
 
 test("two turns: deltas, then the whole text; a message sent mid-turn waits for the turn to end", async () => {

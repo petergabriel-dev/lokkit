@@ -5,7 +5,7 @@
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { sentText, userEvent } from "./attachments.ts";
-import type { DriverSession } from "./claude.ts";
+import type { DriverSession, OnServer } from "./claude.ts";
 import { checkArgs, codexCommands, COMMAND_REFUSALS, COMMAND_TIMEOUT_MS, commandSpec, type RunningCommand } from "./commands.ts";
 import {
 	CHAT_LIMITS, chatEvent, codexLaunch, codexUsageLaunch, sessionPath, summaryLine, usageLimit, usageLimits, USAGE_LIMITS,
@@ -15,6 +15,7 @@ import {
 export interface CodexDeps {
 	/** Every event, already checked by chatEvent. */
 	onEvent(event: ChatEvent): void;
+	onServer?: OnServer;
 	/** Tests start a fake app-server; Lokkit uses node's spawn. */
 	spawn?: (command: string, args: string[], options: { cwd: string; env: Record<string, string>; stdio: ["pipe", "pipe", "pipe"]; detached: true }) => ChildProcessWithoutNullStreams;
 	/** Lokkit's version, sent as clientInfo. */
@@ -192,6 +193,11 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	};
 
 	const onNotification = (method: string, params: Json) => {
+		// Before the thread's own id is known: its servers start while it opens.
+		if (method === "mcpServer/startupStatus/updated") {
+			if (params.status === "ready" || params.status === "failed") deps.onServer?.(str(params.name), params.status === "ready");
+			return;
+		}
 		if (params.threadId !== undefined && params.threadId !== threadId) return;
 		switch (method) {
 			case "turn/started": {
