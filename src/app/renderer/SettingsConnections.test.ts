@@ -1,11 +1,11 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import type { ActionResult, McpServerRow } from "../main/policy.ts";
+import type { ActionResult, ConnectorRow, ConnectorsResult, McpServerRow } from "../main/policy.ts";
 import { render } from "./render.ts";
 
-const { foundIn, ServerForm, serverNameError, Servers } = await import("./SettingsConnections.tsx");
+const { connectorRows, Connectors, foundIn, ServerForm, serverNameError, Servers } = await import("./SettingsConnections.tsx");
 
-const draw = (read: ActionResult<{ servers: McpServerRow[] }> | undefined) => render(Servers, { project: "tidepool", read, onAgain: () => {}, onSwitch: async () => ({ ok: false, error: "" }), onSave: async () => ({ ok: false, error: "" }), onRemove: async () => ({ ok: true }) });
+const draw = (read: ActionResult<{ servers: McpServerRow[] }> | undefined) => render(Servers, { project: "tidepool", read, onAgain: () => {}, onSwitch: async () => {}, onSave: async () => ({ ok: false, error: "" }), onRemove: async () => {} });
 const drawForm = (server?: McpServerRow, project = "tidepool") => render(ServerForm, { ...(server ? { server } : {}), project, taken: ["playwright"], fallback: { current: null }, onSave: async () => ({ ok: false, error: "" }), onCancel: () => {} });
 const ADDED: McpServerRow = { name: "weather", clis: [], command: "npx weather-mcp", scope: "one", alsoOn: [], own: { web: false, variables: [{ name: "API_KEY", hasValue: true }], hasToken: false } };
 const SERVERS = [{ name: "playwright", clis: ["claude" as const], command: "npx @playwright/mcp@latest", scope: "off" as const, alsoOn: [] }, { name: "postgres", clis: ["codex" as const], command: "/bin/pg", scope: "one" as const, alsoOn: [] }];
@@ -70,4 +70,41 @@ test("loading, none, and a read that failed", () => {
 	assert.match(draw(undefined), /<p class="muted" role="status">Loading servers…<\/p>/);
 	assert.match(draw({ ok: true, servers: [] }), /<div class="settings-empty"><p>No MCP servers yet\. The ones you set up in Claude Code or Codex show here too\.<\/p><\/div>/);
 	assert.match(draw({ ok: false, error: "Codex didn't answer." }), /<div class="settings-empty"><p class="error" role="alert">Codex didn&#x27;t answer\.<\/p><button type="button" class="button">Try again<\/button><\/div>/);
+});
+
+// ── Connectors ──
+
+const LIST: ConnectorsResult = { ok: true, account: "account", connectors: [{ name: "claude.ai Linear", needsSignIn: false }, { name: "claude.ai Gmail", needsSignIn: false, showsEmail: true }, { name: "claude.ai Slack", needsSignIn: true }, { name: "claude.ai Figma", needsSignIn: true }] };
+const drawConnectors = (list: ConnectorsResult | undefined, on: ConnectorRow[] = []) => render(Connectors, { list, on, onSwitch: async () => {}, onLink: () => {}, onOpenAgents: () => {}, onAgain: () => {} });
+const lines = (html: string) => [...html.matchAll(/<p title="([^"]*)" translate="no">[^<]*<\/p>(?:<p class="settings-row-line">(.*?)<\/p>)?/g)].map((m) => [m[1], (m[2] ?? "").replace(/<[^>]+>/g, "")]);
+
+test("connectors: the signed-in ones with what applies and their switch, by name; the rest are folded and counted", () => {
+	const html = drawConnectors(LIST, [{ name: "claude.ai Gmail", scope: "one", alsoOn: ["ledger", "atlas"], showsEmail: true }, { name: "claude.ai Linear", scope: "off", alsoOn: ["ledger"] }]);
+	assert.deepEqual(lines(html), [["Gmail", "Shows you each email before it&#x27;s sent. Also on in ledger and atlas"], ["Linear", "Also on in ledger"]]);
+	assert.deepEqual([choices(html, "Gmail"), choices(html, "Linear")], [["Off", "[This project]", "All projects"], ["[Off]", "This project", "All projects"]]);
+	assert.match(html, /<button type="button" class="pane-fold" aria-expanded="false">.*2 more need sign-in on claude\.ai<\/button>/);
+	assert.doesNotMatch(html, /Slack|claude\.ai Gmail/);
+	assert.match(html, /never planners or Builds\./);
+	assert.match(drawConnectors({ ...LIST, connectors: LIST.connectors.slice(0, 3) }), />1 more needs sign-in on claude\.ai</);
+});
+
+test("connectors: one that is on but no longer listed, needs a sign-in, or has no list to look in, can only be turned off or narrowed", () => {
+	const on = (scope: "one" | "all"): ConnectorRow[] => [{ name: "claude.ai Gone", scope, alsoOn: [] }, { name: "claude.ai Slack", scope, alsoOn: [] }, { name: "claude.ai Elsewhere", scope: "off", alsoOn: ["ledger"] }];
+	const html = drawConnectors(LIST, on("one"));
+	assert.deepEqual(lines(html).slice(1), [["Gone", "Not in your claude.ai account now."], ["Linear", ""], ["Slack", "Needs sign-in on claude.ai."]]);
+	assert.deepEqual(choices(html, "Gone"), ["Off", "[This project]"]);
+	assert.deepEqual(choices(drawConnectors(LIST, on("all")), "Gone"), ["Off", "This project", "[All projects]"]);
+	for (const list of [{ ok: false, error: "No." }, { ok: true, account: "none", connectors: [] }, { ok: true, account: "key", connectors: [] }] as ConnectorsResult[]) {
+		const held = connectorRows(list, on("all"));
+		assert.deepEqual([held.rows.map((r) => [r.name, r.held, r.note]), held.signIn], [[["claude.ai Gone", true, undefined], ["claude.ai Slack", true, undefined]], []]);
+		assert.deepEqual(choices(drawConnectors(list, on("one")), "Slack"), ["Off", "[This project]"]);
+	}
+});
+
+test("connectors: loading, none, signed out or on an API key, and a read that failed", () => {
+	const empty = (html: string) => html.slice(html.indexOf('<div class="settings-empty">')).replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
+	assert.match(drawConnectors(undefined, [{ name: "claude.ai Gmail", scope: "one", alsoOn: [] }]), /<p class="muted">Loading your connectors…<\/p><\/section>/);
+	assert.equal(empty(drawConnectors({ ok: true, account: "account", connectors: [] })), "|No connectors yet. Add them on claude.ai.|");
+	for (const account of ["none", "key"] as const) assert.equal(empty(drawConnectors({ ok: true, account, connectors: [] })), "|Sign in to Claude Code with your claude.ai account to see your connectors.|Open Agents|");
+	assert.match(drawConnectors({ ok: false, error: "Lokkit couldn't read your connectors from Claude Code." }), /<p class="error" role="alert">Lokkit couldn&#x27;t read your connectors from Claude Code\.<\/p><button type="button" class="button">Try again<\/button>/);
 });

@@ -24,7 +24,7 @@ async page => {
         const mac = (name, clis, command, more = {}) => ({ name, clis, command, ...more });
         const own = { web: false, variables: [], hasToken: false };
         window.lk.servers = [mac("chrome-devtools", [], "npx chrome-devtools-mcp@latest", { own }), mac("context7", ["claude", "codex"], "npx -y @upstash/context7-mcp"), mac("playwright", ["claude"], "npx @playwright/mcp@latest"), mac("postgres", ["codex"], "npx -y @modelcontextprotocol/server-postgres")];
-        window.lk.settings["1".padStart(32, "0")].allowed = ["chrome-devtools", "playwright"]; window.lk.everywhere = ["context7"];
+        window.lk.settings["1".padStart(32, "0")].allowed = ["chrome-devtools", "playwright", "claude.ai Gmail"]; window.lk.everywhere = ["context7", "claude.ai Google Drive"];
         window.lk.tell({ ...window.lk.app });
       });
       await wait(150);
@@ -57,7 +57,17 @@ async page => {
       await button("Add…").click();
     }],
     ["server-edit", "", "connections", async () => { await board(); await page.evaluate(() => { Object.assign(window.lk.servers[0].own, { variables: [{ name: "API_KEY", hasValue: true }] }); window.lk.settings["1".padStart(32, "0")].allowed = []; window.lk.tell({ ...window.lk.app }); }); await wait(150); await button("More for chrome-devtools").click(); await page.getByRole("menuitem", { name: "Edit…" }).click(); await page.evaluate(() => { window.lk.answers.saveServer = { ok: false, error: "At most 16 servers can be on in one project. Turn one off first." }; }); await button("Save…").click(); }],
-    ["connections-none", "", "connections", async () => { await page.evaluate(() => { window.lk.servers = []; window.lk.settings = {}; }); await button("Agents").click(); await button("Connections").click(); }],
+    ["connectors-open", "", "connections", async () => { await board(); await button("3 more need sign-in on claude.ai").click(); }],
+    ["connectors-loading", "", "connections", async () => { await board(); await page.evaluate(() => { window.lk.delay = 60000; }); await button("Agents").click(); await button("Connections").click(); }],
+    ["connectors-out", "", "connections", async () => { await board(); await page.evaluate(() => { window.lk.connectors = { ok: true, account: "none", connectors: [] }; window.lk.settings["1".padStart(32, "0")].allowed = []; window.lk.everywhere = []; }); await button("Agents").click(); await button("Connections").click(); }],
+    ["connectors-failed", "", "connections", async () => { await board(); await page.evaluate(() => { window.lk.connectors = { ok: false, error: "Lokkit couldn't read your connectors from Claude Code." }; }); await button("Agents").click(); await button("Connections").click(); }],
+    ["connectors-stress", "", "connections", async () => { await board(); await page.evaluate(() => {
+      const long = (i) => `claude.ai ${i} ${"A connector with a very long name ".repeat(5)}`;
+      window.lk.connectors = { ok: true, account: "account", connectors: [0, 1, 2, 3].map((i) => ({ name: long(i), needsSignIn: i > 1, ...(i ? {} : { showsEmail: true }) })) };
+      window.lk.alsoOn = { [long(0)]: Array.from({ length: 12 }, (_, i) => `a-long-project-name-${i}`), [long(1)]: ["x".repeat(200)] };
+      window.lk.settings["1".padStart(32, "0")].allowed = ["claude.ai Gone", long(2)]; window.lk.everywhere = [long(0)];
+    }); await button("Agents").click(); await button("Connections").click(); await wait(150); await button("2 more need sign-in on claude.ai").click(); }],
+    ["connections-none", "", "connections", async () => { await page.evaluate(() => { window.lk.connectors = { ok: true, account: "account", connectors: [] }; window.lk.alsoOn = {}; window.lk.servers = []; window.lk.settings = {}; }); await button("Agents").click(); await button("Connections").click(); }],
     ["connections-failed", "", "connections", async () => { await page.evaluate(() => { window.lk.answers.getConnections = { ok: false, error: "Codex didn't answer." }; }); await button("Agents").click(); await button("Connections").click(); }],
     ["defaults", "", "defaults"],
     ["builds", "", "builds"],

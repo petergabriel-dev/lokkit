@@ -99,7 +99,10 @@ One project at a time. Above everything else an error line, when there is one. U
   - None: "No connectors yet. Add them on claude.ai."
   - Error: the reason, with "Try again".
   - On, but no longer listed: the row stays, with "Not in your claude.ai account now." It can only be turned off or narrowed.
-- **Read** when Connections opens, and once when the window gets the focus after "Open claude.ai" or a sign-in button. No timer.
+  - On, but needing a sign-in now: the same, with "Needs sign-in on claude.ai."; it is in the fold too, with its button.
+  - On, with no list to look in (signed out, an API key, or an error): the rows that are on stay under the message, with no line about the account, and can only be turned off or narrowed.
+  - No row shows until Lokkit has read what is on here: one that is on never shows as Off.
+- **Read** when Connections opens, not again for another project, and once when the window gets the focus after "Open claude.ai" or a sign-in button. No timer.
 - **Accessibility:** loading and its end are announced politely.
 
 ### MCP servers

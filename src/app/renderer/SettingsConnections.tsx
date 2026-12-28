@@ -1,7 +1,8 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import type { ActionResult, AppSettingsView, Cli, ConnectionScope, McpServerRow, McpServersResult, ServerInput, ServerSaveResult } from "../main/policy.ts";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import type { ActionResult, AppSettingsView, Cli, ConnectionScope, ConnectorRow, ConnectorsResult, McpServerRow, McpServersResult, ServerInput, ServerSaveResult } from "../main/policy.ts";
 import { Icon, IconButton } from "./Icon.tsx";
-import { Part, reached, Segmented, type ProjectSettingsApi } from "./Settings.tsx";
+import { Fold } from "./PlansPane.tsx";
+import { Part, reached, Segmented, type ProjectSettingsApi, type SettingsProps } from "./Settings.tsx";
 
 /** Where Lokkit found a server. */
 const FROM: Readonly<Record<string, string>> = { claude: "Claude Code", codex: "Codex", "claude,codex": "Claude Code and Codex" };
@@ -19,36 +20,209 @@ export interface ConnectionsProps {
 	api: ProjectSettingsApi;
 	/** A new object each time something is saved, in any tab: the servers are read again. */
 	saved?: AppSettingsView | undefined;
+	connectors: AccountConnectors;
+	onOpenAgents(): void;
 }
 
-/** Connections (Settings.md): the MCP servers one project's sessions may use. */
-export function ConnectionsSection({ projectKey, project, api, saved }: ConnectionsProps) {
+/** The account's connectors, for every project: undefined while they load. `open` goes to claude.ai. */
+export interface AccountConnectors {
+	list: ConnectorsResult | undefined;
+	again(): void;
+	open(): ReturnType<SettingsProps["onLink"]>;
+}
+
+/**
+ * Reads the claude.ai account's connectors each time Connections opens, and once when the window gets the focus after a
+ * visit to claude.ai: no timer. Settings holds it, so another project's page doesn't start Claude Code again.
+ */
+export function useConnectors(api: Pick<ProjectSettingsApi, "getConnectors">, shown: boolean, onLink: SettingsProps["onLink"]): AccountConnectors {
+	const [list, setList] = useState<ConnectorsResult>();
+	const [reads, setReads] = useState(0);
+	const visited = useRef(false);
+	useEffect(() => {
+		if (!shown) return;
+		let here = true;
+		// What is listed stays while it is read again, and when that fails.
+		void reached(api.getConnectors()).then((result) => here && setList((now) => (!result.ok && now?.ok ? now : result)));
+		const back = () => {
+			if (!visited.current) return;
+			visited.current = false;
+			setReads((n) => n + 1);
+		};
+		window.addEventListener("focus", back);
+		return () => {
+			here = false;
+			window.removeEventListener("focus", back);
+		};
+	}, [shown, reads]);
+	// Left: the next visit reads afresh, as after a sign-in in Agents.
+	useEffect(() => {
+		if (!shown) return;
+		return () => {
+			visited.current = false;
+			setList(undefined);
+		};
+	}, [shown]);
+	return {
+		list,
+		again: () => {
+			setList(undefined);
+			setReads((n) => n + 1);
+		},
+		open: async () => {
+			const result = await reached(onLink("connectors"));
+			if (result.ok) visited.current = true;
+			return result;
+		},
+	};
+}
+
+type Work = Promise<{ ok: true } | { ok: false; error: string; canceled?: true }>;
+
+/** Connections (Settings.md): the claude.ai connectors and the MCP servers one project may use. */
+export function ConnectionsSection({ projectKey, project, api, saved, connectors, onOpenAgents }: ConnectionsProps) {
 	const [read, setRead] = useState<McpServersResult>();
 	const [again, setAgain] = useState(0);
+	const [error, setError] = useState<string>();
+	const [said, setSaid] = useState("");
 	useEffect(() => {
 		let shown = true;
 		// The rows stay while they are read again, and when that fails.
 		void reached(api.getConnections(projectKey)).then((result) => shown && setRead((now) => (!result.ok && now?.ok ? now : result)));
 		return () => void (shown = false);
 	}, [projectKey, saved, again]);
+	// Until Lokkit has read what is on here too, a connector that is on would show as off.
+	const list = !read ? undefined : read.ok ? connectors.list : read;
+	useEffect(() => setSaid(!list ? "Loading your connectors…" : list.ok ? "Your connectors have loaded." : ""), [!list, list?.ok]);
+	/** Runs one change: what went wrong shows above everything, and what was done is said. */
+	const act = async (work: Work, done: string) => {
+		setError(undefined);
+		const result = await work;
+		if (result.ok) setSaid(done);
+		else if (!result.canceled) setError(result.error);
+	};
 	const after = <R extends { ok: boolean; canceled?: true }>(result: R): R => {
 		// Refused, maybe because something changed meanwhile: the rows show what is there now.
 		if (!result.ok && !result.canceled) setAgain((n) => n + 1);
 		return result;
 	};
+	const readAgain = () => {
+		setRead(undefined);
+		setAgain((n) => n + 1);
+	};
+	const onSwitch = (name: string, scope: ConnectionScope) => act(reached(api.setConnection(projectKey, name, scope)).then(after).then((result) => {
+		const put = <T extends { name: string; scope: ConnectionScope }>(rows: T[]) => rows.map((row) => (row.name === name ? { ...row, scope } : row));
+		if (result.ok) setRead((now) => (now?.ok ? { ...now, servers: put(now.servers), connectors: put(now.connectors.some((c) => c.name === name) || !name.startsWith(PREFIX) ? now.connectors : [...now.connectors, { name, scope, alsoOn: [] }]) } : now));
+		return result;
+	}), `${shortName(name)} ${SAID[scope]}.`);
 	return (
-		<Servers project={project} read={read}
-			onAgain={() => {
-				setRead(undefined);
-				setAgain((n) => n + 1);
-			}}
-			onSwitch={async (name, scope) => {
-				const result = after(await reached(api.setConnection(projectKey, name, scope)));
-				if (result.ok) setRead((now) => (now?.ok ? { ...now, servers: now.servers.map((s) => (s.name === name ? { ...s, scope: result.scope } : s)) } : now));
-				return result;
-			}}
-			onSave={async (server) => after(await reached(api.saveServer(projectKey, server)))}
-			onRemove={async (name) => after(await reached(api.removeServer(projectKey, name)))} />
+		<>
+			{error && <p className="error" role="alert">{error}</p>}
+			<Connectors list={list} on={read?.ok ? read.connectors : []} onSwitch={onSwitch} onAgain={read?.ok ? connectors.again : readAgain} onOpenAgents={onOpenAgents}
+				onLink={() => void act(connectors.open(), "")} />
+			<Servers project={project} read={read} onSwitch={onSwitch} onAgain={readAgain}
+				onSave={async (server) => {
+					const result = after(await reached(api.saveServer(projectKey, server)));
+					if (result.ok) void act(Promise.resolve(result), `${server.was === null ? "Added" : "Saved"} ${result.name}.`);
+					return result;
+				}}
+				onRemove={(name) => act(reached(api.removeServer(projectKey, name)).then(after), `Removed ${name}.`)} />
+			<p className="visually-hidden" role="status">{said}</p>
+		</>
+	);
+}
+
+/** What had the focus went with its row, turned off, removed or renamed, or with Try again: the focus goes to the part's button, and stays in the section. */
+function useKeptFocus() {
+	const fallback = useRef<HTMLButtonElement>(null);
+	const last = useRef<Element | null>(null);
+	useLayoutEffect(() => {
+		if (last.current && !last.current.isConnected && document.activeElement === document.body) fallback.current?.focus();
+	});
+	return { fallback, onFocus: (event: FocusEvent) => void (last.current = event.target) };
+}
+
+/** Every connector's name starts so, and no server's does; a page shows it without. */
+const PREFIX = "claude.ai ";
+const shortName = (name: string) => name.startsWith(PREFIX) ? name.slice(PREFIX.length) : name;
+
+/** `held`: on here, but it can't be turned on now, so its choices only narrow. */
+type ShownConnector = ConnectorRow & { held?: true; note?: string };
+
+/** The rows of one project: the account's connectors that are signed in, and any other that is on here, so it can be turned off. */
+export function connectorRows(list: ConnectorsResult | undefined, on: readonly ConnectorRow[]): { rows: ShownConnector[]; signIn: string[] } {
+	const account = list?.ok && list.account === "account" ? list.connectors : undefined;
+	const rows: ShownConnector[] = (account ?? []).filter((c) => !c.needsSignIn)
+		.map(({ name, showsEmail }) => ({ name, scope: "off", alsoOn: [], ...on.find((c) => c.name === name), ...(showsEmail ? { showsEmail } : {}) }));
+	for (const connector of on) {
+		if (connector.scope === "off" || rows.some((r) => r.name === connector.name)) continue;
+		// With no list, Lokkit doesn't know what the account has, and says nothing about it.
+		const note = account && (account.some((c) => c.name === connector.name) ? "Needs sign-in on claude.ai." : "Not in your claude.ai account now.");
+		rows.push({ ...connector, held: true, ...(note ? { note } : {}) });
+	}
+	return { rows: rows.sort((a, b) => a.name.localeCompare(b.name)), signIn: (account ?? []).filter((c) => c.needsSignIn).map((c) => c.name) };
+}
+
+export interface ConnectorsProps {
+	/** Undefined while loading. */
+	list: ConnectorsResult | undefined;
+	/** Those on somewhere, seen from this project. */
+	on: readonly ConnectorRow[];
+	onSwitch(name: string, scope: ConnectionScope): Promise<void>;
+	/** Opens claude.ai. */
+	onLink(): void;
+	onOpenAgents(): void;
+	onAgain(): void;
+}
+
+export function Connectors({ list, on, onSwitch, onLink, onOpenAgents, onAgain }: ConnectorsProps) {
+	const [more, setMore] = useState(false);
+	const { fallback, onFocus } = useKeptFocus();
+	const { rows, signIn } = connectorRows(list, on);
+	return (
+		<Part title="Connectors" about="From your claude.ai account. Only conversations on Claude Code can use them, never planners or Builds."
+			action={<button type="button" className="button button-quiet" ref={fallback} onClick={onLink}>Open claude.ai<Icon name="external-link" size="line" /></button>}>
+			{!list ? <p className="muted">Loading your connectors…</p>
+				: !list.ok ? <div className="settings-empty" onFocus={onFocus}><p className="error" role="alert">{list.error}</p><button type="button" className="button" onClick={onAgain}>Try again</button></div>
+				: list.account !== "account" ? <div className="settings-empty"><p>Sign in to Claude Code with your claude.ai account to see your connectors.</p><button type="button" className="button" onClick={onOpenAgents}>Open Agents</button></div>
+				: !rows.length && !signIn.length && <div className="settings-empty"><p>No connectors yet. Add them on claude.ai.</p></div>}
+			{list && rows.length > 0 && (
+				<ul onFocus={onFocus}>
+					{rows.map(({ name, scope, alsoOn, showsEmail, held, note }) => {
+						const short = shortName(name);
+						return (
+							<li key={name} className="settings-row">
+								<div className="settings-row-name">
+									<p title={short} translate="no">{short}</p>
+									{(note || showsEmail || alsoOn.length > 0) && (
+										<p className="settings-row-line">
+											{[note, showsEmail && "Shows you each email before it's sent."].filter(Boolean).join(" ")}
+											{alsoOn.length > 0 && <>{(note || showsEmail) && " "}Also on in <span translate="no">{names.format(alsoOn)}</span></>}
+										</p>
+									)}
+								</div>
+								<Segmented<ConnectionScope> name={short} options={held ? SCOPES.slice(0, SCOPES.findIndex((s) => s.value === scope) + 1) : SCOPES} value={scope} on={isOn} asks onPick={(to) => onSwitch(name, to)} />
+							</li>
+						);
+					})}
+				</ul>
+			)}
+			{signIn.length > 0 && (
+				<>
+					<div className="settings-fold"><Fold open={more} onToggle={() => setMore(!more)}>{signIn.length === 1 ? "1 more needs" : `${signIn.length} more need`} sign-in on claude.ai</Fold></div>
+					{more && (
+						<ul onFocus={onFocus}>
+							{signIn.map(shortName).map((name) => (
+								<li key={name} className="settings-row">
+									<div className="settings-row-name"><p title={name} translate="no">{name}</p></div>
+									<button type="button" className="button" aria-label={`Sign in on claude.ai, ${name}`} onClick={onLink}>Sign in on claude.ai<Icon name="external-link" size="line" /></button>
+								</li>
+							))}
+						</ul>
+					)}
+				</>
+			)}
+		</Part>
 	);
 }
 
@@ -58,53 +232,33 @@ export interface ServersProps {
 	read: ActionResult<{ servers: McpServerRow[] }> | undefined;
 	onAgain(): void;
 	/** Lokkit asks before it saves something wider, and before it removes one. */
-	onSwitch(name: string, scope: ConnectionScope): ReturnType<ProjectSettingsApi["setConnection"]>;
+	onSwitch(name: string, scope: ConnectionScope): Promise<void>;
 	onSave(server: ServerInput): Promise<ServerSaveResult>;
-	onRemove(name: string): ReturnType<ProjectSettingsApi["removeServer"]>;
+	onRemove(name: string): Promise<void>;
 }
 
 export function Servers({ project, read, onAgain, onSwitch, onSave, onRemove }: ServersProps) {
-	const [error, setError] = useState<string>();
-	const [said, setSaid] = useState("");
 	/** The server the open form edits: null adds one. */
 	const [form, setForm] = useState<McpServerRow | null>();
-	const add = useRef<HTMLButtonElement>(null);
-	const last = useRef<Element | null>(null);
+	const { fallback: add, onFocus } = useKeptFocus();
 	const servers = read?.ok ? read.servers : [];
-	// What had the focus went with its row, removed or renamed: the focus stays in the section.
-	useLayoutEffect(() => {
-		if (last.current && !last.current.isConnected && document.activeElement === document.body) add.current?.focus();
-	}, [read]);
-	const act = async (work: Promise<{ ok: true } | { ok: false; error: string; canceled?: true }>, done: string) => {
-		setError(undefined);
-		const result = await work;
-		if (result.ok) setSaid(done);
-		else if (!result.canceled) setError(result.error);
-	};
-	const pick = (name: string, scope: ConnectionScope) => act(onSwitch(name, scope), `${name} ${SAID[scope]}.`);
 	return (
 		<>
-			{error && <p className="error" role="alert">{error}</p>}
 			<Part title="MCP servers" about="They run in conversations, planners and Builds, outside the agent's sandbox, with your permissions."
 				action={<button type="button" className="button" ref={add} onClick={() => setForm(null)}><Icon name="plus" size="line" />Add server…</button>}>
 				{!read ? <p className="muted" role="status">Loading servers…</p>
-					: !read.ok ? <div className="settings-empty"><p className="error" role="alert">{read.error}</p><button type="button" className="button" onClick={onAgain}>Try again</button></div>
+					: !read.ok ? <div className="settings-empty" onFocus={onFocus}><p className="error" role="alert">{read.error}</p><button type="button" className="button" onClick={onAgain}>Try again</button></div>
 					: !servers.length ? <div className="settings-empty"><p>No MCP servers yet. The ones you set up in Claude Code or Codex show here too.</p></div>
-					: <ul className="servers" onFocus={(event) => void (last.current = event.target)}>
-						{servers.map((server) => <ServerRow key={server.name} server={server} onPick={(scope) => pick(server.name, scope)} onEdit={() => setForm(server)} onRemove={() => void act(onRemove(server.name), `Removed ${server.name}.`)} />)}
+					: <ul className="servers" onFocus={onFocus}>
+						{servers.map((server) => <ServerRow key={server.name} server={server} onPick={(scope) => onSwitch(server.name, scope)} onEdit={() => setForm(server)} onRemove={() => void onRemove(server.name)} />)}
 					</ul>}
 			</Part>
 			<p className="muted">Changes apply from your next message. All projects includes ones you open later.</p>
-			<p className="visually-hidden" role="status">{said}</p>
 			{form !== undefined && (
 				<ServerForm {...(form ? { server: form } : {})} project={project} taken={servers.map((s) => s.name)} fallback={add}
 					onSave={async (server) => {
 						const result = await onSave(server);
-						if (result.ok) {
-							setError(undefined);
-							setSaid(`${form ? "Saved" : "Added"} ${result.name}.`);
-							setForm(undefined);
-						}
+						if (result.ok) setForm(undefined);
 						return result;
 					}}
 					onCancel={() => setForm(undefined)} />

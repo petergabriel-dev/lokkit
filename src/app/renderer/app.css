@@ -1947,6 +1947,7 @@ fieldset.settings-part {
 }
 
 .settings-row-line {
+	overflow-wrap: anywhere;
 	font: var(--type-detail);
 	color: var(--ink-muted);
 }
@@ -2018,6 +2019,12 @@ fieldset.settings-part {
 .settings-row-line[data-trouble] {
 	font-weight: 600;
 	color: var(--danger);
+}
+
+/* The fold of the connectors that need a sign-in: in the text's own type. */
+.settings-fold .pane-fold {
+	gap: var(--space-1);
+	font: inherit;
 }
 
 /* A server found nowhere has no "…": its choices still line up with the others'. */

@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import type { AppSetting, AppSettingsResult, AppSettingsView, Cli, ConnectionScope, DefaultsResult, ConnectionResult, McpServersResult, NotifySwitch, OutsideLink, ProjectSettingsResult, ServerInput, ServerRemoveResult, ServerSaveResult, SettingsSection, SetupCommandResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved, TestCommandResult } from "../main/policy.ts";
+import type { AppSetting, AppSettingsResult, AppSettingsView, Cli, ConnectionScope, DefaultsResult, ConnectionResult, ConnectorsResult, McpServersResult, NotifySwitch, OutsideLink, ProjectSettingsResult, ServerInput, ServerRemoveResult, ServerSaveResult, SettingsSection, SetupCommandResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved, TestCommandResult } from "../main/policy.ts";
 import type { RecentProject } from "../main/store.ts";
 import { AgentList, type AgentListProps } from "./Agents.tsx";
 import { Icon, IconButton } from "./Icon.tsx";
-import { ConnectionsSection } from "./SettingsConnections.tsx";
+import { ConnectionsSection, useConnectors } from "./SettingsConnections.tsx";
 import { agentOption, AWAY_MINUTES, CLIS, isAwayMinutes } from "./labels.ts";
 import { changedOutside, cleanName, copyName, deletedOutside, discardQuestion, nameError, SNIPPET_HELP, SNIPPETS_EMPTY, textError } from "./snippetForm.ts";
 
@@ -37,7 +37,9 @@ export interface ProjectSettingsApi {
 	/** Lokkit asks before it saves. */
 	setTestCommand(key: string, command: string): Promise<TestCommandResult>;
 	getConnections(key: string): Promise<McpServersResult>;
-	/** Lokkit asks before it saves. */
+	/** The claude.ai account's, for every project: a short Claude Code lists them, so it takes seconds. */
+	getConnectors(): Promise<ConnectorsResult>;
+	/** Lokkit asks before it saves something wider, but never about a connector. */
 	setConnection(key: string, name: string, scope: ConnectionScope): Promise<ConnectionResult>;
 	/** Lokkit asks before it saves one that will run in more places, or as something else. */
 	saveServer(key: string, server: ServerInput): Promise<ServerSaveResult>;
@@ -97,7 +99,7 @@ export function Settings({ section, projects, error, projectKey, onSection, onPr
 	// Unless what it opened on has the focus already, as a new snippet's Name does.
 	useEffect(() => {
 		if (!document.activeElement?.closest(".settings")) nav.current?.querySelector<HTMLElement>("[aria-current]")?.focus();
-	}, []);
+	}, [shown.id]);
 	// Whatever is open on the page takes Escape first: a dialog, a menu (which says so), or what `hold` stands for.
 	const close = useRef(onClose);
 	close.current = onClose;
@@ -108,6 +110,8 @@ export function Settings({ section, projects, error, projectKey, onSection, onPr
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
 	}, []);
+
+	const connectors = useConnectors(project, shown.id === "connections", onLink);
 
 	return (
 		<div className="settings">
@@ -141,7 +145,7 @@ export function Settings({ section, projects, error, projectKey, onSection, onPr
 						{shown.id === "notifications" && (app ? <NotificationsSection {...app} onSet={onSet} onLink={onLink} /> : <Unread error={undefined} />)}
 						{shown.id === "agents" && <AgentsSection {...agents} />}
 						{shown.id === "snippets" && <SnippetsSection snippets={snippets} initialText={snippetText} hold={hold} />}
-						{shown.project && (projectKey === undefined ? <Unread error={error} /> : shown.id === "connections" ? <ConnectionsSection projectKey={projectKey} project={projects?.find((p) => p.key === projectKey)?.name ?? "This project"} api={project} saved={app} />
+						{shown.project && (projectKey === undefined ? <Unread error={error} /> : shown.id === "connections" ? <ConnectionsSection projectKey={projectKey} project={projects?.find((p) => p.key === projectKey)?.name ?? "This project"} api={project} saved={app} connectors={connectors} onOpenAgents={() => onSection("agents")} />
 							: <ProjectSection section={shown.id as "defaults" | "builds"} projectKey={projectKey} api={project} agents={agents.agents} />)}
 					</div>
 				</div>

@@ -186,7 +186,7 @@ export function PlansPane({ state, needing, conversation, onOpenPlan, onOpenBuil
 }
 
 /** A button that shows or hides what follows it. */
-function Fold({ open, onToggle, name, children }: { open: boolean; onToggle(): void; name?: string; children: ReactNode }) {
+export function Fold({ open, onToggle, name, children }: { open: boolean; onToggle(): void; name?: string; children: ReactNode }) {
 	return (
 		<button type="button" className="pane-fold" aria-expanded={open} aria-label={name} onClick={onToggle}>
 			<Icon name="chevron-right" size="line" />

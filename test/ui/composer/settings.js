@@ -196,7 +196,7 @@ async page => {
   const scope = (name) => page.getByRole("radiogroup", { name, exact: true });
   const chosen = async (name) => (await scope(name).locator('[aria-checked="true"]').textContent()) + ((await scope(name).getAttribute("aria-busy")) ? " (asking)" : "");
   await load(); await toggle("connections"); await wait(150);
-  check("Connections: each server, where it came from, and its switch", await page.locator(".settings-row").evaluateAll((rows) => rows.map((r) => `${r.querySelector("p").textContent}|${(r.querySelector(".settings-row-line span") ?? r.querySelector(".settings-row-line")).textContent}|${r.querySelector('[aria-checked="true"]').textContent}`)),
+  check("Connections: each server, where it came from, and its switch", await page.locator(".servers .settings-row").evaluateAll((rows) => rows.map((r) => `${r.querySelector("p").textContent}|${(r.querySelector(".settings-row-line span") ?? r.querySelector(".settings-row-line")).textContent}|${r.querySelector('[aria-checked="true"]').textContent}`)),
     ["chrome-devtools|From Claude Code and Codex|Off", "playwright|From Claude Code|This project", "postgres|From Codex|Off", "tide-gauges|Not in your Claude Code or Codex settings now.|This project"]);
   await scope("postgres").locator('[tabindex="0"]').focus(); await page.keyboard.press("ArrowRight"); await wait();
   check("the arrows only move the focus there", [await focus(), await count("setConnection"), await chosen("postgres")], ["This project", 0, "Off"]);
@@ -219,9 +219,67 @@ async page => {
   check("its row goes, and the focus stays in the section", await focus(), "Add server…");
   await answer("getConnections", { ok: false, error: "Codex didn't answer." });
   await button("Agents").click(); await button("Connections").click(); await wait(150);
-  check("a read that failed", [await alerts(), await scope("postgres").count()], [["Codex didn't answer."], 0]);
-  await press("Try again", 150);
+  check("a read that failed, for both lists", [await alerts(), await scope("postgres").count()], [["Codex didn't answer.", "Codex didn't answer."], 0]);
+  await page.getByRole("region", { name: "MCP servers", exact: true }).getByRole("button", { name: "Try again" }).click(); await wait(150);
   check("Try again reads it again", [await alerts(), await chosen("postgres")], [[], "This project"]);
+
+  // Connectors.
+  const connectors = page.getByRole("region", { name: "Connectors", exact: true });
+  const rows = () => connectors.locator(".settings-row").evaluateAll((all) => all.map((r) => [...r.querySelectorAll("p")].map((p) => p.textContent).concat(r.querySelector('[aria-checked="true"]')?.textContent ?? r.querySelector("button").textContent).join("|")));
+  const said = () => page.locator(".settings .visually-hidden[role=status]").textContent();
+  const list = (value) => page.evaluate((value) => { window.lk.connectors = value; }, value);
+  const again = async () => { await button("Agents").click(); await button("Connections").click(); await wait(150); };
+  await load(); await page.evaluate(() => { window.lk.answers.getConnectors = () => new Promise((done) => setTimeout(() => done(structuredClone(window.lk.connectors)), 900)); }); await toggle("connections"); await wait(200);
+  check("while the connectors load, it says so in their place", [await connectors.getByText("Loading your connectors…").count(), await connectors.locator("ul").count(), await said()], [1, 0, "Loading your connectors…"]);
+  check("the servers don't wait for them", await page.locator(".servers .settings-row").count(), 4);
+  await wait(1000);
+  check("the connectors, with what applies and their switch; the end is said", [await rows(), await said()], [["Gmail|Shows you each email before it's sent.|Off", "Google Calendar|Also on in field-recorder|Off", "Google Drive|Off", "Linear|Off"], "Your connectors have loaded."]);
+  await scope("Gmail").getByRole("radio", { name: "This project" }).click(); await wait(150);
+  check("on in this project, with no dialog, and said by its short name", [await chosen("Gmail"), (await saved()).allowed.includes("claude.ai Gmail"), await said(), await focus()], ["This project", true, "Gmail is on in this project.", "This project"]);
+  await answer("setConnection", { ok: false, error: "At most 16 connectors can be on in one project. Turn one off first." });
+  await scope("Linear").getByRole("radio", { name: "This project" }).click(); await wait(150);
+  check("a refusal says why above everything, and it stays off", [await chosen("Linear"), await alerts(), await page.locator(".settings-column > :first-child").getAttribute("role")], ["Off", ["At most 16 connectors can be on in one project. Turn one off first."], "alert"]);
+  const fold = connectors.getByRole("button", { name: "3 more need sign-in on claude.ai" });
+  check("the rest are folded", [await fold.getAttribute("aria-expanded"), await connectors.getByText("Figma").count()], ["false", 0]);
+  await fold.focus(); await page.keyboard.press("Enter"); await wait();
+  check("open, each has its button", [await fold.getAttribute("aria-expanded"), (await rows()).slice(4), await connectors.getByRole("button", { name: "Sign in on claude.ai, Figma" }).count()], ["true", ["Figma|Sign in on claude.ai", "Notion|Sign in on claude.ai", "Slack|Sign in on claude.ai"], 1]);
+  const reads = await count("getConnectors");
+  const back = async () => { await page.evaluate(() => window.dispatchEvent(new Event("focus"))); await wait(150); };
+  await back();
+  check("the focus alone reads nothing", await count("getConnectors"), reads);
+  await connectors.getByRole("button", { name: "Sign in on claude.ai, Figma" }).click(); await wait(150);
+  check("a sign-in opens claude.ai by its name alone", await page.evaluate(() => window.lk.calls.filter((c) => c.name === "openLink").at(-1).args), ["connectors"]);
+  await page.evaluate(() => { window.lk.connectors.connectors.find((c) => c.name === "claude.ai Figma").needsSignIn = false; }); await back();
+  check("back from claude.ai: read once more, the rest stays open", [await count("getConnectors"), (await rows())[0], await connectors.getByRole("button", { name: "2 more need sign-in on claude.ai" }).getAttribute("aria-expanded")], [reads + 1, "Figma|Off", "true"]);
+  check("the button that went gives the focus to the part's", await focus(), "Open claude.ai");
+  await back(); check("and only once", await count("getConnectors"), reads + 1);
+  await answer("openLink", { ok: false, error: "Your Mac couldn't open that." }); await press("Open claude.ai", 150); await back();
+  check("a link that didn't open says so, and reads nothing", [await alerts(), await count("getConnectors")], [["Your Mac couldn't open that."], reads + 1]);
+  await page.getByRole("combobox", { name: "Project", exact: true }).selectOption({ label: "field-notes" }); await wait(150);
+  check("another project: its own choices, with no new read", [await chosen("Gmail"), await count("getConnectors")], ["Off", reads + 1]);
+  await page.getByRole("combobox", { name: "Project", exact: true }).selectOption(KEY); await wait(150);
+  check("back on the first, one is on", await chosen("Gmail"), "This project");
+  await page.evaluate(() => { window.lk.answers.getConnections = () => new Promise((done) => setTimeout(() => done({ ok: false, error: "Codex didn't answer." }), 400)); });
+  await again();
+  check("until what is on is read, none shows as off", [await connectors.locator("ul").count(), await connectors.getByText("Loading your connectors…").count()], [0, 1]);
+  await wait(400); await connectors.getByRole("button", { name: "Try again" }).click(); await wait(200);
+  check("nor when that failed; Try again reads it", await chosen("Gmail"), "This project");
+  // Gone from the account, or needing a sign-in now: off or narrower only.
+  await scope("Google Drive").getByRole("radio", { name: "All projects" }).click(); await wait(150);
+  await list({ ok: true, account: "account", connectors: [{ name: "claude.ai Gmail", needsSignIn: true, showsEmail: true }] }); await again();
+  check("one no longer listed, or that needs a sign-in, keeps its row", await rows(), ["Gmail|Needs sign-in on claude.ai. Shows you each email before it's sent.|This project", "Google Drive|Not in your claude.ai account now.|All projects"]);
+  check("and its choices only narrow", [await scope("Gmail").getByRole("radio").allTextContents(), await scope("Google Drive").getByRole("radio").allTextContents()], [["Off", "This project"], ["Off", "This project", "All projects"]]);
+  await scope("Google Drive").getByRole("radio", { name: "Off" }).click(); await wait(150);
+  check("turned off, its row goes and the focus stays in the section", [await scope("Google Drive").count(), await focus()], [0, "Open claude.ai"]);
+  await list({ ok: true, account: "none", connectors: [] }); await again();
+  check("signed out: how to see them, and one that is on can still be turned off", [await connectors.locator(".settings-empty p").textContent(), await rows()], ["Sign in to Claude Code with your claude.ai account to see your connectors.", ["Gmail|Shows you each email before it's sent.|This project"]]);
+  await press("Open Agents", 150);
+  check("Open Agents opens that section, and the focus is on it", [await title(), await focus()], ["Agents", "Agents"]);
+  await list({ ok: false, error: "Lokkit couldn't read your connectors from Claude Code." }); await button("Connections").click(); await wait(150);
+  check("a read that failed doesn't hide the servers", [await alerts(), await page.locator(".servers .settings-row").count()], [["Lokkit couldn't read your connectors from Claude Code."], 4]);
+  await list({ ok: true, account: "account", connectors: [] }); await scope("Gmail").getByRole("radio", { name: "Off" }).click(); await wait(150); await press("Try again", 200);
+  check("Try again reads them again; none yet", [await connectors.locator(".settings-empty p").textContent(), await alerts(), await focus()], ["No connectors yet. Add them on claude.ai.", [], "Open claude.ai"]);
+  await load(); await toggle("connections"); await wait(150);
 
   // The row's menu.
   const LONG = "a-name-as-long-as-lokkit-allows-it-to-be-which-is-64-characters-";
@@ -303,7 +361,7 @@ async page => {
   // Another tab's change, and what else a row says. A read that fails later keeps the rows.
   await page.evaluate(() => { window.lk.servers = [{ name: "chrome-devtools", clis: [], command: "npx chrome-devtools-mcp@latest", alsoOn: ["field-recorder", "ledger"], trouble: "key", own: { web: false, variables: [{ name: "K", hasValue: true }], hasToken: false } }, { name: "playwright", clis: ["claude"], command: "/bin/pw", trouble: "start" }]; window.lk.tell({ ...window.lk.app }); });
   await wait(150);
-  check("read again when something is saved anywhere", await page.locator(".settings-row").evaluateAll((rows) => rows.map((r) => [...r.querySelectorAll(".settings-row-line")].map((l) => l.textContent))),
+  check("read again when something is saved anywhere", await page.locator(".servers .settings-row").evaluateAll((rows) => rows.map((r) => [...r.querySelectorAll(".settings-row-line")].map((l) => l.textContent))),
     [["Lokkit can't read this server's key. Edit it to enter it again.", "Also on in field-recorder and ledger", "Added here npx chrome-devtools-mcp@latest"], ["Didn't start. Lokkit tries again with your next message.", "From Claude Code /bin/pw"], ["Not in your Claude Code or Codex settings now."]]);
   await answer("getConnections", { ok: false, error: "Codex didn't answer." }); await page.evaluate(() => window.lk.tell({ ...window.lk.app })); await wait(150);
   check("a later read that fails keeps the rows", [await scope("playwright").count(), await alerts()], [1, []]);

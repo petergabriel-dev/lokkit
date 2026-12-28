@@ -14,7 +14,7 @@
 // Orders: window.lk.orders(phase, extra) gives the header conversation a finished Build, a Build request and its closed
 // planner, each with an order in that phase (OrderLine.md's table), and sends them; extra changes each order.
 import { snippetsApi } from "./store.ts";
-import type { AppSetting, AppSettingsView, McpServerRow, McpServerView, ServerInput, AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
+import type { AppSetting, AppSettingsView, ConnectorsResult, McpServerRow, McpServerView, ServerInput, AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
 import type { RecentProjects } from "../../../src/app/main/opening.ts";
 import type { ChatEvent, OpenProjectResult, OrderPhase, OrderView, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
 import type { SectionDiff } from "../../../src/app/main/plans.ts";
@@ -260,6 +260,13 @@ function fixture() {
 			// `alsoOn` and `trouble` as the server process would say them.
 		] as (McpServerView & Partial<McpServerRow>)[],
 		everywhere: [] as string[],
+		/** The claude.ai account's connectors, as the server process lists them; one on without being here is gone from it. */
+		connectors: { ok: true, account: "account", connectors: [
+			{ name: "claude.ai Gmail", needsSignIn: false, showsEmail: true }, { name: "claude.ai Google Calendar", needsSignIn: false }, { name: "claude.ai Google Drive", needsSignIn: false }, { name: "claude.ai Linear", needsSignIn: false },
+			{ name: "claude.ai Figma", needsSignIn: true }, { name: "claude.ai Notion", needsSignIn: true }, { name: "claude.ai Slack", needsSignIn: true },
+		] } as ConnectorsResult,
+		/** The other projects each connector is on in. */
+		alsoOn: { "claude.ai Google Calendar": ["field-recorder"] } as Record<string, string[]>,
 		line: (cli: Cli, text: string) => say("auth", cli, text),
 		/** The person finished the sign-in in the browser. */
 		signed: (cli: Cli) => {
@@ -325,9 +332,13 @@ function fixture() {
 		setDefaults: (key: string, defaults: object) => ({ ok: true, defaults: ((lk.settings[key] ??= {}).defaults = defaults) }),
 		getConnections: (key: string) => {
 			const allowed = lk.settings[key]?.allowed ?? [];
-			const gone = allowed.filter((name) => !lk.servers.some((s) => s.name === name)).map((name) => ({ name, clis: [], command: "", gone: true }));
-			return { ok: true, servers: [...lk.servers, ...gone].map((s) => ({ alsoOn: [], ...structuredClone(s), scope: lk.everywhere.includes(s.name) ? "all" : allowed.includes(s.name) ? "one" : "off" })) };
+			const isConnector = (name: string) => name.startsWith("claude.ai ");
+			const scope = (name: string) => (lk.everywhere.includes(name) ? "all" : allowed.includes(name) ? "one" : "off");
+			const gone = allowed.filter((name) => !isConnector(name) && !lk.servers.some((s) => s.name === name)).map((name) => ({ name, clis: [], command: "", gone: true }));
+			return { ok: true, servers: [...lk.servers, ...gone].map((s) => ({ alsoOn: [], ...structuredClone(s), scope: scope(s.name) })),
+				connectors: [...new Set([...lk.everywhere, ...allowed, ...Object.keys(lk.alsoOn)])].filter(isConnector).map((name) => ({ name, scope: scope(name), alsoOn: scope(name) === "all" ? [] : lk.alsoOn[name] ?? [], ...(name.includes("Gmail") ? { showsEmail: true } : {}) })) };
 		},
+		getConnectors: () => structuredClone(lk.connectors),
 		setConnection: (key: string, name: string, scope: string) => {
 			putOn(key, name, scope);
 			return { ok: true, scope };
