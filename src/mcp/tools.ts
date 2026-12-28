@@ -4,7 +4,7 @@
 //
 // Invariant 1: these are the only things an agent can ask of Lokkit. None discards a Build, switches it to a
 // revised plan, or changes a launch limit, and none approves or merges one except approve_build and merge_build,
-// which act only on an open order the user's own message gave (ADR-0041). An agent changes only its own thread's drafts and notes, and a
+// which act only on an open order the user's own message gave (ADR-0042). An agent changes only its own thread's drafts and notes, and a
 // Build's agent signals only its own Build: no tool takes a Build's id, a commit or a path. Lokkit
 // does the committing (invariant 4). read_conversation reads the calling session's own conversation;
 // only Home may name another thread of its project, read-only (M9c). get_work only reads.

@@ -7,22 +7,20 @@ import { render } from "./render.ts";
 const { Icon, IconButton, onTooltipKey } = await import("./Icon.tsx");
 const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
 const HANDOFF = "../../../docs/design/reference/lokkit-ui/icons/";
-// Orders (ADR-0041): the order line's three icons come from the Orders handoff.
+const names = readdirSync(new URL(HANDOFF, import.meta.url)).filter((file) => file.endsWith(".svg")).map((file) => file.slice(0, -4) as IconName);
+// Orders (ADR-0042): the order line's three icons come from the Orders handoff.
 const ORDERS = "../../../docs/design/reference/orders/icons/";
-const svgs = (folder: string) => readdirSync(new URL(folder, import.meta.url)).filter((file) => file.endsWith(".svg")).map((file) => [file.slice(0, -4) as IconName, folder] as const);
-const icons = [...svgs(HANDOFF), ...svgs(ORDERS)];
 
 /** The shapes of an SVG, with each one's attributes in one order: React and the files write them differently. */
 const shapes = (svg: string) => [...svg.matchAll(/<(path|rect|line|circle|polyline)\b([^>]*?)\/?>/g)].map(([, tag, rest]) => [tag, ...[...rest!.matchAll(/([\w-]+)="([^"]*)"/g)].map((a) => a[0]).sort()].join(" "));
 
-test("icons: all 22 are the handoffs' shapes, inline, in the text's colour, and hidden from a screen reader", () => {
-	assert.equal(icons.length, 22);
-	assert.deepEqual(svgs(ORDERS).map(([name]) => name).sort(), ["circle-alert", "clock", "git-merge"]);
-	for (const [name, folder] of icons) {
+test("icons: all 19 are the handoff's shapes, inline, in the text's colour, and hidden from a screen reader", () => {
+	assert.equal(names.length, 19);
+	for (const name of names) {
 		const html = render(Icon, { name });
 		assert.match(html, /^<svg class="icon" data-icon="[a-z0-9-]+" data-size="button" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">/, name);
 		assert.ok(shapes(html).length > 0, name);
-		assert.deepEqual(shapes(html), shapes(read(`${folder}${name}.svg`)), name);
+		assert.deepEqual(shapes(html), shapes(read(`${HANDOFF}${name}.svg`)), name);
 		assert.doesNotMatch(html, /style=|href|<use|<title/, name);
 	}
 	assert.match(render(Icon, { name: "x", size: "small" }), /data-size="small"/);
@@ -32,6 +30,17 @@ test("icons: both licences are in the file", () => {
 	const source = read("./Icon.tsx"), [isc, mit] = read(`${HANDOFF}LICENSE.txt`).split("\n---\n");
 	assert.ok(source.includes(isc!.trim()));
 	assert.ok(source.includes(mit!.split("(for the icons listed above)")[1]!.trim()), "seven of them come from Feather, under MIT");
+});
+
+test("icons: the Orders handoff's three are its shapes, inline, in the text's colour, and hidden from a screen reader", () => {
+	const orders = readdirSync(new URL(ORDERS, import.meta.url)).filter((file) => file.endsWith(".svg")).map((file) => file.slice(0, -4) as IconName).sort();
+	assert.deepEqual(orders, ["circle-alert", "clock", "git-merge"]);
+	for (const name of orders) {
+		const html = render(Icon, { name });
+		assert.match(html, /^<svg class="icon" data-icon="[a-z0-9-]+" data-size="button" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">/, name);
+		assert.deepEqual(shapes(html), shapes(read(`${ORDERS}${name}.svg`)), name);
+		assert.doesNotMatch(html, /style=|href|<use|<title/, name);
+	}
 });
 
 test("icon buttons: a native button with its name, and a tooltip beside it that says the same", () => {

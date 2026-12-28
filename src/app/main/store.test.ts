@@ -1827,7 +1827,7 @@ test("open screen: savedPath answers only for a saved project's own key", (t) =>
 	for (const bad of [projectKey("/other"), key.toUpperCase(), `${key}0`, `../${key}`, "", path, "last.json", undefined, { key }]) assert.equal(store.savedPath(bad as never), undefined, String(bad));
 });
 
-// ── Orders (ADR-0041): version 7 ──
+// ── Orders (ADR-0042): version 7 ──
 
 const H = "33333333-3333-4333-8333-333333333333";
 const P = "44444444-4444-4444-8444-444444444444";

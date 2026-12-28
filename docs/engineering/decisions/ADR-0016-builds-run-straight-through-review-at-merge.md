@@ -62,7 +62,7 @@ M4a's verdicts (2026-12-11) cite steps of the [live-session checklist](../../che
 - **A Build's model and effort are chosen at approval,** beside Approve Build, from the agent's last reported list, or the agent's default. The server accepts only a model and effort in that list. The native confirmation names them ("Model: Agent default." when none), and the second read compares them too. The Build's record keeps them, and every launch of its session uses them. A Build session's model can't be changed afterwards.
 - **Merge is refused while a Code session is live in the project,** checked before the dialog and again after it. The uncommitted-changes refusal now says a Code conversation may have made the changes.
 
-- **Amended on 2026-12-27 by [ADR-0041](ADR-0041-the-orchestrator-approves-and-merges-on-the-users-order.md)**: a conversation approves and merges on the user's order.
+- **Amended on 2026-12-27 by [ADR-0042](ADR-0042-the-orchestrator-approves-and-merges-on-the-users-order.md)**: a conversation approves and merges on the user's order.
 
 ## Why
 

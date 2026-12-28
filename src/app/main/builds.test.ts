@@ -1466,7 +1466,7 @@ test("M9b T2: the preflight builds with the agent chosen beside Approve Build, c
 	assert.equal(store.snapshot(project).builds[0]!.cli, other);
 });
 
-// ── Orders (ADR-0041): "unverified" is kept ──
+// ── Orders (ADR-0042): "unverified" is kept ──
 
 test("Orders T5: a summary that starts with unverified: (any case) adds the Lokkit-Unverified trailer and marks the tick or follow-up; a later verified commit keeps the mark", async (t) => {
 	const fx = await building(t);

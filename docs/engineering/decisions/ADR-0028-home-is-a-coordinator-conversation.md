@@ -26,7 +26,7 @@ readWhen: touching Home (the home mode, home.md, StartHome, the pinned row), Ses
 
 **Amended by ADR-0030 for M9c (2026-12-17; [ADR-0030](ADR-0030-home-regathers-open-work-and-lokkit-asks-home-whats-next-on-return.md)):** Home has a twentieth tool, `get_work`, which lists the project's open Builds, live conversations and Build requests, or details one plan's Build. `read_conversation` takes `thread` to read another conversation of the project, under a fixed line that marks it as data. Both are Home-only and write nothing. Lokkit may send an idle Home one fixed message on a return ("Lokkit asked Home what's next."); `start_plan` is refused in that turn until the user's own next message. The Defaults dialog also sets the away time (`defaults.awayMinutes`, state version 4). Tests: `tools.test.ts` "M9c T5: get_work, and read_conversation with thread, are refused outside Home and reach nothing; without thread read_conversation is unchanged"; `sessions.test.ts` "M9c T4: Lokkit's message to an idle Home: the fixed text to the agent, its notice shown and logged, no user row, no user message counted, and start_plan waits for the user"; live, §20 N4, N8 and N10.
 
-- **Amended on 2026-12-27 by [ADR-0041](ADR-0041-the-orchestrator-approves-and-merges-on-the-users-order.md)**: a conversation approves and merges on the user's order.
+- **Amended on 2026-12-27 by [ADR-0042](ADR-0042-the-orchestrator-approves-and-merges-on-the-users-order.md)**: a conversation approves and merges on the user's order.
 
 ## Why
 

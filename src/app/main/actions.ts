@@ -9,7 +9,7 @@
 // calls Builds.start, merge, discard or switchPlan, or Store.setSetupCommand or setMcpAllowlist (a test checks). Every
 // answer is a result: nothing throws.
 //
-// ADR-0041: the one other way to start or merge a Build is the user's order. `approveOrdered` and `mergeOrdered` run
+// ADR-0042: the one other way to start or merge a Build is the user's order. `approveOrdered` and `mergeOrdered` run
 // only for an open order the user's own message gave (orders.ts), with no dialog: the order is the user's yes. Each
 // checks the order is still open just before `builds.start` or `builds.merge`, which re-run every check of their own.
 import { applyInit, planInit, type InitPlan } from "../../docs/docs.ts";
@@ -31,7 +31,7 @@ export interface ActionsOptions {
 	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "merge" | "discard"
 		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
 	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "waitForCheckout" | "postNotice" | "postAgentNote">;
-	/** ADR-0041: what's in flight, and stopping an order with its notice. */
+	/** ADR-0042: what's in flight, and stopping an order with its notice. */
 	orders: Pick<Orders, "fly" | "landed" | "acted" | "stop">;
 	/** Docs setup's reads, and its one commit. */
 	git: Pick<Git, "repoState" | "untracked" | "commitPaths">;
@@ -133,7 +133,7 @@ export class BuildActions {
 		});
 	}
 
-	// ── Orders (ADR-0041): the conversation's approve_build and merge_build ──
+	// ── Orders (ADR-0042): the conversation's approve_build and merge_build ──
 
 	/**
 	 * approve_build: starts the plan's Build on the user's order, with no dialog. Answers once the preflight

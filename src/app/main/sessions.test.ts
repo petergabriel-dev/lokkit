@@ -3042,7 +3042,7 @@ test("usage: quitting ends a read's process and refuses later ones; an agent tha
 	assert.equal(child, undefined, "nothing starts after quit");
 });
 
-// ── Orders (ADR-0041): the message an order comes from, the idle signal, notices and the wake ──
+// ── Orders (ADR-0042): the message an order comes from, the idle signal, notices and the wake ──
 
 const NOT_IN_TURN = "Lokkit takes an order only in the turn of the user's message.";
 const NO_MESSAGE = "This conversation has no message from the user yet, so there's no order.";

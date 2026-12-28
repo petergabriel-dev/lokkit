@@ -28,7 +28,7 @@ readWhen: changing where or how plans, threads or notes are stored; changing the
   - **A per-project `.lokkit/` folder**, as the v1 [software spec](../../software-spec.md) proposed (§6.2).
   - **Files written by the MCP server**, with the app watching them.
 
-- **Amended on 2026-12-27 by [ADR-0041](ADR-0041-the-orchestrator-approves-and-merges-on-the-users-order.md)**: a conversation approves and merges on the user's order.
+- **Amended on 2026-12-27 by [ADR-0042](ADR-0042-the-orchestrator-approves-and-merges-on-the-users-order.md)**: a conversation approves and merges on the user's order.
 
 ## Why
 

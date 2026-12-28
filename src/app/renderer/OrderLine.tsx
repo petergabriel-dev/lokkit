@@ -1,4 +1,4 @@
-// The order line (OrderLine.md, ADR-0041): what the user ordered a conversation to do with a plan or a Build, in
+// The order line (OrderLine.md, ADR-0042): what the user ordered a conversation to do with a plan or a Build, in
 // Lokkit's words, in the worker window and on the chat's rows. Main says the phase; the line never works one out.
 // `said`, `reason` and the conversation's name are plain React text: never markup, never a link (invariant 10).
 import { useId, useState } from "react";

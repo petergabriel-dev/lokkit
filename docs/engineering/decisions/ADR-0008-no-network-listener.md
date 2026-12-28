@@ -16,7 +16,7 @@ readWhen: adding IPC, servers or sockets; considering remote or mobile access
 - Adding any network listener, including for remote access, needs a superseding ADR.
 - **Amended for M8a (2026-12-15; [ADR-0023](ADR-0023-a-server-process-owns-lokkits-state-and-agents.md)):** the approval rule now covers every channel another process can open, not only same-user ones ([invariant 7](../invariants.md), reworded with the user's approval). The socket is such a channel and carries no approval. Lokkit's server process asks for confirmation over its private parent-to-child channel with the Electron process, which no other process can open, and the user still answers in a native dialog. The socket now listens in the server process.
 
-- **Amended on 2026-12-27 by [ADR-0041](ADR-0041-the-orchestrator-approves-and-merges-on-the-users-order.md)**: a conversation approves and merges on the user's order.
+- **Amended on 2026-12-27 by [ADR-0042](ADR-0042-the-orchestrator-approves-and-merges-on-the-users-order.md)**: a conversation approves and merges on the user's order.
 
 ## Why
 

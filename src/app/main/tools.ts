@@ -85,7 +85,7 @@ export interface SavedPlanSink {
 }
 
 /**
- * All that the order tools can reach (ADR-0041), for the calling session only: taking and ending its own orders
+ * All that the order tools can reach (ADR-0042), for the calling session only: taking and ending its own orders
  * (orders.ts), the ordered approve and merge (actions.ts), and its orders as get_work lists them. Each path checks
  * its own order; none reaches a confirmed action (invariant 1).
  */
@@ -358,7 +358,7 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		const views = buildViews(state);
 		// M10a: only this conversation's own work, through the planner that wrote each plan.
 		const own = (plan: string) => conversationOf(state, plan) === id;
-		// ADR-0041: the conversation's open orders, and those that ended since the user's last message.
+		// ADR-0042: the conversation's open orders, and those that ended since the user's last message.
 		const listed = orders?.list(id) ?? [];
 		if (args.plan !== undefined) {
 			const plan = planId(args.plan, "plan");
@@ -431,7 +431,7 @@ export const handlers: Readonly<Record<string, Handler>> = {
 			"The card is shown to the user in Lokkit. Nothing has changed: no agent, model or mode switches, and no conversation starts, unless the user clicks one of its actions. Don't say that anything has switched.");
 	},
 
-	// ADR-0041: the user's order, from their message in this turn. Orders.take makes every check of §3.2.
+	// ADR-0042: the user's order, from their message in this turn. Orders.take makes every check of §3.2.
 	take_order(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, orders) {
 		const args = parse(raw, ["what"], ["plan", "planner"]);
 		if (mode !== "home") throw new ArgumentError(`take_order is for conversations only. This is a ${mode} session.`);
@@ -440,14 +440,14 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		return answered(sink(orders).take(id, { what: args.what, ...target }));
 	},
 
-	// ADR-0041: starts a Build only on the caller's open order to build that plan (actions.ts checks it).
+	// ADR-0042: starts a Build only on the caller's open order to build that plan (actions.ts checks it).
 	async approve_build(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, orders) {
 		const args = parse(raw, ["plan"]);
 		if (mode !== "home") throw new ArgumentError(`approve_build is for conversations only. This is a ${mode} session.`);
 		return answered(await sink(orders).approvePlan(id, planId(args.plan, "plan")));
 	},
 
-	// ADR-0041: merges only on the caller's open order to merge that plan's Build (actions.ts checks it).
+	// ADR-0042: merges only on the caller's open order to merge that plan's Build (actions.ts checks it).
 	async merge_build(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, orders) {
 		const args = parse(raw, ["plan", "checked", "tests", "note"]);
 		if (mode !== "home") throw new ArgumentError(`merge_build is for conversations only. This is a ${mode} session.`);
@@ -458,7 +458,7 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		return answered(await sink(orders).mergeChecked(id, plan, { checked: args.checked, tests: args.tests, note }));
 	},
 
-	// ADR-0041: ends one of the caller's own open orders: canceled for the user, else stopped with the reason.
+	// ADR-0042: ends one of the caller's own open orders: canceled for the user, else stopped with the reason.
 	stop_order(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, orders) {
 		const args = parse(raw, ["why", "reason"], ["plan", "planner"]);
 		if (mode !== "home") throw new ArgumentError(`stop_order is for conversations only. This is a ${mode} session.`);

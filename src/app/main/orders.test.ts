@@ -1,4 +1,4 @@
-// Orders T7 (ADR-0041): taking, naming and ending orders against a real temp store, with Sessions faked:
+// Orders T7 (ADR-0042): taking, naming and ending orders against a real temp store, with Sessions faked:
 // the message an order comes from, whether a planner runs, and Lokkit's notices.
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";

@@ -1,12 +1,12 @@
 ---
-id: ADR-0041
+id: ADR-0042
 title: The orchestrator approves and merges on the user's order
 status: Active
 date: 2026-12-27
 readWhen: touching orders.ts, the four order tools (take_order, approve_build, merge_build, stop_order), actions.ts' ordered paths (approveOrdered, mergeOrdered), home.md's Orders paragraph, the order line (OrderLine.tsx), or rules 1, 4, 5, 7 and 10
 ---
 
-# ADR-0041: The orchestrator approves and merges on the user's order
+# ADR-0042: The orchestrator approves and merges on the user's order
 
 ## Decision
 

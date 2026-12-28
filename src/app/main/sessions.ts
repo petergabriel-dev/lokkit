@@ -111,13 +111,13 @@ export interface SessionEvents {
 	 */
 	planner?(owner: number, project: string, kind: PlannerKind): void;
 	/**
-	 * Orders (ADR-0041): a session's turn ended with its agent idle, or a resumed conversation's agent is ready and
+	 * Orders (ADR-0042): a session's turn ended with its agent idle, or a resumed conversation's agent is ready and
 	 * idle. Once each. orders.ts looks then for what is due.
 	 */
 	idle?(owner: number, project: string, id: string, mode: Mode): void;
 }
 
-/** Orders (ADR-0041): the user message an order would come from, read with no await before markOrder. */
+/** Orders (ADR-0042): the user message an order would come from, read with no await before markOrder. */
 export interface OrderMessage {
 	owner: number;
 	project: string;
@@ -284,7 +284,7 @@ interface Session {
 	lokkitTurn: number;
 	/** M9c: the driver's echo of Lokkit's own message is dropped, so it never shows or logs as the user's. */
 	muteUser: boolean;
-	/** Orders (ADR-0041): the user message (by userTurns) that last gave an order; -1 for none. Counted apart from handoffTurn. */
+	/** Orders (ADR-0042): the user message (by userTurns) that last gave an order; -1 for none. Counted apart from handoffTurn. */
 	orderTurn: number;
 	/** Orders: the current user message's objects, readable text, one-line words and the planner it started. Never saved. */
 	named: { kind: ObjectKind; id: string }[];
@@ -1117,7 +1117,7 @@ export class Sessions {
 		return { ok: true, asked: true };
 	}
 
-	// ── Orders (ADR-0041) ──
+	// ── Orders (ADR-0042) ──
 
 	/**
 	 * The user message an order would come from, or why there is none: a live conversation in its turn, after a
@@ -1323,7 +1323,7 @@ export class Sessions {
 	}
 
 	/** Whether the session with this id has a running agent. */
-	/** ADR-0041: the window that owns a session, so a Build a conversation's order starts belongs to that window. */
+	/** ADR-0042: the window that owns a session, so a Build a conversation's order starts belongs to that window. */
 	ownerOf(id: string): number | undefined {
 		return this.#sessions.get(id)?.owner;
 	}

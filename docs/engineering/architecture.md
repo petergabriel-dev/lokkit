@@ -464,7 +464,7 @@ Commit (card or merge refusal) ──▶ offer:commit { id, message } ──▶ 
 
 ### Orders (built 2026-12-27)
 
-A conversation approves a Build, and merges it through Lokkit, on the user's order: a message the user sent it in Lokkit's window ([ADR-0041](decisions/ADR-0041-the-orchestrator-approves-and-merges-on-the-users-order.md), invariants [1, 4, 5, 7 and 10](invariants.md)). The clicked Approve Build, Merge and Discard keep their native dialog. Tested with fake agents, a real store and real git, end to end in `api.test.ts`; the live checks are §35 of the [live-session checklist](../checklists/live-sessions.md), not run yet.
+A conversation approves a Build, and merges it through Lokkit, on the user's order: a message the user sent it in Lokkit's window ([ADR-0042](decisions/ADR-0042-the-orchestrator-approves-and-merges-on-the-users-order.md), invariants [1, 4, 5, 7 and 10](invariants.md)). The clicked Approve Build, Merge and Discard keep their native dialog. Tested with fake agents, a real store and real git, end to end in `api.test.ts`; the live checks are §36 of the [live-session checklist](../checklists/live-sessions.md), not run yet.
 
 ```text
 user message ──▶ Sessions.orderMessage ──▶ take_order ──▶ OrderSink.take ──▶ Orders.take ──▶ Store.takeOrder ──▶ notice

@@ -76,7 +76,7 @@ interface Ready {
 	actions: BuildActions;
 	/** M10c: commit offers; the window's Commit reaches `commit`, and no tool does (invariant 1). */
 	offers: Offers;
-	/** ADR-0041: orders, taken and ended through the conversation's tools and the window's Cancel order. */
+	/** ADR-0042: orders, taken and ended through the conversation's tools and the window's Cancel order. */
 	orders: Orders;
 	channel: Channel<TokenSession>;
 	/** M11a: lists a folder's files for the @ list. Reads only. */
@@ -228,7 +228,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const worktrees = options.worktrees ?? { root: worktreesRoot(homedir()) };
 			// Saved plans, threads and notes. Only this process writes them; agents reach them only through the
 			// MCP tools, each acting for the session its token was issued to (invariant 1).
-			// Orders (ADR-0041) is made once Sessions exists; a change reaches it through this binding.
+			// Orders (ADR-0042) is made once Sessions exists; a change reaches it through this binding.
 			let orders: Orders | undefined;
 			const store = new Store(join(userData, "projects"), {
 				onChange: (project) => {
@@ -250,12 +250,12 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					// Lokkit looks for what's due (a planner's turn ending makes its plan ready; a resume wakes once).
 					idle: (_owner, project, id, mode) => orders?.idle(project, id, mode),
 					event: (owner, id, event) => {
-						// ADR-0041: get_work lists the orders that ended since the user's last message.
+						// ADR-0042: get_work lists the orders that ended since the user's last message.
 						if (event.type === "user") orders?.messaged(id);
 						peer.emit("session:event", { owner, id, event });
 					},
 					exit: (owner, id, exitCode) => {
-						// ADR-0041: its wakes are forgotten, and a due order whose conversation closed now waits for the user.
+						// ADR-0042: its wakes are forgotten, and a due order whose conversation closed now waits for the user.
 						orders?.exited(id);
 						peer.emit("session:exit", { owner, id, exitCode });
 					},
@@ -309,7 +309,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			// Builds: starting, merging and discarding go through `actions`, each behind the user's
 			// confirmation in a native dialog in the Electron process (invariants 1 and 10).
 			orders = new Orders({ store, sessions, notify: (project, title, kind) => peer.emit("notify", { project, body: notificationBody(basename(project), title, kind) }) });
-			// ADR-0041: the ordered approve and merge mark what's in flight and stop orders through orders.ts.
+			// ADR-0042: the ordered approve and merge mark what's in flight and stop orders through orders.ts.
 			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders });
 			offers = new Offers({ store, git, sessions });
 			const offered = offers;
@@ -343,7 +343,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					// save_plan's sink: the notice that names the saved plan, in the calling session's chat only.
 					planSaved: (id, plan) => sessions.postPlanSaved(id, plan),
 				}, {
-					// The order tools' sink (ADR-0041), for the calling session only: each path checks its own order,
+					// The order tools' sink (ADR-0042), for the calling session only: each path checks its own order,
 					// and a Build it starts belongs to the conversation's own window.
 					take: (id, input) => ordering.take(id, input),
 					approvePlan: async (id, plan) => {
@@ -835,7 +835,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		return { ok: true as const };
 	}));
 
-	// ADR-0041: the order line's Cancel order, for an order of the window's own project. No tool reaches it.
+	// ADR-0042: the order line's Cancel order, for an order of the window's own project. No tool reaches it.
 	window("order:cancel", ({ orders }, { project, payload }) => guard((error): OrderCancelResult => ({ ok: false, error }), (): OrderCancelResult => {
 		const id = parseOrderCancel(payload);
 		if (id === null) return { ok: false, error: REFUSED };
@@ -848,7 +848,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	window("checkout:cancel-wait", ({ sessions, orders }, { project, payload }) => guard(() => false, () => {
 		const what = parseCancelWait(payload);
 		if (what === null || project === undefined || !sessions.cancelWait(project, what)) return false;
-		// ADR-0041: the user canceled a merge's wait, so an order to merge that Build is canceled with it.
+		// ADR-0042: the user canceled a merge's wait, so an order to merge that Build is canceled with it.
 		if ("build" in what) orders.waitCanceled(project, what.build);
 		return true;
 	}));

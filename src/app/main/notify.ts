@@ -5,7 +5,7 @@
 // passes the calls in, so this runs under plain Node.
 import { plain } from "../renderer/labels.ts";
 
-/** What happened to a Build. Discuss and Plan never notify. ADR-0041: an order merged it, or an order stopped. */
+/** What happened to a Build. Discuss and Plan never notify. ADR-0042: an order merged it, or an order stopped. */
 export type NotifyKind = "needsUser" | "ready" | "stopped" | "planChange" | "revision" | "orderMerged" | "orderStopped" | "orderWaits";
 
 export const NOTIFY_WORDS: Readonly<Record<NotifyKind, string>> = {

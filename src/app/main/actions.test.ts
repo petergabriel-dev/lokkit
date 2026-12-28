@@ -17,7 +17,7 @@ import { projectKey, Store } from "./store.ts";
 const run = promisify(execFile);
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
-/** The conversation that gives orders (ADR-0041). */
+/** The conversation that gives orders (ADR-0042). */
 const H = "33333333-3333-4333-8333-333333333333";
 const plan = (title = "Build it") => `# ${title}\n\n## Section 1 — NFRs\nx\n## Section 2 — Metrics\nx\n## Section 3 — Risks\nx\n## Section 4 — Tasks\n- [ ] first task\n- [ ] second task\n## Section 5 — Done\nx\n`;
 const SESSION: SessionResult = { ok: true, session: { id: A, cli: "codex", mode: "build", version: null, expectedVersion: "0" } };
@@ -47,7 +47,7 @@ async function fixture(t: TestContext) {
 	for (const id of [A, B]) store.upsertThread(project, { id, cli: "codex", mode: "plan", createdAt: "2026-12-11T00:00:00.000Z", lastActiveAt: "x" });
 	store.upsertThread(project, { id: H, cli: "codex", mode: "home", createdAt: "2026-12-11T00:00:00.000Z", lastActiveAt: "x" });
 	const saved = store.savePlan(project, A, plan()).plan;
-	// ADR-0041: Lokkit's notices and the agent's note, as Sessions posts them in the conversation.
+	// ADR-0042: Lokkit's notices and the agent's note, as Sessions posts them in the conversation.
 	const notices: { id: string; text: string; agent?: true }[] = [];
 	const orders = new Orders({ store, sessions: { orderMessage: () => "not here", markOrder: () => {}, live: () => false, postNotice: (id, text) => void notices.push({ id, text }), liveSessions: () => [], orderWake: () => false } });
 
@@ -904,7 +904,7 @@ test("M10a T10: after the wait a moved branch or uncommitted tracked changes sti
 	assert.notEqual(await raw(project, "rev-parse", "main"), newHead);
 });
 
-// ── Orders T8 (ADR-0041): approve and merge under the user's order ──
+// ── Orders T8 (ADR-0042): approve and merge under the user's order ──
 
 /** Waits for a background step behind the tool's answer. */
 async function until(check: () => boolean, what: string) {

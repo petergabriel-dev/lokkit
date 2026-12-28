@@ -409,6 +409,36 @@
 - **What to do:** never log a token or put one in evidence. Don't treat the token as protection against your own processes; it only routes a call to its session ([ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md)).
 - **Source:** `src/app/main/sessions.ts:291`, `:381`; `src/app/main/policy.ts:130`, `:162`.
 
+### An order given ahead stops in a project whose tests can't run in a session
+
+- **What goes wrong (by design, D3):** an order to merge a Build that wasn't finished yet merges only with `tests: "passed"`. The conversation runs the tests inside its session's sandbox, where a test that starts its own sandbox, a browser, `swift build`, a Unix-socket server or node-pty can fail ([Sandboxed tools can't start inside another Seatbelt sandbox](#sandboxed-tools-cant-start-inside-another-seatbelt-sandbox)). Then the tests don't pass, and the order stops with "The tests didn't pass or couldn't run". Lokkit's own project is one: some process-tree tests in `sessions.test.ts` and `codex.test.ts` fail inside a session.
+- **What to do:** nothing in code; ADR-0042 accepts it. The user merges such a Build with the Merge button after review. An order given once the Build was finished binds its head and needs no tests.
+- **Source:** [ADR-0042](decisions/ADR-0042-the-orchestrator-approves-and-merges-on-the-users-order.md) (D3, Consequences); `actions.ts` `mergeOrdered`.
+
+### An order covers only Lokkit's merge
+
+- **What goes wrong:** agents have full access, so any of them can run `git merge` or `git commit` without Lokkit. An order, its checks and the open-order gate guard only the merge Lokkit makes. A planner's or a Build's agent could also claim a check passed.
+- **What to do:** keep the prompts' rule (never merge or commit with git) and the trust boundary as ADR-0042 records it. Don't describe an order as stopping an agent's own git.
+- **Source:** [ADR-0042](decisions/ADR-0042-the-orchestrator-approves-and-merges-on-the-users-order.md) (Consequences).
+
+### An order tool must answer within the relay's 60 seconds
+
+- **What goes wrong:** the MCP relay gives up on a call after `REPLY_MS` (60 s, `src/mcp/server.ts`) and tells the agent Lokkit can't be reached. A merge that waits for the checkout can wait far longer.
+- **What to do:** `approve_build` and `merge_build` answer once their preflight passes ("Lokkit is starting it.", "Lokkit is merging it.") and carry on behind the answer, marked in flight. The result reaches the conversation as a notice, and a failure stops the order with its reason. Never await the checkout, `builds.start` or `builds.merge` inside a tool's answer.
+- **Source:** `actions.ts` `approveOrdered`, `mergeOrdered`; `actions.test.ts` "Orders T8: a conversation holding the claim gets its answer at once, and the merge runs after its turn, with the note as agent text".
+
+### `waitForCheckout` returns `undefined` for three different reasons
+
+- **What goes wrong:** an ordered merge gets no release in three cases, which look the same: the user pressed Cancel on the wait, the user's own Merge of the same Build is already waiting, or the window closed.
+- **What to do:** merge nothing in each, and decide the order elsewhere. Cancel on the wait cancels the order (`checkout:cancel-wait` calls `Orders.waitCanceled`); the user's own Merge goes on, and its merge ends the order as done; a closed window leaves the order open. Don't stop or cancel the order in `#mergeOrdered` when the release is missing.
+- **Source:** `actions.ts` `#mergeOrdered`; `api.ts` `checkout:cancel-wait`; `actions.test.ts` "Orders T8: Cancel during the checkout wait merges nothing and cancels the order; a closed window leaves it open".
+
+### `parseState` names each `state.json` version inline
+
+- **What goes wrong:** `store.ts` `parseState` names the versions it reads in four checks: the versions it accepts (`data.version === 2 || … || data.version === 6 || data.version === STATE_VERSION`), Home threads and defaults (4 and up), offers (6 and up) and orders (`data.version !== STATE_VERSION`). Only `STATE_VERSION` moves by itself. When it goes to 8, a version 7 file would be refused whole as "unknown state.json", and its offers and orders as "bad offer" and "bad order", unless 7 is added to each check.
+- **What to do:** at the next version, add the old number to every inline check, and add a test that reads a file of the old version with offers and orders.
+- **Source:** `store.ts` `parseState`; `store.test.ts` "Orders T4: a version 6 file with offers and planners reads as 7 with no orders; orders come only with version 7".
+
 ### A long app-data path stops Lokkit from starting
 
 - **What goes wrong:** macOS limits a Unix socket's path to 104 bytes. Lokkit's socket is `<userData>/run/mcp.sock`, and `channel.ts` refuses a path over 100 bytes. Lokkit then shows "Lokkit can't start" and exits with code 1. The default, `~/Library/Application Support/Lokkit/run/mcp.sock`, fits unless the home folder's path is very long.
@@ -1118,33 +1148,3 @@
 - **What goes wrong:** removing a view from the window, or destroying the window, kept its page alive, with its scripts and IPC.
 - **What to do:** after `removeChildView`, call `webContents.close()` yourself (`closeView` and `closeOverlay` in `src/app/main/main.ts`). A test pins the pair.
 - **Source:** `docs/design/reference/project-tabs/README.md`, section 4; `src/app/main/policy.test.ts`.
-
-### An order given ahead stops in a project whose tests can't run in a session
-
-- **What goes wrong (by design, D3):** an order to merge a Build that wasn't finished yet merges only with `tests: "passed"`. The conversation runs the tests inside its session's sandbox, where a test that starts its own sandbox, a browser, `swift build`, a Unix-socket server or node-pty can fail ([Sandboxed tools can't start inside another Seatbelt sandbox](#sandboxed-tools-cant-start-inside-another-seatbelt-sandbox)). Then the tests don't pass, and the order stops with "The tests didn't pass or couldn't run". Lokkit's own project is one: some process-tree tests in `sessions.test.ts` and `codex.test.ts` fail inside a session.
-- **What to do:** nothing in code; ADR-0041 accepts it. The user merges such a Build with the Merge button after review. An order given once the Build was finished binds its head and needs no tests.
-- **Source:** [ADR-0041](decisions/ADR-0041-the-orchestrator-approves-and-merges-on-the-users-order.md) (D3, Consequences); `actions.ts` `mergeOrdered`.
-
-### An order covers only Lokkit's merge
-
-- **What goes wrong:** agents have full access, so any of them can run `git merge` or `git commit` without Lokkit. An order, its checks and the open-order gate guard only the merge Lokkit makes. A planner's or a Build's agent could also claim a check passed.
-- **What to do:** keep the prompts' rule (never merge or commit with git) and the trust boundary as ADR-0041 records it. Don't describe an order as stopping an agent's own git.
-- **Source:** [ADR-0041](decisions/ADR-0041-the-orchestrator-approves-and-merges-on-the-users-order.md) (Consequences).
-
-### An order tool must answer within the relay's 60 seconds
-
-- **What goes wrong:** the MCP relay gives up on a call after `REPLY_MS` (60 s, `src/mcp/server.ts`) and tells the agent Lokkit can't be reached. A merge that waits for the checkout can wait far longer.
-- **What to do:** `approve_build` and `merge_build` answer once their preflight passes ("Lokkit is starting it.", "Lokkit is merging it.") and carry on behind the answer, marked in flight. The result reaches the conversation as a notice, and a failure stops the order with its reason. Never await the checkout, `builds.start` or `builds.merge` inside a tool's answer.
-- **Source:** `actions.ts` `approveOrdered`, `mergeOrdered`; `actions.test.ts` "Orders T8: a conversation holding the claim gets its answer at once, and the merge runs after its turn, with the note as agent text".
-
-### `waitForCheckout` returns `undefined` for three different reasons
-
-- **What goes wrong:** an ordered merge gets no release in three cases, which look the same: the user pressed Cancel on the wait, the user's own Merge of the same Build is already waiting, or the window closed.
-- **What to do:** merge nothing in each, and decide the order elsewhere. Cancel on the wait cancels the order (`checkout:cancel-wait` calls `Orders.waitCanceled`); the user's own Merge goes on, and its merge ends the order as done; a closed window leaves the order open. Don't stop or cancel the order in `#mergeOrdered` when the release is missing.
-- **Source:** `actions.ts` `#mergeOrdered`; `api.ts` `checkout:cancel-wait`; `actions.test.ts` "Orders T8: Cancel during the checkout wait merges nothing and cancels the order; a closed window leaves it open".
-
-### `parseState` names each `state.json` version inline
-
-- **What goes wrong:** `store.ts` `parseState` names the versions it reads in four checks: the versions it accepts (`data.version === 2 || … || data.version === 6 || data.version === STATE_VERSION`), Home threads and defaults (4 and up), offers (6 and up) and orders (`data.version !== STATE_VERSION`). Only `STATE_VERSION` moves by itself. When it goes to 8, a version 7 file would be refused whole as "unknown state.json", and its offers and orders as "bad offer" and "bad order", unless 7 is added to each check.
-- **What to do:** at the next version, add the old number to every inline check, and add a test that reads a file of the old version with offers and orders.
-- **Source:** `store.ts` `parseState`; `store.test.ts` "Orders T4: a version 6 file with offers and planners reads as 7 with no orders; orders come only with version 7".

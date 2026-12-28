@@ -49,11 +49,11 @@ import { useId, type ComponentProps, type ReactNode } from "react";
 const PATHS = {
 	"arrow-up": <><path d="m5 12 7-7 7 7" /><path d="M12 19V5" /></>,
 	check: <path d="M20 6 9 17l-5-5" />,
-	"chevron-down": <path d="m6 9 6 6 6-6" />,
-	"chevron-right": <path d="m9 18 6-6-6-6" />,
-	// Orders (ADR-0041): the order line's three, from the Orders handoff.
+	// Orders (ADR-0042): the order line's three, from the Orders handoff.
 	"circle-alert": <><circle cx="12" cy="12" r="10" /><path d="M12 8v4" /><path d="M12 16h.01" /></>,
 	clock: <><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></>,
+	"chevron-down": <path d="m6 9 6 6 6-6" />,
+	"chevron-right": <path d="m9 18 6-6-6-6" />,
 	file: <><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /></>,
 	folder: <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />,
 	"git-merge": <><circle cx="18" cy="18" r="3" /><circle cx="6" cy="6" r="3" /><path d="M6 21V9a9 9 0 0 0 9 9" /></>,

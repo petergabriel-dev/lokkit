@@ -23,7 +23,7 @@ import { chatEvent, EFFORT, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOW
  * model choices; version 3 had no Home threads and no defaults (M9a). Each is read as version 4
  * and written back as 4. An app before M9a refuses version 4 whole, so it never drops what it can't read.
  * Version 5 (M10a) added a planner's conversation (startedBy). Version 6 (M10c) added the commit offers.
- * Version 7 (Orders, ADR-0041) adds the orders; an older file is read as 7 with none, and an app before
+ * Version 7 (Orders, ADR-0042) adds the orders; an older file is read as 7 with none, and an app before
  * Orders refuses version 7 whole.
  */
 export const STATE_VERSION = 7;
@@ -60,7 +60,7 @@ export const MAX_OFFER_FILES = 100;
 export const MAX_OFFER_PATH_BYTES = 4096;
 export const MAX_OFFER_MESSAGE = 2000;
 export const MAX_OFFERS = 500;
-/** Orders (ADR-0041): open orders per project (D9), orders kept per project, and the characters of `said` and `reason`. */
+/** Orders (ADR-0042): open orders per project (D9), orders kept per project, and the characters of `said` and `reason`. */
 export const MAX_OPEN_ORDERS = 50;
 export const MAX_ORDERS = 500;
 export const MAX_ORDER_SAID = 200;
@@ -137,7 +137,7 @@ export interface BuildRecord {
 	/** The worktree's git directory, recorded before any agent ran there. */
 	gitDir: string;
 	createdAt: string;
-	/** One per task Lokkit committed, in the tracker's order. `unverified`: its summary began "unverified:" (ADR-0041). */
+	/** One per task Lokkit committed, in the tracker's order. `unverified`: its summary began "unverified:" (ADR-0042). */
 	ticks: { task: string; commit: string; at: string; unverified?: true }[];
 	/** Commits for changes the user asked for after every task was done. */
 	followUps: { commit: string; summary: string; at: string; unverified?: true }[];
@@ -177,14 +177,14 @@ export interface ProjectState {
 	defaults?: Defaults;
 	/** M10c (ADR-0032): conversations' commit offers, oldest first. Absent means none. */
 	offers?: OfferRecord[];
-	/** Orders (ADR-0041): what the user ordered a conversation to build or merge, oldest first. Absent means none. */
+	/** Orders (ADR-0042): what the user ordered a conversation to build or merge, oldest first. Absent means none. */
 	orders?: OrderRecord[];
 }
 
 export type OrderState = "open" | "done" | "stopped" | "canceled";
 
 /**
- * Orders (ADR-0041): the user's own message telling a conversation to build a plan, merge its Build, or both.
+ * Orders (ADR-0042): the user's own message telling a conversation to build a plan, merge its Build, or both.
  * Bound to one user message (`said`), one plan and its Build. Given before the plan existed, it names the
  * planner and follows that planner's current draft. `head`: the commit a Build that was finished when the
  * order was given is merged at; absent for an order to merge given ahead.
@@ -1287,7 +1287,7 @@ export class Store {
 		return offer;
 	}
 
-	// ── Orders (ADR-0041) ──
+	// ── Orders (ADR-0042) ──
 
 	/**
 	 * Records an order. Its target must be in this project: a planner, a plan, or a plan's Build. An older open
@@ -1531,7 +1531,7 @@ function parseState(text: string): ProjectState {
 		if ((data.version !== 6 && data.version !== STATE_VERSION) || !Array.isArray(data.offers) || data.offers.length > MAX_OFFERS || !data.offers.every((o) => isOffer(o) && homes.has(o.conversation))
 			|| new Set(data.offers.map((o) => o.id)).size !== data.offers.length) throw new Error("bad offer in state.json");
 	}
-	// Orders came with version 7 (ADR-0041): each whole, naming a conversation of this file, and ids are unique.
+	// Orders came with version 7 (ADR-0042): each whole, naming a conversation of this file, and ids are unique.
 	if (data.orders !== undefined) {
 		const homes = new Set(data.threads.filter((t) => isObject(t) && t.mode === "home").map((t) => t.id));
 		if (data.version !== STATE_VERSION || !Array.isArray(data.orders) || data.orders.length > MAX_ORDERS || !data.orders.every((o) => isOrder(o) && homes.has(o.conversation))

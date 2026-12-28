@@ -46,7 +46,7 @@ test("invariant 1: agents get exactly these twenty-five tools, each with a handl
 	assert.deepEqual(Object.keys(handlers).sort(), [...TOOL_NAMES].sort());
 	for (const tool of TOOLS) {
 		// M9a: start_plan is the one tool that starts anything, and only a Plan from its own Home (tested below).
-		// ADR-0041: approve_build and merge_build are exempt by name: each acts only on the user's open order (tested below).
+		// ADR-0042: approve_build and merge_build are exempt by name: each acts only on the user's open order (tested below).
 		if (tool.name !== "approve_build" && tool.name !== "merge_build") assert.doesNotMatch(tool.name === "start_plan" ? "plan" : tool.name, /approve|start|merge|discard|tick|commit|activ|complet|limit|setup|review|switch|dismiss|deliver/);
 		assert.equal(tool.inputSchema.additionalProperties, false);
 		assert.ok(tool.description.length > 20);
@@ -1083,7 +1083,7 @@ test("M10a T9: read_conversation reads a planner or a Build of its own conversat
 	assert.equal(error(await callTool(store, session(D, "home"), "read_conversation", { thread: PA })), NOT_OWN_WORKER);
 });
 
-// --- Orders T9 (ADR-0041): take_order, approve_build, merge_build and stop_order --------------------------
+// --- Orders T9 (ADR-0042): take_order, approve_build, merge_build and stop_order --------------------------
 
 /** A fake OrderSink: records each call with its checked arguments, and answers as the test sets. */
 function orderSink(store: Store, project: string, answer: { ok: true; text: string } | { ok: false; error: string } = { ok: true, text: "done" }) {

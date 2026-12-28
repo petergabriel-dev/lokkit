@@ -822,7 +822,7 @@ function line(text: unknown, max: number): string {
 	return typeof text === "string" ? text.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max).trim() : "";
 }
 
-/** build.md: a summary that starts "unverified:" (any case) says the agent couldn't check something (ADR-0041). */
+/** build.md: a summary that starts "unverified:" (any case) says the agent couldn't check something (ADR-0042). */
 const isUnverified = (summary: unknown): boolean => typeof summary === "string" && /^unverified:/i.test(summary.trim());
 /** The trailer that keeps that mark for git readers; the store keeps it on the tick or follow-up. */
 const unverifiedTrailer = (unverified: boolean): (readonly [string, string])[] => unverified ? [["Lokkit-Unverified", "yes"]] : [];

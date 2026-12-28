@@ -10,7 +10,8 @@ Icons for everyday controls, the button that holds one, and its tooltip. Frozen 
   - `IconButton { icon: IconName; name: string; tone?: "quiet" | "primary"; round?: boolean; small?: boolean }`, and the native button's props.
   - `IconName` is one of 17: `arrow-up`, `check`, `chevron-down`, `chevron-right`, `file`, `folder`, `hammer`, `maximize-2`, `panel-right`, `paperclip`, `pencil`, `reply`, `square`, `square-pen`, `square-terminal`, `wrench`, `x`.
   - *Since 2026-12-27 ([ProjectTabs](ProjectTabs.md)):* also `plus` (Feather-derived, so it joins that licence's list) and `loader-circle`, from [`reference/project-tabs/icons/`](../reference/project-tabs/icons/): 19 in all.
-  - *Since 2026-12-27 ([OrderLine](OrderLine.md)):* also `git-merge`, `clock` and `circle-alert` (Lucide, ISC), from [`reference/orders/icons/`](../reference/orders/icons/): 22 in all. Only their shapes are copied; the `<metadata>` block is a content credential, not part of the icon.
+
+  - *Since 2026-12-27 ([OrderLine](OrderLine.md)):* also `git-merge`, `clock` and `circle-alert` (Lucide, ISC), from [`reference/orders/icons/`](../reference/orders/icons/): three more than the total above. Only their shapes are copied; the `<metadata>` block is a content credential, not part of the icon.
 
 ## Icon
 

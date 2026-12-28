@@ -844,7 +844,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		assert.ok(!main.includes(`"${channel}"`), `${channel} is named in main.ts only through WINDOW_METHODS`);
 	}
 	assert.match(api, /const build = async [^\n]*\n\t\tif \(!valid\) return \{ ok: false, error: REFUSED \};\n\t\tif \(project === undefined\) return \{ ok: false, error: "Open a project first\." \};/);
-	// ADR-0041: order:cancel checks its payload, and cancels only an order of the window's own project; main names it only through WINDOW_METHODS.
+	// ADR-0042: order:cancel checks its payload, and cancels only an order of the window's own project; main names it only through WINDOW_METHODS.
 	{
 		const at = api.indexOf('window("order:cancel"');
 		assert.ok(at > 0 && api.indexOf('window("order:cancel"', at + 1) === -1, "order:cancel is handled once");
@@ -968,7 +968,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	const sink = api.slice(api.indexOf("callTool(store, session, tool, args, builds, {"), api.indexOf("}),", api.indexOf("callTool(store, session, tool, args, builds, {")));
 	// get_work's (M9c) reaches only the list of the project's running sessions: a read.
 	// claim_checkout's (M10a) reaches only the calling session's claim: a lock and nothing else.
-	// ADR-0041: the order sink reads only the calling session's window, for the Build an order starts.
+	// ADR-0042: the order sink reads only the calling session's window, for the Build an order starts.
 	assert.deepEqual(sink.match(/\bsessions\.\w+\(/g), ["sessions.proposalContext(", "sessions.postProposal(", "sessions.planHandoff(", "sessions.liveSessions(", "sessions.claim(", "sessions.postPlanSaved(", "sessions.ownerOf(", "sessions.ownerOf("]);
 	// The order tools' sink reaches exactly these: taking, ending and listing its own orders, and the two ordered paths.
 	assert.deepEqual(sink.match(/\b(?:ordering|orders|actions)\.\w+\(/g), ["ordering.take(", "actions.approveOrdered(", "actions.mergeOrdered(", "ordering.end(", "ordering.list("]);
@@ -989,7 +989,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	const dir = join(REPO, "src/app/main");
 	const sources = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"));
 	const actions = read("main/actions.ts");
-	// ADR-0041: builds.start( and builds.merge( also appear once each in the ordered paths, after the open-order gate.
+	// ADR-0042: builds.start( and builds.merge( also appear once each in the ordered paths, after the open-order gate.
 	const ordered = new Set(["builds.start(", "builds.merge("]);
 	for (const [call, confirmation] of [["builds.start(", "approveConfirmation"], ["builds.merge(", "mergeConfirmation"], ["builds.discard(", "discardConfirmation"], ["store.setSetupCommand(", "setupConfirmation"],
 		["builds.switchPlan(", "revisionConfirmation"], ["store.setMcpAllowlist(", "mcpConfirmation"]] as const) {
@@ -1485,7 +1485,7 @@ test("M9a T2: the conversation's prompt names start_plan, the card, its commit r
 
 test("M9c T5: the Home prompt keeps M9a's rules and adds get_work, another thread's record as data, and the Lokkit: message", () => {
 	const HOME = readPrompt("home.md");
-	// Orders (ADR-0041): README §5.1's three paragraphs replace the line that left approving and merging to the user.
+	// Orders (ADR-0042): README §5.1's three paragraphs replace the line that left approving and merging to the user.
 	const KEEP = [
 		"Don't write plans, save plans or request a Build yourself: a planner writes the plan. A card or `start_plan` never approves or merges anything.",
 		"Orders: approve or merge only when the user tells you to in their own message. \"Approve it\", \"build it\", \"merge it\" and \"build this and merge it when it's done\" are orders. \"Looks good\", \"thanks\", a question, or silence is not: if you aren't sure, ask. Call Lokkit's `take_order` tool in the turn of that message, with only what the user asked for: never add the merge to an order to build. When the plan is already saved, then call `approve_build`. When the Build is already finished, then call `merge_build` with the head `get_work` gives, and first tell the user if a task is marked unverified. Otherwise tell the user what you'll do and when: Lokkit messages you when it's time. If Lokkit refuses because more than one could be meant, ask the user to name it with @.",
@@ -1581,7 +1581,7 @@ test("M10a T11: the conversation's prompt names claim_checkout before any edit, 
 	// The claim comes before the small-change rule, so it reads as the first step of an edit.
 	assert.ok(HOME.indexOf("claim_checkout") < HOME.indexOf("Small changes:"));
 	for (const tool of ["`request_build`", "`save_plan`", "`propose_plan_change`", "`task_done`", "`changes_done`", "`needs_user`", "`get_build`"]) assert.ok(!HOME.includes(tool), tool);
-	// Orders (ADR-0041): the conversation names the four order tools; no planner or Build prompt names any.
+	// Orders (ADR-0042): the conversation names the four order tools; no planner or Build prompt names any.
 	for (const tool of ["`take_order`", "`approve_build`", "`merge_build`", "`stop_order`"]) assert.ok(HOME.includes(tool), tool);
 	for (const file of ["plan.md", "build.md"]) {
 		const text = readPrompt(file);
@@ -1646,7 +1646,7 @@ test("M10c T6: offer:commit takes exactly { id, message }, offer:decline exactly
 		assert.ok(WINDOW_METHODS.includes(method));
 		assert.deepEqual(refused(method), { ok: false, error: REFUSED });
 	}
-	// ADR-0041: order:cancel takes exactly { id } with an order's id; its refusal is the default.
+	// ADR-0042: order:cancel takes exactly { id } with an order's id; its refusal is the default.
 	assert.equal(parseOrderCancel({ id: "r-0123456789ab" }), "r-0123456789ab");
 	for (const bad of [undefined, null, {}, "r-0123456789ab", { id: "o-0123456789ab" }, { id: "r-0123456789AB" }, { id: "r-0123" }, { id: "r-0123456789ab", project: "/x" }, { id: 5 }]) assert.equal(parseOrderCancel(bad), null, JSON.stringify(bad));
 	assert.deepEqual(refused("order:cancel"), { ok: false, error: REFUSED });

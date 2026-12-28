@@ -1,4 +1,4 @@
-// Orders (ADR-0041): the user tells a conversation to build a plan, merge its Build, or both, and Lokkit records
+// Orders (ADR-0042): the user tells a conversation to build a plan, merge its Build, or both, and Lokkit records
 // that as an order bound to that one user message (invariants 1, 4, 7 and 10). This module accepts, names and ends
 // orders; actions.ts carries them out. No Electron: the store and the session reads are injected, as offers.ts has
 // them. `take` runs with no await from its first check to the store write, so one message gives at most one order.

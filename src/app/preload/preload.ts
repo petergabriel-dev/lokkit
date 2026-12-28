@@ -165,7 +165,7 @@ const api = {
 	commitOffer: (id: string, message: string): Promise<OfferResult> => ipcRenderer.invoke("offer:commit", { id, message }),
 	/** M10c: Not now on an offer. The offer stays, with a single Commit. */
 	declineOffer: (id: string): Promise<OfferResult> => ipcRenderer.invoke("offer:decline", { id }),
-	// ADR-0041: the order line's Cancel order, for an order of this window's project.
+	// ADR-0042: the order line's Cancel order, for an order of this window's project.
 	cancelOrder: (id: string): Promise<OrderCancelResult> => ipcRenderer.invoke("order:cancel", { id }),
 	/** M11a (ADR-0033): saves a pasted image, at most 10 MiB, in Lokkit's attachments cache; the server checks it is one. */
 	saveImage: (bytes: Uint8Array): Promise<SaveImageResult> => ipcRenderer.invoke("attachment:save-image", { bytes }),
