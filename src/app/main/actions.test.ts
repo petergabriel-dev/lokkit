@@ -24,7 +24,7 @@ const SESSION: SessionResult = { ok: true, session: { id: A, cli: "codex", mode:
 const CANCELED = { ok: false, error: "Canceled.", canceled: true };
 
 /** A git project with a saved plan, real Builds and a store, fake sessions, and a scripted confirmation. */
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 	const base = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-actions-")));
 	t.after(() => rmSync(base, { recursive: true, force: true }));
 	const home = join(base, "home");
@@ -43,17 +43,20 @@ async function fixture(t: TestContext) {
 	await raw(project, "add", "-A");
 	await raw(project, "commit", "-q", "-m", "base");
 	const root = worktreesRoot(home);
-	const store = new Store(join(base, "state"));
+	let hears: Orders | undefined;
+	const store = new Store(join(base, "state"), { onChange: (p) => hears?.changed(p) });
 	for (const id of [A, B]) store.upsertThread(project, { id, cli: "codex", mode: "plan", createdAt: "2026-12-11T00:00:00.000Z", lastActiveAt: "x" });
 	store.upsertThread(project, { id: H, cli: "codex", mode: "home", createdAt: "2026-12-11T00:00:00.000Z", lastActiveAt: "x" });
 	const saved = store.savePlan(project, A, plan()).plan;
 	// ADR-0042: Lokkit's notices and the agent's note, as Sessions posts them in the conversation.
 	const notices: { id: string; text: string; agent?: true }[] = [];
-	const orders = new Orders({ store, sessions: { orderMessage: () => "not here", markOrder: () => {}, live: () => false, postNotice: (id, text) => void notices.push({ id, text }), liveSessions: () => [], orderWake: () => false } });
+	const failed: { id: string; command: string; output: string }[] = [];
+	const pushed: string[] = [];
+	const orders = new Orders({ store, sessions: { orderMessage: () => "not here", markOrder: () => {}, live: () => false, postNotice: (id, text) => void notices.push({ id, text }), liveSessions: () => [], orderWake: () => false }, push: (p) => void pushed.push(p) });
 
 	// Every call that matters, in order.
 	const log: string[] = [];
-	const real = new Builds({ store, git: new Git(env), env, root, temps: [] });
+	const real = new Builds({ store, git: new Git(env), env, root, temps: [], testTimeoutMs });
 	const builds = new Proxy(real, {
 		get(target, name) {
 			const value = Reflect.get(target, name) as unknown;
@@ -137,7 +140,8 @@ async function fixture(t: TestContext) {
 			},
 			endBuild: async (thread) => void (log.push("sessions.endBuild"), calls.push({ name: "endBuild", args: [thread] })),
 			postNotice: (id, text) => void notices.push({ id, text }),
-			postAgentNote: (id, text) => void notices.push({ id, text, agent: true }) },
+			postAgentNote: (id, text) => void notices.push({ id, text, agent: true }),
+			postFailedTests: (id, command, output) => void failed.push({ id, command, output }) },
 		orders,
 		confirm: async (owner, confirmation) => {
 			log.push("confirm");
@@ -168,7 +172,7 @@ async function fixture(t: TestContext) {
 		return raw(project, "rev-parse", build.branch);
 	};
 	const count = (name: string) => log.filter((entry) => entry === name).length;
-	return { base, home, project, root, store, real, actions, saved, log, calls, shown, state, raw, start, finish, count, releaseClaim, cancelWait, waiting, orders, notices };
+	return { base, home, project, root, store, real, actions, saved, log, calls, shown, state, raw, start, finish, count, releaseClaim, cancelWait, waiting, orders, notices, failed, pushed, listen: () => void (hears = orders) };
 }
 
 test("invariant 1: without the confirm button nothing starts, merges, discards or saves the setup command", async (t) => {
@@ -963,8 +967,8 @@ test("M10a T10: after the wait a moved branch or uncommitted tracked changes sti
 // ── Orders T8 (ADR-0042): approve and merge under the user's order ──
 
 /** Waits for a background step behind the tool's answer. */
-async function until(check: () => boolean, what: string) {
-	for (let i = 0; i < 400 && !check(); i++) await new Promise((r) => setTimeout(r, 5));
+async function until(check: () => boolean, what: string, tries = 400) {
+	for (let i = 0; i < tries && !check(); i++) await new Promise((r) => setTimeout(r, 5));
 	assert.ok(check(), what);
 }
 
@@ -1161,4 +1165,160 @@ test("Orders T8: the buttons still ask the native dialog with an order open, and
 	fx.state.answers.push(true);
 	assert.equal((await actions.merge(7, project, { buildId: build.id, head })).ok, true);
 	assert.equal(store.snapshot(project).orders![0]!.state, "done", "the user's Merge finishes the order");
+});
+
+// ── The test command before a merge ordered ahead (rules 4 and 5) ──
+
+/** A finished Build in a project with a test command, and a way to order its merge ahead. */
+async function tested(t: TestContext, command: (base: string) => string, limit?: number) {
+	const fx = await fixture(t, limit);
+	const { project, store, saved, orders, base } = fx;
+	const build = await fx.start();
+	const head = await fx.finish(build.id);
+	const main = await fx.raw(project, "rev-parse", "main");
+	store.setTestCommand(project, command(base));
+	fx.listen();
+	fx.log.length = 0;
+	const order = () => store.takeOrder(project, { conversation: H, build: false, merge: true, said: "merge when done", plan: saved.id, buildId: build.id });
+	const record = (id: string) => store.snapshot(project).orders!.find((o) => o.id === id)!;
+	const ask = (extra: Partial<{ checked: string; tests: "passed" | "none"; note: string }> = {}) => fx.actions.mergeOrdered(9, project, H, saved.id, { checked: head, tests: "none", note: "", ...extra });
+	const phase = (id: string) => orders.views(project, store.snapshot(project)).find((v) => v.id === id)?.phase;
+	return { ...fx, build, head, main, order, record, ask, phase, landed: (id: string) => until(() => !orders.flying(id), "the order landed", 4000) };
+}
+const RUNNING = { ok: true, text: "Lokkit is running the tests, then merging it." };
+const calls = (log: readonly string[]) => log.filter((e) => e !== "builds.mergePreflight");
+
+test("an order given ahead with a test command: Lokkit runs it on the checked commit with the agent gone and the checkout free, and exit 0 goes on to the merge", async (t) => {
+	const fx = await tested(t, (base) => `echo ran >> '${base}/ran'; test -f task-0.txt && until [ -f '${base}/go' ]; do sleep 0.02; done`);
+	const order = fx.order();
+	// `tests` says nothing here: Lokkit runs them itself.
+	assert.deepEqual(await fx.ask({ tests: "none", note: "Read it." }), RUNNING);
+	await until(() => existsSync(join(fx.base, "ran")), "the tests run");
+	assert.equal(fx.phase(order.id), "tests");
+	assert.deepEqual(fx.pushed, [fx.project], "the windows hear of the phase");
+	assert.deepEqual([fx.state.held, fx.state.waits.length], [0, 0], "the checkout isn't held or waited for");
+	assert.deepEqual(await fx.ask(), { ok: false, error: "Lokkit is already acting on that order." });
+	const resumed = await fx.actions.resume(7, fx.project, { buildId: fx.build.id });
+	assert.deepEqual(resumed, { ok: false, error: "Lokkit is running the tests in this Build. Wait until they finish, or cancel the order, then resume it." });
+	assert.equal(fx.calls.some((c) => c.name === "resumeBuild"), false, "one writer in the worktree");
+	assert.equal(await fx.raw(fx.project, "rev-parse", "main"), fx.main);
+	writeFileSync(join(fx.base, "go"), "");
+	await fx.landed(order.id);
+	assert.deepEqual(calls(fx.log), ["sessions.endBuild", "builds.runTests", "sessions.waitForCheckout", "sessions.hold", "sessions.endBuild", "builds.merge", "sessions.release"]);
+	assert.equal(await fx.raw(fx.project, "rev-parse", "main"), fx.head);
+	assert.equal(readFileSync(join(fx.base, "ran"), "utf8"), "ran\n", "once");
+	assert.equal(fx.record(order.id).state, "done");
+	assert.deepEqual([fx.failed, fx.count("confirm")], [[], 0]);
+	assert.deepEqual(fx.notices.slice(-2).map((n) => n.text), [`Merged “Build it” as ${fx.head.slice(0, 7)} on your order: “merge when done”`, "Read it."]);
+});
+
+test("tests that fail or run past the limit, and a Build they changed, stop the order; the first two show the output's end", async (t) => {
+	const fx = await tested(t, () => "true", 3000);
+	const cases: [string, string, string | undefined][] = [
+		["echo boom; exit 3", "The test command failed (exit 3)", "boom\n"],
+		["echo slow; sleep 600", "The test command took longer than 10 minutes", "slow\n"],
+		["exit 4", "The test command failed (exit 4)", undefined],
+		// Passes, and leaves a file git doesn't ignore: today's merge check refuses, and it stops with that reason.
+		["echo x > left.txt", "The Build's worktree has changes that aren't committed. Ask the agent to finish them (Request changes), or discard the Build.", undefined],
+	];
+	for (const [command, reason, output] of cases) {
+		fx.store.setTestCommand(fx.project, command);
+		fx.failed.length = 0;
+		const order = fx.order();
+		assert.deepEqual(await fx.ask({ tests: "passed" }), RUNNING, "the agent's word changes nothing");
+		await fx.landed(order.id);
+		assert.deepEqual([fx.record(order.id).state, fx.record(order.id).reason], ["stopped", reason]);
+		assert.deepEqual(fx.failed, output === undefined ? [] : [{ id: H, command, output }]);
+		assert.match(fx.notices.at(-1)!.text, /^Order stopped: .* Nothing was merged\.$/);
+		assert.equal(await fx.raw(fx.project, "rev-parse", "main"), fx.main);
+	}
+	assert.equal(fx.count("sessions.waitForCheckout"), 1, "only tests that passed got as far as the checkout");
+});
+
+test("Cancel order, stop_order, Discard, the user's Merge, Request changes, a moved commit and quitting each end the tests and their processes, and the order merges nothing", async (t) => {
+	const left = (pid: number) => {
+		try {
+			process.kill(-pid, 0);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	const ways: [string, (fx: Awaited<ReturnType<typeof tested>>, id: string) => unknown, [string, string | undefined]][] = [
+		["Cancel order", (fx, id) => fx.orders.cancel(fx.project, id), ["canceled", undefined]],
+		["stop_order", (fx) => fx.orders.end(fx.project, H, { plan: fx.saved.id, why: "problem", reason: "Not yet" }), ["stopped", "Not yet"]],
+		["Discard", (fx) => (fx.state.answers.push(true), fx.actions.discard(7, fx.project, fx.build.id)), ["stopped", "You discarded the Build"]],
+		["own Merge", (fx) => (fx.state.answers.push(true), fx.actions.merge(7, fx.project, { buildId: fx.build.id, head: fx.head })), ["done", undefined]],
+		["Request changes", (fx) => fx.actions.requestChanges(7, fx.project, { buildId: fx.build.id, note: "Rename it" }), ["stopped", "You asked for changes"]],
+		["a moved commit", (fx) => fx.store.addFollowUp(fx.project, fx.build.id, "c".repeat(40), "later"), ["stopped", "The Build changed while Lokkit ran the tests"]],
+		["quitting", (fx) => fx.real.closeTests(), ["open", undefined]],
+	];
+	await Promise.all(ways.map(async ([way, act, ended]) => {
+		const fx = await tested(t, (base) => `echo $$ > '${base}/new'; mv '${base}/new' '${base}/pid'; sleep 600 & sleep 600`);
+		const order = fx.order();
+		assert.deepEqual(await fx.ask(), RUNNING, way);
+		await until(() => existsSync(join(fx.base, "pid")), `${way}: the tests run`, 4000);
+		const pid = Number(readFileSync(join(fx.base, "pid"), "utf8"));
+		assert.ok(left(pid), way);
+		const result = await act(fx, order.id);
+		if (way === "own Merge" || way === "Discard" || way === "Request changes") {
+			assert.equal((result as { ok: boolean }).ok, true, `${way}: ${JSON.stringify(result)}`);
+			assert.equal(left(pid), false, `${way}: gone before it finished`);
+		}
+		await fx.landed(order.id);
+		assert.equal(left(pid), false, `${way}: no process of the group is left`);
+		const after = fx.record(order.id);
+		assert.deepEqual([after.state, after.reason], ended, way);
+		assert.equal(await fx.raw(fx.project, "rev-parse", "main"), way === "own Merge" ? fx.head : fx.main, way);
+		assert.equal(fx.count("builds.merge"), way === "own Merge" ? 1 : 0, way);
+		assert.equal(fx.notices.some((n) => n.text.startsWith("Merged")), false, way);
+		assert.deepEqual(fx.failed, [], `${way}: not a failure of the tests`);
+	}));
+});
+
+test("the user's Merge that ends the tests and is then refused stops the order: it isn't left hanging", async (t) => {
+	const fx = await tested(t, (base) => `touch '${base}/ran'; sleep 600`);
+	const order = fx.order();
+	assert.deepEqual(await fx.ask(), RUNNING);
+	await until(() => existsSync(join(fx.base, "ran")), "the tests run");
+	fx.state.answers.push(true);
+	// The project changes behind the dialog, so the merge itself refuses.
+	fx.state.during = () => writeFileSync(join(fx.project, "tracked.txt"), "changed\n");
+	assert.equal((await fx.actions.merge(7, fx.project, { buildId: fx.build.id, head: fx.head })).ok, false);
+	await fx.landed(order.id);
+	assert.deepEqual([fx.record(order.id).state, fx.record(order.id).reason], ["stopped", "The tests were stopped before they finished"]);
+});
+
+test("the test command never runs for \"merge it\" on a finished Build, the Merge button, an unverified task, or a wrong commit; without one the agent's tests still count", async (t) => {
+	const fx = await tested(t, (base) => `touch '${base}/ran'`);
+	const { project, store, saved, build, head } = fx;
+	const never = () => assert.deepEqual([fx.count("builds.runTests"), existsSync(join(fx.base, "ran"))], [0, false]);
+	const ahead = fx.order();
+	assert.deepEqual(await fx.ask({ checked: "e".repeat(40) }), { ok: false, error: "That isn't the Build's last commit. Read it again with get_work." });
+	assert.equal(fx.record(ahead.id).state, "open");
+	// No test command: "none" stops the order, as before.
+	store.setTestCommand(project, "");
+	assert.deepEqual(await fx.ask(), { ok: false, error: "The tests didn't pass or couldn't run. Lokkit stopped the order; tell the user." });
+	store.setTestCommand(project, `touch '${fx.base}/ran'`);
+	// An unverified change.
+	assert.ok((await fx.real.requestChanges(project, build.id, "More")).ok);
+	writeFileSync(join(build.worktree, "more.txt"), "x\n");
+	assert.ok((await fx.real.changesDone(project, build.id, "unverified: no browser")).ok);
+	const newHead = await fx.raw(project, "rev-parse", build.branch);
+	assert.notEqual(newHead, head);
+	const again = fx.order();
+	assert.deepEqual(await fx.ask({ checked: newHead }), { ok: false, error: "A task was committed unverified. Lokkit stopped the order; tell the user." });
+	assert.equal(fx.record(again.id).state, "stopped");
+	never();
+	// "Merge it" on the finished Build.
+	const now = store.takeOrder(project, { conversation: H, build: false, merge: true, said: "merge it", plan: saved.id, buildId: build.id, head: newHead });
+	assert.deepEqual(await fx.ask({ checked: newHead }), { ok: true, text: "Lokkit is merging it." });
+	await fx.landed(now.id);
+	assert.equal(await fx.raw(project, "rev-parse", "main"), newHead);
+	never();
+	// The Merge button.
+	const other = await tested(t, (base) => `touch '${base}/ran'`);
+	other.state.answers.push(true);
+	assert.equal((await other.actions.merge(7, other.project, { buildId: other.build.id, head: other.head })).ok, true);
+	assert.deepEqual([other.count("builds.runTests"), existsSync(join(other.base, "ran"))], [0, false]);
 });

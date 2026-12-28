@@ -677,9 +677,10 @@ const failedSession = (s: Pick<SessionView, "status" | "exitCode" | "error">): b
  * - `needs`: each conversation's count (planners, Builds and Build requests, `needsCount`), plus each conversation asking its own question.
  * - `failed`: each session that ended badly after its agent exited by itself, plus each active Build that is neither running nor
  *   ready whose own session ended by itself. A session the user stopped is gone from the list; one ended before a merge has no exit code.
- * - `working`: a session starting, working or switching, or a running Build; `agents` are theirs, in CLIS order.
+ * - `working`: a session starting, working or switching, a running Build, or Lokkit running a Build's tests for an order; `agents` are
+ *   the sessions' and Builds', in CLIS order.
  */
-export function tabReport(sessions: readonly SessionView[], needs: Readonly<Record<string, number>>, builds: readonly BuildView[], welcome: boolean, settings = false): TabReport {
+export function tabReport(sessions: readonly SessionView[], needs: Readonly<Record<string, number>>, builds: readonly BuildView[], welcome: boolean, settings = false, orders: Orders = undefined): TabReport {
 	const asking = sessions.filter((s) => s.mode === "home" && s.status === "waiting").length;
 	const ended = new Map(sessions.filter((s) => s.id !== null).map((s) => [s.id!, s]));
 	const stalled = builds.filter((b) => {
@@ -692,7 +693,7 @@ export function tabReport(sessions: readonly SessionView[], needs: Readonly<Reco
 	return {
 		needs: Math.min(TAB_COUNT_CAP, Object.values(needs).reduce((sum, n) => sum + n, 0) + asking),
 		failed: Math.min(TAB_COUNT_CAP, sessions.filter(failedSession).length + stalled),
-		working: busy.length > 0 || live.length > 0,
+		working: busy.length > 0 || live.length > 0 || orders?.some((o) => o.phase === "tests") === true,
 		agents: CLIS.filter((cli) => using.has(cli)),
 		welcome,
 		settings,

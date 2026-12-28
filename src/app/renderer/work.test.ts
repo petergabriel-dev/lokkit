@@ -913,3 +913,8 @@ test("Orders T14: an answered row asks again when its order waits or stops; anno
 	const stop = placeWork(waiting, "C", stopped, 7);
 	assert.deepEqual([workAnnouncement(waiting, stop), stop.placed.map((p) => p.at)], ["An order stopped", [7]]);
 });
+
+test("tab report: Lokkit running a Build's tests for an order counts as work, with no agent's mark; no other phase does", () => {
+	const line = (phase: "tests" | "checks") => tabReport([], {}, [], false, false, [{ id: "r", phase, build: false, merge: true, conversation: "Tide alerts", conversationId: "c1", said: "merge it" }]);
+	assert.deepEqual([line("tests").working, line("tests").agents, line("checks").working], [true, [], false]);
+});

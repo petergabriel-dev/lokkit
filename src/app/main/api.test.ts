@@ -12,7 +12,7 @@ import { applyInit, planInit } from "../../docs/docs.ts";
 import { confirmOver, serve } from "./api.ts";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
-import { EMPTY_PROJECT_STATE, HOME_WHAT_NOW, ORDER_BUILD_READY, ORDER_PLAN_READY, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type WindowMethod } from "./policy.ts";
+import { EMPTY_PROJECT_STATE, HOME_WHAT_NOW, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type WindowMethod } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
 import { ATTACH_REFUSED, NOT_A_REPOSITORY } from "./attachments.ts";
@@ -1372,7 +1372,7 @@ function toolCall(userData: string, token: string, name: string, args: unknown):
 	});
 }
 
-test("Orders T15: \"plan this, build it and merge it\" end to end with fake agents: the planner saves, a wake, approve_build, the Build finishes, a wake, merge_build, merged", async (t) => {
+for (const command of [undefined, "test -f search.txt"]) test(`Orders T15: "plan this, build it and merge it" end to end with fake agents${command === undefined ? "" : ", and Lokkit runs the test command"}: the planner saves, a wake, approve_build, the Build finishes, a wake, merge_build, merged`, async (t) => {
 	const { dir, home, userData, electron, call, launches, events, until } = setup(t);
 	await electron.request("init", { userData });
 	// A conversation can't start in a temporary folder, so this project lives in the repo's own ignored out/.
@@ -1380,6 +1380,11 @@ test("Orders T15: \"plan this, build it and merge it\" end to end with fake agen
 	const outside = mkdtempSync(join(PROJECT, "out", "orders-e2e-"));
 	t.after(() => rmSync(outside, { recursive: true, force: true }));
 	const { path, store } = await project(outside, home, userData);
+	if (command !== undefined) {
+		electron.handle("confirm", () => true);
+		assert.deepEqual(await call("settings:test-command", 1, { key: projectKey(path), command }), { ok: true, testCommand: command });
+	}
+	const wake = command === undefined ? ORDER_BUILD_READY : ORDER_BUILD_READY_TESTED;
 	const token = (launch: Launch) => launch.input.mcp.env.LOKKIT_TOKEN!;
 	const tool = async (launch: Launch, name: string, args: unknown) => {
 		const reply = await toolCall(userData, token(launch), name, args);
@@ -1418,16 +1423,17 @@ test("Orders T15: \"plan this, build it and merge it\" end to end with fake agen
 	buildAgent.emit({ type: "status", status: "working" });
 	const task = store.tracker(path, buildId).tasks[0]!;
 	await tool(buildAgent, "task_done", { task: task.id, summary: "Added search" });
-	await until(() => conversation.sent.includes(ORDER_BUILD_READY), "the Build wake");
+	await until(() => conversation.sent.includes(wake), "the Build wake");
 	assert.equal(conversation.sent.filter((m) => m === ORDER_PLAN_READY).length, 1, "one wake per plan id");
 	// 5. It checks and calls merge_build with the commit it checked. 6. Lokkit merges that commit.
 	conversation.emit({ type: "status", status: "working" });
 	const head = JSON.parse(await tool(conversation, "get_work", { plan: plan.id })) as { head: string };
-	assert.match(await tool(conversation, "merge_build", { plan: plan.id, checked: head.head, tests: "passed", note: "Read the change and ran the tests." }), /Lokkit is merging it/);
+	assert.match(await tool(conversation, "merge_build", { plan: plan.id, checked: head.head, tests: command === undefined ? "passed" : "none", note: "Read the change." }), command === undefined ? /Lokkit is merging it/ : /Lokkit is running the tests, then merging it\./);
 	conversation.emit({ type: "status", status: "idle" });
 	await until(() => store.snapshot(path).builds.find((b) => b.id === buildId)!.status === "merged", "the merge");
 	assert.equal(order().state, "done");
-	assert.equal(conversation.sent.filter((m) => m === ORDER_BUILD_READY).length, 1, "one wake per head");
+	assert.equal(conversation.sent.filter((m) => m === wake).length, 1, "one wake per head");
+	assert.equal(events.some((e) => e.event === "state:changed" && ((e.payload.state as { orders?: { phase: string }[] }).orders ?? []).some((o) => o.phase === "tests")), command !== undefined, "the windows see the tests run");
 	await until(() => events.some((e) => e.event === "notify" && String(e.payload.body).endsWith("was merged on your order")), "the merged notification");
 	assert.ok(!events.some((e) => e.event === "notify" && String(e.payload.body).endsWith("is ready to review")), "D8");
 });

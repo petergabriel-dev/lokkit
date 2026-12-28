@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { AMBIGUOUS, CANCELED_NOTICE, mergedNotice, NOT_OWN, Orders, startedNotice, stoppedNotice, takenNotice, UNDECIDED } from "./orders.ts";
 import type { OrderMessage } from "./sessions.ts";
-import { ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_PLAN_NOTICE, ORDER_PLAN_READY } from "./policy.ts";
+import { ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY } from "./policy.ts";
 import { projectKey, Store, type PlanRecord, type ThreadRecord } from "./store.ts";
 
 const H = "33333333-3333-4333-8333-333333333333";
@@ -614,4 +614,49 @@ test("Orders T15: README §3.4 through orders.ts: built (no merge) done; merged 
 	assert.ok(undecided.ok);
 	f.orders.idle(project, H, "home");
 	assert.deepEqual([state(undecided.order.id).state, state(undecided.order.id).reason], ["stopped", UNDECIDED]);
+});
+
+test("with a test command an order given ahead gets the wake that leaves the tests to Lokkit; its phase is tests while they run, and any end or a moved commit ends them", (t) => {
+	const f = fixture(t);
+	const { project, store, live, status, wakes, draft, build } = f;
+	const phase = (id: string) => f.orders.views(project, store.snapshot(project)).find((v) => v.id === id)?.phase;
+	live.add(H);
+	store.setTestCommand(project, "npm test");
+	const one = draft(P1, "Add search");
+	const made = build(one, "b-000000000001");
+	const ahead = () => store.takeOrder(project, { conversation: H, build: false, merge: true, said: "merge when done", plan: one.id, buildId: made.id });
+	const first = ahead();
+	assert.deepEqual(wakes, [{ id: H, message: ORDER_BUILD_READY_TESTED, notice: ORDER_BUILD_NOTICE }]);
+	assert.match(ORDER_BUILD_READY_TESTED, /don't run the tests/);
+	assert.doesNotMatch(ORDER_BUILD_READY_TESTED, /and run the project's tests/);
+	const head = "2".repeat(40);
+	const begin = (id: string) => {
+		f.orders.fly(id);
+		return f.orders.testing(project, id, made.id, head);
+	};
+	let signal = begin(first.id);
+	assert.equal(phase(first.id), "tests");
+	store.addNotes(project, H, [{ type: "decision", text: "another change" }] as never);
+	assert.equal(signal.aborted, false, "an unrelated change ends nothing");
+	f.orders.tested(project, first.id);
+	assert.equal(phase(first.id), "checks", "they passed: on to the merge");
+	signal = begin(first.id);
+	f.orders.cancel(project, first.id);
+	assert.equal(signal.aborted, true, "Cancel order");
+	f.orders.landed(first.id);
+	const second = ahead();
+	signal = begin(second.id);
+	const third = ahead();
+	assert.equal(signal.aborted, true, "a newer order for the same work");
+	signal = begin(third.id);
+	store.addFollowUp(project, made.id, "c".repeat(40), "later");
+	assert.equal(signal.aborted, true, "the Build moved on");
+	f.orders.landed(third.id);
+	// The order that holds the Build's commit ("merge it" when it's finished), and a project without a command: the first wake.
+	status.set(H, "idle");
+	f.restart();
+	live.add(H);
+	wakes.length = 0;
+	store.takeOrder(project, { conversation: H, build: false, merge: true, said: "merge it", plan: one.id, buildId: made.id, head: "c".repeat(40) });
+	assert.deepEqual(wakes.map((w) => w.message), [ORDER_BUILD_READY]);
 });

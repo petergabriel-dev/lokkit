@@ -136,7 +136,7 @@ export const TOOLS: readonly ToolDefinition[] = [
 		"Conversations only. Start the Build of a saved plan on the user's open order to build it, which take_order recorded. Lokkit runs its own checks first; without such an order nothing happens.",
 		{ plan: PLAN_ID }, ["plan"]),
 	tool("merge_build",
-		"Conversations only. Merge the plan's finished Build on the user's open order to merge it. checked is the head get_work gives, which you checked. tests is \"passed\" only when you ran the project's tests and they passed; note is one line for the user on what you checked. Lokkit runs its own checks again; without such an order nothing happens.",
+		"Conversations only. Merge the plan's finished Build on the user's open order to merge it. checked is the head get_work gives, which you checked. tests is \"passed\" only when you ran the project's tests and they passed; note is one line for the user on what you checked. In a project with a test command, Lokkit runs it itself before a merge ordered ahead, and merges only if it passes: don't run the tests, and say \"none\". Lokkit runs its own checks again; without such an order nothing happens.",
 		{
 			plan: PLAN_ID,
 			checked: { type: "string", pattern: "^[0-9a-f]{40}$", description: "The full head get_work gave, which you checked." },

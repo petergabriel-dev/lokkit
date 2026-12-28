@@ -28,11 +28,11 @@ import { commandError, lastRecorded, StoreError, type BuildRecord, type OrderRec
 
 export interface ActionsOptions {
 	store: Store;
-	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "merge" | "discard"
+	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard"
 		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
-	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "waitForCheckout" | "postNotice" | "postAgentNote">;
+	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests">;
 	/** ADR-0042: what's in flight, and stopping an order with its notice. */
-	orders: Pick<Orders, "fly" | "landed" | "acted" | "stop">;
+	orders: Pick<Orders, "fly" | "landed" | "acted" | "stop" | "testing" | "tested">;
 	/** Docs setup's reads, and its one commit. */
 	git: Pick<Git, "repoState" | "untracked" | "commitPaths">;
 	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
@@ -45,10 +45,13 @@ const DOCS_CHANGED = "The project's files changed while the confirmation was ope
 const REVISION_CHANGED = "The revision or the Build changed while the confirmation was open, so nothing was switched. Read the revision again.";
 const NO_ORDER = "There's no open order from the user for that. Ask the user, and take their order with take_order first.";
 const IN_FLIGHT = "Lokkit is already acting on that order.";
+const TESTING = "Lokkit is running the tests in this Build. Wait until they finish, or cancel the order, then resume it.";
 const MCP_CHANGED = "Your MCP servers or this project's list changed while the confirmation was open, so nothing was saved. Try again.";
 
 export class BuildActions {
 	readonly #o: ActionsOptions;
+	/** Builds whose worktree the test command has: no session opens there (invariant 5). */
+	readonly #testing = new Set<string>();
 
 	constructor(options: ActionsOptions) {
 		this.#o = options;
@@ -91,6 +94,7 @@ export class BuildActions {
 	resume(owner: number, project: string, { buildId, message }: { buildId: string; message?: string }): Promise<SessionResult> {
 		return answer<SessionResult>(() => {
 			const { build, target } = this.#target(project, buildId);
+			if (this.#testing.has(buildId)) return { ok: false, error: TESTING };
 			const kick = build.pendingChange ? "changes" : "resume";
 			return message === undefined ? this.#o.sessions.resumeBuild(owner, project, target, kick) : this.#o.sessions.resumeBuild(owner, project, target, kick, message);
 		});
@@ -189,7 +193,8 @@ export class BuildActions {
 
 	/**
 	 * merge_build: merges the plan's Build at `checked` on the user's order, with no dialog. An order that holds
-	 * the Build's commit merges only that commit; one given ahead needs passed tests and no unverified task.
+	 * the Build's commit merges only that commit; one given ahead needs passed tests and no unverified task. With a
+	 * test command, Lokkit runs those tests itself, behind the answer, and `tests` says nothing.
 	 * Answers once the preflight passes; the merge waits for the checkout behind the answer, as a Merge does.
 	 */
 	mergeOrdered(owner: number, project: string, sessionId: string, planId: string, { checked, tests, note }: { checked: string; tests: "passed" | "none"; note: string }): Promise<OrderedResult> {
@@ -200,6 +205,7 @@ export class BuildActions {
 			const order = build && (state.orders ?? []).find((o) => o.conversation === sessionId && o.state === "open" && o.merge && o.buildId === build.id);
 			if (!build || !order) return { ok: false, error: NO_ORDER };
 			if (!orders.fly(order.id)) return { ok: false, error: IN_FLIGHT };
+			const command = order.head === undefined ? state.testCommand : undefined;
 			let handed = false;
 			try {
 				if (order.head !== undefined && checked !== order.head) {
@@ -207,7 +213,7 @@ export class BuildActions {
 				}
 				if (order.head === undefined) {
 					// D2 and D3: an order given ahead merges only code whose tests passed and whose every task was checked.
-					if (tests !== "passed") return this.#stopped(project, order, "The tests didn't pass or couldn't run");
+					if (command === undefined && tests !== "passed") return this.#stopped(project, order, "The tests didn't pass or couldn't run");
 					if ([...build.ticks, ...build.followUps].some((c) => c.unverified)) return this.#stopped(project, order, "A task was committed unverified");
 				}
 				// A wrong commit, or a Build not finished yet, only refuses the call: the order stays open.
@@ -219,16 +225,18 @@ export class BuildActions {
 				if (!shown.ok) return this.#stopped(project, order, shown.error);
 				handed = true;
 				orders.acted(order.id);
-				void this.#mergeOrdered(owner, project, order, build, checked, note).finally(() => orders.landed(order.id));
-				return { ok: true, text: "Lokkit is merging it." };
+				void this.#mergeOrdered(owner, project, order, build, checked, note, command).finally(() => orders.landed(order.id));
+				return { ok: true, text: command === undefined ? "Lokkit is merging it." : "Lokkit is running the tests, then merging it." };
 			} finally {
 				if (!handed) orders.landed(order.id);
 			}
 		});
 	}
 
-	async #mergeOrdered(owner: number, project: string, order: OrderRecord, build: BuildRecord, checked: string, note: string): Promise<void> {
+	async #mergeOrdered(owner: number, project: string, order: OrderRecord, build: BuildRecord, checked: string, note: string, command: string | undefined): Promise<void> {
 		const { store, builds, sessions, orders } = this.#o;
+		// Before the wait, so the checkout stays free while the tests run.
+		if (command !== undefined && !await this.#testsPass(project, order, build, checked, command)) return;
 		// Nothing back: the user canceled the wait (api.ts cancels the order), the user's own Merge of this Build is
 		// already waiting (it goes on), or the window closed (the order stays open). Each merges nothing here.
 		const release = await sessions.waitForCheckout(project, { build: build.id }, owner);
@@ -250,6 +258,43 @@ export class BuildActions {
 			orders.stop(project, order.id, reasonLine(error instanceof Error ? error.message : String(error)));
 		} finally {
 			release();
+		}
+	}
+
+	/**
+	 * Runs the test command on the commit the conversation checked. True only for exit code 0 on an order that is still
+	 * open and a Build still at that commit; anything else ends here, and stops an order that is still open. Lokkit
+	 * quitting leaves it open: the conversation is asked again once it's opened.
+	 */
+	async #testsPass(project: string, order: OrderRecord, build: BuildRecord, checked: string, command: string): Promise<boolean> {
+		const { store, builds, sessions, orders } = this.#o;
+		this.#testing.add(build.id);
+		try {
+			const signal = orders.testing(project, order.id, build.id, checked);
+			// One writer per worktree (invariant 5): the agent is gone before Lokkit's command runs there.
+			await sessions.endBuild(build.thread);
+			const run = await builds.runTests(project, build.id, checked, command, signal);
+			if (run.how === "quit" || !this.#stillOpen(project, order.id)) return false;
+			if (run.how === "failed") {
+				if (run.tail) sessions.postFailedTests(order.conversation, command, run.tail);
+				orders.stop(project, order.id, reasonLine(run.reason));
+				return false;
+			}
+			if (lastRecorded(store.tracker(project, build.id).build) !== checked) {
+				orders.stop(project, order.id, "The Build changed while Lokkit ran the tests");
+				return false;
+			}
+			if (run.how === "stopped") {
+				orders.stop(project, order.id, "The tests were stopped before they finished");
+				return false;
+			}
+			orders.tested(project, order.id);
+			return true;
+		} catch (error) {
+			orders.stop(project, order.id, reasonLine(error instanceof Error ? error.message : String(error)));
+			return false;
+		} finally {
+			this.#testing.delete(build.id);
 		}
 	}
 

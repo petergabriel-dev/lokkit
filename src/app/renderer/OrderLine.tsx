@@ -27,6 +27,8 @@ export function orderWords(order: OrderView): { icon: IconName; words: string; b
 			return { icon: "git-merge", words: `${order.conversation} checks it next` };
 		case "checks":
 			return { icon: "loader-circle", words: onBuild ? `${order.conversation} is checking it before it merges` : `${order.conversation} is checking the plan before it builds` };
+		case "tests":
+			return { icon: "loader-circle", words: "Lokkit is running the tests before it merges" };
 		case "waits":
 			return { icon: "clock", words: `Waits until you open ${order.conversation}`, beside: onBuild ? "It checks the Build there, then merges it." : "It checks the plan there, then builds it.", attention: true };
 		case "stopped": {

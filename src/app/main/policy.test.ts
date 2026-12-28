@@ -985,7 +985,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		assert.doesNotMatch(source, /\.(?:startBuild|resumeBuild|endBuild)\(|sessions\.requestChanges\(/, file);
 	}
 	// The server gives agents' tools only the done signals.
-	assert.deepEqual(api.match(/\bbuilds\.\w+\(/g), ["builds.userReplied("], "the only Builds method api.ts calls itself");
+	assert.deepEqual(api.match(/\bbuilds\.\w+\(/g), ["builds.userReplied(", "builds.closeTests("], "the only Builds methods api.ts calls itself: an answer to a Build, and quitting ending the test runs");
 	assert.ok(api.includes("callTool(store, session, tool, args, builds, {"));
 	// propose's sink (M8c) reaches two Sessions methods, neither of which switches, starts or sets a model;
 	// start_plan's (M9a) reaches only Home's Plan handoff, with no window as its owner: the relay named the session.
@@ -1015,6 +1015,10 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	const actions = read("main/actions.ts");
 	// ADR-0042: builds.start( and builds.merge( also appear once each in the ordered paths, after the open-order gate.
 	const ordered = new Set(["builds.start(", "builds.merge("]);
+	// The test command runs from one place, only for a merge ordered ahead, and before the wait for the checkout.
+	assert.equal(actions.split("builds.runTests(").length, 2);
+	assert.ok(actions.includes("const command = order.head === undefined ? state.testCommand : undefined;"));
+	assert.ok(actions.indexOf("if (command !== undefined && !await this.#testsPass(project, order, build, checked, command)) return;") < actions.lastIndexOf("await sessions.waitForCheckout("));
 	for (const [call, confirmation] of [["builds.start(", "approveConfirmation"], ["builds.merge(", "mergeConfirmation"], ["builds.discard(", "discardConfirmation"], ["store.setSetupCommand(", "setupConfirmation"], ["store.setTestCommand(", "testConfirmation"],
 		["builds.switchPlan(", "revisionConfirmation"], ["store.setMcpAllowlist(", "mcpConfirmation"]] as const) {
 		const users = sources.filter((f) => readFileSync(join(dir, f), "utf8").includes(call));

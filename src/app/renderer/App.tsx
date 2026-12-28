@@ -1299,7 +1299,7 @@ export function App() {
 	// Project tabs: this page's tab state, sent once each time it changes, from this effect: never from a timer or a frame,
 	// which a hidden page slows or stops.
 	const [welcome, setWelcome] = useState(false);
-	const report = useMemo(() => tabReport(sessions, needs, state.builds, welcome, settings !== undefined), [sessions, needs, state.builds, welcome, settings !== undefined]);
+	const report = useMemo(() => tabReport(sessions, needs, state.builds, welcome, settings !== undefined, state.orders), [sessions, needs, state.builds, welcome, settings !== undefined, state.orders]);
 	const tabReported = useRef("");
 	useEffect(() => {
 		const said = JSON.stringify(report);

@@ -15,7 +15,7 @@ import { checkArgs, COMMAND_REFUSALS, commandInfo, COMMANDS, type CommandSpec } 
 import { buildHandoff } from "./handoff.ts";
 import {
 	CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_MERGE, CHECKOUT_DOCS, CHECKOUT_COMMIT, OFFER_ID, type CheckoutWait, type CheckoutView,
-	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
+	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, summaryLine, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
 	skillsConfirmation, commandConfirmation, type CommandListResult, type CommandRunResult, type Confirmation, type MessagePart, type SendResult, type StartParts,
 	type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
@@ -1148,6 +1148,12 @@ export class Sessions {
 	/** An agent's note (merge_build's), as its own text row in a held session's chat. Nothing when it isn't held. */
 	postAgentNote(id: string, text: string): void {
 		this.#post(id, { type: "text", id: `order-note-${randomUUID()}`, text });
+	}
+
+	/** The project's test command that failed before an ordered merge, as a failed command row with the end of its output. */
+	postFailedTests(id: string, command: string, output: string): void {
+		const summary = summaryLine(command);
+		this.#post(id, { type: "tool", id: `order-tests-${randomUUID()}`, name: "Shell", summary, state: "failed", detail: output, ...(summary !== command ? { command } : {}) });
 	}
 
 	#post(id: string, event: ChatEvent): void {

@@ -313,7 +313,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			});
 			// Builds: starting, merging and discarding go through `actions`, each behind the user's
 			// confirmation in a native dialog in the Electron process (invariants 1 and 10).
-			orders = new Orders({ store, sessions, notify: (project, title, kind) => notify(project, kind, notificationBody(basename(project), title, kind)) });
+			orders = new Orders({ store, sessions, notify: (project, title, kind) => notify(project, kind, notificationBody(basename(project), title, kind)), push: pushState });
 			// ADR-0042: the ordered approve and merge mark what's in flight and stop orders through orders.ts.
 			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders });
 			offers = new Offers({ store, git, sessions });
@@ -377,9 +377,9 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	function shutdown(): Promise<void> {
 		stopping ??= (async () => {
 			if (!ready) return;
-			const { sessions, channel } = ready;
-			// No orphan agents: end every session, then close the socket.
-			await sessions.closeAll().finally(() => channel.close());
+			const { sessions, builds, channel } = ready;
+			// No orphan agents or test commands: end every session and test run, then close the socket.
+			await Promise.all([sessions.closeAll(), builds.closeTests()]).finally(() => channel.close());
 		})();
 		return stopping;
 	}
