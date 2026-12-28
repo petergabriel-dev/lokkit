@@ -1263,3 +1263,25 @@
 - **What goes wrong:** Gmail's `send_message` can send a saved draft by its id. The call then has no text, or other text than the draft's, so a card built from it would show the user something else than what goes out.
 - **What to do:** decline it with no card, and ask the agent for the whole email in the call (`emailCard`, `DRAFT_EMAIL`). Treat any new field that points at content elsewhere the same way.
 - **Source:** the tool's definition, read on 2026-12-28 and never called; `src/app/main/claude.test.ts` ("invariant 1: a saved draft, an email too long to show, …").
+
+### Claude Code's sign-in calls for MCP servers aren't documented
+
+- **What goes wrong:** `mcpAuthenticate` and `mcpClearAuth` are in the Agent SDK's code, but not in its types or docs. An update of the SDK, or of the user's Claude Code, can drop or change them. `claude mcp login` is no way round for a server added in Lokkit: it only knows those in Claude Code's own settings.
+- **What to do:** keep both calls in the one place that has them (`auth` in `claudeSignIn`), where a missing one reads as `CantSignIn` and never as a crash. **At each update of the SDK or Claude Code,** check that:
+  - a server that needs a sign-in has the status `needs-auth`;
+  - `mcpAuthenticate(name)` answers with `authUrl`, and the status becomes `connected` after the browser is done;
+  - `mcpClearAuth(name)` brings `needs-auth` back;
+  - a Claude Code without them says "unsupported control request".
+- **Source:** live on Claude Code 2.1.358 with the fake server (`test/fakes/mcp-server.ts`), 2026-12-28; `src/app/main/claude.test.ts` ("sign-in, Claude Code: …"); [ADR-0045](decisions/ADR-0045-servers-are-on-per-project-or-for-all-and-their-keys-are-encrypted.md).
+
+### Codex says a server needs a sign-in in words only
+
+- **What goes wrong:** in a session, a server the user never signed in to is `failed` in `mcpServer/startupStatus/updated`, with `failureReason: null`. Only its error says why: "The ‹name› MCP server is not logged in. Run `codex mcp login ‹name›`." One whose sign-in ran out has `failureReason: "reauthenticationRequired"`. Read as plain failures, both would show "Didn't start". In `mcpServerStatus/list`, one that ran out still has `authStatus: "oAuth"`; only `runtimeStatus: "authenticationRequired"` tells.
+- **What to do:** read all of them (the `startupStatus` handler and `codexSignIn` in `codex.ts`). **At each Codex update,** check those words, that reason, both states and `mcpServer/oauthLogin/completed`. Also check that `codex mcp logout` still takes the server's address through `-c` (`codexLogoutCommand`), which Codex's help calls deprecated: no other way was found to sign out of a server that isn't in Codex's own settings. If the words change, the chat's line is missing and the row says "Didn't start"; Settings still finds the need by its own check.
+- **Source:** probed on Codex 0.179.0 with the fake server, no message sent, 2026-12-28; not on 0.175.0; `src/app/main/codex.test.ts` ("the user's servers: …", "sign-in, Codex: …").
+
+### Claude Code can't say whether a server it reached wanted a sign-in
+
+- **What goes wrong:** a server that is open to all and one the user is signed in to are both `connected`, so an open server looks signed in to.
+- **What to do:** when either agent finds a server added in Lokkit open, show no sign-in for it: both reach the same address, and Codex can tell (`agentSignIns` in `SettingsConnections.tsx`). With Claude Code alone, an open server shows as signed in. A session that reaches a server only forgets a "needed" (`SignIns.heard`).
+- **Source:** `src/app/main/signins.test.ts` ("status: …"); `src/app/renderer/SettingsConnections.test.ts`.

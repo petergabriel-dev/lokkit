@@ -3,7 +3,7 @@ id: ADR-0045
 title: Servers are on per project or for all, and their keys are encrypted
 status: Active
 date: 2026-12-28
-readWhen: touching MCP servers added or switched in Lokkit, settings:server-save, settings:server-remove or settings:connection, Store.connections, secret:encrypt or secret:decrypt, safeStorage, a launch's servers or connectors, settings:connectors, readConnectors, Store.setConnectors, Sessions.#freshen or retryServers, or rules 2, 6 and 10
+readWhen: touching MCP servers added or switched in Lokkit, settings:server-save, settings:server-remove or settings:connection, Store.connections, secret:encrypt or secret:decrypt, safeStorage, a launch's servers or connectors, settings:connectors, readConnectors, Store.setConnectors, Sessions.#freshen or retryServers, a server's browser sign-in (signins.ts, claudeSignIn, codexSignIn, signin:*, the sign-in line), or rules 2, 6 and 10
 ---
 
 # ADR-0045: Servers are on per project or for all, and their keys are encrypted
@@ -44,6 +44,18 @@ readWhen: touching MCP servers added or switched in Lokkit, settings:server-save
 - **Read when Connections opens,** and once when the window gets the focus after a visit to claude.ai. Lokkit can't sign in to a connector itself.
 - **Two names that Claude Code would turn into the same tool names** never start together (`askRules`), and Gmail's service under a name the email table doesn't have stays off (`connectorError`): Lokkit couldn't show its emails first ([ADR-0046](ADR-0046-an-email-waits-for-a-click-on-its-own-card.md)).
 
+**Browser sign-in to a web server** (step 7)
+
+- **Only the user's click starts, cancels or undoes one,** in Settings → Connections; a chat's line or approved card only opens its dialog there. No tool reaches `signins.ts`. The page sends a server's name and an agent, never an address.
+- **Each agent signs in for itself, and its own CLI keeps the result,** for all projects. Lokkit stores no token and never sees one. The CLI runs the browser's way back too: it listens on this Mac until the sign-in ends, so its process lives that long. At most 5 minutes, one sign-in per server at a time; Cancel, closing the window and quitting end the process.
+- **Lokkit opens the page, and only the page.** The CLI gives its address to the server process, which checks it (`signInAddress`: `https`, or `http` to this Mac, naming no user) and asks main to open it. It is in no log, event, error or page answer; a CLI's reason is shown on one line with every address left out.
+- **The CLI gets exactly the name, address and headers a session gives it** (`Sessions.signInInput`), because both agents keep a sign-in by them. A server on this Mac, or one with an access token, takes no browser sign-in.
+- **Claude Code:** `mcpAuthenticate` and `mcpClearAuth`, two calls the SDK has and its types and docs don't, in a process that gets no message. A Claude Code without them says it can't, and for a server in the user's own settings `claude mcp login` is used instead.
+- **Codex:** `mcpServer/oauth/login` in a thread that is never saved, with every other server off, and `codex mcp logout` to sign out.
+- **A found server's sign-in is the user's own.** Lokkit can sign in to it, but not out. Removing an added server signs every agent on this Mac out of it first, and names one it couldn't.
+- **A finished sign-in or sign-out counts as a change** (`signInTimes` in a session's key), so an idle conversation's agent starts again at the next message. A Build has it when its agent next starts.
+- **The chat says when a server that is on needs it:** one line per launch and server, from the agent's own report. It isn't "Needs you", and the agent works on without the server. After an approved card, Lokkit asks the agent about each web server it turned on, and the card offers the sign-in.
+
 ## Why
 
 - Peter chose per-project connections that can also be on everywhere, and adding servers in Lokkit, and approved the new words of rules 2, 6 and 10 on 2026-12-28 ([RULES.md](../../design/reference/settings/RULES.md)).
@@ -54,6 +66,9 @@ readWhen: touching MCP servers added or switched in Lokkit, settings:server-save
 - Rejected: asking before a narrower choice. Nothing new runs.
 - Way A was tried first and worked on Peter's Mac (Claude Code 2.1.358, 2026-12-28, no message sent): only `lokkit` and the one connector connected, in 1.6 s.
 - Rejected, way B: `strictMcpConfig: false` with a list of what may load in `managedSettings`. Everything the user has would try to load, and one mistake in the list lets it in. Claude Code also drops that list on a Mac with an administrator's settings.
+- A sign-in through each CLI needs no secret in Lokkit and works wherever that agent works. Peter approved its design on 2026-12-28.
+- Rejected: Lokkit doing the sign-in itself and giving the agents a token. Lokkit would hold credentials (rule 6), and would have to renew them.
+- Rejected: `claude mcp login` for every server. It works only for one that is in Claude Code's own settings.
 - Rejected: asking in a dialog for a connector. It runs nothing on this Mac, in conversations only, and Peter approved it that way.
 
 ## Affects
@@ -61,12 +76,13 @@ readWhen: touching MCP servers added or switched in Lokkit, settings:server-save
 Docs:
 
 - `docs/engineering/invariants.md` (rules 2, 6 and 10), `architecture.md` (Skills and MCP servers), `conventions.md`, `traps.md`
-- `docs/design/components/Settings.md` (Connections), `Icon.md`
+- `docs/design/components/Settings.md` (Connections, Sign-ins), `ApprovalCards.md` (SignInLine), `Icon.md`
 
 Code:
 
 - `src/app/main/main.ts`, `api.ts` (`secretsOver`, `settings:server-save`, `settings:server-remove`), `policy.ts` (`encryptSecret`, `commandWords`, `serverAddress`, `serverInputError`, `serverConfirmation`, `openServer`), `actions.ts` (`connections`, `setConnection`, `saveServer`, `removeServer`), `store.ts` (`connections`, `serversOn`, `connectorsOn`, `setConnectors`), `sessions.ts` (`connectors`, `connector`, `#serversOn`, `#stale`, `#freshen`, `#retryServers`, `serverTrouble`), `claude.ts` and `codex.ts` (`onServer`, `ready`, `retryServers`), `claude.ts` (`readConnectors`)
-- `src/app/renderer/SettingsConnections.tsx`, `App.tsx` (`sentResult`)
+- Sign-in: `src/app/main/signins.ts`, `claude.ts` (`claudeSignIn`), `codex.ts` (`codexSignIn`), `sessions.ts` (`signInInput`, `#needsSignIn`, `signedIn`, `endConnections`), `main.ts` (`signin:open`)
+- `src/app/renderer/SettingsConnections.tsx`, `ApprovalCards.tsx` (`SignInLine`), `App.tsx` (`sentResult`, `signInServer`)
 
 Evidence:
 
@@ -74,13 +90,18 @@ Evidence:
 - `test/ui/composer/settings.js` and `sessions.js`: the page, the form and a failed restart, in Chromium on fixtures.
 - Codex 0.179.0's reload was run offline, with an empty `CODEX_HOME` and fake servers on this Mac. 0.175.0's wasn't.
 - Connectors: the tests named under rules 1 and 2, and those that start "connectors:" in `claude.test.ts`, `policy.test.ts`, `sessions.test.ts` and `SettingsConnections.test.ts`. One live read with this code listed 20 connectors in 2.4 s and left no process, without the data-folder wrapper: a sandbox can't start inside another.
-- Not checked yet: a connector in a conversation inside Lokkit, with the wrapper; `safeStorage` in `npm start` and in the packaged app, and an added server with a real agent (checklist §37).
+- Sign-in, live on Peter's Mac on 2026-12-28 with a fake server on 127.0.0.1 (`test/fakes/mcp-server.ts`), Claude Code 2.1.358 and Codex 0.179.0, no message sent: for both agents, needed, signed in, signed out, and a refused registration. A sign-in that ran out was seen in Codex's status and at its start. Run without the data-folder wrapper, and without a browser: a script followed the page.
+- Not checked yet (checklist §37): a sign-in with a real service, in a real browser or inside Lokkit, and a needed one in a conversation with a message; a connector in a conversation inside Lokkit, with the wrapper; `safeStorage` in `npm start` and in the packaged app; an added server with a real agent.
 
 ## Consequences
 
 - Good: a server is set up once, for both agents, and its key is typed once.
 - Good: no conversation has to be closed for a change to apply.
 - Bad/risk: a server runs with the user's rights and its tools run without asking. An agent runs as the user too, so a determined one could still find a key a server was given.
+- Bad/risk: Claude Code's two calls aren't documented, so an update can take them away or change them. The sign-in then says it can't, and an added server needs an access token.
+- Bad/risk: a server gets one sign-in per agent, so a user of both signs in twice.
+- Bad/risk: saying no on the page Claude Code opened is only noticed after the 5 minutes, or at Cancel.
+- Bad/risk: an added server that gets another name or address leaves its old sign-in in the agents.
 - Bad/risk: a connector that is on brings all its tools, and only the email tools of Gmail wait for the user. Another connector can post or send without asking.
 - Bad/risk: a connector removed and added again on claude.ai can get another id. The saved one then doesn't connect until it is turned off and on.
 - Bad/risk: the first message after a change waits for the agent to start again.
@@ -90,4 +111,4 @@ Evidence:
 
 ## Read when
 
-- touching how a server is added, switched, stored, given to an agent or restarted, or rules 2, 6 and 10
+- touching how a server is added, switched, stored, given to an agent or restarted, a sign-in to one, or rules 2, 6 and 10

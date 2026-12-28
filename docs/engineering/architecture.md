@@ -279,6 +279,8 @@ launch ─▶ #launch: store.serversOn ─▶ found definitions + added ones (se
 Connections opens ─▶ settings:connectors ─▶ Sessions.connectors ─▶ readConnectors: a short claude, no message ─▶ names and states; addresses and ids stay in the server process
 launch of a conversation on Claude Code ─▶ store.connectorsOn ─▶ mcpServers: { type: "claudeai-proxy", url, id } + the ask rule (askRules)
 next message to an idle session ─▶ #freshen: servers or connectors differ from the launch's? ─▶ end, launch with resume, wait until it answers ─▶ send once
+Sign in ─▶ signin:start { name, cli } ─▶ SignIns ─▶ a short claude or codex, no message ─▶ the page's address ─▶ signin:open ─▶ main opens the browser ─▶ the CLI has it ─▶ settings:changed, Sessions.signedIn
+a session's agent reports a server ─▶ onServer: ready | failed | signIn ─▶ Sessions.#needsSignIn ─▶ the signIn event: one line per launch
 ```
 
 1. **The section** (`src/app/renderer/SettingsConnections.tsx`) lists the servers added in Lokkit, those found in the user's Claude Code and Codex settings, and any that is on but found nowhere, which can only be turned off. A page sees a server's name, where it came from, its command or address, its variables' names and whether each has a value. It is read again whenever something is saved in any tab.
@@ -301,6 +303,12 @@ a name the message doesn't have ─▶ event "connectionsRefused" ─▶ the lin
 Approve ─▶ connections:approve { id } ─▶ planned again: the same rows? ─▶ #save, all or none ─▶ event "connectionsEnded" (approved, notChanged or stale)
 conversation idle ─▶ the agent is told once, in fixed words; what was turned on is there through #freshen
 ```
+
+8. **A web server's browser sign-in** (2026-12-28, [ADR-0045](decisions/ADR-0045-servers-are-on-per-project-or-for-all-and-their-keys-are-encrypted.md)) is `signins.ts` in the server process, over one short process of the agent's own CLI (`claudeSignIn`, `codexSignIn`). The CLI listens for the browser's answer and keeps the result; Lokkit has no token.
+   - **State:** `SignIns.status` asks the agent and keeps the answer until something changes: an edit, a switch, a sign-in, a sign-out or a session's own report. One check per agent at a time, 30 seconds at most.
+   - **A sign-in** ends in signed in, canceled, not finished (with the CLI's reason, without addresses), refused by the server, or "this version can't". Its window's close and quit end it.
+   - **In the chat:** `signIn` events, by row id, become the line, and the same row again once the user has signed in. A conversation without a message holds its line until the first one. After an approved card `endConnections` checks the servers it turned on, and tells the card's end again with those that need it.
+   - **Sign in…** opens Settings with that server's dialog (`signInServer` in `App.tsx`); closing the dialog goes back to the chat, and to the worker window if it was open.
 
 ### Notifications, the cap, the login PATH and packaging (built in M6)
 
