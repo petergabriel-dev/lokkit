@@ -701,13 +701,20 @@ test("M9a T6: no tool but start_plan starts a session, and it starts only Plan f
 	assert.deepEqual(store.snapshot(project).defaults, { planner: { cli: "codex", model: "gpt-6", effort: "high" } });
 });
 
-test("M9a T10: no tool handler changes a default: only the window's defaults:set and Plan handoff reach the store's setters", () => {
+test("M9a T10: no tool handler changes a default: only the window's settings:defaults and Plan handoff reach the store's setters", () => {
 	const source = readFileSync(fileURLToPath(new URL("./tools.ts", import.meta.url)), "utf8");
 	assert.doesNotMatch(source, /setDefaults?\(/);
+	// Settings (ADR-0043): no tool reaches any of its setters.
+	assert.doesNotMatch(source, /setSetupCommand|setMcpAllowlist|setConnection|settings:/);
 	const api = readFileSync(fileURLToPath(new URL("./api.ts", import.meta.url)), "utf8");
 	assert.equal(api.match(/store\.setDefaults?\(/g)?.join(), "store.setDefault(,store.setDefaults(");
 	assert.ok(api.indexOf("store.setDefault(") > api.indexOf('window("session:plan-handoff"'));
-	assert.ok(api.indexOf("store.setDefaults(") > api.indexOf('window("defaults:set"'));
+	assert.ok(api.indexOf("store.setDefaults(") > api.indexOf('window("settings:defaults"'));
+	// The two that ask the user first are called once each, from the window's request.
+	for (const [call, method] of [["actions.setSetupCommand(", "settings:setup-command"], ["actions.setConnection(", "settings:connection"]] as const) {
+		assert.equal(api.split(call).length, 2, call);
+		assert.ok(api.indexOf(call) > api.indexOf(`window("${method}"`), call);
+	}
 });
 
 // --- M9c: get_work, and read_conversation for another thread -------------------------------------------

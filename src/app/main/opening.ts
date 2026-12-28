@@ -84,10 +84,10 @@ export class Opening<W extends OpeningTab> {
 		return path === undefined ? { status: "canceled" } : this.#openChecked(tab, path);
 	}
 
-	/** `project:recent`: the saved projects, for a tab with none open. */
+	/** `project:recent`: the saved projects, for the open screen and the Project select in Settings, where the tab's own project is the selected one. */
 	async recent(tab: W, payload: unknown): Promise<RecentProjects> {
-		if (tab.project || payload !== undefined) return { projects: [], error: REFUSED };
-		const listed = await this.#calls.request("recent:list") as ({ ok: true } & RecentProjects) | { ok: false; error: string };
+		if (payload !== undefined) return { projects: [], error: REFUSED };
+		const listed = await (tab.project ? this.#calls.request("recent:list", { project: tab.project.path }) : this.#calls.request("recent:list")) as ({ ok: true } & RecentProjects) | { ok: false; error: string };
 		if (!listed.ok) return { projects: [], error: listed.error };
 		return { projects: listed.projects, ...(listed.selected !== undefined ? { selected: listed.selected } : {}) };
 	}
@@ -100,7 +100,7 @@ export class Opening<W extends OpeningTab> {
 		return found.ok ? this.#openChecked(tab, found.path) : { status: "error", error: found.error };
 	}
 
-	/** The saved projects, for main's own list and menus: never through `project:recent`, which stays the open screen's. */
+	/** The saved projects, for main's own list and menus: never through `project:recent`, which stays a page's. */
 	async saved(): Promise<RecentProject[]> {
 		const listed = await this.#calls.request("recent:list") as ({ ok: true } & RecentProjects) | { ok: false; error: string };
 		return listed.ok ? listed.projects : [];

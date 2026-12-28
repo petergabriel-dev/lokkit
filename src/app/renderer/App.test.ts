@@ -23,8 +23,8 @@ test("the plan-change buttons, docs setup and MCP servers reach their actions", 
 		"window.lokkit.initDocs()",
 		'case "docs-init": return void initDocs();',
 		'case "mcp-servers": return current.current.project ? void openMcpServers() : setError("Open a project first, then choose its MCP servers.");',
-		"window.lokkit.getMcpServers()",
-		"window.lokkit.setMcpAllowlist(names)",
+		"window.lokkit.getConnections(await ownKey())",
+		'window.lokkit.setConnection(key, name, names.includes(name) ? "one" : "off")',
 		// M10b: Read revision opens the Build's WorkerModal on Plan & tasks.
 		'onReadRevision: () => openWorker({ kind: "build", build: build.id }, "tasks"),',
 	]) assert.ok(app.includes(call), call);
@@ -695,10 +695,10 @@ test("M9a T10: the Defaults dialog: two fieldsets of Agent, Model and Effort wit
 	assert.ok(source.includes('{saving ? "Saving…" : "Save"}') && source.includes("aria-busy={saving || undefined}"));
 	assert.ok(source.includes('{error && <p className="error defaults-error" role="alert">{error}</p>}'));
 	assert.doesNotMatch(source, /confirm\(|style=|dangerouslySetInnerHTML|window\.lokkit/);
-	// App: File → Defaults… opens it; Save goes through defaults:set.
+	// App: File → Defaults… opens it; Save goes through settings:defaults.
 	assert.ok(read("../main/main.ts").includes('{ label: "Defaults…", click: toFocused({ type: "defaults" }) },'));
 	assert.ok(app.includes('case "defaults": return current.current.project ? setDefaultsOpen(true) :'));
-	assert.ok(app.includes("const result = await window.lokkit.setDefaults(next);"));
+	assert.ok(app.includes("const result = await window.lokkit.setDefaults(await ownKey(), next);"));
 	for (const selector of [".defaults-row", ".defaults-legend", ".defaults-fields", ".defaults-field", ".defaults-error"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
 	assert.match(rule(".defaults-fields"), /flex-wrap: wrap;/);
 });
@@ -1087,8 +1087,8 @@ test("M9c T7: the Defaults dialog's What now? row: Away time with its help, the 
 	assert.ok(source.includes("aria-invalid={invalid || undefined}"));
 	assert.ok(source.includes("aria-describedby={invalid ? `${awayId}-help ${awayId}-error` : `${awayId}-help`}"));
 	assert.ok(source.includes("disabled={unchanged || invalid || saving}"), "an error disables Save");
-	assert.ok(source.includes("if (minutes !== undefined) next.awayMinutes = minutes;"), "Save sends the away time with the roles, in one defaults:set");
-	assert.ok(app.includes("const result = await window.lokkit.setDefaults(next);"));
+	assert.ok(source.includes("if (minutes !== undefined) next.awayMinutes = minutes;"), "Save sends the away time with the roles, in one settings:defaults");
+	assert.ok(app.includes("const result = await window.lokkit.setDefaults(await ownKey(), next);"));
 	assert.match(rule(".defaults-away"), /width: 8ch;/);
 	assert.match(rule(".defaults-away:focus-visible"), /outline-offset: 2px;/);
 });

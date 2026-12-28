@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import type { AgentStatus, AuthStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, ModelOption, OfferResult, OpenProjectResult, OrderView, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
+import type { AgentStatus, AuthStatus, BuildView, ChatEvent, Cli, McpAllowlistResult, McpServerView, MenuCommand, ModelOption, OfferResult, OpenProjectResult, OrderView, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
 import type { RecentProjects } from "../main/opening.ts";
 import type { CommandName } from "../main/copy.ts";
 import { Agents, type AgentStatuses } from "./Agents.tsx";
@@ -732,8 +732,11 @@ export function App() {
 	}
 
 	/** M9a: the Defaults dialog's Save. Resolves to the server's refusal; success closes it, and the state push shows the new defaults. */
+	/** This tab's project, as the settings requests name it. */
+	const ownKey = async () => (await window.lokkit.recentProjects()).selected ?? "";
+
 	async function saveDefaults(next: DefaultsValue): Promise<string | undefined> {
-		const result = await window.lokkit.setDefaults(next);
+		const result = await window.lokkit.setDefaults(await ownKey(), next);
 		if (!result.ok) return result.error;
 		setDefaultsOpen(false);
 		return undefined;
@@ -987,21 +990,26 @@ export function App() {
 
 	async function saveSetupCommand(command: string) {
 		setSetup({ open: true });
-		const result = await window.lokkit.setSetupCommand(command);
+		const result = await window.lokkit.setSetupCommand(await ownKey(), command);
 		// Cancel in the main process's confirmation leaves the dialog open, with the text as typed.
 		setSetup(result.ok ? { open: false } : { open: true, ...(result.canceled ? {} : { error: result.error }) });
 	}
 
 	async function openMcpServers() {
 		setMcp({ open: true, allowed: [] });
-		const result = await window.lokkit.getMcpServers();
+		const result = await window.lokkit.getConnections(await ownKey());
 		// Closed while loading: it stays closed.
 		setMcp((m) => (!m.open ? m : result.ok ? { open: true, servers: result.servers, allowed: result.allowed } : { open: true, servers: [], allowed: [], error: result.error }));
 	}
 
 	async function saveMcpAllowlist(names: string[]) {
 		setMcp(({ error: _, ...m }) => m);
-		const result = await window.lokkit.setMcpAllowlist(names);
+		const key = await ownKey();
+		let result: McpAllowlistResult = { ok: true, mcpAllowlist: [...mcp.allowed] };
+		// One request, and one confirmation, for each tick that changed.
+		for (const name of new Set([...mcp.allowed, ...names])) {
+			if (result.ok && names.includes(name) !== mcp.allowed.includes(name)) result = await window.lokkit.setConnection(key, name, names.includes(name) ? "one" : "off");
+		}
 		// Cancel in the main process's confirmation leaves the dialog open, with the ticks as they were.
 		setMcp((m) => (result.ok ? { open: false, allowed: [] } : result.canceled ? m : { ...m, error: result.error }));
 	}

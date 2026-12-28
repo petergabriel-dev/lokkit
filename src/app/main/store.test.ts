@@ -1819,6 +1819,19 @@ test("open screen: an unreadable project.json leaves the project out, an unreada
 	assert.deepEqual(names(), ["good"]);
 });
 
+test("settings: with an open project, the list has it and selects it, in the last one's place, saved or not; nothing is written", (t) => {
+	const { root, store, add } = several(t);
+	const old = add("old", 0);
+	for (let i = 1; i <= 6; i++) add(`p${i}`, i);
+	const own = store.recentProjects("/nobody", old);
+	assert.deepEqual([own.projects.length, own.projects.at(-1)!.name, own.selected], [6, "old", projectKey(old)]);
+	const files = readdirSync(root).sort();
+	const fresh = store.recentProjects("/nobody", "/not/saved");
+	assert.deepEqual([fresh.projects.length, fresh.projects.at(-1), fresh.selected], [6, { key: projectKey("/not/saved"), name: "saved", path: "/not/saved", missing: true, ready: 0, conversations: [] }, projectKey("/not/saved")]);
+	assert.deepEqual(readdirSync(root).sort(), files);
+	assert.equal(store.savedPath(projectKey("/not/saved")), undefined);
+});
+
 test("open screen: savedPath answers only for a saved project's own key", (t) => {
 	const { store, add } = several(t);
 	const path = add("app", 1);

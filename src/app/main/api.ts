@@ -19,10 +19,10 @@ import { diffPlans } from "./plans.ts";
 import {
 	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
-	parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
+	parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseConnection, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type FileSearchResult, type GitCheckResult, type McpAllowlistResult, type McpServersResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
-	type DefaultsResult, type OfferResult, type OfferView, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
+	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import { readLoginPath, Sessions, type ReadUsage, type StartDriver, type TokenSession } from "./sessions.ts";
@@ -91,6 +91,8 @@ export type InitResult = { ok: true } | { ok: false; error: string };
 
 /** The order tools' refusal for a session that has ended. */
 const NOT_RUNNING = "This conversation isn't running.";
+/** A project's key Lokkit has nothing saved under. */
+const NOT_SAVED = "Lokkit no longer has that project saved.";
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -732,7 +734,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	}));
 
 	// Builds: always the window's own project, and only its Builds. `actions` asks the user in a native
-	// dialog, through the Electron process, before it starts, merges or discards one, or saves the setup command.
+	// dialog, through the Electron process, before it starts, merges or discards one.
 	const build = async <R extends { ok: boolean }>(owner: number, project: string | undefined, valid: boolean, work: (owner: number, project: string) => Promise<R>): Promise<R | { ok: false; error: string }> => {
 		if (!valid) return { ok: false, error: REFUSED };
 		if (project === undefined) return { ok: false, error: "Open a project first." };
@@ -853,34 +855,50 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		return true;
 	}));
 
-	window("setup-command:set", ({ actions }, { owner, project, payload }): Promise<SetupCommandResult> => {
-		const command = parseSetupCommand(payload);
-		return build(owner, project, command !== null, (owner, project) => actions.setSetupCommand(owner, project, command!));
-	});
-
-	// M9a: the project's Home and planner defaults, from the Defaults dialog. No
-	// confirmation: a default grants nothing, and every start checks it again. The store checks every
-	// choice against the saved lists; a refusal writes nothing. Only this window's own project.
-	window("defaults:set", ({ store }, { project, payload }) => guard((error): DefaultsResult => ({ ok: false, error }), (): DefaultsResult => {
-		if (project === undefined) return { ok: false, error: "Open a project first." };
+	// Settings (ADR-0043): one project's settings, which may not be the tab's own, so each request names the project's
+	// key and never a path. Only a saved project's key answers, or the tab's own, which main names, before Lokkit has
+	// saved anything for it. No tool reaches these (invariant 1).
+	const settings = async <P extends { key: string }, R extends { ok: boolean }>({ store }: Ready, project: string | undefined, request: P | null, work: (path: string, request: P) => Promise<R> | R): Promise<R | { ok: false; error: string }> => {
+		if (request === null) return { ok: false, error: REFUSED };
 		try {
-			return { ok: true, defaults: store.setDefaults(project, payload) };
+			const path = store.savedPath(request.key) ?? (project !== undefined && projectKey(project) === request.key ? project : undefined);
+			return path === undefined ? { ok: false, error: NOT_SAVED } : await work(path, request);
 		} catch (error) {
 			if (error instanceof StoreError) return { ok: false, error: error.message };
-			throw error;
+			console.error(error);
+			return { ok: false, error: `Something went wrong: ${errorText(error)}` };
 		}
+	};
+	const keyOnly = (payload: unknown) => {
+		const key = parseProjectKey(payload);
+		return key === null ? null : { key };
+	};
+
+	window("settings:project", (ready, { project, payload }): Promise<ProjectSettingsResult> => settings(ready, project, keyOnly(payload), (path): ProjectSettingsResult => {
+		const { defaults, setupCommand } = ready.store.snapshot(path);
+		const saved = ready.store.models();
+		return {
+			ok: true, name: basename(path), defaults: defaults ?? {}, ...(setupCommand !== undefined ? { setupCommand } : {}),
+			models: { ...(saved.claude ? { claude: saved.claude.list } : {}), ...(saved.codex ? { codex: saved.codex.list } : {}) },
+		};
 	}));
+
+	// M9a: the project's conversation and planner defaults, and the away time. No confirmation: a default grants nothing,
+	// and every start checks it again. The store checks every choice against the saved lists; a refusal writes nothing.
+	window("settings:defaults", (ready, { project, payload }): Promise<DefaultsResult> => settings(ready, project, parseSettingsDefaults(payload), (path, { defaults }): DefaultsResult =>
+		({ ok: true, defaults: ready.store.setDefaults(path, defaults) })));
+
+	window("settings:setup-command", (ready, { owner, project, payload }): Promise<SetupCommandResult> => settings(ready, project, parseSetupCommand(payload), (path, { command }) =>
+		ready.actions.setSetupCommand(owner, path, command)));
 
 	// Row 43: the user's own MCP servers as names, CLIs and commands only (mcpServerViews), never env, args or headers.
-	window("mcp-servers:get", ({ store, sessions }, { owner, project, payload }): Promise<McpServersResult> => build(owner, project, payload === undefined, async (_owner, project) => {
-		const { claude, codex } = await sessions.userMcpServers();
-		return { ok: true, servers: mcpServerViews(claude, codex), allowed: store.snapshot(project).mcpAllowlist ?? [] };
+	window("settings:connections", (ready, { project, payload }): Promise<McpServersResult> => settings(ready, project, keyOnly(payload), async (path): Promise<McpServersResult> => {
+		const { claude, codex } = await ready.sessions.userMcpServers();
+		return { ok: true, servers: mcpServerViews(claude, codex), allowed: ready.store.snapshot(path).mcpAllowlist ?? [] };
 	}));
 
-	window("mcp-servers:set", ({ actions }, { owner, project, payload }): Promise<McpAllowlistResult> => {
-		const names = parseMcpAllowlist(payload);
-		return build(owner, project, names !== null, (owner, project) => actions.setMcpAllowlist(owner, project, names!));
-	});
+	window("settings:connection", (ready, { owner, project, payload }): Promise<McpAllowlistResult> => settings(ready, project, parseConnection(payload), (path, request) =>
+		ready.actions.setConnection(owner, path, request)));
 
 	// File → Re-link Moved Project…: the Electron process shows the list and the confirmation, then names
 	// the saved state to move into its window's project.
@@ -923,10 +941,12 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	});
 
 	// The open screen's list, and the path one of its keys stands for: the page only ever names the key.
-	peer.handle("recent:list", () => {
-		if (!ready) return { ok: false, error: REFUSED };
+	// With `project`, the asking tab's own, that one is listed and selected: the Project select in Settings.
+	peer.handle("recent:list", (value) => {
+		const { project } = (value ?? {}) as { project?: unknown };
+		if (!ready || (project !== undefined && typeof project !== "string")) return { ok: false, error: REFUSED };
 		try {
-			return { ok: true, ...ready.store.recentProjects(homedir()) };
+			return { ok: true, ...ready.store.recentProjects(homedir(), project) };
 		} catch (error) {
 			return { ok: false, error: errorText(error) };
 		}
@@ -936,7 +956,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		const { key } = (value ?? {}) as { key?: unknown };
 		if (!ready || typeof key !== "string") return { ok: false, error: REFUSED };
 		const path = ready.store.savedPath(key);
-		return path === undefined ? { ok: false, error: "Lokkit no longer has that project saved." } : { ok: true, path };
+		return path === undefined ? { ok: false, error: NOT_SAVED } : { ok: true, path };
 	});
 
 	// The top folder of the repository a project is inside, for the Electron process alone to open.

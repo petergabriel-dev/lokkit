@@ -6,7 +6,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "ele
 import type {
 	ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	CommandListResult, CommandRunResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved,
-	FileSearchResult, GitCheckResult, McpAllowlistResult, McpServersResult, OfferResult, OrderCancelResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
+	FileSearchResult, GitCheckResult, McpAllowlistResult, McpServersResult, OfferResult, OrderCancelResult, ConnectionScope, ProjectSettingsResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { CommandName } from "../main/copy.ts";
 import type { RecentProjects } from "../main/opening.ts";
@@ -32,7 +32,7 @@ function pathFor(file: File): string {
 const api = {
 	/** Shows the folder dialog in main. Resolves "elsewhere" when the project opened in another tab. */
 	openProject: (): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open"),
-	/** The saved projects for the open screen, newest first, and the last one's key. */
+	/** The saved projects, newest first, and one's key: this tab's own project, else the last one. For the open screen and Settings. */
 	recentProjects: (): Promise<RecentProjects> => ipcRenderer.invoke("project:recent"),
 	/** Opens a saved project by its key: the page never names a path. */
 	openRecent: (key: string): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open-recent", { key }),
@@ -146,14 +146,17 @@ const api = {
 	dismissPlanChange: (buildId: string): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId }),
 	/** Sets up the project's engineering docs, after main's native confirmation lists the files. Sends nothing: main reads the project. */
 	initDocs: (): Promise<DocsInitResult> => ipcRenderer.invoke("docs:init"),
+	// Settings (ADR-0043): each names one saved project by its key, never a path. It need not be this tab's.
+	/** A project's defaults, away time, setup command, and each agent's saved models. */
+	projectSettings: (key: string): Promise<ProjectSettingsResult> => ipcRenderer.invoke("settings:project", { key }),
+	/** M9a: saves the project's conversation and planner defaults; a role left out is removed. The server checks each against the saved lists. */
+	setDefaults: (key: string, defaults: Defaults): Promise<DefaultsResult> => ipcRenderer.invoke("settings:defaults", { key, defaults }),
 	/** Saves the command run in every new Build worktree, or removes it when empty, after main's native confirmation. */
-	setSetupCommand: (command: string): Promise<SetupCommandResult> => ipcRenderer.invoke("setup-command:set", { command }),
-	/** The user's MCP servers (names, CLIs and commands only) and this project's allowlist. Sends nothing: main reads the project. */
-	getMcpServers: (): Promise<McpServersResult> => ipcRenderer.invoke("mcp-servers:get"),
-	/** Saves the servers this project's sessions may run, after main's native confirmation. */
-	setMcpAllowlist: (names: string[]): Promise<McpAllowlistResult> => ipcRenderer.invoke("mcp-servers:set", { names }),
-	/** M9a: saves the project's Home and planner defaults; a role left out is removed. The server checks each against the saved lists. */
-	setDefaults: (defaults: Defaults): Promise<DefaultsResult> => ipcRenderer.invoke("defaults:set", defaults),
+	setSetupCommand: (key: string, command: string): Promise<SetupCommandResult> => ipcRenderer.invoke("settings:setup-command", { key, command }),
+	/** The user's MCP servers (names, CLIs and commands only) and which are on in the project. */
+	getConnections: (key: string): Promise<McpServersResult> => ipcRenderer.invoke("settings:connections", { key }),
+	/** Turns one server on in the project, or off, after main's native confirmation. */
+	setConnection: (key: string, name: string, scope: ConnectionScope): Promise<McpAllowlistResult> => ipcRenderer.invoke("settings:connection", { key, name, scope }),
 	/** M10a: stops a confirmed merge, or the docs setup, from waiting for the checkout. Nothing has changed yet; true if a wait was canceled. */
 	cancelMergeWait: (buildId: string): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { build: buildId }),
 	cancelDocsWait: (): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { docs: true }),

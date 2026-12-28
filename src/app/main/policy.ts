@@ -770,7 +770,9 @@ export const WINDOW_METHODS = [
 	"plan:get", "plan:diff", "plan:clear", "plan:restore", "thread:rename", "thread:resume", "thread:log",
 	"build:approve", "build:resume", "build:review", "build:request-changes", "build:merge", "build:discard",
 	"build:deliver-plan-change", "build:approve-revision", "build:dismiss-plan-change",
-	"docs:init", "setup-command:set", "mcp-servers:get", "mcp-servers:set", "defaults:set", "checkout:cancel-wait",
+	"docs:init", "checkout:cancel-wait",
+	// Settings (ADR-0043): one project's settings, named by its key. No tool reaches a setter.
+	"settings:project", "settings:defaults", "settings:setup-command", "settings:connections", "settings:connection",
 	"offer:commit", "offer:decline",
 	// ADR-0042: the order line's Cancel order. No tool reaches it.
 	"order:cancel",
@@ -829,6 +831,8 @@ export type ChangesResult = ActionResult<{ session: SessionResult }>;
 export type MergeResult = ActionResult<{ kind: "ff" | "merge"; commit: string; warnings: string[] }>;
 export type DiscardResult = ActionResult<object>;
 export type SetupCommandResult = ActionResult<{ setupCommand?: string }>;
+/** `settings:project`: what Defaults and Builds show for one saved project. */
+export type ProjectSettingsResult = StoreResult<{ name: string; defaults: Defaults; setupCommand?: string; models: { [K in Cli]?: ModelOption[] } }>;
 /** M9a: the project's defaults after a save. */
 export type DefaultsResult = StoreResult<{ defaults: Defaults }>;
 /** Delivering a plan change: the planner's session, opened with it. */
@@ -1056,7 +1060,14 @@ const modelFields = (r: Record<string, unknown>): { model?: string; effort?: str
 /** `{ key }` naming a saved project: its state folder's name, never its path. */
 export function parseProjectKey(value: unknown): string | null {
 	const r = record(value, ["key"]);
-	return r && typeof r.key === "string" && /^[0-9a-f]{32}$/.test(r.key) ? r.key : null;
+	return r && isProjectKey(r.key) ? r.key : null;
+}
+const isProjectKey = (key: unknown): key is string => typeof key === "string" && /^[0-9a-f]{32}$/.test(key);
+
+/** `settings:defaults`: `{ key, defaults }`. The store checks the defaults against the saved lists, and says what's wrong with them. */
+export function parseSettingsDefaults(value: unknown): { key: string; defaults: unknown } | null {
+	const r = record(value, ["key", "defaults"]);
+	return r && isProjectKey(r.key) ? { key: r.key, defaults: r.defaults } : null;
 }
 
 /**
@@ -1231,10 +1242,10 @@ export function parseRevisionApprove(value: unknown): { buildId: string; planId:
 	return { buildId: r.buildId, planId: r.planId };
 }
 
-/** `setup-command:set`. The store checks the command, and says what's wrong with it; empty removes it. */
-export function parseSetupCommand(value: unknown): string | null {
-	const r = record(value, ["command"]);
-	return r && isText(r.command) ? r.command : null;
+/** `settings:setup-command`. The store checks the command, and says what's wrong with it; empty removes it. */
+export function parseSetupCommand(value: unknown): { key: string; command: string } | null {
+	const r = record(value, ["key", "command"]);
+	return r && isProjectKey(r.key) && isText(r.command) ? { key: r.key, command: r.command } : null;
 }
 
 /**
@@ -1372,14 +1383,17 @@ export function isMcpAllowlist(value: unknown): value is string[] {
 	return Array.isArray(value) && value.length <= MAX_MCP_ALLOWLIST && value.every(allowlistable) && new Set(value).size === value.length;
 }
 
-/** The MCP Servers dialog's Save: `{ names }` exactly, a valid allowlist. */
-export function parseMcpAllowlist(value: unknown): string[] | null {
-	const r = record(value, ["names"]);
-	return r && isMcpAllowlist(r.names) ? [...r.names] : null;
+/** Where a server runs: nowhere, or in one project. */
+export type ConnectionScope = "off" | "one";
+
+/** `settings:connection`: one server's switch, `{ key, name, scope }` exactly. A name, never a definition. */
+export function parseConnection(value: unknown): { key: string; name: string; scope: ConnectionScope } | null {
+	const r = record(value, ["key", "name", "scope"]);
+	return r && isProjectKey(r.key) && allowlistable(r.name) && (r.scope === "off" || r.scope === "one") ? { key: r.key, name: r.name, scope: r.scope } : null;
 }
 
 export type McpAllowlistResult = ActionResult<{ mcpAllowlist: string[] }>;
-/** The MCP Servers dialog's list (row 43): the user's servers as McpServerView, never env, args or headers, and the project's allowlist. */
+/** `settings:connections` (row 43): the user's servers as McpServerView, never env, args or headers, and the project's allowlist. */
 export type McpServersResult = ActionResult<{ servers: McpServerView[]; allowed: string[] }>;
 
 /** What a server runs, on one line of a dialog, cut at 200 characters. */

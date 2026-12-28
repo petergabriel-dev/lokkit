@@ -18,7 +18,7 @@ import type { Builds } from "./builds.ts";
 import type { Git } from "./git.ts";
 import { mergedNotice, startedNotice, type Orders } from "./orders.ts";
 import {
-	approveConfirmation, discardConfirmation, docsInitConfirmation, isMcpAllowlist, MAX_MCP_ALLOWLIST, mcpConfirmation, mcpServerViews, mergeConfirmation, revisionConfirmation, setupConfirmation,
+	approveConfirmation, discardConfirmation, docsInitConfirmation, isMcpAllowlist, MAX_MCP_ALLOWLIST, mcpConfirmation, mcpServerViews, mergeConfirmation, revisionConfirmation, setupConfirmation, type ConnectionScope,
 	type Cli, type McpAllowlistResult, type McpServerView,
 	type ActionResult, type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DocsInitResult, type DiscardResult, type DismissResult, type MergeResult, type ReviewResult,
 	type RevisionResult, type SessionResult, type SetupCommandResult,
@@ -411,11 +411,13 @@ export class BuildActions {
 			const { store, sessions, confirm } = this.#o;
 			if (!isMcpAllowlist(names)) return { ok: false, error: `Pick at most ${MAX_MCP_ALLOWLIST} different MCP servers by name.` };
 			const wanted = [...names].sort();
-			const read = async () => {
+			const current = () => store.snapshot(project).mcpAllowlist ?? [];
+			const views = async () => {
 				const { claude, codex } = await sessions.userMcpServers();
-				return { views: mcpServerViews(claude, codex), current: store.snapshot(project).mcpAllowlist ?? [] };
+				return mcpServerViews(claude, codex);
 			};
-			const before = await read();
+			// The list first, before any wait: setConnection built `names` from this same read.
+			const before = { current: current(), views: await views() };
 			const added = wanted.filter((name) => !before.current.includes(name));
 			const removed = before.current.filter((name) => !wanted.includes(name));
 			if (added.length === 0 && removed.length === 0) return { ok: true, mcpAllowlist: before.current };
@@ -426,11 +428,19 @@ export class BuildActions {
 				shown.push(view);
 			}
 			if (!await confirm(owner, mcpConfirmation(shown, removed))) return CANCELED;
-			const after = await read();
+			const after = { views: await views(), current: current() };
 			const same = JSON.stringify(after.current) === JSON.stringify(before.current)
 				&& JSON.stringify(added.map((name) => after.views.find((v) => v.name === name))) === JSON.stringify(shown);
 			if (!same) return { ok: false, error: MCP_CHANGED };
 			return { ok: true, mcpAllowlist: store.setMcpAllowlist(project, wanted) };
+		});
+	}
+
+	/** One server's switch in Settings: on in this project, or off. The others stay as they are. */
+	setConnection(owner: number, project: string, { name, scope }: { name: string; scope: ConnectionScope }): Promise<McpAllowlistResult> {
+		return answer<McpAllowlistResult>(() => {
+			const others = (this.#o.store.snapshot(project).mcpAllowlist ?? []).filter((n) => n !== name);
+			return this.setMcpAllowlist(owner, project, scope === "one" ? [...others, name] : others);
 		});
 	}
 

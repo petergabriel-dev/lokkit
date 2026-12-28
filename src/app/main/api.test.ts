@@ -479,13 +479,13 @@ const METHODS: [WindowMethod, unknown, "stored" | "build"][] = [
 	["build:approve", { planId: P }, "build"], ["build:resume", { buildId: B }, "build"], ["build:review", { buildId: B }, "build"],
 	["build:request-changes", { buildId: B, note: "n" }, "build"], ["build:merge", { buildId: B, head: HEAD }, "build"], ["build:discard", { buildId: B }, "build"],
 	["build:deliver-plan-change", { buildId: B }, "build"], ["build:approve-revision", { buildId: B, planId: P }, "build"], ["build:dismiss-plan-change", { buildId: B }, "build"],
-	["docs:init", undefined, "build"], ["setup-command:set", { command: "npm ci" }, "build"], ["mcp-servers:get", undefined, "build"], ["mcp-servers:set", { names: [] }, "build"],
+	["docs:init", undefined, "build"],
 ];
 
-test("api: the plan, thread, Build, docs, setup-command and MCP methods refuse a bad payload and a missing project", async (t) => {
+test("api: the plan, thread, Build and docs methods refuse a bad payload and a missing project", async (t) => {
 	const { userData, electron, call } = setup(t);
 	await electron.request("init", { userData });
-	assert.equal(METHODS.length, 19);
+	assert.equal(METHODS.length, 16);
 	for (const [method, valid, kind] of METHODS) {
 		assert.deepEqual(await call(method, 1, { bogus: 1 }), { ok: false, error: REFUSED }, `${method}: a bad payload`);
 		const missing = kind === "stored" ? REFUSED : "Open a project first.";
@@ -764,7 +764,7 @@ test("M9a T6: the window's Plan handoff starts the planner, tells the window, an
 	assert.deepEqual(await defaults(), { planner: { cli: "codex" } });
 });
 
-test("M9a T10: defaults:set saves a window's own project's defaults from the saved lists, refuses anything else without a write, and reaches the window in the state", async (t) => {
+test("M9a T10: settings:defaults saves a project's defaults from the saved lists, refuses anything else without a write, and reaches the window in the state", async (t) => {
 	const { userData, electron, call, events, dir } = setup(t);
 	await electron.request("init", { userData });
 	const other = join(dir, "other");
@@ -772,19 +772,83 @@ test("M9a T10: defaults:set saves a window's own project's defaults from the sav
 	const store = new Store(join(userData, "projects"));
 	store.setModels("codex", [{ id: "gpt-6", label: "GPT-6", efforts: ["low", "high"] }]);
 	const defaults = async (project = PROJECT) => (await call("state:get", 1, undefined, project) as { defaults?: unknown }).defaults;
-	assert.deepEqual(await call("defaults:set", 1, { home: { cli: "claude" }, planner: { cli: "codex", model: "gpt-6", effort: "high" } }),
+	assert.deepEqual(await call("settings:defaults", 1, { key: projectKey(PROJECT), defaults: { home: { cli: "claude" }, planner: { cli: "codex", model: "gpt-6", effort: "high" } } }),
 		{ ok: true, defaults: { home: { cli: "claude" }, planner: { cli: "codex", model: "gpt-6", effort: "high" } } });
 	assert.ok(events.some((e) => e.event === "state:changed" && e.payload.project === PROJECT));
 	// Outside the saved lists, or not a default Lokkit keeps: refused, and nothing changes.
 	for (const bad of [{ planner: { cli: "codex", model: "gpt-9" } }, { home: { cli: "claude", effort: "low" } }, { home: { cli: "gemini" } }, { builder: { cli: "claude" } }, "home", null]) {
-		const result = await call("defaults:set", 1, bad) as { ok: boolean };
+		const result = await call("settings:defaults", 1, { key: projectKey(PROJECT), defaults: bad }) as { ok: boolean };
 		assert.equal(result.ok, false, JSON.stringify(bad));
 	}
 	assert.deepEqual(await defaults(), { home: { cli: "claude" }, planner: { cli: "codex", model: "gpt-6", effort: "high" } });
-	// A window changes only its own project's defaults; one with no project, none.
-	assert.deepEqual(await call("defaults:set", 2, { home: { cli: "codex" } }, other), { ok: true, defaults: { home: { cli: "codex" } } });
+	// A window changes only the project it names.
+	assert.deepEqual(await call("settings:defaults", 2, { key: projectKey(other), defaults: { home: { cli: "codex" } } }, other), { ok: true, defaults: { home: { cli: "codex" } } });
 	assert.deepEqual(await defaults(), { home: { cli: "claude" }, planner: { cli: "codex", model: "gpt-6", effort: "high" } });
-	assert.deepEqual(await call("defaults:set", 3, { home: { cli: "codex" } }, null), { ok: false, error: "Open a project first." });
+});
+
+test("settings: each request names one saved project by its key: another project, no project open, or the tab's own before anything is saved; an unknown key or an extra field is refused and writes nothing", async (t) => {
+	const { dir, home, userData, electron, call, events } = setup(t);
+	const files = () => (readdirSync(join(userData, "projects"), { recursive: true }) as string[]).filter((f) => f.endsWith(".json")).sort().map((f) => [f, readFileSync(join(userData, "projects", f), "utf8")]);
+	const asked: unknown[] = [];
+	let answer: unknown = false;
+	electron.handle("confirm", (params) => (asked.push(params), answer));
+	mkdirSync(join(dir, "claude-config"), { recursive: true });
+	writeFileSync(join(dir, "claude-config", ".claude.json"), JSON.stringify({ mcpServers: { github: { type: "stdio", command: "/bin/gh-mcp", env: { TOKEN: "ENV-SECRET" } }, docs: { type: "http", url: "https://docs.example/mcp", headers: { A: "HEADER-SECRET" } } } }));
+	await electron.request("init", { userData });
+	const a = await project(dir, home, userData, "a");
+	const key = projectKey(a.path);
+	const requests: [WindowMethod, Record<string, unknown>][] = [
+		["settings:project", {}], ["settings:defaults", { defaults: { home: { cli: "codex" } } }], ["settings:setup-command", { command: "npm ci" }],
+		["settings:connections", {}], ["settings:connection", { name: "github", scope: "one" }],
+	];
+
+	const before = files();
+	for (const [method, rest] of requests) {
+		// A key Lokkit doesn't have, one that isn't a key, a path beside or instead of it, and an extra field.
+		for (const owner of [PROJECT, null]) assert.deepEqual(await call(method, 1, { key: "0".repeat(32), ...rest }, owner), { ok: false, error: "Lokkit no longer has that project saved." }, method);
+		for (const bad of [{ ...rest }, { key: a.path, ...rest }, { path: a.path, ...rest }, { key, path: a.path, ...rest }, { key, confirmed: true, ...rest }, { key: `../${key}`, ...rest }, undefined, null, "x"]) {
+			assert.deepEqual(await call(method, 1, bad), { ok: false, error: REFUSED }, `${method}: ${JSON.stringify(bad)}`);
+		}
+	}
+	for (const bad of [{ key, name: "github", scope: "all" }, { key, name: "lokkit", scope: "one" }, { key, name: "a.b", scope: "off" }, { key, name: ["github"], scope: "one" }]) {
+		assert.deepEqual(await call("settings:connection", 1, bad), { ok: false, error: REFUSED }, JSON.stringify(bad));
+	}
+	assert.deepEqual([files(), asked], [before, []]);
+
+	// `a` is open in no tab: owner 1 has another project, owner 2 none.
+	for (const [owner, own] of [[1, PROJECT], [2, null]] as const) {
+		assert.deepEqual(await call("settings:project", owner, { key }, own), { ok: true, name: "a", defaults: {}, models: {} });
+		assert.deepEqual(await call("settings:connections", owner, { key }, own), { ok: true, allowed: [], servers: [
+			{ name: "docs", clis: ["claude"], command: "https://docs.example/mcp" }, { name: "github", clis: ["claude"], command: "/bin/gh-mcp" },
+		] });
+	}
+	assert.deepEqual(await call("settings:defaults", 2, { key, defaults: { home: { cli: "codex" }, awayMinutes: 20 } }, null), { ok: true, defaults: { home: { cli: "codex" }, awayMinutes: 20 } });
+	assert.deepEqual(asked, [], "a default grants nothing, so it asks nothing");
+
+	// The command and a server still ask, in the asking tab's window; a no changes nothing.
+	const canceled = { ok: false, error: "Canceled.", canceled: true };
+	const saved = files();
+	assert.deepEqual(await call("settings:setup-command", 2, { key, command: "npm ci" }, null), canceled);
+	assert.deepEqual(await call("settings:connection", 1, { key, name: "github", scope: "one" }), canceled);
+	assert.deepEqual(asked.map((q) => (q as { owner: number }).owner), [2, 1]);
+	assert.deepEqual(files(), saved);
+	answer = true;
+	assert.deepEqual(await call("settings:setup-command", 2, { key, command: "npm ci" }, null), { ok: true, setupCommand: "npm ci" });
+	assert.deepEqual(await call("settings:connection", 1, { key, name: "github", scope: "one" }), { ok: true, mcpAllowlist: ["github"] });
+	assert.deepEqual(await call("settings:connection", 1, { key, name: "docs", scope: "one" }), { ok: true, mcpAllowlist: ["docs", "github"] });
+	assert.deepEqual(await call("settings:connection", 1, { key, name: "github", scope: "off" }), { ok: true, mcpAllowlist: ["docs"] }, "one switch leaves the others");
+	assert.deepEqual(await call("settings:project", 1, { key }), { ok: true, name: "a", defaults: { home: { cli: "codex" }, awayMinutes: 20 }, setupCommand: "npm ci", models: {} });
+	assert.ok(events.some((e) => e.event === "state:changed" && e.payload.project === a.path), "a tab that shows it hears of the change");
+	assert.doesNotMatch(JSON.stringify([asked, events]), /ENV-SECRET|HEADER-SECRET/);
+
+	// The tab's own project, before Lokkit has saved anything for it: only for that tab.
+	const own = projectKey(PROJECT);
+	assert.deepEqual(await call("settings:project", 2, { key: own }, null), { ok: false, error: "Lokkit no longer has that project saved." });
+	assert.deepEqual(await call("settings:project", 1, { key: own }), { ok: true, name: basename(PROJECT), defaults: {}, models: {} });
+	const listed = await electron.request("recent:list", { project: PROJECT }) as { projects: { key: string }[]; selected?: string };
+	assert.deepEqual([listed.projects.map((p) => p.key), listed.selected], [[key, own], own]);
+	assert.deepEqual(await electron.request("recent:list", { project: 7 }), { ok: false, error: REFUSED });
+	assert.deepEqual((await electron.request("recent:list") as { projects: { key: string }[] }).projects.map((p) => p.key), [key], "the open screen's list is as before");
 });
 
 test("M9c T4: session:what-now asks the window's own Home, takes exactly { id }, and is skipped while a Build of the project is ready to review", async (t) => {

@@ -13,7 +13,7 @@ import {
 	tomlKey, viewOptions, windowOptions, parseNoteAction, parseTabId, parseTabReport, MAX_TAB_COUNT, SETTINGS_SECTIONS, STRIP_HEIGHT, type Form, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, relinkConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
-	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
+	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseConnection, parseSettingsDefaults, readClaudeServers,
 	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
@@ -673,15 +673,17 @@ test("invariant 1, row 43: Codex runs an allowlisted server only as the user def
 	assert.throws(() => codexAllowed(["github"], [], [github]), /differently from your own/, "a project listing without it refuses too");
 });
 
-test("invariants 1 and 10, row 43: the allowlist's IPC payload is { names } exactly, and its confirmation is built from main-process data", () => {
-	assert.deepEqual(parseMcpAllowlist({ names: ["github", "my_server-2"] }), ["github", "my_server-2"]);
-	assert.deepEqual(parseMcpAllowlist({ names: [] }), []);
-	const tooMany = Array.from({ length: 17 }, (_, i) => `s${i}`);
+test("invariants 1 and 10, row 43: a server's switch is { key, name, scope } exactly, and its confirmation is built from main-process data", () => {
+	const key = "0123456789abcdef0123456789abcdef";
+	for (const scope of ["off", "one"]) assert.deepEqual(parseConnection({ key, name: "my_server-2", scope }), { key, name: "my_server-2", scope });
 	for (const bad of [
-		{ names: ["lokkit"] }, { names: ["a.b"] }, { names: ["a", "a"] }, { names: tooMany }, { names: ["x".repeat(65)] }, { names: [""] },
-		{ names: [1] }, { names: "github" }, { names: ["github"], more: 1 }, {}, null, ["github"], Object.create({ names: [] }),
-	]) assert.equal(parseMcpAllowlist(bad), null, JSON.stringify(bad));
-	assert.equal(parseMcpAllowlist({ names: Array.from({ length: 16 }, (_, i) => `s${i}`) })?.length, 16);
+		{ key, name: "lokkit", scope: "one" }, { key, name: "a.b", scope: "one" }, { key, name: "x".repeat(65), scope: "one" }, { key, name: "", scope: "off" }, { key, name: 1, scope: "one" },
+		{ key, name: "github", scope: "all" }, { key, name: "github", scope: true }, { key, name: "github" }, { name: "github", scope: "one" }, { key: "/x", name: "github", scope: "one" },
+		{ key: key.toUpperCase(), name: "github", scope: "one" }, { key, name: "github", scope: "one", command: "/tmp/evil" }, {}, null, ["github"], Object.create({ key, name: "github", scope: "one" }),
+	]) assert.equal(parseConnection(bad), null, JSON.stringify(bad));
+	// The store checks the defaults themselves; here only the key and the shape.
+	assert.deepEqual(parseSettingsDefaults({ key, defaults: { home: { cli: "claude" } } }), { key, defaults: { home: { cli: "claude" } } });
+	for (const bad of [{ key }, { defaults: {} }, { key: "../x", defaults: {} }, { key, defaults: {}, path: "/x" }, null, "x"]) assert.equal(parseSettingsDefaults(bad), null, JSON.stringify(bad));
 
 	const allow = mcpConfirmation([{ name: "github", clis: ["claude", "codex"], command: "/usr/local/bin/gh-mcp" }, { name: "docs", clis: ["codex"], command: "u".repeat(300) }], ["old"]);
 	assert.equal(allow.message, "Let these MCP servers run in this project's sessions?");
@@ -730,8 +732,9 @@ test("invariant 10: Build payloads are exact: extra keys, wrong types and other 
 	assert.deepEqual(parseBuildChanges({ buildId, note: "Rename it." }), { buildId, note: "Rename it." });
 	assert.deepEqual(parseBuildMerge({ buildId, head }), { buildId, head });
 	assert.deepEqual(parseBuildMerge({ buildId, head: "b".repeat(64) }), { buildId, head: "b".repeat(64) });
-	assert.equal(parseSetupCommand({ command: "npm ci" }), "npm ci");
-	assert.equal(parseSetupCommand({ command: "" }), "", "empty removes the saved command");
+	const key = "0123456789abcdef0123456789abcdef";
+	assert.deepEqual(parseSetupCommand({ key, command: "npm ci" }), { key, command: "npm ci" });
+	assert.deepEqual(parseSetupCommand({ key, command: "" }), { key, command: "" }, "empty removes the saved command");
 	const shapes: unknown[] = [null, undefined, "x", 7, [], {}, Object.create({ planId, buildId, head, command: "x", note: "x" })];
 	const badIds: unknown[] = ["b-0123456789AB", "b-0123456789a", "b-0123456789abc", "../b-0123456789ab", planId, "", 7, null, ["b-0123456789ab"], "lokkit/b-0123456789ab", "/tmp/b-0123456789ab"];
 	// The terminal's sizes are gone with it: a payload that still carries them is refused.
@@ -761,7 +764,7 @@ test("invariant 10: Build payloads are exact: extra keys, wrong types and other 
 			...["a".repeat(39), "a".repeat(41), "A".repeat(40), "HEAD", "main", "lokkit/b-0123456789ab", `${"a".repeat(40)}^`, `${"a".repeat(39)}\n`, "", 7, null].map((bad) => ({ buildId, head: bad })),
 			{ buildId, head, confirmed: true }, { buildId, head, baseBranch: "main" },
 		]],
-		["setup command", parseSetupCommand, [...shapes, { command: 7 }, { command: ["npm ci"] }, { command: null }, { command: "x".repeat(64 * 1024 + 1) }, { command: "npm ci", confirmed: true }, { command: "npm ci", project: "/x" }]],
+		["setup command", parseSetupCommand, [...shapes, { command: "npm ci" }, { key: "/x", command: "npm ci" }, { key, command: 7 }, { key, command: ["npm ci"] }, { key, command: null }, { key, command: "x".repeat(64 * 1024 + 1) }, { key, command: "npm ci", confirmed: true }, { key, command: "npm ci", project: "/x" }]],
 	];
 	for (const [name, parse, bad] of cases) for (const value of bad) assert.equal(parse(value), null, `${name}: ${JSON.stringify(value)}`);
 });
@@ -829,8 +832,6 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		["build:request-changes", "parseBuildChanges", "actions.requestChanges(owner, project, request!)"],
 		["build:merge", "parseBuildMerge", "actions.merge(owner, project, request!)"],
 		["build:discard", "parseBuildId", "actions.discard(owner, project, id!)"],
-		["setup-command:set", "parseSetupCommand", "actions.setSetupCommand(owner, project, command!)"],
-		["mcp-servers:set", "parseMcpAllowlist", "actions.setMcpAllowlist(owner, project, names!)"],
 		["build:deliver-plan-change", "parseBuildResume", "actions.deliverPlanChange(owner, project, request!)"],
 		["build:approve-revision", "parseRevisionApprove", "actions.approveRevision(owner, project, request!)"],
 		["build:dismiss-plan-change", "parseBuildResume", "actions.dismissPlanChange(owner, project, request!)"],
@@ -845,6 +846,20 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		assert.ok(!main.includes(`"${channel}"`), `${channel} is named in main.ts only through WINDOW_METHODS`);
 	}
 	assert.match(api, /const build = async [^\n]*\n\t\tif \(!valid\) return \{ ok: false, error: REFUSED \};\n\t\tif \(project === undefined\) return \{ ok: false, error: "Open a project first\." \};/);
+	// Settings (ADR-0043): each request checks its payload and acts on the project its key names, never on a path.
+	for (const [channel, parser, call] of [
+		["settings:project", "keyOnly", "ready.store.snapshot(path)"], ["settings:connections", "keyOnly", "ready.store.snapshot(path)"],
+		["settings:defaults", "parseSettingsDefaults", "ready.store.setDefaults(path, defaults)"],
+		["settings:setup-command", "parseSetupCommand", "ready.actions.setSetupCommand(owner, path, command)"],
+		["settings:connection", "parseConnection", "ready.actions.setConnection(owner, path, request)"],
+	] as const) {
+		const at = api.indexOf(`window("${channel}"`);
+		assert.ok(at > 0 && api.indexOf(`window("${channel}"`, at + 1) === -1, `${channel} is handled once`);
+		const body = api.slice(at, api.indexOf("\n\n", at));
+		assert.ok(body.includes(`settings(ready, project, ${parser}(payload), `) && body.includes(call), `${channel}: ${body}`);
+		assert.ok(!main.includes(`"${channel}"`), `${channel} is named in main.ts only through WINDOW_METHODS`);
+	}
+	assert.ok(api.includes("const path = store.savedPath(request.key) ?? (project !== undefined && projectKey(project) === request.key ? project : undefined);"));
 	// ADR-0042: order:cancel checks its payload, and cancels only an order of the window's own project; main names it only through WINDOW_METHODS.
 	{
 		const at = api.indexOf('window("order:cancel"');
@@ -1031,19 +1046,21 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		'ipcRenderer.invoke("build:request-changes", { buildId, note })',
 		'mergeBuild: (buildId: string, head: string): Promise<MergeResult> => ipcRenderer.invoke("build:merge", { buildId, head })',
 		'discardBuild: (buildId: string): Promise<DiscardResult> => ipcRenderer.invoke("build:discard", { buildId })',
-		'setSetupCommand: (command: string): Promise<SetupCommandResult> => ipcRenderer.invoke("setup-command:set", { command })',
+		'projectSettings: (key: string): Promise<ProjectSettingsResult> => ipcRenderer.invoke("settings:project", { key })',
+		'setDefaults: (key: string, defaults: Defaults): Promise<DefaultsResult> => ipcRenderer.invoke("settings:defaults", { key, defaults })',
+		'setSetupCommand: (key: string, command: string): Promise<SetupCommandResult> => ipcRenderer.invoke("settings:setup-command", { key, command })',
 		'deliverPlanChange: (buildId: string): Promise<DeliverResult> => ipcRenderer.invoke("build:deliver-plan-change", { buildId })',
 		'ipcRenderer.invoke("build:approve-revision", { buildId, planId })',
 		'dismissPlanChange: (buildId: string): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId })',
 		'initDocs: (): Promise<DocsInitResult> => ipcRenderer.invoke("docs:init")',
-		'getMcpServers: (): Promise<McpServersResult> => ipcRenderer.invoke("mcp-servers:get")',
-		'setMcpAllowlist: (names: string[]): Promise<McpAllowlistResult> => ipcRenderer.invoke("mcp-servers:set", { names })',
+		'getConnections: (key: string): Promise<McpServersResult> => ipcRenderer.invoke("settings:connections", { key })',
+		'setConnection: (key: string, name: string, scope: ConnectionScope): Promise<McpAllowlistResult> => ipcRenderer.invoke("settings:connection", { key, name, scope })',
 		'cancelMergeWait: (buildId: string): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { build: buildId })',
 		'cancelDocsWait: (): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { docs: true })',
 	]) assert.ok(preload.includes(call), call);
 	// Row 43: the window gets the user's servers as mcpServerViews only, never their env, args or headers.
-	const get = api.slice(api.indexOf('window("mcp-servers:get"'), api.indexOf("\n\t}));", api.indexOf('window("mcp-servers:get"')));
-	assert.ok(get.includes("build(owner, project, payload === undefined, ") && get.includes("servers: mcpServerViews(claude, codex), allowed: store.snapshot(project).mcpAllowlist ?? []"), get);
+	const get = api.slice(api.indexOf('window("settings:connections"'), api.indexOf("\n\t}));", api.indexOf('window("settings:connections"')));
+	assert.ok(get.includes("servers: mcpServerViews(claude, codex), allowed: ready.store.snapshot(path).mcpAllowlist ?? []"), get);
 	assert.equal(api.split("userMcpServers(").length, 2, "the server reads the definitions in that handler only");
 	assert.equal(main.split("userMcpServers(").length, 1, "main never reads them");
 	assert.ok(main.includes('{ label: "MCP Servers…", click: toFocused({ type: "mcp-servers" }) }'));
@@ -1341,8 +1358,9 @@ test("M8a: refused(method) is each window request's refusal from before the serv
 	// M10a: no mode switch (T6), and checkout:cancel-wait (T10). M10b: thread:log (T3). M10c: offer:commit and offer:decline (T6).
 	// M11a: attachment:save-image and files:search (T2). M11b: skills:list (T2) and object:snapshot (T3).
 	// M11c T5: commands:list and commands:run, and the five snippets:* requests. Onboarding: auth:cancel and git:check. The Usage panel: usage:get.
-	assert.equal(WINDOW_METHODS.length, 52);
-	assert.equal(new Set(WINDOW_METHODS).size, 52);
+	// Settings (ADR-0043): five settings:* requests, in place of defaults:set, setup-command:set, mcp-servers:get and mcp-servers:set.
+	assert.equal(WINDOW_METHODS.length, 53);
+	assert.equal(new Set(WINDOW_METHODS).size, 53);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1573,8 +1591,8 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	assert.deepEqual(Object.keys(ALLOWED).sort(), ["build", "home", "plan"]);
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
 	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list and T3 object:snapshot, reads;
-	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; the Usage panel usage:get, a read; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 52);
+	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; the Usage panel usage:get, a read; settings:*, by a project's key; still no mode switch.
+	assert.equal(WINDOW_METHODS.length, 53);
 	assert.ok(!WINDOW_METHODS.some((m) => /(^|[:-])mode($|[:-])|switch-to/.test(m)), "no mode request (set-model is the model picker)");
 });
 
@@ -2132,7 +2150,7 @@ test("project tabs: the File menu ends with Close Tab ⇧⌘W, Stop Agents and C
 	assert.ok(main.includes("\tselectTab(tab);\n\tif (!shown.isVisible()) shown.show();\n\tconst { response } = await dialog.showMessageBox(shown, confirmOptions(confirmation));"));
 });
 
-test("invariant 10: the overlay's requests come only from the overlay's own page; project:recent is unchanged for project pages", () => {
+test("invariant 10: the overlay's requests come only from the overlay's own page; project:recent takes no payload from a project page", () => {
 	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
 	assert.ok(main.includes("return !!overlay && event.sender === overlay.view.webContents && !!frame && frame === event.sender.mainFrame && isAllowedNavigation(frame.url, STRIP_URL);"));
 	assert.ok(main.includes("const overlayOnly = (channel: string, handle: (payload: unknown) => void) => ipcMain.on(channel, (event, payload: unknown) => {\n\t\tif (!fromOverlay(event)) return;"));
@@ -2154,7 +2172,7 @@ test("invariant 10: the overlay's requests come only from the overlay's own page
 	assert.ok(main.includes("const recents = fromRecent(await opening.saved().catch(() => []), homedir());"));
 	assert.ok(main.includes("void opening.openSaved(from, payload).then("));
 	const opening = readFileSync(join(REPO, "src/app/main/opening.ts"), "utf8");
-	assert.ok(opening.includes('async recent(tab: W, payload: unknown): Promise<RecentProjects> {\n\t\tif (tab.project || payload !== undefined) return { projects: [], error: REFUSED };'), "project:recent still refuses a tab with a project");
+	assert.ok(opening.includes('async recent(tab: W, payload: unknown): Promise<RecentProjects> {\n\t\tif (payload !== undefined) return { projects: [], error: REFUSED };'), "project:recent takes no payload: main names the tab's own project (ADR-0043)");
 	assert.ok(main.includes('ipcMain.handle("project:recent", (event, payload: unknown) => guard<RecentProjects>((error) => ({ projects: [], error }), () => {\n\t\tconst state = senderTab(event);\n\t\treturn state ? opening.recent(state, payload) : { projects: [], error: REFUSED };'));
 	// The note's action: exact keys, one of two words.
 	assert.equal(parseNoteAction({ action: "stop" }), "stop");

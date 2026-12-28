@@ -670,6 +670,34 @@ test("row 43: a bad allowlist is refused before any dialog, and a change while t
 	assert.equal(count("store.setMcpAllowlist"), 1, "only the test's own call");
 });
 
+test("settings: a server's switch changes that server only, asks, and is refused past 16; a change during the reads is never undone", async (t) => {
+	const { project, store, actions, shown, state, count } = await fixture(t);
+	state.mcp = structuredClone(MCP_SERVERS);
+	store.setMcpAllowlist(project, ["docs", "gone"]);
+	assert.deepEqual(await actions.setConnection(7, project, { name: "github", scope: "one" }), CANCELED);
+	assert.match(shown.at(-1)!.detail, /^github \(Claude Code, Codex\): /);
+	assert.doesNotMatch(shown.at(-1)!.detail, /docs|gone/, "the others aren't in question");
+	state.answers.push(true);
+	assert.deepEqual(await actions.setConnection(7, project, { name: "github", scope: "one" }), { ok: true, mcpAllowlist: ["docs", "github", "gone"] });
+	// Already so: no dialog.
+	const asked = count("confirm");
+	assert.deepEqual(await actions.setConnection(7, project, { name: "github", scope: "one" }), { ok: true, mcpAllowlist: ["docs", "github", "gone"] });
+	assert.deepEqual(await actions.setConnection(7, project, { name: "never", scope: "off" }), { ok: true, mcpAllowlist: ["docs", "github", "gone"] });
+	assert.equal(count("confirm"), asked);
+	// One no longer in the user's settings can still be turned off.
+	state.answers.push(true);
+	assert.deepEqual(await actions.setConnection(7, project, { name: "gone", scope: "off" }), { ok: true, mcpAllowlist: ["docs", "github"] });
+	// Another switch while this one waits for its answer: refused, and the other one's change stays.
+	state.answers.push(true);
+	state.during = () => void store.setMcpAllowlist(project, ["github"]);
+	assert.deepEqual(await actions.setConnection(7, project, { name: "github", scope: "off" }), { ok: false, error: MCP_CHANGED });
+	assert.deepEqual(store.snapshot(project).mcpAllowlist, ["github"]);
+	const full = Array.from({ length: 16 }, (_, i) => `s${i}`);
+	store.setMcpAllowlist(project, full);
+	assert.deepEqual(await actions.setConnection(7, project, { name: "github", scope: "one" }), { ok: false, error: "Pick at most 16 different MCP servers by name." });
+	assert.deepEqual(store.snapshot(project).mcpAllowlist, [...full].sort());
+});
+
 // ── M8b: a Build's model and effort at approval ──
 
 test("M8b: Approve with a model and effort from the agent's saved list names them, records them and launches with them; anything else is refused", async (t) => {

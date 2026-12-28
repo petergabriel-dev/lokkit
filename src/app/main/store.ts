@@ -1055,11 +1055,12 @@ export class Store {
 	/**
 	 * The open screen's list: the most recently active projects, then those with no threads, by name.
 	 * The last project always has a place, the last one if it's older than the rest; `selected` is its key. `home`
-	 * is the user's home folder, shown as "~".
+	 * is the user's home folder, shown as "~". `own`, an open project, takes the last one's place, saved or not.
 	 */
-	recentProjects(home: string): { projects: RecentProject[]; selected?: string } {
+	recentProjects(home: string, own?: string): { projects: RecentProject[]; selected?: string } {
 		const saved = this.#saved();
-		const last = this.lastProject();
+		if (own !== undefined && !saved.some((p) => p.path === own)) saved.push({ key: projectKey(own), path: own });
+		const last = own ?? this.lastProject();
 		const selected = saved.find((p) => p.path === last);
 		const listed = saved.slice(0, MAX_RECENT_PROJECTS);
 		if (selected && !listed.includes(selected)) listed[MAX_RECENT_PROJECTS - 1] = selected;

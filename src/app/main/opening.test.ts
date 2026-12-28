@@ -208,8 +208,6 @@ test("open recent from main (the list, File → Open Recent): never into a page 
 	assert.deepEqual(await opening.openSaved(tabs.selected()!, { key: KEY }), { status: "elsewhere" });
 	assert.deepEqual(names(), ["src*", "docs"], "already in a tab: selected");
 	for (const bad of [undefined, { key: "x" }, { key: KEY, path: "/" }]) assert.deepEqual(await opening.openSaved(tabs.selected()!, bad), { status: "error", error: REFUSED });
-	// The open screen's own project:recent still refuses a tab that has a project.
-	assert.deepEqual(await opening.recent(tabs.selected()!, undefined), { projects: [], error: REFUSED });
 });
 
 test("opening: a refused folder opens nothing and says its name and reason; a dropped tab opens nothing", async () => {
@@ -276,13 +274,15 @@ test("opening: a drop with no path says where to drop from; a bad payload is ref
 	assert.deepEqual([fx.asked, fx.did], [[], []]);
 });
 
-test("opening: a tab that already has a project is refused all three", async () => {
+test("opening: a tab that already has a project is refused a recent and a drop; its list, for Settings, names its own project", async () => {
 	const fx = setup({ answers: { ...saved(info("src").path), "recent:list": { ok: true, projects: [] } } });
 	fx.window.project = info("docs");
 	assert.deepEqual(await fx.opening.openRecent(fx.window, { key: KEY }), { status: "error", error: REFUSED });
 	assert.deepEqual(await fx.opening.openDropped(fx.window, { path: info("src").path }), { status: "error", error: REFUSED });
-	assert.deepEqual(await fx.opening.recent(fx.window, undefined), { projects: [], error: REFUSED });
 	assert.deepEqual([fx.asked, fx.did], [[], []]);
+	assert.deepEqual(await fx.opening.recent(fx.window, { key: KEY }), { projects: [], error: REFUSED });
+	assert.deepEqual(await fx.opening.recent(fx.window, undefined), { projects: [] });
+	assert.deepEqual([fx.asked, fx.did], [[["recent:list", { project: info("docs").path }]], []]);
 });
 
 test("opening: a key the server doesn't know opens nothing; the list passes through, or says why it can't be read", async () => {
