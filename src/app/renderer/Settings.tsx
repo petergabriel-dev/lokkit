@@ -3,7 +3,7 @@ import type { AppSetting, AppSettingsResult, AppSettingsView, Cli, ConnectionSco
 import type { RecentProject } from "../main/store.ts";
 import { AgentList, type AgentListProps } from "./Agents.tsx";
 import { Icon, IconButton } from "./Icon.tsx";
-import { ConnectionsSection, useConnectors } from "./SettingsConnections.tsx";
+import { ConnectionsSection, useConnectors, type AskedSignIn } from "./SettingsConnections.tsx";
 import { agentOption, AWAY_MINUTES, CLIS, isAwayMinutes } from "./labels.ts";
 import { changedOutside, cleanName, copyName, deletedOutside, discardQuestion, nameError, SNIPPET_HELP, SNIPPETS_EMPTY, textError } from "./snippetForm.ts";
 
@@ -92,12 +92,14 @@ export interface SettingsProps {
 	snippets: SnippetsApi;
 	/** Save as Snippet: opens a new snippet with this text. */
 	snippetText?: string;
+	/** Sign in…, from a chat: Connections opens this server's dialog. */
+	signIn?: AskedSignIn;
 	/** Set by the page while something is open on it: whoever closes the page or changes the section asks it first. */
 	hold: RefObject<SettingsHold | null>;
 }
 
 /** The Settings page (Settings.md): it covers the project, which stays mounted and running behind it. */
-export function Settings({ section, projects, error, projectKey, onSection, onProject, onClose, app, onSet, onLink, agents, project, snippets, snippetText, hold }: SettingsProps) {
+export function Settings({ section, projects, error, projectKey, onSection, onProject, onClose, app, onSet, onLink, agents, project, snippets, snippetText, signIn, hold }: SettingsProps) {
 	const nav = useRef<HTMLElement>(null);
 	const listed = SECTIONS.filter((s) => !s.project || !projects || projects.length > 0);
 	const shown = listed.find((s) => s.id === section) ?? listed[0]!;
@@ -151,7 +153,7 @@ export function Settings({ section, projects, error, projectKey, onSection, onPr
 						{shown.id === "notifications" && (app ? <NotificationsSection {...app} onSet={onSet} onLink={onLink} /> : <Unread error={undefined} />)}
 						{shown.id === "agents" && <AgentsSection {...agents} />}
 						{shown.id === "snippets" && <SnippetsSection snippets={snippets} initialText={snippetText} hold={hold} />}
-						{shown.project && (projectKey === undefined ? <Unread error={error} /> : shown.id === "connections" ? <ConnectionsSection projectKey={projectKey} project={projects?.find((p) => p.key === projectKey)?.name ?? "This project"} api={project} saved={app} connectors={connectors} agents={agents.agents} onOpenAgents={() => onSection("agents")} />
+						{shown.project && (projectKey === undefined ? <Unread error={error} /> : shown.id === "connections" ? <ConnectionsSection projectKey={projectKey} project={projects?.find((p) => p.key === projectKey)?.name ?? "This project"} api={project} saved={app} connectors={connectors} agents={agents.agents} onOpenAgents={() => onSection("agents")} asked={signIn} />
 							: <ProjectSection section={shown.id as "defaults" | "builds"} projectKey={projectKey} api={project} agents={agents.agents} />)}
 					</div>
 				</div>

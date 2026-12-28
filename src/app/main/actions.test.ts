@@ -96,6 +96,8 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 		changed: [] as string[],
 		/** Servers the agents were signed out of, with whether each was still saved then, and those that could not sign out. */
 		signedOut: [] as [string, boolean][], stillIn: [] as ("claude" | "codex")[], duringOut: undefined as (() => void) | undefined,
+		/** Servers an agent is known to need a sign-in to, as "<cli> <name>"; and what the ended card turned on. */
+		signIns: [] as string[], turnedOn: [] as string[],
 		/** The user's claude.ai account, as Sessions last listed it. */
 		account: [] as ListedConnector[],
 		/** Its answer in place of that list: signed out, or a failed read. */
@@ -158,6 +160,7 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 			state.duringOut?.();
 			return state.stillIn;
 		},
+		signInNeeded: (name, cli) => state.signIns.includes(`${cli} ${name}`),
 		encrypt: async (text) => (log.push("encrypt"), state.noKeys ? { ok: false, error: "no keys" } : { ok: true, encrypted: Buffer.from(`enc:${text}`).toString("base64") }),
 		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), userMcpServers: async () => structuredClone(state.mcp), connectors: async () => state.accountRead ?? { ok: true, account: "account", connectors: state.account }, connector: async (name) => (log.push(`sessions.connector ${name}`), state.account.find((c) => c.name === name)), serverTrouble: () => state.trouble, serverChanged: (name) => void state.changed.push(name),
 			waitForCheckout: (_project, what, owner) => {
@@ -183,8 +186,9 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 			},
 			connectionsHeld: () => state.card === "taken",
 			releaseConnections: () => void (state.card = "open"),
-			endConnections: (_id, _card, how, needs = []) => {
+			endConnections: (_id, _card, how, needs = [], turnedOn = []) => {
 				state.card = "gone";
+				state.turnedOn = [...turnedOn];
 				state.ended.push([how, ...needs]);
 			},
 			postAgentNote: (id, text) => void notices.push({ id, text, agent: true }),
@@ -1736,7 +1740,7 @@ test("connections without changes answers what Settings shows of this project: n
 	store.setConnectors(null, [mail, old]);
 	state.account = [{ ...mail, needsSignIn: false }, { name: "claude.ai Notes", url: "https://mcp.example/2", id: "2", needsSignIn: true }];
 	state.trouble.set("mine", "start");
-	const answer = await actions.readConnections(project);
+	const answer = await actions.readConnections(project, "claude");
 	assert.ok(answer.ok);
 	assert.deepEqual(JSON.parse(answer.text), {
 		connectors: [{ name: "claude.ai Gmail", on: "all_projects" }, { name: "claude.ai Notes", on: "off", problem: "The user has to sign in to it on claude.ai." }, { name: "claude.ai Old", on: "all_projects", problem: "It isn't in the user's claude.ai account now." }],
@@ -1747,9 +1751,18 @@ test("connections without changes answers what Settings shows of this project: n
 		],
 	});
 	assert.doesNotMatch(answer.text, /SECRET|U0VD|secret-client|https?:|API_KEY|npx/);
+	// A sign-in that is needed is the asking agent's own, and only of a server that is on.
+	state.signIns = ["claude mine", "claude far"];
+	const problems = async (cli: "claude" | "codex") => {
+		const read = await actions.readConnections(project, cli);
+		assert.ok(read.ok);
+		return JSON.parse(read.text).servers.flatMap((s: { name: string; problem?: string }) => (s.problem && s.name !== "gone" ? [`${s.name}: ${s.problem}`] : []));
+	};
+	assert.deepEqual(await problems("claude"), ["mine: It needs sign-in. Only the user can do that, in Settings."]);
+	assert.deepEqual(await problems("codex"), ["mine: It didn't start. Lokkit tries again with the user's next message."]);
 	for (const [read, note] of [[{ ok: false, error: "at /Users/x/other" }, "Lokkit couldn't read the user's connectors just now, so only those that are on are listed."], [{ ok: true, account: "none", connectors: [] }, "Claude Code has no claude.ai sign-in, so there are no connectors to turn on."]] as const) {
 		state.accountRead = read as ConnectorRead;
-		const result = await actions.readConnections(project);
+		const result = await actions.readConnections(project, "claude");
 		assert.ok(result.ok);
 		const parsed = JSON.parse(result.text);
 		assert.deepEqual([parsed.connectors, parsed.note], [[{ name: "claude.ai Gmail", on: "all_projects" }, { name: "claude.ai Old", on: "all_projects" }], note]);
@@ -1787,6 +1800,8 @@ test("rules 1 and 10: one click makes the whole change that was shown, with no d
 	assert.deepEqual([store.snapshot(project).mcpAllowlist, store.snapshot(other).mcpAllowlist], [["github", "maps"], ["github"]]);
 	assert.deepEqual(store.connectorLists(), { everywhere: [{ name: "claude.ai Gmail", url: "https://mcp.example/1", id: "mcpsrv_1" }], lists: [] });
 	assert.deepEqual([state.ended, count("confirm"), state.changed], [[["approved", "API_KEY"]], 0, ["github", "docs", "weather", "maps", "old"]]);
+	assert.deepEqual(state.turnedOn, ["github", "maps"], "the servers whose sign-in is checked: no connector, nothing it turned off, and not weather, which stays off");
+	assert.deepEqual(state.signedOut, [], "old runs on this Mac: there is nothing to sign out of");
 	assert.deepEqual(await approve(), GONE);
 
 	const declined = await carded(t, [{ action: "turn_on", name: "github", ...here }]);
@@ -1823,6 +1838,24 @@ test("rule 1: a card whose definition or list changed since it was shown makes n
 	const answer = gone.approve();
 	gone.state.card = "gone";
 	assert.deepEqual([await answer, gone.saved(), gone.state.ended], [GONE, gone.before, []]);
+});
+
+test("a card that removes a web server signs every agent out of it first, says which it couldn't, and makes no change if anything moved meanwhile", async (t) => {
+	const web = ({ store }: Awaited<ReturnType<typeof fixture>>) => void store.setConnections({ servers: [{ name: "tides", url: "https://tides.example/mcp" }], everywhere: [] });
+	const f = await carded(t, [{ action: "remove", name: "tides" }], web);
+	assert.equal(f.state.cards[0]!.rows[0]!.note, "Lokkit also signs out of it.");
+	f.state.stillIn = ["codex"];
+	assert.deepEqual(await f.approve(), { ok: true });
+	assert.deepEqual([f.state.signedOut, f.store.connections().servers, f.state.ended], [[["tides", true]], [], [["approved"]]], "while the agents can still be given its address");
+	assert.deepEqual(f.notices, [{ id: A, text: "Removed tides. Lokkit couldn't sign Codex out of it, so it may still be signed in there." }]);
+	const moved = await carded(t, [{ action: "remove", name: "tides" }], web);
+	moved.state.duringOut = () => moved.store.setMcpAllowlist(moved.other, ["tides"]);
+	assert.deepEqual(await moved.approve(), STALE);
+	assert.equal(moved.store.connections().servers.length, 1);
+	// A card that is out of date signs out of nothing.
+	const stale = await carded(t, [{ action: "remove", name: "tides" }], web);
+	stale.store.setMcpAllowlist(stale.other, ["tides"]);
+	assert.deepEqual([await stale.approve(), stale.state.signedOut], [STALE, []]);
 });
 
 test("a save that fails half way puts back what it had saved, and the card takes a click again", async (t) => {

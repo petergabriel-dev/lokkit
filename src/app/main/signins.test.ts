@@ -9,7 +9,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 /** Sign-ins with fake agents: `agent` overrides one's calls, and `left` counts the processes that haven't ended. */
 function make(agent: Partial<AgentSignIn> = {}, options: Partial<SignInsOptions> = {}) {
-	const seen = { started: [] as string[], left: 0, opened: [] as string[], changed: 0 };
+	const seen = { started: [] as string[], left: 0, opened: [] as string[], changed: 0, told: [] as string[] };
 	const make = (cli: Cli) => (input: SignInInput): AgentSignIn => {
 		seen.started.push(`${cli} ${input.name}`);
 		seen.left++;
@@ -21,7 +21,7 @@ function make(agent: Partial<AgentSignIn> = {}, options: Partial<SignInsOptions>
 		on: (name) => name !== "off",
 		agents: { claude: make("claude"), codex: make("codex") },
 		open: async (address) => Boolean(seen.opened.push(address)),
-		changed: () => void seen.changed++,
+		changed: (name, cli, state) => void (seen.changed++, seen.told.push(`${cli} ${name} ${state}`)),
 		...options,
 	});
 	return { signIns, seen };
@@ -41,6 +41,7 @@ test("a sign-in opens its page once, lives until the CLI has it, and then counts
 	done.resolve();
 	assert.deepEqual(await result, { ok: true, state: "signedIn" });
 	assert.deepEqual([seen.left, seen.changed, signIns.times("notes", "claude"), signIns.times("notes", "codex")], [0, 1, 1, 0]);
+	assert.deepEqual(seen.told, ["claude notes signedIn"]);
 	assert.deepEqual(await signIns.status("notes", "claude"), { ok: true, state: "signedIn" });
 	assert.equal(seen.started.length, 1, "known now: no process asks again");
 	assert.equal((await signIns.openAgain(1, "notes", "claude")).ok, false, "nothing waits");
@@ -135,8 +136,13 @@ test("status: a server that is off, or takes no sign-in, starts no process; one 
 	line.signIns.forget("a");
 	await line.signIns.status("a", "claude");
 	assert.equal(line.seen.started.length, 4);
-	line.signIns.heard("a", "claude", "needed");
+	line.signIns.heard("a", "claude", true);
 	assert.deepEqual(await line.signIns.status("a", "claude"), { ok: true, state: "needed" });
+	assert.deepEqual([line.signIns.needed("a", "claude"), line.signIns.needed("a", "codex"), line.signIns.needed("b", "claude")], [true, false, false]);
+	// A session that reached it doesn't know whether a sign-in was needed: only "needed" is forgotten.
+	line.signIns.heard("a", "claude", false);
+	line.signIns.heard("b", "claude", false);
+	assert.deepEqual([line.signIns.needed("a", "claude"), await line.signIns.status("b", "claude"), line.seen.started.length], [false, { ok: true, state: "signedIn" }, 4]);
 
 	const slow = make({ state: () => new Promise<never>(() => {}) }, { limits: { checkMs: 20 } });
 	assert.equal((await slow.signIns.status("notes", "codex")).ok, false);

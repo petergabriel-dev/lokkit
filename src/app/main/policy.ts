@@ -62,6 +62,8 @@ export const ORDER_BUILD_READY_TESTED = "Lokkit: a Build the user ordered you to
  * none of the agent's, and no name. The turn it starts gives no order and no other card (lokkitTurn).
  */
 export const CONNECTIONS_APPROVED = "Lokkit: the user approved the change to the connections that you proposed, and Lokkit saved it. What was turned on works in this conversation from now on, unless it still needs a key or a sign-in: only the user can do that, in Lokkit's Settings. Say so in one line, and carry on only with what the user already asked. Don't change files, start a plan or show a card in this turn.";
+/** The same, when a server it turned on waits for the user's sign-in: the card has the button. */
+export const CONNECTIONS_SIGN_IN = "Lokkit: the user approved the change to the connections that you proposed, and Lokkit saved it. It needs the user to sign in first: the button on the card above does that, and only the user can. What needs the sign-in works from the user's next message after it. Say so in one line, and carry on only with what the user already asked. Don't change files, start a plan or show a card in this turn.";
 export const CONNECTIONS_UNCHANGED = "Lokkit: the change to the connections that you proposed wasn't made: the user declined it, or the connections had changed since. Nothing was saved. Say so in one line, and don't propose it again unless the user asks for it. Don't change files, start a plan or show a card in this turn.";
 export const ORDER_PLAN_NOTICE = "Lokkit asked this conversation to check the plan.";
 export const ORDER_BUILD_NOTICE = "Lokkit asked this conversation to check the Build.";
@@ -1827,7 +1829,7 @@ export function connectionChange({ action, name }: ConnectionRequest, where: str
 		case "turn_off":
 			return { what: `Turn off ${shown}`, where, note: "Agents can't use it from your next message." };
 		case "remove":
-			return { what: `Remove ${shown}`, where, note: "Lokkit also deletes its saved keys." };
+			return { what: `Remove ${shown}`, where, note: server?.own?.web && !server.own.hasToken ? "Lokkit also signs out of it." : "Lokkit also deletes its saved keys." };
 	}
 }
 
@@ -2340,10 +2342,15 @@ export type ChatEvent =
 	| { type: "proposal"; id: string; ui: string; summary: string; offer?: string; again?: string[] }
 	/** A connection change an agent proposed (ADR-0046), waiting for the user's click: what each row says, never a definition. */
 	| { type: "connections"; id: string; changes: ConnectionChange[] }
-	/** How the card `id` ended. `needs`: the variables of an added server that wait for the user's value. */
-	| { type: "connectionsEnded"; id: string; state: ConnectionsEnd; needs?: string[] }
+	/**
+	 * How the card `id` ended. `needs`: the variables of an added server that wait for the user's value. `signIn`: the
+	 * servers it turned on that wait for the user's sign-in; the card's end is told again as that changes.
+	 */
+	| { type: "connectionsEnded"; id: string; state: ConnectionsEnd; needs?: string[]; signIn?: string[] }
 	/** One Lokkit refused, since the user's message didn't name `name` (D3). */
 	| { type: "connectionsRefused"; id: string; action: ConnectionAction; name: string }
+	/** Lokkit's word that the server `name`, on here, needs the user's sign-in for this agent, or has it now: one row, by id. */
+	| { type: "signIn"; id: string; name: string; state: "needed" | "signedIn" }
 	/** `turnEnded` (L20): waiting for an answer to a question whose turn is over, so no turn runs. */
 	| { type: "status"; status: AgentStatus; error?: string; turnEnded?: true }
 	/** The agent's own id for this conversation: Claude's session id or Codex's thread id. */
@@ -2363,8 +2370,9 @@ export type ChatRow =
 	/** An email the agent wants to send, and what became of it; it takes the user's click only while it waits. */
 	| { kind: "email"; id: string; card: EmailCard; state: "waiting" | EmailState; reason?: string }
 	/** A connection change an agent proposed, and how it ended; it takes the user's click only while it waits. `replayed`: from an earlier run's log. */
-	| { kind: "connections"; id: string; changes: ConnectionChange[]; state: "waiting" | ConnectionsEnd; needs?: string[]; replayed?: true }
+	| { kind: "connections"; id: string; changes: ConnectionChange[]; state: "waiting" | ConnectionsEnd; needs?: string[]; signIn?: string[]; replayed?: true }
 	| { kind: "connectionsRefused"; id: string; action: ConnectionAction; name: string }
+	| { kind: "signIn"; id: string; name: string; state: "needed" | "signedIn"; replayed?: true }
 	| { kind: "notice"; id: string; level: "info" | "error"; text: string; plan?: string }
 	/** M11c: an agent command Lokkit ran: Lokkit's row, never the user's message. */
 	/** `replayed` (L6): from the log of a run before this one, so its end is never announced. */
@@ -2490,6 +2498,9 @@ function chatAnswers(value: unknown): Record<string, string> | null {
 	return Object.fromEntries(entries.map(([question, answer]) => [chatText(question, CHAT_LIMITS.field), chatText(answer as string, CHAT_LIMITS.detail, TRUNCATED)]));
 }
 
+/** A server or connector's name as a row shows it. */
+const shownServer = (name: unknown): name is string => str(name) && name !== "" && name.length <= 200 && !HIDDEN.test(name);
+
 /**
  * A driver's event, checked, capped and cleaned, or null for anything malformed (Section 1 of the M7
  * plan). Agent text stays text: the renderer shows it only through React's escaping (invariant 10).
@@ -2573,11 +2584,14 @@ export function chatEvent(value: unknown): ChatEvent | null {
 		case "connectionsEnded": {
 			if (!id || !["approved", "notChanged", "stale"].includes(e.state as string)) return null;
 			if (e.needs !== undefined && !(Array.isArray(e.needs) && e.needs.length >= 1 && e.needs.length <= MAX_CONNECTION_CHANGES * MAX_SERVER_VARIABLES && e.needs.every((name) => str(name) && VARIABLE.test(name)))) return null;
-			return { type: "connectionsEnded", id, state: e.state as ConnectionsEnd, ...(e.needs !== undefined ? { needs: [...e.needs as string[]] } : {}) };
+			if (e.signIn !== undefined && !(Array.isArray(e.signIn) && e.signIn.length >= 1 && e.signIn.length <= MAX_CONNECTION_CHANGES && e.signIn.every(shownServer))) return null;
+			return { type: "connectionsEnded", id, state: e.state as ConnectionsEnd, ...(e.needs !== undefined ? { needs: [...e.needs as string[]] } : {}), ...(e.signIn !== undefined ? { signIn: [...e.signIn as string[]] } : {}) };
 		}
 		case "connectionsRefused":
-			return id && ["turn_on", "turn_off", "add", "remove"].includes(e.action as string) && str(e.name) && e.name !== "" && e.name.length <= 200 && !HIDDEN.test(e.name)
+			return id && ["turn_on", "turn_off", "add", "remove"].includes(e.action as string) && shownServer(e.name)
 				? { type: "connectionsRefused", id, action: e.action as ConnectionAction, name: e.name } : null;
+		case "signIn":
+			return id && (e.state === "needed" || e.state === "signedIn") && shownServer(e.name) ? { type: "signIn", id, name: e.name, state: e.state } : null;
 		case "status":
 			if (!AGENT_STATUSES.includes(e.status as AgentStatus) || (e.error !== undefined && !str(e.error))) return null;
 			return { type: "status", status: e.status as AgentStatus, ...(e.status === "waiting" && e.turnEnded === true ? { turnEnded: true as const } : {}), ...(str(e.error) ? { error: chatText(e.error, CHAT_LIMITS.field, "…") } : {}) };
@@ -2594,7 +2608,7 @@ export function chatEvent(value: unknown): ChatEvent | null {
 }
 
 /** The kinds of chat event a conversation's log keeps: deltas, status and conversation ids are never logged. */
-export const LOGGED_EVENTS = ["user", "text", "tool", "question", "settled", "email", "emailed", "notice", "proposal", "connections", "connectionsEnded", "connectionsRefused", "command"] as const satisfies readonly ChatEvent["type"][];
+export const LOGGED_EVENTS = ["user", "text", "tool", "question", "settled", "email", "emailed", "notice", "proposal", "connections", "connectionsEnded", "connectionsRefused", "signIn", "command"] as const satisfies readonly ChatEvent["type"][];
 /** An event a conversation's log keeps. */
 export type LoggedEvent = Extract<ChatEvent, { type: (typeof LOGGED_EVENTS)[number] }>;
 export const isLogged = (event: ChatEvent): event is LoggedEvent => (LOGGED_EVENTS as readonly string[]).includes(event.type);

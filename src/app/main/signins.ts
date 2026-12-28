@@ -27,8 +27,8 @@ export interface SignInsOptions {
 	agents: Readonly<Record<Cli, (input: SignInInput) => AgentSignIn>>;
 	/** Opens a sign-in page in the user's browser: false if it couldn't. */
 	open(address: string): Promise<boolean>;
-	/** A sign-in or a sign-out finished: sessions and pages catch up. */
-	changed(): void;
+	/** A sign-in ("signedIn") or a sign-out ("needed") finished: sessions and pages catch up. */
+	changed(name: string, cli: Cli, state: "needed" | "signedIn"): void;
 	limits?: Partial<typeof SIGN_IN_LIMITS>;
 }
 
@@ -69,9 +69,16 @@ export class SignIns {
 		return this.#times.get(keyOf(name, cli)) ?? 0;
 	}
 
-	/** An agent's own word on a server, from a session. */
-	heard(name: string, cli: Cli, state: "needed" | "signedIn"): void {
-		this.#known.set(keyOf(name, cli), state);
+	/** A session's word on a server it has just reached, or couldn't without a sign-in. One it reached may need none at all. */
+	heard(name: string, cli: Cli, needed: boolean): void {
+		const key = keyOf(name, cli);
+		if (needed) this.#known.set(key, "needed");
+		else if (this.#known.get(key) === "needed") this.#known.delete(key);
+	}
+
+	/** Whether this agent is known to need a sign-in to it. Starts nothing. */
+	needed(name: string, cli: Cli): boolean {
+		return this.#known.get(keyOf(name, cli)) === "needed";
 	}
 
 	/** The server was edited, removed or turned off: what was known of it may not hold, nor what a check still running finds. */
@@ -174,7 +181,7 @@ export class SignIns {
 	#finished(name: string, cli: Cli, state: "needed" | "signedIn"): void {
 		this.#known.set(keyOf(name, cli), state);
 		this.#times.set(keyOf(name, cli), this.times(name, cli) + 1);
-		this.#o.changed();
+		this.#o.changed(name, cli, state);
 	}
 
 	async #signIn(name: string, entry: Running): Promise<SignInResult> {

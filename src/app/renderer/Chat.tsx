@@ -20,7 +20,7 @@ import { when } from "./labels.ts";
 import { Block, CodePreview, Following, ToolPreview, useOpened } from "./Preview.tsx";
 import { linesOf } from "./previewText.ts";
 import { snippetSource } from "./snippetForm.ts";
-import { ConnectionCard, EmailCard, RefusedLine, type ConnectionActions, type EmailCardProps } from "./ApprovalCards.tsx";
+import { ConnectionCard, EmailCard, RefusedLine, SignInLine, type ConnectionActions, type EmailCardProps } from "./ApprovalCards.tsx";
 import { endsStopped, isWaitingCard, waitingMessages } from "./chat.ts";
 import { Icon, IconButton, type IconName } from "./Icon.tsx";
 import { OfferAgain, OfferSlot, offerAnnouncement, offerState, type OfferProps } from "./Offer.tsx";
@@ -331,7 +331,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, onEmail, 
 					// draws no box (display: contents); the marker finds the row by it.
 					<div key={`work:${entry.item.key}`} className="chat-work" data-work={entry.item.key}>{drawn.get(entry.item.key)}</div>
 				) : (
-					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} onAnswer={onAnswer} {...(onEmail ? { onEmail } : {})} {...(connections ? { connections } : {})} error={entry.row.kind === "question" || entry.row.kind === "email" || entry.row.kind === "connections" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} offers={offers} thumbs={thumbs} plans={plans} onSized={pin}
+					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} mode={mode} onAnswer={onAnswer} {...(onEmail ? { onEmail } : {})} {...(connections ? { connections } : {})} error={entry.row.kind === "question" || entry.row.kind === "email" || entry.row.kind === "connections" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} offers={offers} thumbs={thumbs} plans={plans} onSized={pin}
 						{...(waits.has(entry.row.id) ? { waits: waits.get(entry.row.id)! } : {})}
 						{...(entry.row.kind === "proposal" && entry.row.offer && cardRows.get(entry.row.offer) !== entry.row.id ? { repeat: true } : {})} />
 				))}
@@ -349,7 +349,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, onEmail, 
 	);
 }
 
-function Row({ row, onAnswer, onEmail, connections, error, status, cards, offers, thumbs, plans, onSized, repeat, waits }: { plans?: TranscriptPlans; onSized(): void; repeat?: true; waits?: "question" | "email"; row: ChatRow; onAnswer: TranscriptProps["onAnswer"]; onEmail?: EmailCardProps["onAnswer"]; connections?: ConnectionActions; error?: string; status: AgentStatus; cards?: ProposalProps; offers?: OfferProps; thumbs?: Thumbs }) {
+function Row({ row, mode, onAnswer, onEmail, connections, error, status, cards, offers, thumbs, plans, onSized, repeat, waits }: { plans?: TranscriptPlans; onSized(): void; repeat?: true; waits?: "question" | "email"; row: ChatRow; mode: Mode; onAnswer: TranscriptProps["onAnswer"]; onEmail?: EmailCardProps["onAnswer"]; connections?: ConnectionActions; error?: string; status: AgentStatus; cards?: ProposalProps; offers?: OfferProps; thumbs?: Thumbs }) {
 	switch (row.kind) {
 		case "user":
 			return row.attachments?.length
@@ -377,6 +377,8 @@ function Row({ row, onAnswer, onEmail, connections, error, status, cards, offers
 			return <div className="chat-row"><ConnectionCard row={row} {...(connections ? { actions: connections } : {})} {...(error ? { error } : {})} /></div>;
 		case "connectionsRefused":
 			return <div className="chat-row"><RefusedLine row={row} /></div>;
+		case "signIn":
+			return <div className="chat-row"><SignInLine row={row} mode={mode} {...(connections ? { onSignIn: connections.onSignIn } : {})} /></div>;
 		case "proposal":
 			// M10c: a commit offer's card reads the offer's saved state, in live and saved transcripts alike.
 			// L25: a repeat points to it; one drawn before repeats were told apart names no files, so its summary stands.

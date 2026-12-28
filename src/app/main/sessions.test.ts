@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import type { CommandSpec } from "./commands.ts";
-import { CONNECTIONS_APPROVED, CONNECTIONS_UNCHANGED, claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AddedServer, type AgentInput, type ChatEvent, type Cli, type Connector, type ProjectStateView, type SessionInfo, type UsageInput, type UsageResult } from "./policy.ts";
+import { CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AddedServer, type AgentInput, type ChatEvent, type Cli, type Connector, type ProjectStateView, type SessionInfo, type SignInResult, type UsageInput, type UsageResult } from "./policy.ts";
 import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type ReadConnectors, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { readCodexUsage } from "./codex.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
@@ -86,8 +86,8 @@ interface Launch {
 	overlapped: boolean;
 	/** Sends an event as the agent would. */
 	emit(event: ChatEvent): void;
-	/** Says whether one of the user's MCP servers started. */
-	server(name: string, ok: boolean): void;
+	/** Says how one of the user's MCP servers is. */
+	server(name: string, now: "ready" | "failed" | "signIn"): void;
 	/** Ends the agent's process on its own, as a crash or the agent quitting does. */
 	end(): void;
 	/** M11c: the command ids the driver lists, each run it was asked for, and what a run answers. */
@@ -98,7 +98,7 @@ interface Launch {
 	retried: string[][];
 }
 
-function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, addedServers, decrypt, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage, connectors, connectorsOn, signInTimes }: { signInTimes?: (name: string, cli: Cli) => number; connectors?: ReadConnectors; connectorsOn?: Connector[]; usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; addedServers?: AddedServer[]; decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>; failStart?: boolean | (() => boolean); confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, addedServers, decrypt, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage, connectors, connectorsOn, signInTimes, signInStatus, heard }: { signInTimes?: (name: string, cli: Cli) => number; signInStatus?: (name: string, cli: Cli) => Promise<SignInResult>; /** Each server a session said it reached, or needs a sign-in for. */ heard?: string[]; connectors?: ReadConnectors; connectorsOn?: Connector[]; usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; addedServers?: AddedServer[]; decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>; failStart?: boolean | (() => boolean); confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-sessions-")));
 	writeFileSync(join(dir, "claude"), FAKE_AGENT("9.9.9 (Claude Code)"));
 	writeFileSync(join(dir, "codex"), FAKE_AGENT("codex-cli 0.175.0"));
@@ -160,7 +160,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			cli, input, token: input.mcp.env.LOKKIT_TOKEN!, pid: child.pid!, sent: [], extras: [], models: [], instructed: [], stops: 0, answers: [], emails: [], closed: false, done: false,
 			overlapped: launches.some((l) => l.input.session === id && !l.done),
 			emit: onEvent,
-			server: (name, ok) => onServer?.(name, ok),
+			server: (name, now) => onServer?.(name, now),
 			end: () => child.stdin.end(),
 			listed: [], ran: [], retried: [], runAnswer: async () => ({ ok: true }),
 		};
@@ -271,6 +271,8 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		...(connectorsOn ? { connectorsOn: () => connectorsOn } : {}),
 		...(decrypt ? { decrypt } : {}),
 		...(signInTimes ? { signInTimes } : {}),
+		...(signInStatus ? { signInStatus } : {}),
+		...(heard ? { serverHeard: (name, cli, needed) => void heard.push(`${cli} ${name} ${needed}`) } : {}),
 		drivers: { claude: fake("claude"), codex: fake("codex") },
 		...(confirm ? { confirm } : {}),
 		...(skillsFolder ? { skillsFolder } : {}),
@@ -538,10 +540,10 @@ test("a server added in Lokkit reaches both agents with its keys read just befor
 
 	// Whether each started; one that isn't on, and Lokkit's own, are nobody's business.
 	const first = last(claude.session.id);
-	for (const name of ["weather", "github", "lokkit", "off"]) first.server(name, false);
+	for (const name of ["weather", "github", "lokkit", "off"]) first.server(name, "failed");
 	assert.deepEqual([...sessions.serverTrouble(PROJECT)], [["weather", "start"], ["github", "start"]]);
 	assert.deepEqual([...sessions.serverTrouble("/other")], [], "kept per project");
-	first.server("github", true);
+	first.server("github", "ready");
 	sessions.serverChanged("weather");
 	assert.deepEqual([...sessions.serverTrouble(PROJECT)], []);
 
@@ -822,7 +824,7 @@ test("a server that only failed is asked for again at a message, which doesn't w
 		const { id } = started.session;
 		sessions.send(1, id, "one");
 		assert.deepEqual(last(id).retried, []);
-		last(id).server("weather", false);
+		last(id).server("weather", "failed");
 		last(id).emit({ type: "status", status: "working" });
 		sessions.send(1, id, "two");
 		last(id).emit({ type: "status", status: "idle" });
@@ -836,7 +838,7 @@ test("a server that only failed is asked for again at a message, which doesn't w
 			await pause(300);
 			assert.equal(last(id).retried.length, 1);
 		}
-		last(id).server("weather", true);
+		last(id).server("weather", "ready");
 		sessions.send(1, id, "five");
 		await pause(50);
 		assert.equal(last(id).retried.length, 1, "it runs: nothing to ask");
@@ -3496,7 +3498,7 @@ test("rule 2: only a conversation on Claude Code gets the connectors; one change
 	assert.ok(build.ok, JSON.stringify(build));
 	assert.deepEqual(launches.map((l) => [l.cli, l.input.mode, l.input.connectors]), [["claude", "home", on], ["codex", "home", undefined], ["claude", "plan", undefined], ["claude", "build", undefined]]);
 	// One that didn't start is asked for again at the next message, as a server is.
-	last(id).server(mail.name, false);
+	last(id).server(mail.name, "failed");
 	assert.equal(sessions.send(1, id, "one"), true);
 	assert.deepEqual(last(id).retried, [[mail.name]]);
 
@@ -3908,4 +3910,139 @@ test("the agent is told only after it has started again with what was turned on"
 	await until(() => launches.at(-1)!.sent.includes(CONNECTIONS_APPROVED));
 	assert.equal(launches.length, 2, "a new process, with the server");
 	assert.equal(launches[0]!.sent.includes(CONNECTIONS_APPROVED), false);
+});
+
+// ── A server that needs the user's sign-in (settings README §9) ──
+
+/** The sign-in lines a conversation showed, as "<name> <state>", each with its row. */
+const signInLines = (events: Map<string, ChatEvent[]>, id: string) => (events.get(id) ?? []).flatMap((e) => (e.type === "signIn" ? [{ row: e.id, said: `${e.name} ${e.state}` }] : []));
+const said = (events: Map<string, ChatEvent[]>, id: string) => signInLines(events, id).map((l) => l.said);
+/** A server the session can be given: found in the user's own settings needs a CLI, one added in Lokkit doesn't. */
+const NOTES: AddedServer[] = [{ name: "notes", url: "https://notes.example/mcp" }, { name: "maps", url: "https://maps.example/mcp" }];
+
+test("a server that needs a sign-in gets one line per launch, after the user's first message, and nothing else: no failure and no need of the user", async (t) => {
+	const heard: string[] = [];
+	const on = ["notes", "maps"];
+	const { sessions, last, events, dir, launches } = setup(t, {}, { addedServers: [...NOTES, { name: "tides", url: "https://tides.example/mcp" }], mcpAllowlist: on, heard });
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	last(id).server("notes", "signIn");
+	last(id).server("other", "signIn");
+	assert.deepEqual(said(events, id), [], "nothing is saved or shown for a conversation with no message");
+	assert.equal(new Store(join(dir, "store")).readConversation(PROJECT, id).length, 0);
+	sessions.send(1, id, "What's the tide?");
+	assert.deepEqual(said(events, id), ["notes needed"], "only one of the servers that are on");
+	const types = events.get(id)!.map((e) => e.type);
+	assert.ok(types.indexOf("signIn") > types.indexOf("user"));
+	last(id).server("notes", "signIn");
+	last(id).server("maps", "ready");
+	assert.deepEqual(said(events, id), ["notes needed"], "each turn's check says it again, the chat doesn't");
+	assert.deepEqual(heard, ["claude notes true", "claude notes true", "claude maps false"]);
+	assert.deepEqual([...sessions.serverTrouble(PROJECT)], [], "it isn't one that didn't start");
+	assert.equal(events.get(id)!.some((e) => e.type === "status" && e.status === "waiting"), false);
+	// It ran out while the agent worked: also one line.
+	last(id).server("maps", "signIn");
+	assert.deepEqual(said(events, id), ["notes needed", "maps needed"]);
+	assert.deepEqual(new Store(join(dir, "store")).readConversation(PROJECT, id).filter((e) => e.type === "signIn").length, 2);
+	// The next launch says it once more.
+	on.push("tides");
+	last(id).emit({ type: "status", status: "idle" });
+	sessions.send(1, id, "Again");
+	await until(() => launches.length === 2 && last(id).sent.includes("Again"));
+	last(id).server("notes", "signIn");
+	last(id).server("notes", "signIn");
+	assert.deepEqual(said(events, id), ["notes needed", "maps needed", "notes needed"]);
+});
+
+test("signed in later: every line about that server and agent says so in place, and the next message starts the agent again with it", async (t) => {
+	let times = 0;
+	const heard: string[] = [];
+	const { sessions, launches, last, events } = setup(t, {}, { addedServers: NOTES, mcpAllowlist: ["notes", "maps"], signInTimes: (name, cli) => (name === "notes" && cli === "claude" ? times : 0), heard });
+	const start = async (cli: Cli) => {
+		const home = await sessions.start(1, PROJECT, { cli });
+		assert.ok(home.ok);
+		sessions.send(1, home.session.id, "Hello");
+		last(home.session.id).server("notes", "signIn");
+		return home.session.id;
+	};
+	const [a, b, codex] = [await start("claude"), await start("claude"), await start("codex")];
+	last(a).server("maps", "signIn");
+	const unsent = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(unsent.ok);
+	last(unsent.session.id).server("notes", "signIn");
+	times = 1;
+	sessions.signedIn("notes", "claude");
+	assert.deepEqual([said(events, a), said(events, b), said(events, codex)], [["notes needed", "maps needed", "notes signedIn"], ["notes needed", "notes signedIn"], ["notes needed"]]);
+	const lines = signInLines(events, b);
+	assert.equal(lines[0]!.row, lines[1]!.row, "the same row");
+	sessions.send(1, unsent.session.id, "Hello");
+	assert.deepEqual(said(events, unsent.session.id), [], "a line that still waited isn't shown");
+	sessions.signedIn("notes", "claude");
+	assert.equal(said(events, b).length, 2, "told once");
+	// The agent that runs was started without the sign-in: what it says now is out of date.
+	heard.length = 0;
+	last(b).server("notes", "signIn");
+	assert.deepEqual([heard, said(events, b).length], [[], 2]);
+	const before = launches.length;
+	last(b).emit({ type: "status", status: "idle" });
+	sessions.send(1, b, "And now?");
+	await until(() => launches.length > before);
+	await until(() => last(b).sent.includes("And now?"));
+	// It ran out later.
+	last(b).server("notes", "signIn");
+	assert.deepEqual(said(events, b), ["notes needed", "notes signedIn", "notes needed"]);
+});
+
+test("planners and Builds get the line too", async (t) => {
+	const { dir, sessions, last, events } = setup(t, {}, { addedServers: NOTES, mcpAllowlist: ["notes"] });
+	const plan = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }));
+	assert.ok(plan.ok);
+	last(plan.session.id).server("notes", "signIn");
+	const build = target(dir);
+	assert.ok((await sessions.startBuild(1, PROJECT, build, "start")).ok);
+	last(build.thread).server("notes", "signIn");
+	assert.deepEqual([said(events, plan.session.id), said(events, build.thread)], [["notes needed"], ["notes needed"]]);
+});
+
+test("an approved card asks for the sign-ins its servers need, once each: its end shows at once, the agent hears of it after the check, and signing in takes it off", async (t) => {
+	const on: string[] = [];
+	const checked: string[] = [];
+	const answer = Promise.withResolvers<void>();
+	const { sessions, last, events, id, card } = await carded(t, {
+		addedServers: NOTES, mcpAllowlist: on,
+		signInStatus: async (name, cli) => {
+			checked.push(`${cli} ${name}`);
+			await answer.promise;
+			return name === "notes" ? { ok: true, state: "needed" } : { ok: false, error: "no" };
+		},
+	});
+	const ends = () => (events.get(id) ?? []).flatMap((e) => (e.type === "connectionsEnded" ? [{ state: e.state, needs: e.needs, signIn: e.signIn }] : []));
+	last(id).emit({ type: "status", status: "idle" });
+	sessions.takeConnections(1, card);
+	on.push("notes", "maps");
+	sessions.endConnections(id, card, "approved", [], ["notes", "maps"]);
+	const plain = { state: "approved", needs: undefined, signIn: undefined };
+	assert.deepEqual([ends(), checked], [[plain], ["claude notes", "claude maps"]]);
+	assert.equal(last(id).sent.some((text) => text.startsWith("Lokkit:")), false, "not before Lokkit knows");
+	answer.resolve();
+	await until(() => last(id).sent.includes(CONNECTIONS_SIGN_IN));
+	assert.deepEqual(ends(), [plain, { ...plain, signIn: ["notes"] }]);
+	assert.equal(last(id).sent.includes(CONNECTIONS_APPROVED), false);
+	last(id).server("notes", "signIn");
+	last(id).server("maps", "signIn");
+	assert.deepEqual(said(events, id), ["maps needed"], "the card stands for notes; maps couldn't be checked, so it gets the line");
+	sessions.signedIn("notes", "codex");
+	assert.equal(ends().length, 2);
+	sessions.signedIn("notes", "claude");
+	assert.deepEqual(ends().at(-1), plain);
+});
+
+test("a card whose servers need no sign-in says only that it was approved", async (t) => {
+	const { sessions, last, events, id, card } = await carded(t, { signInStatus: async () => ({ ok: true, state: "none" }) });
+	last(id).emit({ type: "status", status: "idle" });
+	sessions.takeConnections(1, card);
+	sessions.endConnections(id, card, "approved", [], ["github"]);
+	await until(() => last(id).sent.includes(CONNECTIONS_APPROVED));
+	assert.equal(events.get(id)!.filter((e) => e.type === "connectionsEnded").length, 1);
 });

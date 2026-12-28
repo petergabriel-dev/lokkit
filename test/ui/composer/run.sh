@@ -54,6 +54,7 @@ matrix settings-snippets "?app"
 # The cards in a conversation that wait for one click (ApprovalCards.md), with their screenshots.
 matrix approvals "?app"
 matrix connections "?app"
+matrix sign-in "?app"
 # Project tabs: the strip and the overlay, each alone on fixtures (app.tsx).
 matrix strip "?strip"
 matrix overlay "?overlay"

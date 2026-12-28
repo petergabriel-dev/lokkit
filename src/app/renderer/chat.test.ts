@@ -8,7 +8,7 @@ import type { SkillHit } from "../main/skills.ts";
 import type { GitView } from "./SessionPanel.tsx";
 import { textDraft } from "./draft.ts";
 import { atGroups, slashGroups, type ComposerAction } from "./attach.ts";
-import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, endsStopped, MAX_ROWS, savedChat, settleProposals, STOPPED_NOTICE, withHistory } from "./chat.ts";
+import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, endsStopped, isWaitingCard, MAX_ROWS, savedChat, settleProposals, STOPPED_NOTICE, withHistory } from "./chat.ts";
 
 /** Drawn with each icon as its name in brackets. */
 const render: typeof draw = (component, props) => iconWords(draw(component, props));
@@ -359,7 +359,7 @@ test("row 77: Lokkit's Stopped. notice withdraws the turn's unanswered questions
 });
 
 test("L19: a question that ended without its options says how, by its own id, with nothing picked and no Submit; a saved transcript never claims an end it has no record of", async () => {
-	const { savedChat } = await import("./chat.ts");
+	const { savedChat, isWaitingCard } = await import("./chat.ts");
 	const base = { id: "q", questions: [COLOUR], onAnswer: noop };
 	for (const [ended, line] of [["chat", "Answered in chat"], ["withdrawn", "Not answered"], ["unknown", "How this ended isn&#x27;t on record."]] as const) {
 		const html = render(QuestionCard, { ...base, ended });
@@ -451,7 +451,7 @@ test("EmailCard: replayed from the log it has no buttons, and never claims an em
 
 const CHANGE = { what: "Turn on Gmail", where: "tidepool", note: "All its tools, in conversations only. You see each email <b>before</b> it's sent." };
 const change = (id: string, count = 1): ChatEvent => ({ type: "connections", id, changes: Array.from({ length: count }, () => CHANGE) });
-const actions = { onApprove: async () => {}, onDecline: async () => {}, onOpenSettings: noop };
+const actions = { onApprove: async () => {}, onDecline: async () => {}, onOpenSettings: noop, onSignIn: noop };
 
 test("ConnectionCard: every row as plain text and one button for all, then each ending; without its actions it's a record", () => {
 	const show = (events: ChatEvent[], extra = {}) => render(Transcript, { rows: chatFrom(events).rows, mode: "home", status: "idle", onAnswer: noop, connections: actions, ...extra });
@@ -495,6 +495,48 @@ test("ConnectionCard: replayed from the log it has no buttons, and one with no e
 	const html = render(Transcript, { rows: resumed, mode: "home", status: "idle", onAnswer: noop, connections: actions });
 	assert.doesNotMatch(html, /Open Settings/);
 	assert.equal(html.split(">Approve<").length - 1, 1);
+});
+
+test("ConnectionCard: approved, it asks for each sign-in its servers need, until the user has signed in; from the log it only says so", () => {
+	const end = (...signIn: string[]): ChatEvent => ({ type: "connectionsEnded", id: "c", state: "approved", needs: ["KEY"], ...(signIn.length ? { signIn } : {}) });
+	const show = (rows: readonly ChatRow[]) => render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, connections: actions });
+	const one = show(chatFrom([change("c"), end(), end("notes")]).rows);
+	assert.match(one, /role="status">Approved\. It needs you to sign in\.<\/span>/);
+	assert.match(one, /<button type="button" class="button button-primary" data-sign-in="notes">Sign in to notes…<\/button><button type="button" class="button">Open Settings<\/button>/);
+	assert.match(one, /Needs KEY\. Add it in Settings\./);
+	const two = show(chatFrom([change("c", 2), end("notes", "maps")]).rows);
+	assert.match(two, /Approved\. They need you to sign in\./);
+	assert.match(two, /button-primary" data-sign-in="notes">[^]*<button type="button" class="button" data-sign-in="maps">Sign in to maps…/, "one primary button");
+	const done = show(chatFrom([change("c"), end("notes"), end()]).rows);
+	assert.match(done, /role="status">Approved<\/span>/);
+	assert.doesNotMatch(done, /Sign in to/);
+	const resumed = show(withHistory(chatFrom([change("c"), end("notes")]), chatFrom([])).rows);
+	assert.match(resumed, /It needs you to sign in\./);
+	assert.doesNotMatch(resumed, /<button/);
+});
+
+test("SignInLine: a server that needs the user's sign-in, with one button; signed in later, in place and without it; from the log there is nothing to click", () => {
+	const line = (id: string, state: "needed" | "signedIn"): ChatEvent => ({ type: "signIn", id, name: "tide-gauges", state });
+	const text = (id: string): ChatEvent => ({ type: "text", id, text: "I can't reach it yet." });
+	const show = (rows: readonly ChatRow[], extra = {}) => render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, connections: actions, ...extra });
+	const needed = show(chatFrom([line("s", "needed"), text("a")]).rows);
+	assert.match(needed, /<div class="order-line" role="status" data-attention="true">/);
+	assert.match(needed, /<span class="order-words"><span translate="no">tide-gauges<\/span> needs you to sign in<\/span> <span class="order-beside">It won&#x27;t work here until you do\.<\/span>/);
+	assert.match(needed, /<button type="button" class="button" aria-label="Sign in to tide-gauges…" data-sign-in="tide-gauges">Sign in…<\/button>/);
+	const { rows } = chatFrom([line("s", "needed"), text("a"), line("s", "signedIn"), line("s2", "needed")]);
+	assert.deepEqual(rows.map((r) => (r.kind === "signIn" ? `${r.id} ${r.state}` : r.kind)), ["s signedIn", "agent", "s2 needed"], "the same row, where it was; ran out later, a new one");
+	const signedIn = show(rows.slice(0, 1));
+	assert.match(signedIn, /<div class="order-line" role="status">[^]*Signed in to <span translate="no">tide-gauges<\/span><\/span> <span class="order-beside">It works from your next message\.<\/span>/);
+	assert.doesNotMatch(signedIn, /<button|data-attention/);
+	// A Build's agent isn't started again between messages.
+	assert.match(show(rows.slice(0, 1), { mode: "build" }), /It works when this Build&#x27;s agent next starts\./);
+	// Replayed: a saved transcript, and a resumed conversation's earlier rows; the new launch has its own line.
+	const past = chatFrom([line("s", "needed")]);
+	assert.doesNotMatch(show(past.rows, { connections: undefined }), /<button/);
+	const resumed = show(withHistory(past, chatFrom([line("s3", "needed")])).rows);
+	assert.deepEqual([resumed.split("needs you to sign in").length - 1, resumed.split("Sign in…</button>").length - 1], [2, 1]);
+	// It is no open card, so nothing counts it as Needs you.
+	assert.deepEqual(chatFrom([line("s", "needed")]).rows.filter(isWaitingCard), []);
 });
 
 test("RefusedLine: what the agent tried, by name, as text and with nothing to click", () => {

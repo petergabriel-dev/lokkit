@@ -162,7 +162,7 @@ test("rule 6: the keys of servers added in Lokkit go to claude over stdin, and a
 
 test("the user's servers: whether each started is told until none is still starting, then after each turn; without any, nothing is asked", async () => {
 	const told: string[] = [];
-	const onServer = (name: string, ok: boolean) => void told.push(`${name} ${ok}`);
+	const onServer = (name: string, now: string) => void told.push(`${name} ${now}`);
 	const none = run({ onServer });
 	await tick();
 	assert.deepEqual(none.fake.calls, [], "nothing on: nothing asked");
@@ -171,15 +171,20 @@ test("the user's servers: whether each started is told until none is still start
 	const { fake, events, session } = run({ onServer, serverWaitMs: 1 }, undefined, { ...INPUT, claudeServers: { github: { command: "/x" } }, addedServers: [{ name: "weather", command: "npx weather", env: {} }] });
 	fake.servers.push({ github: "pending", weather: "failed", lokkit: "connected" }, { github: "connected", weather: "needs-auth", lokkit: "failed", other: "failed" });
 	for (let i = 0; i < 100 && told.length < 2; i++) await new Promise((r) => setTimeout(r, 2));
-	assert.deepEqual(told, ["weather false", "github true"], "only the user's own, and only a start or a failure");
+	assert.deepEqual(told, ["weather failed", "github ready", "weather signIn"], "only the user's own, and only once it is no longer starting");
 	const asked = fake.calls.length;
 	await new Promise((r) => setTimeout(r, 20));
 	assert.equal(fake.calls.length, asked, "none is still starting: no more reads");
 	fake.servers = [{ github: "failed" }];
 	session.send("Hello?");
 	fake.push(result());
-	for (let i = 0; i < 100 && told.length < 3; i++) await new Promise((r) => setTimeout(r, 2));
-	assert.equal(told.at(-1), "github false");
+	for (let i = 0; i < 100 && told.length < 4; i++) await new Promise((r) => setTimeout(r, 2));
+	assert.deepEqual(told.slice(3), ["github failed"]);
+	fake.servers = [{ github: "needs-auth" }];
+	session.send("And now?");
+	fake.push(result());
+	for (let i = 0; i < 100 && told.length < 5; i++) await new Promise((r) => setTimeout(r, 2));
+	assert.equal(told.at(-1), "github signIn", "it needs the user's sign-in: not a failure to start");
 	fake.servers = [];
 	session.send("Again?");
 	fake.push(result());
@@ -190,13 +195,13 @@ test("the user's servers: whether each started is told until none is still start
 
 test("a server that didn't start is asked for again by name, one that can't be included, and then the list is read again", async () => {
 	const told: string[] = [];
-	const { fake, session } = run({ onServer: (name, ok) => void told.push(`${name} ${ok}`), serverWaitMs: 1 }, undefined, { ...INPUT, claudeServers: { github: { command: "/x" }, gone: { command: "/y" } } });
+	const { fake, session } = run({ onServer: (name, now) => void told.push(`${name} ${now}`), serverWaitMs: 1 }, undefined, { ...INPUT, claudeServers: { github: { command: "/x" }, gone: { command: "/y" } } });
 	fake.servers.push({ github: "failed", gone: "failed" }, { github: "connected", gone: "failed" });
 	for (let i = 0; i < 100 && told.length < 2; i++) await new Promise((r) => setTimeout(r, 2));
 	session.retryServers(["gone", "github"]);
 	for (let i = 0; i < 100 && told.length < 4; i++) await new Promise((r) => setTimeout(r, 2));
 	assert.deepEqual(fake.calls.filter(([name]) => name === "reconnectMcpServer"), [["reconnectMcpServer", "gone"], ["reconnectMcpServer", "github"]]);
-	assert.ok(told.slice(2).includes("github true"), told.join());
+	assert.ok(told.slice(2).includes("github ready"), told.join());
 	await session.ready;
 	await session.close();
 });

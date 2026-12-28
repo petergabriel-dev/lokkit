@@ -16,9 +16,9 @@ import { buildHandoff } from "./handoff.ts";
 import {
 	CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_MERGE, CHECKOUT_DOCS, CHECKOUT_COMMIT, OFFER_ID, type CheckoutWait, type CheckoutView,
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, summaryLine, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
-	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, CONNECTIONS_APPROVED, CONNECTIONS_UNCHANGED, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
+	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
 	skillsConfirmation, commandConfirmation, type CommandListResult, type CommandRunResult, type Confirmation, type MessagePart, type SendResult, type StartParts,
-	type AddedServer, type OpenServer, type ServerTrouble, type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type ConnectionAction, type ConnectionChange, type ConnectionRequest, type ConnectionsEnd, type Connector, type ConnectorRead, type ListedConnector, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type SignInInput, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
+	type AddedServer, type OpenServer, type ServerTrouble, type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type ConnectionAction, type ConnectionChange, type ConnectionRequest, type ConnectionsEnd, type Connector, type ConnectorRead, type ListedConnector, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type SignInInput, type SignInResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
 } from "./policy.ts";
 import type { PlannerKind } from "./notify.ts";
 import type { ModelLists, ProposalContext } from "./proposals.ts";
@@ -190,6 +190,10 @@ export interface SessionOptions {
 	signInTimes?: (name: string, cli: Cli) => number;
 	/** The user edited, removed or switched this server. */
 	serverChanged?: (name: string) => void;
+	/** A session reached this server, or needs the user's sign-in for it. */
+	serverHeard?: (name: string, cli: Cli, needed: boolean) => void;
+	/** Whether this agent needs a sign-in to this server: what is known, or a short check. It never rejects. */
+	signInStatus?: (name: string, cli: Cli) => Promise<SignInResult>;
 	/** The claude.ai connectors on in the project, for it or for all (rule 2). */
 	connectorsOn?: (project: string) => readonly Connector[];
 	/** Why the login shell's PATH couldn't be read the last time, for a CLI that isn't found (M6). */
@@ -320,6 +324,14 @@ interface Session {
 	proposed: (ConnectionProposal & { id: string; applying?: true }) | undefined;
 	/** Lokkit's fixed message about the user's click on it, until the conversation is idle. */
 	telling: string | undefined;
+	/** The lines that say a server needs a sign-in, by row id, until the user has signed in; and which this launch has had. */
+	signIns: Map<string, string>;
+	signInsTold: Set<string>;
+	/** Those waiting for the conversation's first message: the line comes after it, and no log is left for a thread that never was. */
+	signInsLater: Set<string>;
+	/** The approved card that asks for sign-ins, and the servers a card stands for: the next launch gives those no line of their own. */
+	signInCard: { id: string; needs: string[]; names: string[] } | undefined;
+	signInsOnCard: Set<string>;
 	said: string;
 	handedTo: string | undefined;
 	/** Orders: resumed with no message, so its first idle is "ready" (SessionEvents.idle). */
@@ -1267,14 +1279,72 @@ export class Sessions {
 		if (proposed?.id === card) delete proposed.applying;
 	}
 
-	/** What became of a card the user clicked: logged and shown, then told to the agent once it is idle. */
-	endConnections(id: string, card: string, state: ConnectionsEnd, needs: readonly string[] = []): void {
+	/**
+	 * What became of a card the user clicked: logged and shown, then told to the agent once it is idle. `turnedOn`: the
+	 * servers an approved one added or turned on; those that need a sign-in are checked for first, and the card offers it.
+	 */
+	endConnections(id: string, card: string, state: ConnectionsEnd, needs: readonly string[] = [], turnedOn: readonly string[] = []): void {
 		const s = this.#sessions.get(id);
 		if (!s || s.proposed?.id !== card) return;
 		s.proposed = undefined;
-		this.#deliver(s, { type: "connectionsEnded", id: card, state, ...(needs.length ? { needs: [...needs] } : {}) });
-		s.telling = state === "approved" ? CONNECTIONS_APPROVED : CONNECTIONS_UNCHANGED;
-		this.#tell(s);
+		this.#endCard(s, { id: card, needs: [...needs], names: [] }, state);
+		const tell = (text: string) => {
+			s.telling = text;
+			this.#tell(s);
+		};
+		const check = this.#options.signInStatus;
+		if (state !== "approved" || !turnedOn.length || !check) return tell(state === "approved" ? CONNECTIONS_APPROVED : CONNECTIONS_UNCHANGED);
+		for (const name of turnedOn) s.signInsOnCard.add(name);
+		void Promise.all(turnedOn.map((name) => check(name, s.cli))).then((states) => {
+			if (!this.#current(s)) return;
+			const names = turnedOn.filter((name, i) => {
+				const now = states[i]!;
+				if (now.ok && now.state === "needed") return true;
+				s.signInsOnCard.delete(name);
+				return false;
+			});
+			if (names.length) this.#endCard(s, s.signInCard = { id: card, needs: [...needs], names }, state);
+			tell(names.length ? CONNECTIONS_SIGN_IN : CONNECTIONS_APPROVED);
+		});
+	}
+
+	#endCard(s: Session, { id, needs, names }: NonNullable<Session["signInCard"]>, state: ConnectionsEnd): void {
+		this.#deliver(s, { type: "connectionsEnded", id, state, ...(needs.length ? { needs: [...needs] } : {}), ...(names.length ? { signIn: [...names] } : {}) });
+	}
+
+	/** A server that is on here needs the user's sign-in for this session's agent: one line per launch, and no "needs you" (D17). */
+	#needsSignIn(s: Session, name: string): void {
+		if (s.signInsTold.has(name)) return;
+		s.signInsTold.add(name);
+		// Its card says so already.
+		if (s.signInsOnCard.delete(name)) return;
+		if (!s.messaged) return void s.signInsLater.add(name);
+		this.#signInLine(s, name);
+	}
+
+	#signInLine(s: Session, name: string): void {
+		const event = chatEvent({ type: "signIn", id: `sign-in-${randomUUID()}`, name, state: "needed" });
+		if (event?.type !== "signIn") return;
+		s.signIns.set(event.id, name);
+		this.#deliver(s, event);
+	}
+
+	/** The user signed this agent in to a server: the lines and cards that asked for it say so. */
+	signedIn(name: string, cli: Cli): void {
+		for (const s of this.#sessions.values()) {
+			if (s.cli !== cli) continue;
+			s.signInsLater.delete(name);
+			s.signInsOnCard.delete(name);
+			for (const [id, server] of s.signIns) {
+				if (server !== name) continue;
+				s.signIns.delete(id);
+				this.#deliver(s, { type: "signIn", id, name, state: "signedIn" });
+			}
+			const card = s.signInCard;
+			if (!card?.names.includes(name)) continue;
+			card.names = card.names.filter((n) => n !== name);
+			this.#endCard(s, card, "approved");
+		}
 	}
 
 	/** An open card ends as "Not changed": the user wrote instead, or the conversation closed, ended or changed agents. */
@@ -1849,6 +1919,8 @@ export class Sessions {
 				session.startedFrom = undefined;
 				this.#deliver(session, { type: "notice", id: `started-from-${randomUUID()}`, level: "info", text });
 			}
+			for (const name of session.signInsLater) this.#signInLine(session, name);
+			session.signInsLater.clear();
 		}
 	}
 
@@ -2032,6 +2104,8 @@ export class Sessions {
 		const claudeServers = session.cli === "claude" && allowlist.length ? claudeAllowed(allowlist, await readClaudeServers(env)) : {};
 		const trouble = this.#troubleIn(session.project);
 		session.failed.clear();
+		session.signInsTold.clear();
+		session.signInsLater.clear();
 		const addedServers: OpenServer[] = [];
 		for (const server of added) {
 			const open = await this.#openServer(server);
@@ -2137,11 +2211,15 @@ export class Sessions {
 				}
 			}
 		};
-		const driver = (this.#options.drivers ?? DRIVERS)[session.cli](input, onEvent, (name, ok) => {
+		const driver = (this.#options.drivers ?? DRIVERS)[session.cli](input, onEvent, (name, now) => {
 			if (!current() || !(on.includes(name) || connectors.some((c) => c.name === name))) return;
-			if (ok) trouble.delete(name);
-			else trouble.set(name, "start");
-			session.failed[ok ? "delete" : "add"](name);
+			if (now === "failed") trouble.set(name, "start");
+			else trouble.delete(name);
+			session.failed[now === "failed" ? "add" : "delete"](name);
+			// A session older than a change to its servers, or than a sign-in, says nothing of how they are now.
+			if (now === "failed" || !on.includes(name) || this.#serversOn(session).key !== key) return;
+			this.#options.serverHeard?.(name, session.cli, now === "signIn");
+			if (now === "signIn") this.#needsSignIn(session, name);
 		});
 		session.driver = driver;
 		session.gone = false;
@@ -2288,6 +2366,9 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 		case "email":
 			emails.set(event.id, "waiting");
 			break;
+		case "signIn":
+			if (event.state === "signedIn") return event;
+			break;
 		case "connections":
 		case "connectionsRefused":
 		case "user":
@@ -2302,7 +2383,7 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, named: [], messageText: "", connectionTurn: -1, connectionRefused: "", proposed: undefined, telling: undefined, said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: false };
+	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, named: [], messageText: "", connectionTurn: -1, connectionRefused: "", proposed: undefined, telling: undefined, signIns: new Map(), signInsTold: new Set(), signInsLater: new Set(), signInCard: undefined, signInsOnCard: new Set(), said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: false };
 }
 
 /**

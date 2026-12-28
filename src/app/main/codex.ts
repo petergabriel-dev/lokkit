@@ -197,7 +197,10 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	const onNotification = (method: string, params: Json) => {
 		// Before the thread's own id is known: its servers start while it opens.
 		if (method === "mcpServer/startupStatus/updated") {
-			if (params.status === "ready" || params.status === "failed") deps.onServer?.(str(params.name), params.status === "ready");
+			// A server that wants a sign-in reads as failed. An expired one has a reason of its own; one that never had any
+			// says so only in words (probed 2026-12-28 on 0.179.0). Other words would read as a server that didn't start.
+			const signIn = params.failureReason === "reauthenticationRequired" || / MCP server is not logged in\. /.test(str(params.error));
+			if (params.status === "ready" || params.status === "failed") deps.onServer?.(str(params.name), params.status === "failed" && signIn ? "signIn" : params.status);
 			return;
 		}
 		if (params.threadId !== undefined && params.threadId !== threadId) return;

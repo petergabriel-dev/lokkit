@@ -17,6 +17,7 @@ import { PlanCard } from "./PlanCard.tsx";
 import { focusPlans, PlansPane, PLANS_WIDE, plansVisible, type BuildChoice, type PlansChoice } from "./PlansPane.tsx";
 import { isSuggestion, planAlone, type GitView } from "./SessionPanel.tsx";
 import { lastSection, rememberSection, Settings, type SettingsHold, type SnippetsApi } from "./Settings.tsx";
+import type { AskedSignIn } from "./SettingsConnections.tsx";
 import { checkoutWait, CLI_LABELS, CLIS, conversationName, MODE_LIMITS, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
@@ -138,7 +139,7 @@ export function App() {
 	const [settingUp, setSettingUp] = useState(false);
 	// Settings covers the project or the open screen the same way; undefined while it's closed. The saved projects, read
 	// each time it opens, and what had the focus, which gets it back.
-	const [settings, setSettings] = useState<{ section: SettingsSection; project?: string; snippet?: string }>();
+	const [settings, setSettings] = useState<{ section: SettingsSection; project?: string; snippet?: string; signIn?: AskedSignIn }>();
 	/** What is open on the page and may not be saved: asked before the page closes or changes. */
 	const settingsHold = useRef<SettingsHold>(null);
 	const [saved, setSaved] = useState<RecentProjects>();
@@ -624,20 +625,20 @@ export function App() {
 		for (const cli of CLIS) if (!current.current.agents[cli]?.signedIn) void checkSignIn(cli, true);
 	}
 
-	function showSection(section: SettingsSection, snippet?: string) {
+	function showSection(section: SettingsSection, snippet?: string, signIn?: AskedSignIn) {
 		rememberSection(section);
-		setSettings((now) => ({ section, ...(now?.project !== undefined ? { project: now.project } : {}), ...(snippet !== undefined ? { snippet } : {}) }));
+		setSettings((now) => ({ section, ...(now?.project !== undefined ? { project: now.project } : {}), ...(snippet !== undefined ? { snippet } : {}), ...(signIn ? { signIn } : {}) }));
 	}
 	/** Runs `then` at once, or once the user discards what isn't saved on the page. */
 	const leaving = (then: () => void) => (settingsHold.current ? settingsHold.current.leave(then) : then());
 	const closeSettings = () => leaving(() => setSettings(undefined));
 
 	/** The page every setting is on, at the section `asked` for or the one used last. A dialog left open in the hidden app would block the page. */
-	function openSettings(asked?: SettingsSection, snippet?: string) {
+	function openSettings(asked?: SettingsSection, snippet?: string, signIn?: AskedSignIn) {
 		if (document.querySelector("dialog[open]:not(.worker-modal)")) return;
 		if (current.current.modal) flushSync(() => setModal(undefined));
 		if (!current.current.settings) settingsFrom.current = document.activeElement;
-		showSection(asked ?? lastSection(), snippet);
+		showSection(asked ?? lastSection(), snippet, signIn);
 		void window.lokkit.recentProjects().then(setSaved);
 	}
 	useLayoutEffect(() => {
@@ -645,6 +646,20 @@ export function App() {
 		(settingsFrom.current as HTMLElement | null)?.focus({ preventScroll: true });
 		settingsFrom.current = null;
 	}, [settings]);
+
+	/** Sign in… on a chat's line or card: that server's dialog in Settings, then back to where it was asked for, with the focus there. */
+	const signInServer = (key: string, server: string) => {
+		const { modal } = current.current;
+		openSettings("connections", undefined, { server, onDone: () => {
+			const from = settingsFrom.current as HTMLElement | null;
+			flushSync(closeSettings);
+			if (modal) flushSync(() => setModal(modal));
+			// The worker window draws its chat afresh.
+			const button = modal ? [...document.querySelectorAll<HTMLElement>(".worker-modal [data-sign-in]")].findLast((b) => b.dataset.signIn === server) : from;
+			if (button?.isConnected) button.focus();
+			else fields.current.get(key)?.focus();
+		} });
+	};
 
 	/** From Settings: a sign-in there must never send the kept draft, as a refused Send's own would. Only Send starts an agent (invariant 1). */
 	const withoutSending = (act: (cli: Cli) => void) => (cli: Cli) => {
@@ -1475,9 +1490,9 @@ export function App() {
 	};
 	const settingsPage = settings && (
 		<Settings section={settings.section} projects={saved?.error !== undefined && !saved.projects.length ? undefined : saved?.projects} error={saved?.error} projectKey={settings.project ?? saved?.selected ?? saved?.projects[0]?.key}
-			app={appSettings} onSet={window.lokkit.setSetting} onLink={window.lokkit.openLink} project={window.lokkit} snippets={snippetsApi} snippetText={settings.snippet} hold={settingsHold}
+			app={appSettings} onSet={window.lokkit.setSetting} onLink={window.lokkit.openLink} project={window.lokkit} snippets={snippetsApi} snippetText={settings.snippet} signIn={settings.signIn} hold={settingsHold}
 			onSection={(section) => leaving(() => showSection(section))}
-			onProject={(key) => setSettings((now) => now && { ...now, project: key })} onClose={closeSettings}
+			onProject={(key) => setSettings((now) => now && { section: now.section, project: key })} onClose={closeSettings}
 			agents={{ ...agentSetup, onSignIn: withoutSending(agentSetup.onSignIn), onCheckAgain: withoutSending(agentSetup.onCheckAgain) }} />
 	);
 	if (!project) return <>{settingsPage}<OpenProject recents={recents ?? { projects: [] }} busy={opening} setup={agentSetup}
@@ -1554,7 +1569,7 @@ export function App() {
 				onField={(handle) => (handle ? fields.current.set(session.key, handle) : fields.current.delete(session.key))}
 				attachments={attachmentsFor(session.key)} drop={dropFor(session.key)}
 				{...(session.id ? { mentions: mentionsFor(session.id) } : {})}
-				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)} onEmail={answerEmail} onConnections={answerConnections} onOpenConnections={() => openSettings("connections")}
+				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)} onEmail={answerEmail} onConnections={answerConnections} onOpenConnections={() => openSettings("connections")} onSignInServer={signInServer}
 				onSetModel={(key, model, effort) => void setModel(key, model, effort)}
 				savedModels={state.models} connected={connected} missing={missing} {...(session.id && !build ? resumeFor(session, session.id) : {})} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
 				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps} plans={renderPlan}

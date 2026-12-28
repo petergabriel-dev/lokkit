@@ -167,6 +167,16 @@ test("a connection change's row holds each change and how it ended, and only Lok
 	]);
 });
 
+test("what still needs the user's sign-in is said until they have signed in", () => {
+	const card: LoggedEvent = { type: "connections", id: "c", changes: [{ what: "Turn on notes", where: "tidepool", note: "All its tools." }] };
+	const end = (signIn?: string[]): LoggedEvent => ({ type: "connectionsEnded", id: "c", state: "approved", needs: ["KEY"], ...(signIn ? { signIn } : {}) });
+	const line = (state: "needed" | "signedIn"): LoggedEvent => ({ type: "signIn", id: "s", name: "maps", state });
+	const texts = (...events: LoggedEvent[]) => conversationRows(events).map((r) => r.text);
+	const made = "Change to the connections (approved by the user, and made)\nTurn on notes, tidepool: All its tools.\nThe user still has to add KEY in Settings.";
+	assert.deepEqual(texts(card, end(), end(["notes"]), line("needed")), [`${made}\nThe user still has to sign in to notes.`, "maps needs the user to sign in. It didn't work here until then."]);
+	assert.deepEqual(texts(card, end(), end(["notes"]), line("needed"), end(), line("signedIn")), [made, "The user signed in to maps."]);
+});
+
 test("an email's row holds its fields, its message and its state, and only Lokkit's own end says it went out", () => {
 	const mail = (id: string, kind: "send" | "reply" | "forward" = "send"): LoggedEvent => ({ type: "email", id, kind, fields: [{ label: "To", value: "Ana (sent) <a@b.c>" }], body: "Hi", ...(kind === "forward" ? { html: "<p>" } : {}) });
 	const texts = (...events: LoggedEvent[]) => conversationRows(events).map((r) => [r.kind, r.text]);

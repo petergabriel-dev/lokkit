@@ -903,7 +903,7 @@ test("Settings: opens over the mounted project or open screen at the last sectio
 	assert.ok(app.includes("if (!project) return <>{settingsPage}<OpenProject "), "and over Open a project");
 	assert.match(read("./app.css"), /\.settings ~ \.open-project,\s*\.settings ~ \.first-run \{\s*display: none;/);
 	const open = app.slice(app.indexOf("function showSection("), app.indexOf("const withoutSending ="));
-	const order = ['if (document.querySelector("dialog[open]:not(.worker-modal)")) return;', "if (current.current.modal) flushSync(() => setModal(undefined));", "settingsFrom.current = document.activeElement;", "showSection(asked ?? lastSection(), snippet);"];
+	const order = ['if (document.querySelector("dialog[open]:not(.worker-modal)")) return;', "if (current.current.modal) flushSync(() => setModal(undefined));", "settingsFrom.current = document.activeElement;", "showSection(asked ?? lastSection(), snippet, signIn);"];
 	assert.deepEqual(order.map((line) => open.indexOf(line)).toSorted((a, b) => a - b), order.map((line) => open.indexOf(line)));
 	assert.ok(order.every((line) => open.includes(line)));
 	assert.ok(open.includes("rememberSection(section);"));
@@ -913,6 +913,8 @@ test("Settings: opens over the mounted project or open screen at the last sectio
 	assert.ok(app.includes("const closeSettings = () => leaving(() => setSettings(undefined));"));
 	assert.ok(app.includes("onSection={(section) => leaving(() => showSection(section))}") && app.includes("onClose={closeSettings}"));
 	assert.equal(app.match(/setSettings\(undefined\)/g)?.length, 2, "nothing closes it another way");
+	// Sign in… from a chat: Connections with that server's dialog; its end closes the page the same way, and brings back the worker window it came from.
+	assert.ok(app.includes('openSettings("connections", undefined, { server, onDone: () => {') && app.includes("flushSync(closeSettings);\n\t\t\tif (modal) flushSync(() => setModal(modal));"));
 	// Commands: the gear toggles, a tab's click closes, ⌘W does nothing, and any other shows the project first.
 	const command = app.slice(app.indexOf("function onCommand(command: MenuCommand) {"), app.indexOf("switch (command.type) {"));
 	assert.ok(command.includes('if (command.type === "settings") return current.current.settings && !command.section ? closeSettings() : leaving(() => openSettings(command.section));'));

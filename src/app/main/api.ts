@@ -356,6 +356,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				addedServers: () => store.connections().servers,
 				signInTimes: (name, cli) => signIns?.times(name, cli) ?? 0,
 				serverChanged: (name) => signIns?.forget(name),
+				serverHeard: (name, cli, needed) => signIns?.heard(name, cli, needed),
+				signInStatus: async (name, cli) => (await signIns?.status(name, cli)) ?? { ok: false, error: "" },
 				decrypt: secrets.decrypt,
 				connectorsOn: (project) => store.connectorsOn(project),
 				// M9a: what Home's PlanHandoff card offers first; set through the window's requests only.
@@ -374,14 +376,17 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				on: (name) => store.serverOn(name),
 				agents: options.signIns ?? { claude: claudeSignIn, codex: codexSignIn },
 				open: async (address) => await peer.request("signin:open", address).catch(() => false) === true,
-				changed: () => peer.emit("settings:changed", store.appSettings()),
+				changed: (name, cli, state) => {
+					if (state === "signedIn") sessions.signedIn(name, cli);
+					peer.emit("settings:changed", store.appSettings());
+				},
 			});
 			const leaving = signIns;
 			// Builds: starting, merging and discarding go through `actions`, each behind the user's
 			// confirmation in a native dialog in the Electron process (invariants 1 and 10).
 			orders = new Orders({ store, sessions, notify: (project, title, kind) => notify(project, kind, notificationBody(basename(project), title, kind)), push: pushState });
 			// ADR-0042: the ordered approve and merge mark what's in flight and stop orders through orders.ts.
-			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secrets.encrypt, signOut: (name) => leaving.leave(name) });
+			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secrets.encrypt, signOut: (name) => leaving.leave(name), signInNeeded: (name, cli) => leaving.needed(name, cli) });
 			offers = new Offers({ store, git, sessions });
 			const offered = offers;
 			const ordering = orders;
@@ -429,7 +434,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					list: (id) => ordering.list(session.project, id),
 				}, {
 					// connections' sink (ADR-0046), for the calling session's own project: a read, and one card that saves nothing.
-					read: () => actions.readConnections(session.project),
+					read: () => actions.readConnections(session.project, session.cli),
 					propose: (id, changes) => actions.proposeConnections(session.project, id, changes),
 				}),
 			});

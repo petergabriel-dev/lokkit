@@ -26,6 +26,12 @@ export interface ConnectionsProps {
 	/** Which agents the user is signed in to: only those sign in to a server. */
 	agents: AgentStatuses;
 	onOpenAgents(): void;
+	/** A server whose sign-in was asked for in a chat: its dialog opens, and `onDone` goes back there once the user closes it. */
+	asked?: AskedSignIn | undefined;
+}
+export interface AskedSignIn {
+	server: string;
+	onDone(): void;
 }
 
 /** The account's connectors, for every project: undefined while they load. `open` goes to claude.ai. */
@@ -84,7 +90,7 @@ export function useConnectors(api: Pick<ProjectSettingsApi, "getConnectors">, sh
 type Work = Promise<{ ok: true } | { ok: false; error: string; canceled?: true }>;
 
 /** Connections (Settings.md): the claude.ai connectors and the MCP servers one project may use. */
-export function ConnectionsSection({ projectKey, project, api, saved, connectors, agents, onOpenAgents }: ConnectionsProps) {
+export function ConnectionsSection({ projectKey, project, api, saved, connectors, agents, onOpenAgents, asked }: ConnectionsProps) {
 	const [read, setRead] = useState<McpServersResult>();
 	const [again, setAgain] = useState(0);
 	const [error, setError] = useState<string>();
@@ -105,7 +111,7 @@ export function ConnectionsSection({ projectKey, project, api, saved, connectors
 		if (result.ok) setSaid(done);
 		else if (!result.canceled) setError(result.error);
 	};
-	const signIns = useSignIns(api, read, agents);
+	const signIns = useSignIns(api, read, agents, asked);
 	const after = <R extends { ok: boolean; canceled?: true }>(result: R): R => {
 		// Refused, maybe because something changed meanwhile: the rows show what is there now.
 		if (!result.ok && !result.canceled) setAgain((n) => n + 1);
@@ -178,7 +184,8 @@ export interface ServerSignIns {
 	open: { server: McpServerRow; agents: AgentSignIn[] } | undefined;
 	error: string | undefined;
 	show(name: string): void;
-	close(): void;
+	/** `stay`: the user goes on here, though the dialog was asked for in a chat. */
+	close(stay?: true): void;
 	/** One was added, or is at another address or name now: it is checked, and its dialog opens if it needs a sign-in. */
 	check(name: string): void;
 	start(name: string, cli: Cli): void;
@@ -187,7 +194,7 @@ export interface ServerSignIns {
 	signOut(name: string, cli: Cli): void;
 }
 
-function useSignIns(api: ProjectSettingsApi, read: McpServersResult | undefined, agents: AgentStatuses): ServerSignIns {
+function useSignIns(api: ProjectSettingsApi, read: McpServersResult | undefined, agents: AgentStatuses, asked: AskedSignIn | undefined): ServerSignIns {
 	const [known, setKnown] = useState<Readonly<Record<string, SignInResult>>>({});
 	/** What the open dialog's own sign-ins came to: waiting, or why one wasn't finished. */
 	const [tries, setTries] = useState<Partial<Record<Cli, AgentSignIn>>>({});
@@ -198,6 +205,9 @@ function useSignIns(api: ProjectSettingsApi, read: McpServersResult | undefined,
 	/** The sign-in that waits, and the end of the last canceled one: the next starts after it. */
 	const waits = useRef<{ name: string; cli: Cli }>(undefined);
 	const ended = useRef<Promise<unknown>>(undefined);
+	/** What a chat asked for, until a dialog has opened; then, while that one is open, the way back. */
+	const wanted = useRef(asked);
+	const back = useRef<() => void>(undefined);
 	const servers = read?.ok ? read.servers : [];
 	const signedIn = CLIS.filter((cli) => agents[cli]?.signedIn).join();
 	useEffect(() => {
@@ -218,6 +228,13 @@ function useSignIns(api: ProjectSettingsApi, read: McpServersResult | undefined,
 		if (all.some((a) => a.state === "needed") && !document.querySelector("dialog[open], [popover='auto']:popover-open")) show(checks.name);
 		setChecks({ turn: checks.turn });
 	});
+	useEffect(() => {
+		const server = servers.find((s) => s.name === wanted.current?.server);
+		if (!server || !of(server).length || document.querySelector("dialog[open], [popover='auto']:popover-open")) return;
+		const then = wanted.current!.onDone;
+		show(server.name);
+		back.current = then;
+	});
 	const settle = (cli: Cli, now?: AgentSignIn) => setTries(({ [cli]: _, ...rest }) => (now ? { ...rest, [cli]: now } : rest));
 	const cancel = () => {
 		const was = waits.current;
@@ -228,18 +245,22 @@ function useSignIns(api: ProjectSettingsApi, read: McpServersResult | undefined,
 		ended.current = reached(api.serverSignInCancel(was.name, was.cli));
 	};
 	useEffect(() => cancel, []);
-	const close = () => {
+	const close = (stay?: true) => {
+		const then = back.current;
+		back.current = undefined;
 		cancel();
 		setName(undefined);
+		if (!stay) then?.();
 	};
 	// Its row went, or it is off or takes no sign-in now: nothing is left to do in the dialog.
 	const shown = servers.find((s) => s.name === name);
 	const rows = shown ? of(shown) : [];
 	const gone = name !== undefined && !rows.length;
 	useEffect(() => {
-		if (gone) close();
+		if (gone) close(true);
 	}, [gone]);
 	const show = (name: string) => {
+		wanted.current = undefined;
 		setTries({});
 		setError(undefined);
 		setName(name);
@@ -425,9 +446,9 @@ export function Servers({ project, read, signIns, onAgain, onSwitch, onSave, onR
 					onStart={(cli) => signIns.start(signIns.open!.server.name, cli)} onOpenAgain={(cli) => signIns.openAgain(signIns.open!.server.name, cli)} onCancel={signIns.cancel} onSignOut={(cli) => signIns.signOut(signIns.open!.server.name, cli)}
 					onEdit={() => {
 						setForm(signIns.open!.server);
-						signIns.close();
+						signIns.close(true);
 					}}
-					onClose={signIns.close} />
+					onClose={() => signIns.close()} />
 			)}
 			{form !== undefined && (
 				<ServerForm {...(form ? { server: form } : {})} project={project} taken={servers.map((s) => s.name)} fallback={add}
@@ -693,8 +714,8 @@ export function SignInDialog({ server, agents, own, error, fallback, onStart, on
 	const title = useId();
 	const all = agents.every((a) => a.state === "signedIn");
 	const first = agents.some((a) => a.state === "waiting") ? undefined : agents.find((a) => a.state === "needed" || a.state === "unchecked");
-	/** What the user does next: Cancel while one waits, else the primary button, else the last one. Never Sign out. */
-	const next = () => dialog.current?.querySelector<HTMLElement>("[data-next], .button-primary") ?? dialog.current?.querySelector<HTMLElement>(".dialog-actions > button");
+	/** What the user does next: Cancel while one waits, else the primary button, else the last one. Never Sign out. While Lokkit checks, the dialog itself. */
+	const next = () => agents.some((a) => !a.state) ? dialog.current : dialog.current?.querySelector<HTMLElement>("[data-next], .button-primary") ?? dialog.current?.querySelector<HTMLElement>(".dialog-actions > button");
 	useModal(dialog, next, fallback);
 	// The button that had the focus went as its agent's state changed.
 	useLayoutEffect(() => {
@@ -702,7 +723,7 @@ export function SignInDialog({ server, agents, own, error, fallback, onStart, on
 	});
 	const host = /^https?:\/\/[^\s,]+/.exec(server.command)?.[0];
 	return (
-		<dialog ref={dialog} className="dialog server-form" aria-labelledby={title}
+		<dialog ref={dialog} className="dialog server-form" aria-labelledby={title} tabIndex={-1}
 			onCancel={(event) => {
 				event.preventDefault();
 				onClose();

@@ -137,6 +137,9 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 	if (m.method === "thread/start" && process.argv.includes("servers")) {
 		// Its servers start while the thread opens: before its id is known.
 		for (const [name, status] of [["weather", "starting"], ["weather", "ready"], ["docs", "failed"], ["slow", "cancelled"]]) note("mcpServer/startupStatus/updated", { name, status, error: "STDERR-SECRET", failureReason: null });
+		// What Codex 0.179.0 says of a server that needs the user's sign-in: never signed in to, and one whose sign-in ran out.
+		note("mcpServer/startupStatus/updated", { name: "never", status: "failed", error: "The never MCP server is not logged in. Run \`codex mcp login never\`.", failureReason: null });
+		note("mcpServer/startupStatus/updated", { name: "ranOut", status: "failed", error: "STDERR-SECRET", failureReason: "reauthenticationRequired" });
 		return out({ id: m.id, result: { thread: { id: THREAD, turns: [] }, model: "gpt", reasoningEffort: null } });
 	}
 	if (m.method === "thread/start" && process.argv[2]) {
@@ -198,12 +201,12 @@ const statuses = (events: ChatEvent[]) => events.filter((e) => e.type === "statu
 
 test("the user's servers: Codex says which started and which didn't, before the thread's id is known; keys are in no argument, and a server's error goes nowhere", async () => {
 	const told: string[] = [];
-	const { events, spawned, session, idle } = run({ addedServers: [{ name: "weather", command: "npx weather", env: { API_KEY: "ADDED-KEY" } }] }, { onServer: (name, ok) => void told.push(`${name} ${ok}`) }, ["servers"]);
+	const { events, spawned, session, idle } = run({ addedServers: [{ name: "weather", command: "npx weather", env: { API_KEY: "ADDED-KEY" } }] }, { onServer: (name, now) => void told.push(`${name} ${now}`) }, ["servers"]);
 	await idle(1);
-	assert.deepEqual(told, ["weather true", "docs false"]);
+	assert.deepEqual(told, ["weather ready", "docs failed", "never signIn", "ranOut signIn"]);
 	session.retryServers(["docs"]);
-	for (let i = 0; i < 200 && told.length < 3; i++) await new Promise((r) => setTimeout(r, 5));
-	assert.equal(told[2], "docs true", "one that didn't start is asked for again");
+	for (let i = 0; i < 200 && told.length < 5; i++) await new Promise((r) => setTimeout(r, 5));
+	assert.equal(told[4], "docs ready", "one that didn't start is asked for again");
 	await session.ready;
 	assert.doesNotMatch(JSON.stringify([events, spawned, told]), /STDERR-SECRET|ADDED-KEY/);
 	await session.close();

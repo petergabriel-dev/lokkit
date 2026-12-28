@@ -86,10 +86,15 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 			const at = find(state.rows, "connections", event.id);
 			if (at === -1) return state;
 			const { kind, id, changes } = state.rows[at] as Extract<ChatRow, { kind: "connections" }>;
-			return replace(state, at, { kind, id, changes, state: event.state, ...(event.needs ? { needs: event.needs } : {}) });
+			return replace(state, at, { kind, id, changes, state: event.state, ...(event.needs ? { needs: event.needs } : {}), ...(event.signIn ? { signIn: event.signIn } : {}) });
 		}
 		case "connectionsRefused":
 			return append(state, { kind: "connectionsRefused", id: event.id, action: event.action, name: event.name });
+		case "signIn": {
+			const at = find(state.rows, "signIn", event.id);
+			const next: ChatRow = { kind: "signIn", id: event.id, name: event.name, state: event.state };
+			return at === -1 ? append(state, next) : replace(state, at, next);
+		}
 		case "notice": {
 			// A Stop withdraws the turn's unanswered questions: their cards take no answer (row 77).
 			const stopped = event.level === "info" && event.text === STOPPED_NOTICE;
@@ -119,8 +124,8 @@ export function withHistory(past: ChatState, now: ChatState): ChatState {
 	// L19: so are their questions: the session that asked is gone, and only a logged end says how one went.
 	const earlier = closeQuestions(settleProposals(past)).rows.filter((r) => !ids.has(`${r.kind}:${r.id}`))
 		// L6: a command that ran before is never said to have ended now.
-		// Nor does a connection change made then offer Settings now.
-		.map((r) => (r.kind === "command" || r.kind === "connections" ? { ...r, replayed: true as const } : r));
+		// Nor does a connection change made then, or a sign-in needed then, offer Settings now.
+		.map((r) => (r.kind === "command" || r.kind === "connections" || r.kind === "signIn" ? { ...r, replayed: true as const } : r));
 	const rows = [...earlier, ...now.rows];
 	const over = Math.max(0, rows.length - MAX_ROWS);
 	return { rows: rows.slice(over), hidden: past.hidden + now.hidden + over };

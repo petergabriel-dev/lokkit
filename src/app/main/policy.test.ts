@@ -17,7 +17,7 @@ import {
 	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
-	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, sessionPath, summaryLine, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, claudeUsageOptions, claudeConnectorOptions, claudeAccount, connectorList, connectionRequests, unnamedChange, connectionChange, codexUsageLaunch, usageLimit, usageLimits, isModelList, modelList, parseAnswer, parseConnectionCard, CONNECTIONS_APPROVED, CONNECTIONS_UNCHANGED, parseEmailAnswer, askRules, emailCard, emailTool, MAX_EMAIL, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput, type Connector,
+	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, sessionPath, summaryLine, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, claudeUsageOptions, claudeConnectorOptions, claudeAccount, connectorList, connectionRequests, unnamedChange, connectionChange, codexUsageLaunch, usageLimit, usageLimits, isModelList, modelList, parseAnswer, parseConnectionCard, CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, parseEmailAnswer, askRules, emailCard, emailTool, MAX_EMAIL, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput, type Connector,
 	commandConfirmation, parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation,
 } from "./policy.ts";
 import { validatePlanDocsTags } from "./plans.ts";
@@ -1086,7 +1086,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	assert.ok(main.includes('peer.handle("confirm", (params) => {') && main.includes("return confirm(owner, confirmation);"));
 	// The server asks through confirmOver, where only a true answer is yes.
 	assert.ok(api.includes('return await peer.request("confirm", { owner, confirmation }) === true;'));
-	assert.ok(api.includes("new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secrets.encrypt, signOut: (name) => leaving.leave(name) })") && api.includes("const secrets = secretsOver(peer);") && api.includes("const confirm = confirmOver(peer);"));
+	assert.ok(api.includes("new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secrets.encrypt, signOut: (name) => leaving.leave(name), signInNeeded: (name, cli) => leaving.needed(name, cli) })") && api.includes("const secrets = secretsOver(peer);") && api.includes("const confirm = confirmOver(peer);"));
 	// Docs setup: the window sends nothing, and the server reads its project; the state is sent again after.
 	const docs = api.slice(api.indexOf('window("docs:init"'), api.indexOf("\n\t});", api.indexOf('window("docs:init"')));
 	assert.ok(docs.includes("build(owner, project, payload === undefined, (owner, project) => actions.initDocs(owner, project))") && docs.includes("pushState(project)"), docs);
@@ -1116,7 +1116,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	// The order tools' sink reaches exactly these: taking, ending and listing its own orders, and the two ordered paths.
 	assert.deepEqual(sink.match(/\b(?:ordering|orders|actions)\.\w+\(/g), ["ordering.take(", "actions.approveOrdered(", "actions.mergeOrdered(", "ordering.end(", "ordering.list(", "actions.readConnections(", "actions.proposeConnections("]);
 	// ADR-0046: connections reaches a read and a proposal for the calling session's own project, and nothing that saves.
-	assert.ok(sink.includes("read: () => actions.readConnections(session.project),") && sink.includes("propose: (id, changes) => actions.proposeConnections(session.project, id, changes),"));
+	assert.ok(sink.includes("read: () => actions.readConnections(session.project, session.cli),") && sink.includes("propose: (id, changes) => actions.proposeConnections(session.project, id, changes),"));
 	assert.ok(sink.includes("take: (id, input) => ordering.take(id, input),") && sink.includes("end: (id, input) => ordering.end(session.project, id, input),") && sink.includes("list: (id) => ordering.list(session.project, id),"));
 	assert.ok(sink.includes(": actions.approveOrdered(owner, session.project, id, plan);") && sink.includes(": actions.mergeOrdered(owner, session.project, id, plan, checked);"));
 	// save_plan's reaches only the notice that names the plan it saved: never an approval.
@@ -1165,7 +1165,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	// Three ways to it: the change above, a connector's switch, and the user's click on a card (rules 1 and 10), which asks no
 	// dialog and has nothing between its checks and the save.
 	assert.equal(actions.split("this.#save(").length, 4);
-	const checks = ["sessions.takeConnections(owner, card)", "await this.#planned(project, changes)", "if (!sessions.connectionsHeld(session, card)) return", "plan.seen !== seen", "this.#save(from, plan);"].map((line) => approval.indexOf(line));
+	const checks = ["sessions.takeConnections(owner, card)", "await this.#planned(project, changes)", "if (!sessions.connectionsHeld(session, card)) return", "plan.seen !== seen", "this.#save(from, plan);"].map((line) => approval.lastIndexOf(line));
 	assert.ok(checks[0]! > 0 && checks.every((at, i) => i === 0 || at > checks[i - 1]!), String(checks));
 	assert.ok(!approval.includes("confirm(") && !approval.slice(checks[2]).includes("await"));
 	// A connector's switch asks nothing: one place saves it, with the address and id of the server process's own list.
@@ -2687,15 +2687,24 @@ test("a connection card's event is logged, and refused rather than cut or cleane
 	assert.ok(LOGGED_EVENTS.includes("connections") && LOGGED_EVENTS.includes("connectionsEnded") && LOGGED_EVENTS.includes("connectionsRefused"));
 });
 
+test("a sign-in line's event is a server's name and one of two states, logged, and nothing else of the server's", () => {
+	const line = { type: "signIn", id: "sign-in-1", name: "notes", state: "needed" };
+	assert.deepEqual(chatEvent({ ...line, address: "https://auth.example/?state=hush" }), line);
+	assert.deepEqual(chatEvent({ ...line, state: "signedIn" }), { ...line, state: "signedIn" });
+	for (const bad of [{ state: "waiting" }, { state: undefined }, { name: "" }, { name: "a\u202Eb" }, { name: "x".repeat(201) }, { name: 7 }, { id: undefined }]) assert.equal(chatEvent({ ...line, ...bad }), null, JSON.stringify(bad));
+	assert.ok(LOGGED_EVENTS.includes("signIn"));
+});
+
 test("a connection card's end: its state, the names of what it needs, and requests that carry the card's id alone", () => {
 	const ended = { type: "connectionsEnded", id: "connections-1", state: "approved" };
 	assert.deepEqual(chatEvent({ ...ended, by: "x" }), ended);
 	assert.deepEqual(chatEvent({ ...ended, needs: ["API_KEY", "REGION"] }), { ...ended, needs: ["API_KEY", "REGION"] });
+	assert.deepEqual(chatEvent({ ...ended, signIn: ["notes"] }), { ...ended, signIn: ["notes"] });
 	for (const state of ["notChanged", "stale"]) assert.deepEqual(chatEvent({ ...ended, state }), { ...ended, state });
-	for (const bad of [{ state: "applying" }, { state: undefined }, { needs: [] }, { needs: ["KEY=secret"] }, { needs: "KEY" }, { id: "a b" }]) assert.equal(chatEvent({ ...ended, ...bad }), null, JSON.stringify(bad));
+	for (const bad of [{ state: "applying" }, { state: undefined }, { needs: [] }, { needs: ["KEY=secret"] }, { needs: "KEY" }, { signIn: [] }, { signIn: "notes" }, { signIn: ["a\u202Eb"] }, { signIn: Array(9).fill("notes") }, { id: "a b" }]) assert.equal(chatEvent({ ...ended, ...bad }), null, JSON.stringify(bad));
 	assert.equal(parseConnectionCard({ id: "connections-1" }), "connections-1");
 	for (const bad of [undefined, null, "connections-1", {}, { id: 7 }, { id: "" }, { id: "a b" }, { id: "connections-1", changes: [] }, { id: "connections-1", name: "github" }]) assert.equal(parseConnectionCard(bad), null, JSON.stringify(bad));
-	for (const text of [CONNECTIONS_APPROVED, CONNECTIONS_UNCHANGED]) assert.match(text, /^Lokkit: [^\n]+ Don't change files, start a plan or show a card in this turn\.$/);
+	for (const text of [CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED]) assert.match(text, /^Lokkit: [^\n]+ Don't change files, start a plan or show a card in this turn\.$/);
 	// A server that waits for a key is one Lokkit may have saved; any other text in a value's place isn't.
 	const server = (value: unknown) => [{ name: "w", command: "npx w", variables: [{ name: "KEY", value }] }];
 	assert.deepEqual([server(""), server("U0VD"), server("plain key!"), server(undefined)].map(isServerList), [true, true, false, false]);

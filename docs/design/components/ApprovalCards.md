@@ -59,7 +59,7 @@ A `section` named "Email to send", badge "Email".
 
 A `section` named "Settings change", badge "Settings", title "Change your connections?".
 
-- **Props/types:** `{ id; changes: { what; where; note }[]; state; needs?; signIn?; onApprove(id); onDecline(id); onOpenSettings() }`.
+- **Props/types:** `{ id; changes: { what; where; note }[]; state; needs?; signIn?; onApprove(id); onDecline(id); onOpenSettings(); onSignIn(server) }`.
 - **The changes** are a `ul`, 1 to 8 rows split by hairlines: what in `--type-body-strong`; where (the project's name or "All projects") at the right in `--type-caption`, under it when narrow; and what it means in `--type-detail`, `--ink-muted`, wrapping anywhere, never cut.
 
 | Change | What | What it means |
@@ -69,7 +69,7 @@ A `section` named "Settings change", badge "Settings", title "Change your connec
 | Add a server on this Mac | Add ‹name› and turn it on | As above |
 | Add a server at an address | Add ‹name› and turn it on | "Connects to ‹address› in conversations, planners and Builds, with your permissions." |
 | Turn off (not drawn) | Turn off ‹name› | "Agents can't use it from your next message." |
-| Remove a server (not drawn) | Remove ‹name› | "Lokkit also deletes its saved keys." |
+| Remove a server (not drawn) | Remove ‹name› | "Lokkit also deletes its saved keys.", or for one at an address without a token "Lokkit also signs out of it." |
 
 - **Buttons:** "Approve" for one, "Approve both" for two, "Approve all" for more; "Don't change". All or nothing.
 - **States:**
@@ -84,6 +84,8 @@ A `section` named "Settings change", badge "Settings", title "Change your connec
 | not changed | Not changed | none |
 | no longer fits (not drawn) | Not changed, with "Your connections changed since this was shown. Ask again." in `--danger`, `role="alert"` | none |
 
+- **Several sign-ins** (not drawn): "Approved. They need you to sign in.", one button each, the first primary. Each goes once its server is signed in to, and with the last the card reads "Approved".
+- **Its sign-in** (step 7): the card shows "Approved" at once, and the rest once Lokkit has asked the agent. The next launch gives those servers no line of their own.
 - A new user message, a switch of agent and closing the conversation end a waiting card as "Not changed".
 
 ## The refusal line (step 6)
@@ -99,6 +101,10 @@ The order line's shape: icon, words, text, and at most one button, which wraps u
 - **Props/types:** `{ server; state: "needed" | "signedIn"; onSignIn(server) }`.
 - **Needed:** `circle-alert`, "‹name› needs you to sign in", "It won't work here until you do.", in the attention style, with "Sign in…" (accessible name "Sign in to ‹name›…"). It opens Settings with the sign-in dialog; Done goes back to the chat.
 - **Signed in:** `check`, "Signed in to ‹name›", "It works from your next message.", in the order line's plain style, no button.
+- **In a Build** (not drawn), signed in: "It works when this Build's agent next starts.", as its agent isn't started again between messages.
+- **Before the first message** of a conversation, the line waits and comes after it.
+- **From an earlier run's log** the line keeps its words and has no button; so does the card.
+- **The dialog** may still be checking when it opens: the focus waits on it, then goes to its first button. "Edit server…" and a server with nothing to sign in to leave the user in Settings.
 - **Once** per launch and server, in conversations, planners and Builds. It isn't "Needs you" and sends no notification (D17).
 - **Focus** coming back goes to the line or, once its button is gone, to the Composer.
 

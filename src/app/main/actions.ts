@@ -21,7 +21,7 @@ import type { Builds } from "./builds.ts";
 import type { Git } from "./git.ts";
 import { mergedNotice, startedNotice, type Orders } from "./orders.ts";
 import {
-	approveConfirmation, connectionChange, connectorError, discardConfirmation, docsInitConfirmation, CONNECTIONS_STALE, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, missingValues, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, seen as visible, serverViews, setupConfirmation, shownError, shownName, showsEmail, testConfirmation, unnamedChange,
+	approveConfirmation, CLI_NAMES, connectionChange, connectorError, discardConfirmation, docsInitConfirmation, CONNECTIONS_STALE, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, missingValues, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, seen as visible, serverViews, setupConfirmation, shownError, shownName, showsEmail, testConfirmation, unnamedChange,
 	type AddedServer, type Cli, type ConnectionCardResult, type ConnectionChange, type ConnectionRequest, type ConnectionResult, type ConnectionScope, type Connector, type ConnectorRow, type ListedConnector, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult,
 	type ActionResult, type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DocsInitResult, type DiscardResult, type DismissResult, type MergeResult, type ReviewResult,
 	type RevisionResult, type SessionResult, type SetupCommandResult, type TestCommandResult,
@@ -44,6 +44,8 @@ export interface ActionsOptions {
 	encrypt(text: string): Promise<{ ok: true; encrypted: string } | { ok: false; error: string }>;
 	/** Signs every agent out of a server that is being removed. Answers those it couldn't sign out. */
 	signOut(name: string): Promise<Cli[]>;
+	/** Whether this agent is known to need the user's sign-in to it. Starts nothing. */
+	signInNeeded(name: string, cli: Cli): boolean;
 }
 
 const CANCELED = { ok: false, error: "Canceled.", canceled: true } as const;
@@ -194,7 +196,7 @@ function planned(project: string, changes: readonly ConnectionRequest[], now: No
 		}
 		const full = tooMany(servers);
 		if (full) return full;
-		rows.push(connectionChange(change, all ? "All projects" : visible(basename(project)), view));
+		rows.push(connectionChange(change, all ? "All projects" : visible(basename(project)), action === "remove" ? now.views.find((v) => v.name === name) : view));
 		const account = listed.get(name);
 		seen.push([on, isConnector ? [account && [account.url, account.id], connectorsNow.everywhere.filter((c) => c.name === name), connectorsNow.lists.flatMap((l) => l.connectors.filter((c) => c.name === name))] : definition(now, name)]);
 	}
@@ -204,6 +206,7 @@ function planned(project: string, changes: readonly ConnectionRequest[], now: No
 /** Settings' words for where something is on, and what is wrong with it, as the connections tool answers them. */
 const ON = { off: "off", one: "this_project", all: "all_projects" } as const;
 const SERVER_PROBLEM = { start: "It didn't start. Lokkit tries again with the user's next message.", key: "Lokkit can't read its key. The user can enter it again in Settings." } as const;
+const SIGN_IN_PROBLEM = "It needs sign-in. Only the user can do that, in Settings.";
 const CARD_CLOSED = "This card takes no answer any more, so nothing was changed.";
 const ONE_CARD = "This message already gave a card. One message gives one: wait for the user's next message.";
 
@@ -663,9 +666,10 @@ export class BuildActions {
 
 	/**
 	 * What the connections tool answers without arguments (ADR-0046): what Settings shows of this project, in the words
-	 * the tool takes. Never a command or an address, which can hold a key, and never another project's name.
+	 * the tool takes, and which servers need the user's sign-in for the agent that asks. Never a command or an address,
+	 * which can hold a key, and never another project's name.
 	 */
-	async readConnections(project: string): Promise<OrderedResult> {
+	async readConnections(project: string, cli: Cli): Promise<OrderedResult> {
 		const [account, read] = await Promise.all([this.#o.sessions.connectors(), this.connections(project)]);
 		if (!read.ok) return read;
 		const listed = account.ok ? account.connectors : [];
@@ -676,7 +680,7 @@ export class BuildActions {
 			return { name, on: ON[read.connectors.find((c) => c.name === name)?.scope ?? "off"], ...(problem ? { problem } : {}) };
 		});
 		const servers = read.servers.map(({ name, scope, own, gone, trouble }) => {
-			const problem = gone ? "Lokkit can't find it now." : trouble && SERVER_PROBLEM[trouble];
+			const problem = gone ? "Lokkit can't find it now." : scope !== "off" && this.#o.signInNeeded(name, cli) ? SIGN_IN_PROBLEM : trouble && SERVER_PROBLEM[trouble];
 			return { name, on: ON[scope], addedInLokkit: own !== undefined, ...(problem ? { problem } : {}) };
 		});
 		const note = !account.ok ? "Lokkit couldn't read the user's connectors just now, so only those that are on are listed." : account.account !== "account" ? "Claude Code has no claude.ai sign-in, so there are no connectors to turn on." : undefined;
@@ -730,8 +734,15 @@ export class BuildActions {
 			const taken = sessions.takeConnections(owner, card);
 			if (!taken) return { ok: false, error: CARD_CLOSED };
 			const { session, project, changes, seen } = taken;
+			const signedIn: [string, Cli[]][] = [];
 			try {
-				const { plan, from } = await this.#planned(project, changes);
+				let { plan, from } = await this.#planned(project, changes);
+				// Every agent signs out of a server it removes first, as in Settings; then all of it is worked out again.
+				const leaving = "error" in plan || plan.seen !== seen ? [] : changes.filter(({ action, name }) => action === "remove" && from.servers.servers.some((s) => s.name === name && signsInTo(s)));
+				if (leaving.length && sessions.connectionsHeld(session, card)) {
+					for (const { name } of leaving) signedIn.push([name, await this.#o.signOut(name)]);
+					({ plan, from } = await this.#planned(project, changes));
+				}
 				if (!sessions.connectionsHeld(session, card)) return { ok: false, error: CARD_CLOSED };
 				if ("error" in plan || plan.seen !== seen) {
 					sessions.endConnections(session, card, "stale");
@@ -743,7 +754,11 @@ export class BuildActions {
 				throw error;
 			}
 			for (const { name } of changes) if (!isConnectorName(name)) sessions.serverChanged(name);
-			sessions.endConnections(session, card, "approved", [...new Set(changes.flatMap((c) => c.action === "add" && "command" in c ? c.variables : []))]);
+			for (const [name, clis] of signedIn) if (clis.length) sessions.postNotice(session, `Removed ${name}. Lokkit couldn't sign ${clis.map((cli) => CLI_NAMES[cli]).join(" and ")} out of it, so it may still be signed in there.`);
+			const waits = (c: ConnectionRequest) => (c.action === "add" && "command" in c ? c.variables : []);
+			// One that waits for a key stays off, so no agent is asked about its sign-in.
+			sessions.endConnections(session, card, "approved", [...new Set(changes.flatMap(waits))],
+				changes.filter((c) => (c.action === "add" || c.action === "turn_on") && !isConnectorName(c.name) && !waits(c).length).map((c) => c.name));
 			return { ok: true };
 		});
 	}

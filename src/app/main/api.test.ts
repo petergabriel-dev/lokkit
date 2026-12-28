@@ -69,6 +69,8 @@ interface Launch {
 	end(): void;
 	/** Sends an event as the agent would. */
 	emit(event: ChatEvent): void;
+	/** Says how one of the user's MCP servers is. */
+	server(name: string, now: "ready" | "failed" | "signIn"): void;
 }
 
 const SIGN_IN_PAGE = "https://auth.example/authorize?state=hush";
@@ -91,14 +93,14 @@ function setup(t: TestContext, envExtra: (dir: string) => Record<string, string 
 		signing.left++;
 		return { state: async () => "needed", start: async () => ({ address: SIGN_IN_PAGE, done: signing.done.promise }), out: async () => void signing.outs.push(`${cli} ${input.name}`), end: async () => void signing.left-- };
 	};
-	const fake = (cli: Cli): StartDriver => (input, onEvent) => {
+	const fake = (cli: Cli): StartDriver => (input, onEvent, onServer) => {
 		const child = spawn(input.bin, [], { cwd: input.cwd, detached: true, stdio: ["pipe", "ignore", "ignore"] });
 		let exitCode: number | null = null;
 		const exited = new Promise<void>((resolve) => child.on("exit", (code) => {
 			exitCode = code;
 			resolve();
 		}));
-		const launch: Launch = { cli, input, pid: child.pid!, sent: [], extras: [], stops: 0, end: () => child.stdin.end(), emit: onEvent };
+		const launch: Launch = { cli, input, pid: child.pid!, sent: [], extras: [], stops: 0, end: () => child.stdin.end(), emit: onEvent, server: (name, now) => onServer?.(name, now) };
 		launches.push(launch);
 		onEvent({ type: "conversation", id: input.conversation ?? randomUUID() });
 		onEvent({ type: "status", status: "idle" });
@@ -1691,4 +1693,36 @@ test("rule 1: the connections tool over the socket shows a card in the user's ow
 	assert.match((await tool(add("weather"))).text, /Lokkit started this turn/);
 	// The log kept them all, for a replay.
 	assert.deepEqual(store.readConversation(path, started.session.id).map((e) => e.type).filter((type) => type.startsWith("connections")), ["connectionsRefused", "connections", "connectionsEnded"]);
+});
+
+test("a sign-in from the chat, end to end: the approved card and the agent's word on a server ask for it, and signing in says so on both; the page's address is in no event or log", async (t) => {
+	const { home, userData, electron, call, launches, events, until, signing } = setup(t);
+	await electron.request("init", { userData });
+	electron.handle("signin:open", () => true);
+	mkdirSync(join(PROJECT, "out"), { recursive: true });
+	const outside = mkdtempSync(join(PROJECT, "out", "sign-in-e2e-"));
+	t.after(() => rmSync(outside, { recursive: true, force: true }));
+	const { path, store } = await project(outside, home, userData);
+	const started = await call("session:start", 1, { cli: "claude", message: "Please add notes" }, path) as { ok: true; session: { id: string } };
+	const agent = launches[0]!;
+	agent.emit({ type: "status", status: "working" });
+	await toolCall(userData, agent.input.mcp.env.LOKKIT_TOKEN!, "connections", { changes: [{ action: "add", name: "notes", where: "this_project", address: "https://notes.example/mcp" }] });
+	const chat = (type: string) => events.filter((e) => e.event === "session:event").map((e) => (e.payload as { event: { type: string; id: string } }).event).filter((e) => e.type === type);
+	const { id } = chat("connections")[0]!;
+	assert.deepEqual(await call("connections:approve", 1, { id }, path), { ok: true });
+	const end = { type: "connectionsEnded", id, state: "approved" };
+	await until(() => chat("connectionsEnded").length === 2, "the check");
+	assert.deepEqual(chat("connectionsEnded"), [end, { ...end, signIn: ["notes"] }]);
+	// The next message starts an agent that has it; another conversation's agent says it itself.
+	const other = await call("session:start", 1, { cli: "claude", message: "Hello" }, path) as { ok: true; session: { id: string } };
+	launches.at(-1)!.server("notes", "signIn");
+	await until(() => chat("signIn").length === 1, "the line");
+	assert.deepEqual(chat("signIn").map((e) => ({ ...e, id: "" })), [{ type: "signIn", id: "", name: "notes", state: "needed" }]);
+	const signedIn = call("signin:start", 1, { name: "notes", cli: "claude" });
+	signing.done.resolve();
+	assert.deepEqual(await signedIn, { ok: true, state: "signedIn" });
+	await until(() => chat("signIn").length === 2, "the line's change");
+	assert.deepEqual([chat("connectionsEnded").at(-1), { ...chat("signIn")[1]!, id: "" }], [end, { type: "signIn", id: "", name: "notes", state: "signedIn" }]);
+	const kept = [started, other].map((s) => store.readConversation(path, s.session.id));
+	assert.doesNotMatch(JSON.stringify([events, kept]), new RegExp(new URL(SIGN_IN_PAGE).host.replaceAll(".", "\\.")));
 });

@@ -62,8 +62,8 @@ export interface DriverSession {
 	readonly exited: Promise<void>;
 }
 
-/** Told that one of the user's MCP servers started, or didn't. Its error stays in the driver: it can hold what the server printed. */
-export type OnServer = (name: string, ok: boolean) => void;
+/** What became of one of the user's MCP servers as the agent started it. Its error stays in the driver: it can hold what the server printed. */
+export type OnServer = (name: string, now: "ready" | "failed" | "signIn") => void;
 
 export interface ClaudeDeps {
 	/** Every event, already checked by chatEvent. */
@@ -247,7 +247,10 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 		try {
 			for (let tries = 0; tries < 30 && !ended; tries++) {
 				const mine = (await q.mcpServerStatus()).filter((s) => servers.has(s.name));
-				for (const { name, status } of mine) if (status === "connected" || status === "failed") deps.onServer!(name, status === "connected");
+				for (const { name, status } of mine) {
+					const now = { connected: "ready", failed: "failed", "needs-auth": "signIn" }[status as string] as Parameters<OnServer>[1] | undefined;
+					if (now) deps.onServer!(name, now);
+				}
 				if (!mine.some((s) => s.status === "pending")) break;
 				await delay(deps.serverWaitMs ?? 1000, undefined, { ref: false });
 			}

@@ -2038,7 +2038,9 @@ fieldset.settings-part {
 }
 
 /* The server form: a dialog whose fields scroll while its buttons stay in view. */
+/* It holds the focus itself only while Lokkit checks a sign-in: no ring around the whole dialog. */
 .dialog.server-form {
+	outline: none;
 	width: min(var(--size-server-form), calc(100vw - 2 * var(--space-6)));
 	max-height: none;
 	padding: 0;
@@ -5410,6 +5412,30 @@ button.preview-line:active {
 	color: var(--ink);
 	white-space: normal;
 	overflow-wrap: anywhere;
+}
+
+/* A sign-in line (ApprovalCards.md, SignInLine): its words are never cut, and its button goes under them when narrow. */
+.sign-in-line {
+	display: flex;
+	flex: 1;
+	flex-wrap: wrap;
+	gap: var(--space-1) 0;
+	align-items: center;
+	min-width: 0;
+	padding: var(--space-1) 0;
+}
+
+.sign-in-line > p {
+	flex: 1 1 36ch;
+	min-width: 0;
+	margin: 0;
+	padding-right: var(--space-2);
+	overflow-wrap: anywhere;
+}
+
+.sign-in-line .order-beside {
+	margin-left: var(--space-1);
+	white-space: normal;
 }
 
 .order-actions {

@@ -88,11 +88,16 @@ export function conversationRows(events: readonly LoggedEvent[]): ConversationRo
 				break;
 			case "connectionsEnded": {
 				const row = at.get(`connections:${event.id}`);
-				if (row) row.text = row.text.replace(/\([^)]*\)/, `(${CONNECTION_WORDS[event.state]})`) + (event.needs ? `\nThe user still has to add ${event.needs.join(", ")} in Settings.` : "");
+				// Told again once the user has signed in: what they still had to do goes.
+				if (row) row.text = row.text.replace(/\nThe user still has to [\s\S]*$/, "").replace(/\([^)]*\)/, `(${CONNECTION_WORDS[event.state]})`) + (event.needs ? `\nThe user still has to add ${event.needs.join(", ")} in Settings.` : "")
+					+ (event.signIn ? `\nThe user still has to sign in to ${event.signIn.join(", ")}.` : "");
 				break;
 			}
 			case "connectionsRefused":
 				put(`connections:${event.id}`, { kind: "connections", text: `Change to the connections (refused: the user's message didn't name ${event.name})` });
+				break;
+			case "signIn":
+				put(`notice:${event.id}`, { kind: "notice", text: event.state === "needed" ? `${event.name} needs the user to sign in. It didn't work here until then.` : `The user signed in to ${event.name}.` });
 				break;
 			case "notice":
 				put(`notice:${event.id}`, { kind: "notice", text: event.text });

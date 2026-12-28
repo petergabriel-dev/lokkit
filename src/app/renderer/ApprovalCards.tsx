@@ -2,7 +2,7 @@
 // the exact message it holds, and the click names only the card (invariant 10). Every value here is agent-written: plain
 // text through React's escaping, never markup and never a link.
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { ChatRow } from "../main/policy.ts";
+import type { ChatRow, Mode } from "../main/policy.ts";
 import { Icon } from "./Icon.tsx";
 
 export type EmailRow = Extract<ChatRow, { kind: "email" }>;
@@ -96,6 +96,8 @@ export interface ConnectionActions {
 	onApprove(id: string): Promise<unknown>;
 	onDecline(id: string): Promise<unknown>;
 	onOpenSettings(): void;
+	/** Opens the server's sign-in in Settings, and comes back here once it is closed. */
+	onSignIn(server: string): void;
 }
 
 export interface ConnectionCardProps {
@@ -107,7 +109,7 @@ export interface ConnectionCardProps {
 }
 
 /** A change to the user's connections that the agent proposes: every row of it, then one yes or no to all. */
-export function ConnectionCard({ row: { id, changes, state, needs, replayed }, actions, error }: ConnectionCardProps) {
+export function ConnectionCard({ row: { id, changes, state, needs, signIn, replayed }, actions, error }: ConnectionCardProps) {
 	const [busy, setBusy] = useState<"approve" | "decline">();
 	const waiting = state === "waiting" && actions !== undefined;
 	const live = waiting && busy !== "approve";
@@ -119,13 +121,16 @@ export function ConnectionCard({ row: { id, changes, state, needs, replayed }, a
 	const stale = state === "stale" ? "Your connections changed since this was shown. Ask again." : undefined;
 	const shown = stale ?? (live ? error : undefined);
 	return (
-		<ApprovalCard label="Settings change" badge="Settings" title="Change your connections?" end={waiting && busy === "approve" ? "Applying…" : CONNECTION_ENDS[state]} live={live} busy={busy !== undefined} {...(shown ? { error: shown } : {})}
+		<ApprovalCard label="Settings change" badge="Settings" title="Change your connections?" end={waiting && busy === "approve" ? "Applying…" : signIn ? `Approved. ${signIn.length > 1 ? "They need" : "It needs"} you to sign in.` : CONNECTION_ENDS[state]} live={live} busy={busy !== undefined} {...(shown ? { error: shown } : {})}
 			actions={live ? (
 				<>
 					<button type="button" className="button button-primary" aria-disabled={busy !== undefined || undefined} onClick={() => click("approve")}>{changes.length === 1 ? "Approve" : changes.length === 2 ? "Approve both" : "Approve all"}</button>
 					<button type="button" className="button button-quiet" aria-disabled={busy !== undefined || undefined} onClick={() => click("decline")}>Don't change</button>
 				</>
-			) : state === "approved" && actions && !replayed && <button type="button" className="button" onClick={actions.onOpenSettings}>Open Settings</button>}>
+			) : state === "approved" && actions && !replayed && <>
+				{signIn?.map((name, i) => <button key={name} type="button" className={`button${i ? "" : " button-primary"}`} data-sign-in={name} onClick={() => actions.onSignIn(name)}>Sign in to {name}…</button>)}
+				<button key="settings" type="button" className="button" onClick={actions.onOpenSettings}>Open Settings</button>
+			</>}>
 			<ul className="approval-content connection-changes">
 				{changes.map(({ what, where, note }, i) => (
 					<li key={i}>
@@ -151,6 +156,31 @@ export function RefusedLine({ row: { action, name } }: { row: Extract<ChatRow, {
 			<Icon name="circle-alert" size="line" />
 			<span className="order-words">Settings not changed</span>
 			<span className="order-beside">The agent tried to {TRIED[action]} {name}, but your message didn't name it.</span>
+		</div>
+	);
+}
+
+export interface SignInLineProps {
+	row: Extract<ChatRow, { kind: "signIn" }>;
+	mode: Mode;
+	/** Without it, or from an earlier run's log, the line is a record. */
+	onSignIn?(server: string): void;
+}
+
+/** A server that is on needs the user's sign-in for this agent, or has it now: the order line's shape. The agent works on without it. */
+export function SignInLine({ row: { name, state, replayed }, mode, onSignIn }: SignInLineProps) {
+	const needed = state === "needed";
+	return (
+		<div className="order-line" role="status" data-attention={needed || undefined}>
+			<Icon name={needed ? "circle-alert" : "check"} size="line" />
+			<div className="sign-in-line">
+				<p>
+					<span className="order-words">{needed ? <><span translate="no">{name}</span> needs you to sign in</> : <>Signed in to <span translate="no">{name}</span></>}</span>{" "}
+					{/* A Build's agent keeps the servers it started with. */}
+					<span className="order-beside">{needed ? "It won't work here until you do." : mode === "build" ? "It works when this Build's agent next starts." : "It works from your next message."}</span>
+				</p>
+				{needed && onSignIn && !replayed && <button type="button" className="button" aria-label={`Sign in to ${name}…`} data-sign-in={name} onClick={() => onSignIn(name)}>Sign in…</button>}
+			</div>
 		</div>
 	);
 }
