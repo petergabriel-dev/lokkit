@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import type { AgentStatus, AuthStatus, BuildView, ChatEvent, Cli, MenuCommand, ModelOption, OfferResult, OpenProjectResult, OrderView, ProjectInfo, ProjectStateView, SessionInfo, SessionResult, SettingsSection } from "../main/policy.ts";
+import type { AgentStatus, AppSettingsView, AuthStatus, BuildView, ChatEvent, Cli, MenuCommand, ModelOption, OfferResult, OpenProjectResult, OrderView, ProjectInfo, ProjectStateView, SessionInfo, SessionResult, SettingsSection } from "../main/policy.ts";
 import type { RecentProjects } from "../main/opening.ts";
 import type { CommandName } from "../main/copy.ts";
 import { Agents, type AgentStatuses } from "./Agents.tsx";
@@ -139,6 +139,14 @@ export function App() {
 	/** What is open on the page and may not be saved: asked before the page closes or changes. */
 	const settingsHold = useRef<SettingsHold>(null);
 	const [saved, setSaved] = useState<RecentProjects>();
+	/** The whole app's settings: read once, then after a change in any tab. */
+	const [appSettings, setAppSettings] = useState<AppSettingsView>();
+	useEffect(() => {
+		const off = window.lokkit.onSettings(setAppSettings);
+		// A change told meanwhile is newer.
+		void window.lokkit.getSettings().then((read) => read.ok && setAppSettings((now) => now ?? read.settings));
+		return off;
+	}, []);
 	const settingsFrom = useRef<Element>(null);
 	// M11c: each conversation Composer's field, by session key, for the File menu's Save as Snippet….
 	const fields = useRef(new Map<string, FieldHandle>());
@@ -1439,7 +1447,7 @@ export function App() {
 	};
 	const settingsPage = settings && (
 		<Settings section={settings.section} projects={saved?.error !== undefined && !saved.projects.length ? undefined : saved?.projects} error={saved?.error} projectKey={settings.project ?? saved?.selected ?? saved?.projects[0]?.key}
-			project={window.lokkit} snippets={snippetsApi} snippetText={settings.snippet} hold={settingsHold}
+			app={appSettings} onSet={window.lokkit.setSetting} project={window.lokkit} snippets={snippetsApi} snippetText={settings.snippet} hold={settingsHold}
 			onSection={(section) => leaving(() => showSection(section))}
 			onProject={(key) => setSettings((now) => now && { ...now, project: key })} onClose={closeSettings}
 			agents={{ ...agentSetup, onSignIn: withoutSending(agentSetup.onSignIn), onCheckAgain: withoutSending(agentSetup.onCheckAgain) }} />

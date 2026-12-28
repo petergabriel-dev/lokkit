@@ -4,14 +4,15 @@ import { test } from "node:test";
 import { SETTINGS_SECTIONS } from "../main/policy.ts";
 import { iconWords, render } from "./render.ts";
 
-const { AWAY_ERROR, CommandPart, DefaultsSection, lastSection, parseAway, rememberSection, Segmented, Settings, SnippetsSection } = await import("./Settings.tsx");
+const { AWAY_ERROR, CommandPart, DefaultsSection, GeneralSection, lastSection, parseAway, rememberSection, Segmented, Settings, SnippetsSection } = await import("./Settings.tsx");
 
 const nothing = () => {};
 type Props = Parameters<typeof Settings>[0];
 const SNIPPETS = Object.fromEntries(["list", "read", "create", "save", "remove", "reveal"].map((name) => [name, async () => ({ ok: false, error: "" })])) as unknown as Props["snippets"];
 const PROJECTS = [{ key: "a", name: "tidepool", path: "~/tidepool" }, { key: "b", name: "ledger", path: "~/ledger" }];
+const START = { appearance: "system", keepAwake: false, quiet: [] } as const;
 const draw = (more: Partial<Props> = {}) => iconWords(render(Settings, {
-	section: "agents", projects: PROJECTS, projectKey: "a", onSection: nothing, onProject: nothing, onClose: nothing,
+	section: "agents", app: START, onSet: async () => ({ ok: false, error: "" }), projects: PROJECTS, projectKey: "a", onSection: nothing, onProject: nothing, onClose: nothing,
 	agents: { agents: { claude: { signedIn: true, version: "2.1.346" }, codex: { signedIn: false } }, logins: {}, onSignIn: nothing, onCancel: nothing, onCheckAgain: nothing, onCopy: async () => true },
 	project: { getConnections: async () => ({ ok: false, error: "" }), setConnection: async () => ({ ok: false, error: "" }), projectSettings: async () => ({ ok: false, error: "" }), setDefaults: async () => ({ ok: false, error: "" }), setSetupCommand: async () => ({ ok: false, error: "" }) },
 	snippets: SNIPPETS, hold: { current: null },
@@ -26,13 +27,13 @@ test("the page: a named list of sections beside a main named by its one h1, and 
 	assert.match(html, /<main class="pane settings-main" aria-labelledby="settings-title"><header class="settings-head"><h1 id="settings-title">Agents<\/h1><span class="settings-everywhere">For all projects<\/span>/);
 	assert.equal(html.split("<h1").length, 2);
 	assert.match(html, />\[x\] Close settings<\/button>/);
-	assert.deepEqual(rows(html), ["[Agents]", "Connections", "Defaults", "Builds", "Snippets"]);
+	assert.deepEqual(rows(html), ["General", "[Agents]", "Connections", "Defaults", "Builds", "Snippets"]);
 	assert.doesNotMatch(html, /style=/);
 });
 
 test("D14: with no saved project the project sections aren't listed, and one asked for falls back to the first", () => {
-	assert.deepEqual(rows(draw({ section: "defaults", projects: [] })), ["[Agents]", "Snippets"]);
-	assert.deepEqual(rows(draw({ section: "defaults", projects: undefined })), ["Agents", "Connections", "[Defaults]", "Builds", "Snippets"], "not while the list is being read");
+	assert.deepEqual(rows(draw({ section: "defaults", projects: [] })), ["[General]", "Agents", "Snippets"]);
+	assert.deepEqual(rows(draw({ section: "defaults", projects: undefined })), ["General", "Agents", "Connections", "[Defaults]", "Builds", "Snippets"], "not while the list is being read");
 });
 
 test("a project section: the Project select, two of one name told apart by their folders; Loading…, or why the list wasn't read", () => {
@@ -41,6 +42,19 @@ test("a project section: the Project select, two of one name told apart by their
 	assert.doesNotMatch(html, /For all projects/);
 	assert.match(html, /<p class="muted" role="status">Loading…<\/p>/);
 	assert.match(draw({ section: "builds", projects: undefined, projectKey: undefined, error: "Lokkit can't read it." }), /<p class="error" role="alert">Lokkit can&#x27;t read it\.<\/p>/);
+});
+
+test("General: Appearance is never filled, Keep the Mac awake fills for On; the file's error shows above, and Loading… before the values come", () => {
+	const general = (more: object = {}) => render(GeneralSection, { ...START, onSet: async () => ({ ok: false, error: "" }), ...more } as unknown as Parameters<typeof GeneralSection>[0]);
+	const html = general();
+	assert.equal(words(html), "|Appearance|Match the Mac|Light|Dark|Keep the Mac awake|While an agent is working. The screen can still turn off, and closing the lid works as usual.|Off|On|");
+	assert.deepEqual([...html.matchAll(/role="radiogroup" aria-label="([^"]+)"/g)].map((m) => m[1]), ["Appearance", "Keep the Mac awake"]);
+	const chosen = (html: string) => [...html.matchAll(/aria-checked="true"([^>]*)>([^<]+)</g)].map(([, attrs, label]) => `${label}${attrs!.includes("data-on") ? " (filled)" : ""}`);
+	assert.deepEqual(chosen(html), ["Match the Mac", "Off"]);
+	assert.deepEqual(chosen(general({ appearance: "dark", keepAwake: true })), ["Dark", "On (filled)"]);
+	assert.doesNotMatch(html, /role="alert"/);
+	assert.match(general({ error: "Lokkit couldn't read your settings." }), /^<p class="error" role="alert">Lokkit couldn&#x27;t read your settings\.<\/p><div class="settings-part">/);
+	assert.match(draw({ section: "general", app: undefined }), /<p class="muted" role="status">Loading…<\/p>/);
 });
 
 const MODELS = { codex: [{ id: "gpt-6", label: "GPT-6", efforts: ["low", "high"] }], claude: [{ id: "opus", label: "Opus", efforts: [] }] };

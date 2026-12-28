@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import type { Cli, ConnectionScope, DefaultsResult, McpAllowlistResult, McpServersResult, ProjectSettingsResult, SettingsSection, SetupCommandResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved } from "../main/policy.ts";
+import type { AppSetting, AppSettingsResult, AppSettingsView, Cli, ConnectionScope, DefaultsResult, McpAllowlistResult, McpServersResult, ProjectSettingsResult, SettingsSection, SetupCommandResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved } from "../main/policy.ts";
 import type { RecentProject } from "../main/store.ts";
 import { AgentList, type AgentListProps } from "./Agents.tsx";
 import { Icon, IconButton } from "./Icon.tsx";
@@ -9,6 +9,7 @@ import { changedOutside, cleanName, copyName, deletedOutside, discardQuestion, n
 
 /** The sections there are, in order (Settings.md). `project`: it shows one project's settings, so it needs a saved one (D14). */
 const SECTIONS: readonly { id: SettingsSection; label: string; project?: boolean }[] = [
+	{ id: "general", label: "General" },
 	{ id: "agents", label: "Agents" },
 	{ id: "connections", label: "Connections", project: true },
 	{ id: "defaults", label: "Defaults", project: true },
@@ -66,6 +67,9 @@ export interface SettingsProps {
 	onSection(section: SettingsSection): void;
 	onProject(key: string): void;
 	onClose(): void;
+	/** The whole app's settings; undefined until they're read. */
+	app: AppSettingsView | undefined;
+	onSet(setting: AppSetting): Promise<AppSettingsResult>;
 	agents: Omit<AgentListProps, "rest">;
 	project: ProjectSettingsApi;
 	snippets: SnippetsApi;
@@ -76,7 +80,7 @@ export interface SettingsProps {
 }
 
 /** The Settings page (Settings.md): it covers the project, which stays mounted and running behind it. */
-export function Settings({ section, projects, error, projectKey, onSection, onProject, onClose, agents, project, snippets, snippetText, hold }: SettingsProps) {
+export function Settings({ section, projects, error, projectKey, onSection, onProject, onClose, app, onSet, agents, project, snippets, snippetText, hold }: SettingsProps) {
 	const nav = useRef<HTMLElement>(null);
 	const listed = SECTIONS.filter((s) => !s.project || !projects || projects.length > 0);
 	const shown = listed.find((s) => s.id === section) ?? listed[0]!;
@@ -124,6 +128,7 @@ export function Settings({ section, projects, error, projectKey, onSection, onPr
 				{/* Afresh for each section and project: its values are read again, and it scrolls from the top. */}
 				<div className="settings-body" key={shown.project ? `${shown.id}:${projectKey}` : shown.id}>
 					<div className="settings-column">
+						{shown.id === "general" && (app ? <GeneralSection {...app} onSet={onSet} /> : <Unread error={undefined} />)}
 						{shown.id === "agents" && <AgentsSection {...agents} />}
 						{shown.id === "snippets" && <SnippetsSection snippets={snippets} initialText={snippetText} hold={hold} />}
 						{shown.project && (projectKey === undefined ? <Unread error={error} /> : shown.id === "connections" ? <ConnectionsSection projectKey={projectKey} api={project} />
@@ -155,6 +160,59 @@ export function Part({ title, about, action, children, as: Tag = "section", busy
 			</div>
 			{children}
 		</Tag>
+	);
+}
+
+const OFF_ON = [{ value: "off", label: "Off" }, { value: "on", label: "On" }] as const;
+const APPEARANCES = [{ value: "system", label: "Match the Mac" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }] as const;
+
+/** One setting: its name, a line about it, and its choices at the right. */
+const SettingRow = ({ name, line, children }: { name: string; line?: string; children: ReactNode }) => (
+	<li className="settings-row">
+		<div className="settings-row-name">
+			<p>{name}</p>
+			{line && <p className="settings-row-line">{line}</p>}
+		</div>
+		{children}
+	</li>
+);
+
+const OffOn = ({ name, on, onPick }: { name: string; on: boolean; onPick(on: boolean): Promise<unknown> }) => (
+	<Segmented name={name} options={OFF_ON} value={on ? "on" : "off"} on={(value) => value === "on"} onPick={(value) => onPick(value === "on")} />
+);
+
+type AppSectionProps = AppSettingsView & Pick<SettingsProps, "onSet">;
+
+/** Saves one of the whole app's settings. The page shows the new value once every tab is told of it, so a failed save changes nothing. */
+function useSet({ error, onSet }: Pick<AppSectionProps, "error" | "onSet">) {
+	const [failed, setFailed] = useState<string>();
+	const said = failed ?? error;
+	return {
+		set: async (setting: AppSetting) => {
+			setFailed(undefined);
+			const result = await reached(onSet(setting));
+			if (!result.ok) setFailed(result.error);
+		},
+		alert: said && <p className="error" role="alert">{said}</p>,
+	};
+}
+
+export function GeneralSection({ appearance, keepAwake, ...rest }: AppSectionProps) {
+	const { set, alert } = useSet(rest);
+	return (
+		<>
+			{alert}
+			<div className="settings-part">
+				<ul aria-label="General">
+					<SettingRow name="Appearance">
+						<Segmented name="Appearance" options={APPEARANCES} value={appearance} on={() => false} onPick={(value) => set({ name: "appearance", value })} />
+					</SettingRow>
+					<SettingRow name="Keep the Mac awake" line="While an agent is working. The screen can still turn off, and closing the lid works as usual.">
+						<OffOn name="Keep the Mac awake" on={keepAwake} onPick={(value) => set({ name: "keepAwake", value })} />
+					</SettingRow>
+				</ul>
+			</div>
+		</>
 	);
 }
 

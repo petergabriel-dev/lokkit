@@ -2221,10 +2221,24 @@ test("settings.json: settings:set takes exactly { name, value } with a value tha
 		{ name: "version", value: 2 }, { name: "__proto__", value: {} }, { name: "constructor", value: true }, { name: 7, value: true },
 	]) assert.equal(parseAppSetting(bad), null, JSON.stringify(bad));
 	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
-	assert.ok(main.includes('peer.on("settings:changed", (settings) => {\n\t\tfor (const tab of tabs.all()) send(tab.id, "settings:changed", settings);\n\t});'), "no filter by project or by selection");
+	assert.ok(main.includes('peer.on("settings:changed", (settings) => {\n\t\tapplySettings(settings as AppSettings);\n\t\tfor (const tab of tabs.all()) send(tab.id, "settings:changed", settings);\n\t});'), "no filter by project or by selection");
 	for (const method of ["settings:get", "settings:set"]) assert.ok(!main.includes(`"${method}"`), `${method} is named in main.ts only through WINDOW_METHODS`);
 	const preload = readFileSync(join(REPO, "src/app/preload/preload.ts"), "utf8");
 	assert.ok(preload.includes('subscribe("settings:changed", callback)'));
+});
+
+test("General: the theme is set from init's answer before the first window, and one blocker is updated on every change and let go at quit", () => {
+	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
+	assert.ok(main.includes("if (!result.ok) return result.error;\n\t\tapplySettings(result.settings);"));
+	assert.ok(main.indexOf("await startServer();") < main.indexOf("createWindow(await opening.last());"));
+	assert.ok(main.includes("nativeTheme.themeSource = next.appearance;"));
+	assert.equal(main.match(/powerSaveBlocker\.start\("prevent-app-suspension"\)/g)?.length, 1);
+	assert.equal(main.match(/powerSaveBlocker\.(start|stop)/g)?.length, 2, "only KeepAwake's two calls");
+	assert.ok(main.includes("awake.update(settings.keepAwake && tabs.working() && !quitting);"));
+	assert.ok(main.includes("quitting = true;\n\t\tupdateAwake();\n\t\tvoid (server"));
+	assert.ok(main.includes("tabs.clear();\n\t\tupdateAwake();"));
+	const strip = main.slice(main.indexOf("function sendStrip("), main.indexOf("\n}", main.indexOf("function sendStrip(")));
+	assert.ok(strip.indexOf("updateAwake();") > 0 && strip.indexOf("updateAwake();") < strip.indexOf("const shown"), "with or without a window");
 });
 
 test("settings: the Lokkit menu is written out in macOS's order with Settings… ⌘, after About; the menu and the gear send one command, and a picked tab closes Settings", () => {

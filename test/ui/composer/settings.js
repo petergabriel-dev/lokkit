@@ -31,7 +31,7 @@ async page => {
   await load("empty");
   await field.click(); await page.keyboard.type("Fix the header"); await page.keyboard.press("ArrowLeft"); await page.keyboard.press("ArrowLeft");
   await toggle();
-  check("opens over the project, on its section's row", [await open(), await appShown(), await focus(), await title(), await reported()], [1, false, "Agents", "Agents", true]);
+  check("opens over the project, on its section's row", [await open(), await appShown(), await focus(), await title(), await reported()], [1, false, "General", "General", true]);
   check("fills the page", await page.locator(".settings").evaluate((el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width === innerWidth, r.height === innerHeight]; }), [0, 0, true, true]);
   await toggle();
   check("the gear again closes it, and the draft has the focus", [await open(), await appShown(), await typed(), await field.evaluate((el) => el === document.activeElement), await reported()], [0, true, "Fix the header", true, false]);
@@ -87,9 +87,31 @@ async page => {
   await page.keyboard.press("Escape"); await wait();
   check("which comes back", [await open(), await page.locator(".open-project").isVisible()], [0, true]);
 
+  // ── General ──
+  const group = (name) => page.getByRole("radiogroup", { name, exact: true });
+  const picked = (name) => group(name).locator('[aria-checked="true"]').evaluate((el) => `${el.textContent}${el.hasAttribute("data-on") ? " (filled)" : ""}`);
+  const alert = () => page.locator(".settings [role=alert]").allTextContents();
+  const app = () => page.evaluate(() => window.lk.app);
+  const answerSet = (value) => page.evaluate((value) => { window.lk.answers.setSetting = value; }, value);
+  await load(); await toggle("general"); await wait();
+  check("General: the start values", [await title(), await picked("Appearance"), await picked("Keep the Mac awake"), await alert()], ["General", "Match the Mac", "Off", []]);
+  await group("Appearance").locator('[tabindex="0"]').focus(); await page.keyboard.press("ArrowRight"); await wait(150); await page.keyboard.press("ArrowRight"); await wait(150);
+  check("the arrows pick, and each save is one setting", [await picked("Appearance"), await focus(), await page.evaluate(() => window.lk.calls.filter((c) => c.name === "setSetting").map((c) => c.args))], ["Dark", "Dark", [[{ name: "appearance", value: "light" }], [{ name: "appearance", value: "dark" }]]]);
+  await group("Keep the Mac awake").getByRole("radio", { name: "On", exact: true }).click(); await wait(150);
+  check("Keep the Mac awake goes on, and the other stays", [await picked("Keep the Mac awake"), await app()], ["On (filled)", { appearance: "dark", keepAwake: true, quiet: [] }]);
+  await answerSet({ ok: false, error: "Lokkit couldn't save that. Nothing changed." });
+  await group("Appearance").getByRole("radio", { name: "Light", exact: true }).click(); await wait(150);
+  check("a failed save says so, and nothing changes", [await picked("Appearance"), await alert(), (await app()).appearance], ["Dark", ["Lokkit couldn't save that. Nothing changed."], "dark"]);
+  await group("Appearance").getByRole("radio", { name: "Light", exact: true }).click(); await wait(150);
+  check("the next save clears it", [await picked("Appearance"), await alert()], ["Light", []]);
+  await page.evaluate(() => window.lk.tell({ appearance: "system", keepAwake: false, quiet: [] })); await wait();
+  check("a change in another tab shows at once", [await picked("Appearance"), await picked("Keep the Mac awake")], ["Match the Mac", "Off"]);
+  await page.evaluate(() => window.lk.tell({ appearance: "system", keepAwake: false, quiet: [], error: "Lokkit couldn't read your settings, so it's using the start values. Your next change replaces the file." })); await wait();
+  check("a file that couldn't be read says so", await alert(), ["Lokkit couldn't read your settings, so it's using the start values. Your next change replaces the file."]);
+
   // ── Agents ──
   await load("signedout=codex");
-  await toggle();
+  await toggle("agents");
   check("the agents", await page.locator("[data-agent]").evaluateAll((rows) => rows.map((r) => r.innerText.replace(/\n+/g, "|"))), ["Claude Code|2.1.346|Signed in", "Codex|Not signed in|Sign in…"]);
   await page.evaluate(() => { window.lk.delay = 200; }); await press("Check again", 60);
   check("Check again checks both, and says so", [await count("authStatus"), await focus(), await button("Checking…").getAttribute("aria-busy")], [4, "Checking…", "true"]);
@@ -105,7 +127,7 @@ async page => {
   await page.evaluate(() => { window.lk.answers.startSession = { ok: false, error: "Not signed in.", signedOut: true }; });
   await field.click(); await page.keyboard.type("Fix the header"); await press("Send", 200);
   const refused = await starts();
-  await toggle(); await press("Sign in: Claude Code"); await page.evaluate(() => window.lk.signed("claude")); await wait(200);
+  await toggle("agents"); await press("Sign in: Claude Code"); await page.evaluate(() => window.lk.signed("claude")); await wait(200);
   await page.keyboard.press("Escape"); await wait();
   check("a sign-in here never sends the kept draft", [refused, await starts(), await typed()], [1, 1, "Fix the header"]);
 
@@ -196,7 +218,7 @@ async page => {
   check("a project that can't be read says why", await alerts(), ["Lokkit no longer has that project saved."]);
   await load("open=none"); await menu({ type: "close-settings" });
   await toggle("defaults"); await wait();
-  check("with no saved project, only what's for all projects", await page.locator(".settings-nav-row").allTextContents(), ["Agents", "Snippets"]);
+  check("with no saved project, only what's for all projects", await page.locator(".settings-nav-row").allTextContents(), ["General", "Agents", "Snippets"]);
   } catch (error) {
     check(`the script ran to its end (${String(error).slice(0, 300)})`, "threw", "no error");
   }

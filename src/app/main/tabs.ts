@@ -80,6 +80,24 @@ export interface TabCalls<V> {
 	closeView(view: V): void;
 }
 
+/** Keep the Mac awake: one blocker at most, held only while it's wanted. main.ts passes Electron's in. */
+export class KeepAwake {
+	readonly #calls: { start(): number; stop(id: number): void };
+	#held: number | undefined;
+
+	constructor(calls: { start(): number; stop(id: number): void }) {
+		this.#calls = calls;
+	}
+
+	update(wanted: boolean): void {
+		if (wanted) this.#held ??= this.#calls.start();
+		else if (this.#held !== undefined) {
+			this.#calls.stop(this.#held);
+			this.#held = undefined;
+		}
+	}
+}
+
 export class Tabs<V> {
 	readonly #calls: TabCalls<V>;
 	readonly #tabs: Tab<V>[] = [];
@@ -96,6 +114,17 @@ export class Tabs<V> {
 	/** Every tab, open or closed. */
 	all(): readonly Tab<V>[] {
 		return this.#tabs;
+	}
+
+	/** Whether an agent works in any tab, open or closed. */
+	working(): boolean {
+		return this.#tabs.some((t) => t.report.working);
+	}
+
+	/** Its page crashed, which ended its sessions: nothing works there now, and no page is left to say so. */
+	crashed(id: number): void {
+		const tab = this.get(id);
+		if (tab) tab.report = { ...tab.report, working: false, agents: [] };
 	}
 
 	/** The open tabs, in strip order. */

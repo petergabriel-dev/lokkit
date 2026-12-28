@@ -20,6 +20,8 @@ async page => {
   };
   // Each state: its name, the fixture's query, the section, and what to do there.
   const states = [
+    ["general", "", "general"],
+    ["general-on", "", "general", async () => { await page.evaluate(() => window.lk.tell({ appearance: "dark", keepAwake: true, quiet: [], error: "Lokkit couldn't read your settings, so it's using the start values. Your next change replaces the file." })); }],
     ["agents", "signedout=codex", "agents"],
     ["agents-help", "signedout=claude&missing=codex", "agents", () => button("How to install Codex").click()],
     ["connections", "", "connections"],

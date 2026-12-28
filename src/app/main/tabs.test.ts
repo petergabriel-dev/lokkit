@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { ProjectInfo, TabReport } from "./policy.ts";
-import { ANNOUNCE, fromRecent, QUIET, Tabs } from "./tabs.ts";
+import { ANNOUNCE, fromRecent, KeepAwake, QUIET, Tabs } from "./tabs.ts";
 
 const project = (name: string): ProjectInfo => ({ path: `/Users/me/${name}`, name });
 
@@ -466,4 +466,45 @@ test("settings: a project under Settings is out of view: its tab says what needs
 	assert.equal(tabs.state(a), "finished", "showing the window isn't looking at a covered project");
 	tabs.apply(a.id, r(), 0);
 	assert.deepEqual([tabs.inView(a), tabs.state(a), a.finished], [true, "", false]);
+});
+
+test("Keep the Mac awake: one blocker at most, held only while the switch is on and an agent works in any tab, open or closed", () => {
+	const { tabs } = setup();
+	const calls: string[] = [];
+	let next = 0;
+	const awake = new KeepAwake({ start: () => (calls.push(`start ${next}`), next++), stop: (id) => calls.push(`stop ${id}`) });
+	let on = true;
+	const update = () => awake.update(on && tabs.working());
+	const [a, b] = [tabs.add(project("a")), tabs.add(project("b"))];
+	const report = (id: number, working: boolean) => {
+		tabs.apply(id, { ...QUIET, working, agents: working ? ["codex"] : [] }, 0);
+		update();
+	};
+	update();
+	assert.deepEqual(calls, [], "nothing works");
+	report(a.id, true);
+	report(b.id, true);
+	report(a.id, true);
+	assert.deepEqual(calls, ["start 0"], "never two; the first blocker's id is 0, and still counts as held");
+	tabs.close(b.id, 0);
+	report(a.id, false);
+	assert.equal(b.open, false);
+	assert.deepEqual(calls, ["start 0"], "a closed tab's agent works on");
+	report(b.id, false);
+	assert.deepEqual(calls, ["start 0", "stop 0"]);
+	update();
+	assert.deepEqual(calls, ["start 0", "stop 0"], "released once");
+	report(a.id, true);
+	on = false;
+	update();
+	assert.deepEqual(calls, ["start 0", "stop 0", "start 1", "stop 1"], "the switch goes off");
+	on = true;
+	update();
+	tabs.crashed(a.id);
+	update();
+	assert.deepEqual(calls.slice(4), ["start 2", "stop 2"], "a page that crashed can't say its agents ended");
+	report(a.id, true);
+	tabs.clear();
+	update();
+	assert.deepEqual(calls.slice(6), ["start 3", "stop 3"]);
 });

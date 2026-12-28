@@ -5,7 +5,7 @@
 // open windows, and gets no permissions. Every IPC message is checked: a project request must come from a
 // tab's own page, carry a valid payload, and touch only that tab's sessions; a strip request only from the
 // strip (invariant 10).
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, WebContentsView, webContents, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerSaveBlocker, session, shell, WebContentsView, webContents, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { spawn } from "node:child_process";
 import { lstat, open, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -14,15 +14,16 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
 	ATTACHMENT_LIMITS, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseNoteAction, parseSwitchMenu, parseTabId, parseTabReport, parseThumb, refused, REFUSED, STRIP_HEIGHT, switchMenuItems,
-	viewOptions, WINDOW_METHODS, windowOptions, withoutTelemetry,
-	type AttachmentKind, type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type WindowMethod,
+	START_SETTINGS, viewOptions, WINDOW_METHODS, windowOptions, withoutTelemetry,
+	type AppSettings, type AttachmentKind, type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type WindowMethod,
 } from "./policy.ts";
 import { parseCopy } from "./copy.ts";
+import type { InitResult } from "./api.ts";
 import { Notifier } from "./notify.ts";
 import { Opening, type RecentProjects } from "./opening.ts";
 import { Peer, processPort } from "./rpc.ts";
 import type { Orphan, RecentProject } from "./store.ts";
-import { fromRecent, QUIET, tabLabel, Tabs, type NoteKind, type Recent, type Tab } from "./tabs.ts";
+import { fromRecent, KeepAwake, QUIET, tabLabel, Tabs, type NoteKind, type Recent, type Tab } from "./tabs.ts";
 import type { OverlayView, TabsView } from "../preload/strip.ts";
 // ponytail: readLoginPath lives in sessions.ts, so its chunk (and the Agent SDK it imports) still loads
 // in this process, as before M8a. Moving readLoginPath out of sessions.ts would drop it.
@@ -82,6 +83,19 @@ let loginPathNote: string | undefined;
 let server: Peer | undefined;
 // Set when the app quits, so the server's exit then is expected.
 let quitting = false;
+
+// The whole app's settings, as the server last said: from its start, before the first window, and after each change.
+let settings: Readonly<AppSettings> = START_SETTINGS;
+// The screen can still turn off, and closing the lid sleeps the Mac as usual.
+const awake = new KeepAwake({ start: () => powerSaveBlocker.start("prevent-app-suspension"), stop: (id) => void powerSaveBlocker.stop(id) });
+const updateAwake = () => awake.update(settings.keepAwake && tabs.working() && !quitting);
+
+/** Every page follows the theme at once: tokens.css reads prefers-color-scheme. */
+function applySettings(next: AppSettings): void {
+	settings = next;
+	nativeTheme.themeSource = next.appearance;
+	updateAwake();
+}
 
 // Notifications from Lokkit's own Build state (ADR-0019): a banner while no Lokkit window is focused,
 // an informational bounce, and a badge (best effort: macOS shows it only with notification permission).
@@ -168,6 +182,7 @@ async function startServer(): Promise<string | undefined> {
 	});
 	// The whole app's settings changed: every tab shows them, whatever its project.
 	peer.on("settings:changed", (settings) => {
+		applySettings(settings as AppSettings);
 		for (const tab of tabs.all()) send(tab.id, "settings:changed", settings);
 	});
 	// A Build or (M9b) planner event, as Lokkit's own text: only for a project in a tab, open or closed.
@@ -191,8 +206,10 @@ async function startServer(): Promise<string | undefined> {
 	child.on("error", (error) => lost(`couldn't run: ${errorText(error)}`));
 	child.on("exit", (code, signal) => lost(`ended unexpectedly (${signal ?? `exit code ${code}`})`));
 	try {
-		const result = await peer.request("init", { userData: USER_DATA, packaged: app.isPackaged, ...(loginPathNote !== undefined ? { pathNote: loginPathNote } : {}) }) as { ok: boolean; error?: string };
-		return result.ok ? undefined : result.error ?? "the server refused to start";
+		const result = await peer.request("init", { userData: USER_DATA, packaged: app.isPackaged, ...(loginPathNote !== undefined ? { pathNote: loginPathNote } : {}) }) as InitResult;
+		if (!result.ok) return result.error;
+		applySettings(result.settings);
+		return undefined;
 	} catch (error) {
 		return errorText(error);
 	}
@@ -236,6 +253,8 @@ function tabsView(announce?: string): TabsView {
 
 /** Sends the strip its tabs, never moving the focus: a tab that comes back doesn't take it (D1). */
 function sendStrip(announce?: string): void {
+	// Every change to a tab's state comes here.
+	updateAwake();
 	const shown = live();
 	if (shown && !shown.webContents.isDestroyed()) shown.webContents.send("tabs:view", tabsView(announce));
 	// An open list follows the tabs: a Stop, a close or a return shows there at once.
@@ -422,7 +441,11 @@ function createView(id: number): WebContentsView {
 	contents.on("did-start-navigation", (event) => {
 		if (event.isMainFrame && !event.isSameDocument) ownerClosed(id, false);
 	});
-	contents.on("render-process-gone", () => ownerClosed(id, false));
+	contents.on("render-process-gone", () => {
+		ownerClosed(id, false);
+		tabs.crashed(id);
+		sendStrip();
+	});
 	contents.on("did-finish-load", focusSelected);
 	live()?.contentView.addChildView(view);
 	void contents.loadFile(INDEX);
@@ -514,6 +537,7 @@ function createWindow(project?: ProjectInfo): void {
 		closeOverlay();
 		// Every tab's agents stop. The views' pages outlive the window, so each is closed.
 		tabs.clear();
+		updateAwake();
 	});
 	void shown.loadFile(STRIP);
 	selectTab(addTab(project ?? null));
@@ -1066,6 +1090,7 @@ function start(): void {
 		event.preventDefault();
 		if (quitting) return;
 		quitting = true;
+		updateAwake();
 		void (server && !server.closed ? server.request("shutdown") : Promise.resolve()).catch(() => {}).finally(() => app.exit(0));
 	});
 }

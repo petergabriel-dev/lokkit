@@ -14,7 +14,7 @@
 // Orders: window.lk.orders(phase, extra) gives the header conversation a finished Build, a Build request and its closed
 // planner, each with an order in that phase (OrderLine.md's table), and sends them; extra changes each order.
 import { snippetsApi } from "./store.ts";
-import type { McpServerView, AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
+import type { AppSetting, AppSettingsView, McpServerView, AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
 import type { RecentProjects } from "../../../src/app/main/opening.ts";
 import type { ChatEvent, OpenProjectResult, OrderPhase, OrderView, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
 import type { SectionDiff } from "../../../src/app/main/plans.ts";
@@ -252,6 +252,7 @@ function fixture() {
 		push: () => say("state", structuredClone(state)),
 		agents, usage, git: params.get("git"),
 		settings: { ["1".padStart(32, "0")]: { defaults: { home: { cli: "claude", model: "opus", effort: "high" } }, setupCommand: "npm ci", allowed: ["playwright", "tide-gauges"] } } as Record<string, { defaults?: object; setupCommand?: string; allowed?: string[] }>,
+		app: { appearance: "system", keepAwake: false, quiet: [] } as AppSettingsView,
 		servers: [
 			{ name: "chrome-devtools", clis: ["claude", "codex"], command: "npx chrome-devtools-mcp@latest" },
 			{ name: "playwright", clis: ["claude"], command: "npx @playwright/mcp@latest" },
@@ -267,6 +268,11 @@ function fixture() {
 		exit: (id: string, code: number | null = 1) => {
 			open.delete(id);
 			say("exit", id, code);
+		},
+		// The whole app's settings, changed by another tab.
+		tell: (settings: AppSettingsView) => {
+			lk.app = settings;
+			say("settings", settings);
 		},
 		menu: (command: unknown) => say("menu", command),
 		opened: (id: string) => {
@@ -296,6 +302,14 @@ function fixture() {
 	const own: Record<string, (...args: any[]) => unknown> = {
 		getProject: () => project,
 		recentProjects: () => recents(kind ?? "saved"),
+		// The whole app's settings: a save tells every tab, this one too.
+		getSettings: () => ({ ok: true, settings: lk.app }),
+		setSetting: ({ name, value }: AppSetting) => {
+			const { error: _, ...kept } = lk.app;
+			lk.app = { ...kept, [name]: value };
+			say("settings", lk.app);
+			return { ok: true, settings: lk.app };
+		},
 		// Settings, by project key: what a save there would keep. A script steers one answer with lk.answers.
 		projectSettings: (key: string) => ({ ok: true, name: "project", defaults: structuredClone(lk.settings[key]?.defaults ?? {}), models: structuredClone(state.models), ...(lk.settings[key]?.setupCommand ? { setupCommand: lk.settings[key]!.setupCommand } : {}) }),
 		setDefaults: (key: string, defaults: object) => ({ ok: true, defaults: ((lk.settings[key] ??= {}).defaults = defaults) }),
@@ -345,7 +359,7 @@ function fixture() {
 		},
 		diffPlan: (id: string) => (id in diffs ? { ok: true, plan: structuredClone(plan(id)), base: structuredClone(plan(plan(id)!.basedOn!)), sections: diffs[id] } : { ok: false, error: `The fixture has no changes for ${id}.` }),
 	};
-	const events: Record<string, string> = { onMenuCommand: "menu", onEvent: "event", onOpened: "opened", onAuthLine: "auth", onExit: "exit", onState: "state" };
+	const events: Record<string, string> = { onMenuCommand: "menu", onEvent: "event", onOpened: "opened", onAuthLine: "auth", onExit: "exit", onState: "state", onSettings: "settings" };
 	const lokkit = new Proxy({}, {
 		get: (_, name: string) => {
 			if (events[name]) return on(events[name]);
