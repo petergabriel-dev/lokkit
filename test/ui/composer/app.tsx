@@ -2,7 +2,7 @@
 // §28: the whole window in Chromium, on a stand-in for the preload's `window.lokkit`: no agent, no Electron, no
 // server. `?app` draws it (main.tsx). window.lk holds the fixture: `state` with push() to send it, emit() for a chat
 // event, exit() for a process that ended by itself, menu() for a menu command, `calls` for every request the window
-// made, icon() for one more icon button, `texts` and `diffs` for its saved plans, and `answers` to steer a request's next answer (a value, or a function of its arguments).
+// made, icon() for one more icon button, `texts`, `tasks` and `diffs` for its saved plans, `reviews` for its Builds, and `answers` to steer a request's next answer (a value, or a function of its arguments).
 // `?app&open=saved` (or `missing`, `long`, `none`) starts with no project: Recents with saved projects, with the last
 // one's folder gone, with six long names, or Welcome and agents and then First run.
 // `checking`, `signedout` and `missing` name the agents that start so ("claude,codex"), or they're ready; window.lk.agents
@@ -98,6 +98,66 @@ function usageOf(kind: string | undefined): UsageResult {
 	return kind === "failed" ? { ok: false, error: "The fixture's read failed." } : { ok: true, limits: limits[kind ?? "ok"]!, at: new Date(now).toISOString() };
 }
 
+// `?app&window` (window.js): the worker window's fixtures, all on Fix the header's conversation. Review: a ready Build
+// whose commits (git's own `diff-tree -p` text) cover several files, a new file, a deleted file, an indented wrapped
+// line and a 10,000-line file; a merge refused for uncommitted files, one refused otherwise, one waiting for the
+// checkout, and a merged Build. A Build whose plan change adds and removes tasks, and the planner's draft with a Build
+// request.
+export const W = {
+	READY: "b-00000000000a", OFFERS: "b-00000000000b", REFUSED: "b-00000000000c", WAIT: "b-00000000000d", MERGED: "b-00000000000e", CHANGE: "b-00000000000f",
+	DRAFT: "p-0000000000d1", REVISION: "p-0000000000d2", SESSION: "123e4567-e89b-42d3-a456-4266141740bf",
+};
+type Task = { id: string; title: string; metadata: Record<string, string> };
+const wTask = (n: number, title: string): Task => ({ id: `task-${String(n).padStart(16, "0")}`, title, metadata: {} });
+const wText = (title: string, list: Task[]) => `# ${title}\n\n## Summary\n\n${"The window shows the whole plan beside its tasks, and Review shows each finished task's changes beside the list. ".repeat(3)}\n\n## Section 1 — Context\n\n${Array.from({ length: 24 }, (_, i) => `- Point ${i + 1}: what the Build has to keep in mind, in one line.`).join("\n")}\n\n## Section 4 — Tasks\n\n${list.map((t) => `- [ ] ${t.title}\n  - **Given** the window **When** it opens **Then** it fits`).join("\n")}\n`;
+const section = (path: string, kind: "M" | "A" | "D", hunk: string) => `diff --git a/${path} b/${path}\n${kind === "A" ? "new file mode 100644\nindex 0000000..07d4d82\n--- /dev/null\n" : kind === "D" ? "deleted file mode 100644\nindex a7a0e0b..0000000\n" : "index 0ead1c3..0bc91ce 100644\n"}${kind === "A" ? "" : `--- a/${path}\n`}${kind === "D" ? "+++ /dev/null\n" : `+++ b/${path}\n`}${hunk}`;
+const WRAPPED = `        return "a very long line that wraps in the window because it goes on ${"and on ".repeat(30)}past the edge of the pane";`;
+const BIG = 10_000;
+const wCommits = () => [
+	{ sha: "1".repeat(40), title: "Read a commit's diff into files", kind: "task", truncated: false, files: [{ status: "M", path: "src/a.ts" }, { status: "A", path: "src/new.ts" }, { status: "D", path: "src/old.ts" }],
+		diff: section("src/a.ts", "M", `@@ -1,3 +1,3 @@\n export function header() {\n-\treturn "old";\n+${WRAPPED}\n }\n`) + section("src/new.ts", "A", "@@ -0,0 +1 @@\n+export const added = 1;\n") + section("src/old.ts", "D", "@@ -1,2 +0,0 @@\n-gone\n-line two\n") },
+	{ sha: "2".repeat(40), title: "Add the 10,000-line fixture", kind: "task", truncated: false, files: [{ status: "A", path: "test/big.txt" }],
+		diff: section("test/big.txt", "A", `@@ -0,0 +1,${BIG} @@\n${Array.from({ length: BIG }, (_, i) => `+line ${i + 1} of the big file\n`).join("")}`) },
+	{ sha: "3".repeat(40), title: "Touch several files", kind: "task", truncated: false, files: Array.from({ length: 6 }, (_, i) => ({ status: "M", path: `src/part-${i}.ts` })),
+		diff: Array.from({ length: 6 }, (_, i) => section(`src/part-${i}.ts`, "M", `@@ -1,3 +1,3 @@\n const a = ${i};\n-const b = "old ${i}";\n+const b = "new ${i}";\n const c = ${i};\n`)).join("") },
+	{ sha: "4".repeat(40), title: "Tidy up", kind: "changes", truncated: false, files: [{ status: "M", path: "README.md" }],
+		diff: section("README.md", "M", "@@ -1 +1 @@\n-# Old\n+# New\n") },
+];
+function windowFixture(state: ProjectStateView, logs: Record<string, ChatEvent[]>, texts: Record<string, string>, tasks: Record<string, Task[]>, reviews: Record<string, unknown>) {
+	const four = [wTask(1, "Read a commit's diff into files"), wTask(2, "Add the 10,000-line fixture"), wTask(3, "Touch several files"), wTask(4, "Tidy up")];
+	const plan = (id: string, title: string, list: Task[], extra: object = {}) => {
+		state.plans.push({ id, thread: `th-${id}`, title, status: "active", sha256: "x", bytes: 1, taskCount: list.length, createdAt: at(5), ...extra } as ProjectStateView["plans"][number]);
+		texts[id] = wText(title, list);
+		tasks[id] = list;
+	};
+	const build = (id: string, title: string, extra: object = {}) => {
+		const planId = `p-${id.slice(2)}`;
+		plan(planId, title, four);
+		state.builds.push({ id, plan: planId, thread: `th-${id}`, cli: "claude", status: "active", baseBranch: "main", branch: `lokkit/${id}`, done: 4, total: 4,
+			ticks: four.map((t, i) => ({ task: t.id, commit: String(i + 1).repeat(40) })), ready: true, live: false, conversation: HEADER, ...extra } as ProjectStateView["builds"][number]);
+	};
+	const review = (id: string, title: string, merge: object) => (reviews[id] = { ok: true, review: { head: "a".repeat(40), title, baseBranch: "main", branch: `lokkit/${id}`, baseMoved: false, commits: wCommits(), uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] }, merge } });
+	const ff = { kind: "ff", regenerate: false, duplicateAdrs: [] };
+	build(W.READY, "Ship the review split"); review(W.READY, "Ship the review split", ff);
+	build(W.OFFERS, "Tidy the footer"); review(W.OFFERS, "Tidy the footer", { refused: "Merge refused. Nothing was changed. The checkout has changes that aren't committed. Commit them here or in each conversation, or with git, then merge again.", files: ["src/footer.ts"], uncommitted: true });
+	build(W.REFUSED, "Rename the store"); review(W.REFUSED, "Rename the store", { refused: "The Build's worktree has changes that aren't committed. Ask the agent to finish them (Request changes), or discard the Build.", files: ["src/store.ts", "src/app.ts"] });
+	build(W.WAIT, "Move the settings"); review(W.WAIT, "Move the settings", ff);
+	state.checkout = { holder: { thread: LOGIN, name: "Fix the login" }, waiting: [], merges: [W.WAIT], commits: [] };
+	// Active at the first draw, so its row is placed; window.js merges it then, as main does, and the row stays.
+	build(W.MERGED, "Fix the login form");
+	reviews[W.MERGED] = { ok: false, error: `Build ${W.MERGED} is merged, so there's nothing to review.` };
+	// The plan change: the revision keeps tasks 1 and 3, drops 2 and 4, and adds two. Its session runs once window.js
+	// calls lk.opened(W.SESSION).
+	state.threads.push({ id: W.SESSION, cli: "claude", mode: "build", title: "Add the search box", createdAt: at(6), lastActiveAt: at(56), claudeSessionId: W.SESSION } as ProjectStateView["threads"][number]);
+	logs[W.SESSION] = [{ type: "user", id: "u1", text: "Build the plan." }, { type: "text", id: "a1", text: "Task 1 is done; task 2 needs the index first." }];
+	build(W.CHANGE, "Add the search box", { thread: W.SESSION, ready: false, done: 1, ticks: [{ task: four[0]!.id, commit: "1".repeat(40) }], live: true,
+		planChange: { reason: "Task 2 needs the index first, so it splits in two.", at: at(55), delivered: true, revision: W.REVISION } });
+	plan(W.REVISION, "Add the search box", [four[0]!, wTask(5, "Build the search index"), four[2]!, wTask(6, "Query the index")], { thread: "th-revision", status: "draft", basedOn: `p-${W.CHANGE.slice(2)}` });
+	// The planner's draft, with a Build request.
+	plan(W.DRAFT, "Plan the header's height", [wTask(7, "Measure the header"), wTask(8, "Fix its height"), wTask(9, "Check every viewport")],
+		{ thread: PLANNER, status: "draft", conversation: HEADER, buildRequest: { cli: "claude", at: at(58) } });
+}
+
 function fixture() {
 	const params = new URLSearchParams(location.search);
 	const state: ProjectStateView = {
@@ -150,8 +210,12 @@ function fixture() {
 	const texts: Record<string, string> = {};
 	const diffs: Record<string, SectionDiff[]> = {};
 	const plan = (id: string) => state.plans.find((p) => p.id === id);
+	// Saved plans' tasks, and each Build's review, by id.
+	const tasks: Record<string, Task[]> = {};
+	const reviews: Record<string, unknown> = {};
+	if (params.has("window")) windowFixture(state, logs, texts, tasks, reviews);
 	const lk = {
-		state, logs, calls, answers, open, texts, diffs, delay: 30,
+		state, logs, calls, answers, open, texts, diffs, tasks, reviews, delay: 30,
 		push: () => say("state", structuredClone(state)),
 		agents, usage, git: params.get("git"),
 		line: (cli: Cli, text: string) => say("auth", cli, text),
@@ -208,7 +272,8 @@ function fixture() {
 		searchFiles: () => ({ ok: true, more: false, hits: [] }),
 		pickAttachments: () => [],
 		thumb: () => null,
-		getPlan: (id: string) => (plan(id) && id in texts ? { ok: true, plan: structuredClone(plan(id)), text: texts[id], tasks: [], warnings: [] } : { ok: false, error: `The fixture has no plan ${id}.` }),
+		getPlan: (id: string) => (plan(id) && id in texts ? { ok: true, plan: structuredClone(plan(id)), text: texts[id], tasks: structuredClone(tasks[id] ?? []), warnings: [] } : { ok: false, error: `The fixture has no plan ${id}.` }),
+		reviewBuild: (id: string) => structuredClone(reviews[id] ?? { ok: false, error: `The fixture has no review of ${id}.` }),
 		diffPlan: (id: string) => (id in diffs ? { ok: true, plan: structuredClone(plan(id)), base: structuredClone(plan(plan(id)!.basedOn!)), sections: diffs[id] } : { ok: false, error: `The fixture has no changes for ${id}.` }),
 	};
 	const events: Record<string, string> = { onMenuCommand: "menu", onEvent: "event", onOpened: "opened", onAuthLine: "auth", onExit: "exit", onState: "state" };

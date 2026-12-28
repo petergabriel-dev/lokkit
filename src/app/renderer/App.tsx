@@ -1526,13 +1526,6 @@ export function App() {
 		const row = session && rows.find((r) => r.id === session.key);
 		return row ? conversationName(row) : undefined;
 	};
-	const workerModal = modal && renderWorker(modal.worker, modal.tab);
-	const openKey = workerModal?.key;
-	const others: WaitingItem[] = workerModal ? othersNeedingYou(allWork, answered, openKey).map(({ conversation: c, item }) => ({
-		key: item.key, conversation: conversationTitle(c) ?? "A conversation", state: workStateWords(item),
-		kind: item.kind === "build" ? "Build" : item.kind === "planner" ? "Planner" : "Build requested", title: item.kind === "planner" ? item.label : item.title,
-	})) : [];
-
 	/** The "…" pane's Agent row: name, version, model and effort, from the live session, else the saved thread. */
 	const agentWords = (thread: string): string | undefined => {
 		const session = sessions.find((s) => s.id === thread);
@@ -1548,6 +1541,13 @@ export function App() {
 		const agent = agentWords(thread);
 		return { ...(from !== undefined ? { from } : {}), ...(agent !== undefined ? { agent } : {}), ...rest };
 	};
+
+	const workerModal = modal && renderWorker(modal.worker, modal.tab);
+	const openKey = workerModal?.key;
+	const others: WaitingItem[] = workerModal ? othersNeedingYou(allWork, answered, openKey).map(({ conversation: c, item }) => ({
+		key: item.key, conversation: conversationTitle(c) ?? "A conversation", state: workStateWords(item),
+		kind: item.kind === "build" ? "Build" : item.kind === "planner" ? "Planner" : "Build requested", title: item.kind === "planner" ? item.label : item.title,
+	})) : [];
 
 	/** M10b: the open worker's header, "…", tabs and panel; undefined when it's gone. */
 	function renderWorker(worker: ModalWorker, tab: WorkerTab): { key: string; kind: "planner" | "build"; state: string; attention: boolean; title: string; details: WorkerDetails; menu?: ReactNode; resume?: ReactNode; status?: ReactNode; error?: string; panel: ReactNode } | undefined {

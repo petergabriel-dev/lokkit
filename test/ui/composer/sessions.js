@@ -9,7 +9,13 @@ async page => {
   const focus = () => lk(() => { const at = document.activeElement; return at.getAttribute("role") === "textbox" ? "field" : at === document.body ? "body" : at.ariaLabel ?? at.textContent.trim(); });
   const rows = () => lk(() => [...document.querySelectorAll(".centre main:not([hidden]) .work-card")].map((row) => row.getAttribute("aria-label")));
   const modal = page.locator("dialog.worker-modal");
-  const header = () => lk(() => [...document.querySelectorAll(".worker-actions button")].map((b) => b.ariaLabel ?? b.textContent));
+  // The worker's actions are in "…" (.worker-more); they are in the page while the pane is closed, too.
+  const header = () => lk(() => [...document.querySelectorAll("dialog.worker-modal .worker-more .worker-act")].map((b) => b.textContent));
+  const MORE = "Details and actions";
+  const act = async (name) => {
+    if (!(await modal.locator(".worker-more").evaluate((p) => p.matches(":popover-open")))) { await modal.getByRole("button", { name: MORE }).focus(); await page.keyboard.press("Enter"); }
+    await modal.locator(".worker-more").getByRole("button", { name }).focus();
+  };
   const said = () => lk(() => [...document.querySelectorAll('dialog.worker-modal [role="status"]')].map((s) => s.textContent).filter(Boolean));
   await wait(200);
 
@@ -86,44 +92,47 @@ async page => {
     check(`${how} hides it and ends nothing`, [await modal.isVisible(), await count("close")], [false, 0]);
   }
 
-  // End planner, by keyboard: only the planner, once; the draft stays; focus on Resume; said once.
+  // End planner, by keyboard, from "…": only the planner, once; the draft stays; focus on "…"; said once.
   await row.getByRole("button", { name: "Open" }).click();
   await wait();
   await modal.getByRole("textbox").click();
   await page.keyboard.type("later");
-  check("a running planner", await header(), ["End planner", "Close"]);
-  await modal.getByRole("button", { name: "End planner" }).focus();
+  check("a running planner", await header(), ["End planner"]);
+  await act("End planner");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
-  check("ending", await header(), ["Ending…", "Close"]);
+  check("ending", await header(), ["Ending…"]);
   await wait();
-  check("ended", [await header(), await focus(), await said(), await modal.isVisible(), await lk(() => window.lk.calls.filter((c) => c.name === "close").map((c) => c.args[0]))], [["Resume", "Close"], "Resume", ["Planner ended."], true, [PLANNER]]);
-  check("its transcript and draft stay", [await modal.locator(".chat-composer-ended").textContent(), await modal.getByRole("textbox").textContent()], ["This planner has ended.Resume", "later"]);
+  check("ended", [await header(), await focus(), await said(), await modal.isVisible(), await lk(() => window.lk.calls.filter((c) => c.name === "close").map((c) => c.args[0]))], [["Resume planner"], MORE, ["Planner ended."], true, [PLANNER]]);
+  check("its transcript and draft stay", [await modal.locator(".chat-composer-ended").textContent(), await modal.getByRole("textbox").textContent()], ["This planner has ended.", "later"]);
   check("the conversation still runs", await lk((id) => window.lk.open.has(id), HEADER), true);
 
-  // Resume from the header: refused, then once.
+  // Resume planner from "…": refused, then once.
   await lk(() => { window.lk.answers.resumeThread = { ok: false, error: "No agent." }; });
+  await act("Resume planner");
   await page.keyboard.press("Enter");
   await wait();
-  check("a refusal: said once, focus on Resume", [await modal.getByRole("alert").allTextContents(), await focus()], [["No agent."], "Resume"]);
+  check("a refusal: said once, focus on …", [await modal.getByRole("alert").allTextContents(), await focus()], [["No agent."], MORE]);
+  await act("Resume planner");
   await page.keyboard.press("Enter");
   await wait(250);
-  check("resumed in the modal", [await header(), await focus(), await modal.getByRole("textbox").textContent(), await modal.getByRole("alert").count()], [["End planner", "Close"], "field", "later", 0]);
+  check("resumed in the modal", [await header(), await focus(), await modal.getByRole("textbox").textContent(), await modal.getByRole("alert").count()], [["End planner"], "field", "later", 0]);
 
-  // On another tab, focus goes to that tab once it runs again.
+  // On another tab: no field there, so focus goes to "…" each way.
   await modal.getByRole("tab", { name: "Notes" }).click();
-  await modal.getByRole("button", { name: "End planner" }).press("Enter");
+  await act("End planner");
+  await page.keyboard.press("Enter");
   await wait();
-  check("ended on Notes", [await focus(), await said()], ["Resume", ["Planner ended."]]);
+  check("ended on Notes", [await focus(), await said()], [MORE, ["Planner ended."]]);
   // L46: the ended planner's field takes no focus by itself: the arrow keys stay on the tabs, through Chat and back.
   await modal.getByRole("tab", { name: "Notes" }).focus();
   const tabs = [];
   for (const key of ["ArrowLeft", "ArrowLeft", "ArrowRight", "ArrowRight"]) { await page.keyboard.press(key); await wait(); tabs.push(await focus()); }
   check("the arrow keys keep the focus on the tabs", [tabs[1], tabs[3]], ["Chat", "Notes"]);
-  await modal.locator(".worker-actions").getByRole("button", { name: "Resume" }).focus();
+  await act("Resume planner");
   await page.keyboard.press("Enter");
   await wait(250);
-  check("resumed on Notes", [await focus(), await header()], ["Notes", ["End planner", "Close"]]);
+  check("resumed on Notes", [await focus(), await header()], [MORE, ["End planner"]]);
   await page.keyboard.press("Escape");
   await wait();
 
@@ -134,9 +143,10 @@ async page => {
   // Closed, nothing in the window: its saved log, and Resume in the modal.
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await wait();
-  check("a closed planner", [await header(), await modal.locator(".worker-ended").textContent()], [["Resume", "Close"], "This planner has ended."]);
-  await modal.getByRole("button", { name: "Resume" }).press("Enter");
+  check("a closed planner", [await header(), await modal.locator(".worker-ended").textContent()], [["Resume planner"], "This planner has ended."]);
+  await act("Resume planner");
+  await page.keyboard.press("Enter");
   await wait(250);
-  check("resumed in place", [await header(), await focus()], [["End planner", "Close"], "field"]);
+  check("resumed in place", [await header(), await focus()], [["End planner"], "field"]);
   return out.join("\n");
 }

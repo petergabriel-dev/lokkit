@@ -82,20 +82,23 @@ async page => {
   const refused = page.locator(".review-refused");
   const listed = () => refused.locator(".offer-row").evaluateAll((rows) => rows.map((row) => `${row.querySelector(".offer-row-name").textContent}: ${row.querySelector(".offer-row-files").textContent} ${row.querySelector(".offer-row-side").textContent}`));
   check("each file once", [await listed(), await refused.locator(".offer-row-changed").allTextContents(), await refused.locator(".review-files").count()], [["login: b.ts Commit", "header: a.ts Commit"], ["Changed after this offer: b.ts."], 0]);
-  // L43: a short review with the refusal: only the tab scrolls, the box shows in full, and nothing empty is under the buttons.
+  // L43: a short review with the refusal at the top of the changes: the two panes scroll, each by itself; the bar
+  // under them shows in full, with nothing empty under it.
   const size = page.viewportSize(), laid = [];
   for (const [width, height] of [[1280, 800], [900, 600]]) {
     await page.setViewportSize({ width, height });
-    await page.locator(".review-note").focus();
+    await page.locator(".review-changes").focus();
     await page.keyboard.press("Tab"); await page.keyboard.press("Tab"); await wait();
     laid.push(await page.evaluate(() => {
-      const el = (s) => document.querySelector(s), bottom = (s) => el(s).getBoundingClientRect().bottom;
-      const scrolls = [...el(".worker-panel").querySelectorAll("*")].filter((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)).map((e) => e.className);
-      return [document.activeElement.closest(".offer-row")?.querySelector(".offer-row-name").textContent, scrolls, Math.round(bottom(".review") - bottom(".review-buttons") - parseFloat(getComputedStyle(el(".review-actions")).paddingBottom))];
+      const el = (s) => document.querySelector(s), box = (s) => el(s).getBoundingClientRect();
+      // Only the panes scroll: each is a scroller, and nothing else in the panel overflows.
+      const panes = [".review-list", ".review-changes"].map((s) => getComputedStyle(el(s)).overflowY);
+      const over = [...el(".worker-panel").querySelectorAll("*")].filter((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)).map((e) => e.className.split(" ")[0]).filter((c) => !/^review-(list|changes)$/.test(c));
+      return [document.activeElement.closest(".offer-row")?.querySelector(".offer-row-name").textContent, [panes, over], Math.round(box(".worker-body").bottom - box(".worker-foot").bottom), box(".worker-foot").bottom <= box("dialog.worker-modal").bottom];
     }));
   }
   await page.setViewportSize(size);
-  check("the last offer reached: one scroll, no empty band", laid, [["header", [], 0], ["header", [], 0]]);
+  check("the last offer reached: two scrollers, the bar whole, no empty band", laid, [["header", [["auto", "auto"], []], 0, true], ["header", [["auto", "auto"], []], 0, true]]);
   await page.evaluate(({ LOGIN }) => { window.lk.answers.commitOffer = () => { const sha = "1234567".padEnd(40, "0"); window.lk.set("o-00000000000b", { state: "committed", commit: { sha, branch: "main", files: ["b.ts"] } }); window.lk.set("o-00000000000a", { changed: undefined, taken: [{ path: "b.ts", conversation: "login", sha }] }); return { ok: true }; }; }, { LOGIN });
   await refused.getByRole("group", { name: /^login/ }).getByRole("button", { name: "Commit" }).press("Enter");
   await wait();
@@ -118,21 +121,25 @@ async page => {
   // L40: the review reloads by itself, once. Still refused, for the same file changed again: it's listed, and not called committed.
   const reload = (merge) => page.evaluate((merge) => window.lk.reviewDone({ ok: true, review: { ...window.lk.review.review, merge } }), merge);
   const asked = async () => (await page.evaluate(() => window.lk.count("reviewBuild"))) - reviews;
-  const merge = page.getByRole("button", { name: "Merge", exact: true });
+  const merge = page.getByRole("button", { name: "Merge…", exact: true });
   check("reloading", [await asked(), await merge.isDisabled()], [1, true]);
   await reload({ refused: "Merge refused.", files: ["a.ts"], uncommitted: true }); await wait();
-  check("still refused: the file listed, no second reload, focus on Refresh", [await refused.locator(".review-files li").allTextContents(), await refused.getByText("Everything is committed now").count(), await asked(), await at()], [["a.ts"], 0, 1, "Refresh"]);
-  // Offered again and committed: the review allows the merge now. Focus on Merge; nothing merged without a press.
+  check("still refused: the file listed, no second reload, focus on the refusal's title", [await refused.locator(".review-files li").allTextContents(), await refused.getByText("Everything is committed now").count(), await asked(), await at()], [["a.ts"], 0, 1, "Merge refused. Nothing was changed."]);
+  // Offered again and committed: the review allows the merge now. Focus on Merge…; nothing merged without a press.
   await set({ clean: undefined }); await settle(); await wait();
   await refused.getByRole("button", { name: "Commit" }).press("Enter"); await wait();
   await reload({ kind: "ff", regenerate: false, duplicateAdrs: [] }); await wait();
-  check("allowed: the refusal gone, Merge on and focused, nothing merged", [await refused.count(), await merge.isEnabled(), await at(), await asked(), await page.evaluate(() => window.lk.count("mergeBuild"))], [0, true, "Merge", 2, 0]);
-  // L42: a Refresh the user presses keeps the focus, however the reload ends; a press while it loads asks for nothing, and none merges.
-  const refresh = page.getByRole("button", { name: "Refresh", exact: true });
-  await refresh.focus();
+  check("allowed: the refusal gone, Merge… on and focused, nothing merged", [await refused.count(), await merge.isEnabled(), await at(), await asked(), await page.evaluate(() => window.lk.count("mergeBuild"))], [0, true, "Merge…", 2, 0]);
+  // L42 (D13): Refresh changes, in "…", by keyboard: a press while it loads asks for nothing; focus on "…" however the
+  // reload ends, and none merges.
+  const MORE = "Details and actions";
+  const modal = page.locator("dialog.worker-modal");
+  const refresh = modal.locator(".worker-more").getByRole("button", { name: /^Refresh/ });
   const before = await asked(), after = [];
   for (const result of [{ merge: { refused: "Merge refused.", files: ["a.ts"], uncommitted: true } }, { error: "No git." }, { merge: { kind: "ff", regenerate: false, duplicateAdrs: [] } }]) {
     await page.evaluate(() => { window.lk.answers.reviewBuild = () => new Promise((resolve) => (window.lk.reviewDone = resolve)); });
+    await modal.getByRole("button", { name: MORE }).focus(); await page.keyboard.press("Enter"); await wait(50);
+    await refresh.focus();
     await page.keyboard.press("Enter"); await wait();
     const loading = [await refresh.getAttribute("aria-disabled"), (await at()).slice(0, 20)];
     await page.keyboard.press("Enter"); await wait();
@@ -140,12 +147,14 @@ async page => {
     await wait();
     after.push([...loading, (await at()).slice(0, 20), await merge.isEnabled(), await asked() - before]);
   }
-  check("Refresh pressed: refused, failed, allowed: focus on Refresh, one request each", after, [["true", "Refresh", "Refresh", false, 1], ["true", "Refresh", "Refresh", false, 2], ["true", "Refresh", "Refresh", true, 3]]);
-  await page.evaluate(() => { window.lk.answers.reviewBuild = { ...window.lk.review, review: { ...window.lk.review.review, merge: { kind: "ff", regenerate: false, duplicateAdrs: [] } } }; });
+  check("Refresh changes: refused, failed, allowed: focus on …, one request each", after, [["true", "Refreshing…", MORE, false, 1], ["true", "Refreshing…", MORE, false, 2], ["true", "Refreshing…", MORE, true, 3]]);
   await page.keyboard.press("Enter"); await wait();
-  check("a second Return refreshes, never merges", [await asked() - before, await at(), await page.evaluate(() => window.lk.count("mergeBuild"))], [4, "Refresh", 0]);
-  await page.keyboard.press("Escape");
-  await wait();
+  check("a second Return opens …, never merges", [await asked() - before, await modal.locator(".worker-more").evaluate((p) => p.matches(":popover-open")), await page.evaluate(() => window.lk.count("mergeBuild"))], [3, true, 0]);
+  await page.keyboard.press("Escape"); await wait();
+  check("Escape closes … first", [await modal.locator(".worker-more").evaluate((p) => p.matches(":popover-open")), await modal.isVisible(), await at()], [false, true, MORE]);
+  // "…" keeps the focus, so its tooltip shows; Escape hides that first (Icon.tsx), then the window.
+  for (let i = 0; i < 2 && await modal.isVisible(); i++) { await page.keyboard.press("Escape"); await wait(); }
+  check("then the window", await modal.isVisible(), false);
   check("the card agrees", [await card.getByRole("button").count(), await card.locator(".offer-state").textContent(), await card.locator(".offer-taken-line").allTextContents()], [0, "Nothing left to commit", ["b.ts already went in with login's commit 1234567.", "a.ts has nothing left to commit."]]);
 
   // After a restart: the saved transcript draws the same one card and line.

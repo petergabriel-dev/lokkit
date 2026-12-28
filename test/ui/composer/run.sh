@@ -41,6 +41,8 @@ matrix usage "?app"
 matrix icons "?app"
 matrix picker "?app&usage=near,reached"
 matrix library "?app"
+# The worker window on its own fixtures (app.tsx's `?app&window`), with its screenshots in out/ui-composer/shots.
+matrix window "?app&window"
 # Project tabs: the strip and the overlay, each alone on fixtures (app.tsx).
 matrix strip "?strip"
 matrix overlay "?overlay"

@@ -127,7 +127,8 @@ async page => {
     });
     for (const [name, bad] of got) { names.add(name); if (bad) cut.push(`${name} at ${height}`); }
   }
-  check("no focus ring cut off in Review", [cut, names.has("Refresh"), names.has("Diff of Task 0")], [[], true, false]);
+  // Both panes (the finished tasks and the picked task's changes) and the bar; Refresh changes is in "…" now.
+  check("no focus ring cut off in Review", [cut, ["Finished tasks", "Changes: Task 0", "Request changes…"].filter((n) => !names.has(n))], [[], []]);
 
   // The centred column: messages at most 720 px, the message box 768, the scrollbar at the pane's edge; the worker window as wide as ever.
   await page.keyboard.press("Escape"); await wait();
@@ -153,11 +154,13 @@ async page => {
   check("an ended conversation's bar starts where the box would", Math.round(bar.x - (centre.x + (centre.width - 768) / 2)), 4);
   await page.evaluate(() => { const { threads } = window.lk.state; threads.find((t) => t.mode === "plan").startedBy = threads.find((t) => t.title === "Fix the login").id; window.lk.push(); }); await wait();
   await page.getByRole("group", { name: /^Planner: Plan the header/ }).getByRole("button", { name: "Open", exact: true }).click(); await wait(200);
-  await page.locator("dialog.worker-modal").getByRole("button", { name: "Resume" }).click(); await wait(250);
-  check("the worker window's column isn't narrowed", await page.locator("dialog.worker-modal").evaluate((el) => {
-    const pane = el.querySelector(".chat-transcript"), c = el.querySelector(".chat-composer").getBoundingClientRect(), p = pane.getBoundingClientRect();
-    return [getComputedStyle(pane).paddingLeft, Math.round(p.width - c.width), p.width > 800];
-  }), ["0px", 24, true]);
+  await page.locator("dialog.worker-modal").getByRole("button", { name: "Details and actions" }).click();
+  await page.locator("dialog.worker-modal .worker-more").getByRole("button", { name: "Resume planner" }).click(); await wait(250);
+  // The worker window: messages and message box in one centred column, min(100%, --size-composer).
+  check("the worker window's column: 768 px, centred", await page.locator("dialog.worker-modal").evaluate((el) => {
+    const pane = el.querySelector(".chat-transcript").getBoundingClientRect(), c = el.querySelector(".chat-composer").getBoundingClientRect();
+    return [Math.round(c.width), Math.abs((c.left + c.right) / 2 - (pane.left + pane.right) / 2) <= 1];
+  }), [768, true]);
   // The longest names Lokkit allows, as one word each: the name, the picker's label and a tool's name shorten, and nothing leaves the pane.
   await page.setViewportSize({ width: 900, height: 600 });
   const url = page.url(); await page.goto("about:blank"); await page.goto(url); await wait(200);

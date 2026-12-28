@@ -2054,6 +2054,7 @@ body {
    --space-6 in from each side when narrower. The transcript stays full width, so its scrollbar is at the edge; each
    row keeps its own --space-3. */
 .worker-panel .chat-transcript {
+	padding-block-start: var(--space-4);
 	padding-inline: max(var(--space-6) - var(--space-3), (100% - var(--size-composer)) / 2 - var(--space-3));
 }
 
