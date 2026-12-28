@@ -1,0 +1,119 @@
+// Settings (Settings.md): opening, closing and the focus, over a project and over the open screen, and its sections, in the
+// whole window on fixtures. Screenshots of each section go in out/ui-composer/shots. Run by run.sh; returns one PASS or
+// FAIL line per check.
+async page => {
+  const out = [];
+  const check = (name, got, want) => out.push(`${JSON.stringify(got) === JSON.stringify(want) ? "PASS" : "FAIL"} ${name}: ${JSON.stringify(got)}${JSON.stringify(got) === JSON.stringify(want) ? "" : ` want ${JSON.stringify(want)}`}`);
+  const wait = (ms = 100) => page.waitForTimeout(ms);
+  page.setDefaultTimeout(5000);
+  const cdp = await page.context().newCDPSession(page);
+  const media = (scheme, solid) => cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-transparency", value: solid ? "reduce" : "no-preference" }, { name: "prefers-reduced-motion", value: "no-preference" }] });
+  await media("dark");
+  const index = page.url().split("?")[0];
+  const load = async (query = "") => { await page.goto("about:blank"); await page.goto(`${index}?app&${query}`); await wait(200); };
+  const count = (name) => page.evaluate((name) => window.lk.count(name), name);
+  const starts = async () => (await count("startSession")) + (await count("startParts"));
+  const menu = async (command) => { await page.evaluate((command) => window.lk.menu(command), command); await wait(); };
+  const toggle = (section) => menu({ type: "settings", ...(section ? { section } : {}) });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const press = async (name, ms) => { await button(name).focus(); await page.keyboard.press("Enter"); await wait(ms); };
+  const focus = () => page.evaluate(() => { const el = document.activeElement; return el.getAttribute("aria-label") ?? (el === document.body ? "BODY" : el.textContent.trim()); });
+  const open = () => page.locator(".settings").count();
+  const appShown = () => page.evaluate(() => { const app = document.querySelector(".app"); return app && getComputedStyle(app).display !== "none"; });
+  const reported = () => page.evaluate(() => window.lk.calls.filter((c) => c.name === "reportTab").at(-1)?.args[0].settings);
+  const field = page.locator('.start-conversation [contenteditable="true"]');
+  const typed = () => field.evaluate((el) => el.textContent.replace(/\n$/, ""));
+  const title = () => page.locator(".settings h1").textContent();
+
+  // A throw is one FAIL line after the checks that ran, never the only line.
+  try {
+  // ── Opening and closing ──
+  await load("empty");
+  await field.click(); await page.keyboard.type("Fix the header"); await page.keyboard.press("ArrowLeft"); await page.keyboard.press("ArrowLeft");
+  await toggle();
+  check("opens over the project, on its section's row", [await open(), await appShown(), await focus(), await title(), await reported()], [1, false, "Agents", "Agents", true]);
+  check("fills the page", await page.locator(".settings").evaluate((el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width === innerWidth, r.height === innerHeight]; }), [0, 0, true, true]);
+  await toggle();
+  check("the gear again closes it, and the draft has the focus", [await open(), await appShown(), await typed(), await field.evaluate((el) => el === document.activeElement), await reported()], [0, true, "Fix the header", true, false]);
+  await page.keyboard.type("X");
+  check("with its caret where it was", await typed(), "Fix the headXer");
+  await toggle(); await page.keyboard.press("Escape"); await wait();
+  check("Escape closes it", [await open(), await field.evaluate((el) => el === document.activeElement)], [0, true]);
+  await toggle(); await press("Close settings");
+  check("× closes it", [await open(), await field.evaluate((el) => el === document.activeElement)], [0, true]);
+  await toggle(); await menu({ type: "close-settings" });
+  check("a tab's click closes it", await open(), 0);
+  await menu({ type: "close-settings" });
+  check("and never opens it", await open(), 0);
+  await toggle("agents"); await toggle("agents");
+  check("a command that names a section never closes it", await open(), 1);
+  await menu({ type: "close-session" });
+  check("⌘W does nothing", [await open(), await typed()], [1, "Fix the headXer"]);
+  await menu({ type: "toggle-plans" });
+  check("another command shows the project first", [await open(), await appShown(), await page.locator(".app[data-plans], .pane[data-overlay]").count()], [0, true, 1]);
+  await toggle(); await menu({ type: "defaults" });
+  check("a dialog opens over the project, never in a hidden one", [await open(), await page.locator("dialog[open]").isVisible()], [0, true]);
+  await toggle();
+  check("and Settings stays closed under a dialog", await open(), 0);
+
+  // ── A worker window, a running conversation ──
+  await load("window");
+  const log = page.locator(".centre main:not([hidden]) .chat-transcript").first();
+  await page.locator(".centre").getByRole("button", { name: "Open", exact: true }).first().click(); await wait(300);
+  const windowOpen = () => page.locator("dialog.worker-modal[open]").count();
+  check("a worker window is open", await windowOpen(), 1);
+  await toggle();
+  check("it closes first", [await windowOpen(), await open(), await count("close")], [0, 1, 0]);
+  await page.keyboard.press("Escape"); await wait();
+  check("and stays closed after", await windowOpen(), 0);
+  const where = () => log.evaluate((el) => [el.scrollTop, el.scrollHeight > el.clientHeight]);
+  await log.evaluate((el) => { el.scrollTop = 40; }); await wait();
+  await toggle(); await page.keyboard.press("Escape"); await wait();
+  check("the conversation is scrolled to where it was", await where(), [40, true]);
+
+  // ── Over the open screen ──
+  await load("open=saved");
+  await toggle();
+  check("over Open a project", [await open(), await page.locator(".open-project").isVisible(), await focus()], [1, false, "Agents"]);
+  await page.keyboard.press("Escape"); await wait();
+  check("which comes back", [await open(), await page.locator(".open-project").isVisible()], [0, true]);
+
+  // ── Agents ──
+  await load("signedout=codex");
+  await toggle();
+  check("the agents", await page.locator("[data-agent]").evaluateAll((rows) => rows.map((r) => r.innerText.replace(/\n+/g, "|"))), ["Claude Code|2.1.346|Signed in", "Codex|Not signed in|Sign in…"]);
+  await page.evaluate(() => { window.lk.delay = 200; }); await press("Check again", 60);
+  check("Check again checks both, and says so", [await count("authStatus"), await focus(), await button("Checking…").getAttribute("aria-busy")], [4, "Checking…", "true"]);
+  await wait(400); await page.evaluate(() => { window.lk.delay = 30; });
+  check("then it can again", await focus(), "Check again");
+  await press("Sign in: Codex");
+  check("signing in", [await page.locator('[data-agent="codex"] .setup-line').textContent(), await focus()], ["Finish in your browser", "Cancel: Codex"]);
+  await page.evaluate(() => window.lk.signed("codex")); await wait();
+  check("signed in: the focus goes to Check again", [(await page.locator('[data-agent="codex"]').innerText()).split(/\n+/), await focus()], [["Codex", "Found on this Mac", "Signed in"], "Check again"]);
+
+  // A Send that found its agent signed out is sent again after that sign-in, but never after one made here.
+  await load("empty");
+  await page.evaluate(() => { window.lk.answers.startSession = { ok: false, error: "Not signed in.", signedOut: true }; });
+  await field.click(); await page.keyboard.type("Fix the header"); await press("Send", 200);
+  const refused = await starts();
+  await toggle(); await press("Sign in: Claude Code"); await page.evaluate(() => window.lk.signed("claude")); await wait(200);
+  await page.keyboard.press("Escape"); await wait();
+  check("a sign-in here never sends the kept draft", [refused, await starts(), await typed()], [1, 1, "Fix the header"]);
+
+  // ── Screenshots ──
+  const shot = async (name) => {
+    for (const [width, height] of [[900, 560], [1280, 760], [1680, 1010]]) for (const [look, scheme, solid] of [["dark", "dark"], ["light", "light"], ["solid-dark", "dark", true], ["solid-light", "light", true]]) {
+      await page.setViewportSize({ width, height }); await media(scheme, solid); await wait(200);
+      const overflow = await page.evaluate(() => { const body = document.querySelector(".settings-body"); return document.documentElement.scrollWidth > innerWidth || body.scrollWidth > body.clientWidth; });
+      if (overflow) check(`${name} ${width} ${look} fits`, "overflows", "fits");
+      await page.screenshot({ path: `shots/settings-${name}-${width}-${look}.png` });
+    }
+    await page.setViewportSize({ width: 1280, height: 760 }); await media("dark");
+  };
+  await load("signedout=codex"); await toggle(); await shot("agents");
+  await load("signedout=claude&missing=codex"); await toggle(); await press("How to install Codex"); await shot("agents-help");
+  } catch (error) {
+    check(`the script ran to its end (${String(error).slice(0, 300)})`, "threw", "no error");
+  }
+  return out.join("\n");
+}

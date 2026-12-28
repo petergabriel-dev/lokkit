@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import type { AgentStatus, AuthStatus, BuildView, ChatEvent, Cli, McpAllowlistResult, McpServerView, MenuCommand, ModelOption, OfferResult, OpenProjectResult, OrderView, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
+import type { AgentStatus, AuthStatus, BuildView, ChatEvent, Cli, McpAllowlistResult, McpServerView, MenuCommand, ModelOption, OfferResult, OpenProjectResult, OrderView, ProjectInfo, ProjectStateView, SessionInfo, SessionResult, SettingsSection } from "../main/policy.ts";
 import type { RecentProjects } from "../main/opening.ts";
 import type { CommandName } from "../main/copy.ts";
 import { Agents, type AgentStatuses } from "./Agents.tsx";
@@ -20,6 +20,7 @@ import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
 import { SnippetsDialog, type SnippetsApi } from "./SnippetsDialog.tsx";
 import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
+import { lastSection, rememberSection, Settings } from "./Settings.tsx";
 import { checkoutWait, CLI_LABELS, CLIS, conversationName, MODE_LIMITS, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
@@ -136,6 +137,11 @@ export function App() {
 	const gitAsked = useRef(false);
 	// Welcome and agents shows over the open project, which stays mounted behind it with its drafts and sessions.
 	const [settingUp, setSettingUp] = useState(false);
+	// Settings covers the project or the open screen the same way; undefined while it's closed. The saved projects, read
+	// each time it opens, and what had the focus, which gets it back.
+	const [settings, setSettings] = useState<{ section: SettingsSection; project?: string }>();
+	const [saved, setSaved] = useState<RecentProjects>({ projects: [] });
+	const settingsFrom = useRef<Element>(null);
 	// M11c: each conversation Composer's field, by session key, for the File menu's Save as Snippet…; and the
 	// SnippetsDialog: open, the text it opens with (Save as Snippet), a request count (a new one while open),
 	// and the Composer it came from, which gets focus back.
@@ -175,8 +181,8 @@ export function App() {
 	});
 	// M10a: the bare composer starts on the project's conversation default, or the first signed-in agent.
 	const choice: AgentChoice = pick ?? state.defaults?.home ?? { cli: connected[0] ?? "claude" };
-	const current = useRef({ project, opening, agents, sessions, activeKey, state, chats, draft, choice, modal, settingUp });
-	current.current = { project, opening, agents, sessions, activeKey, state, chats, draft, choice, modal, settingUp };
+	const current = useRef({ project, opening, agents, sessions, activeKey, state, chats, draft, choice, modal, settingUp, settings });
+	current.current = { project, opening, agents, sessions, activeKey, state, chats, draft, choice, modal, settingUp, settings };
 	// When each session started: the time in an unnamed thread's label until it's saved.
 	const started = useRef(new Map<string, string>());
 	// Past threads being resumed, and why a resume failed, by thread id.
@@ -601,6 +607,34 @@ export function App() {
 		setSettingUp(true);
 		for (const cli of CLIS) if (!current.current.agents[cli]?.signedIn) void checkSignIn(cli, true);
 	}
+
+	function showSection(section: SettingsSection) {
+		rememberSection(section);
+		setSettings((now) => ({ ...now, section }));
+	}
+
+	/** The page every setting is on, at the section `asked` for or the one used last. A dialog left open in the hidden app would block the page. */
+	function openSettings(asked?: SettingsSection) {
+		if (document.querySelector("dialog[open]:not(.worker-modal)")) return;
+		if (current.current.modal) flushSync(() => setModal(undefined));
+		if (!current.current.settings) settingsFrom.current = document.activeElement;
+		showSection(asked ?? lastSection());
+		void window.lokkit.recentProjects().then(setSaved);
+	}
+	useLayoutEffect(() => {
+		if (settings) return;
+		(settingsFrom.current as HTMLElement | null)?.focus({ preventScroll: true });
+		settingsFrom.current = null;
+	}, [settings]);
+
+	/** From Settings: a sign-in there must never send the kept draft, as a refused Send's own would. Only Send starts an agent (invariant 1). */
+	const withoutSending = (act: (cli: Cli) => void) => (cli: Cli) => {
+		if (sendAfterSignIn.current) {
+			sendAfterSignIn.current = null;
+			setStart({});
+		}
+		act(cli);
+	};
 
 	// Check again, after installing the agent or signing in from Terminal. What it said before stays until the answer.
 	// `afresh`: Lokkit asks by itself, so an agent that still isn't ready isn't told "still".
@@ -1092,6 +1126,13 @@ export function App() {
 		// A menu command leaves Welcome and agents first: a dialog opened in the hidden app would block the page and show
 		// nothing. "returned" isn't one: it's Lokkit's own word that the user is back, as from signing in in the browser.
 		if (current.current.settingUp && command.type !== "undo" && command.type !== "redo" && command.type !== "returned") flushSync(() => setSettingUp(false));
+		if (command.type === "settings") return current.current.settings && !command.section ? setSettings(undefined) : openSettings(command.section);
+		if (command.type === "close-settings") return setSettings(undefined);
+		if (current.current.settings) {
+			if (command.type === "close-session") return;
+			// As above: the others act on the app, which has to show first.
+			if (command.type !== "undo" && command.type !== "redo" && command.type !== "returned") flushSync(() => setSettings(undefined));
+		}
 		// L28: the Session menu acts on what the user sees: the open worker, never the conversation hidden behind it.
 		const active = current.current.modal ? openWorkerSession()?.key : current.current.activeKey;
 		switch (command.type) {
@@ -1301,7 +1342,7 @@ export function App() {
 	// Project tabs: this page's tab state, sent once each time it changes, from this effect: never from a timer or a frame,
 	// which a hidden page slows or stops.
 	const [welcome, setWelcome] = useState(false);
-	const report = useMemo(() => tabReport(sessions, needs, state.builds, welcome), [sessions, needs, state.builds, welcome]);
+	const report = useMemo(() => tabReport(sessions, needs, state.builds, welcome, settings !== undefined), [sessions, needs, state.builds, welcome, settings !== undefined]);
 	const tabReported = useRef("");
 	useEffect(() => {
 		const said = JSON.stringify(report);
@@ -1447,11 +1488,17 @@ export function App() {
 		agents, logins, onSignIn: (cli: Cli) => void signIn(cli), onCancel: (cli: Cli) => void window.lokkit.cancelSignIn(cli), onCheckAgain: (cli: Cli) => void checkSignIn(cli),
 		onCopy: (command: CommandName) => window.lokkit.copyCommand(command),
 	};
-	if (!project) return <OpenProject recents={recents ?? { projects: [] }} busy={opening} setup={agentSetup}
+	const settingsPage = settings && (
+		<Settings section={settings.section} projects={saved.projects} projectKey={settings.project ?? saved.selected ?? saved.projects[0]?.key}
+			onSection={showSection}
+			onProject={(key) => setSettings((now) => now && { ...now, project: key })} onClose={() => setSettings(undefined)}
+			agents={{ ...agentSetup, onSignIn: withoutSending(agentSetup.onSignIn), onCheckAgain: withoutSending(agentSetup.onCheckAgain) }} />
+	);
+	if (!project) return <>{settingsPage}<OpenProject recents={recents ?? { projects: [] }} busy={opening} setup={agentSetup}
 		alert={refusedFolder && refusedFolder.error === error ? { title: `Lokkit can't open “${refusedFolder.name}”`, text: refusedFolder.reason }
 			: error !== undefined ? { text: error } : recents?.error !== undefined ? { text: recents.error } : undefined}
 		onOpen={() => void openProject()} onOpenRecent={(key, conversation) => void openProject(conversation ?? key, () => window.lokkit.openRecent(key), conversation)}
-		onLocate={(key) => void openProject(key, () => window.lokkit.locateProject(key))} onDrop={dropProject} onWelcome={setWelcome} />;
+		onLocate={(key) => void openProject(key, () => window.lokkit.locateProject(key))} onDrop={dropProject} onWelcome={setWelcome} /></>;
 
 	const rows = threadRows(sessions, state, started.current, needs);
 	const activeRow = rows.find((row) => row.id === activeKey);
@@ -1666,7 +1713,8 @@ export function App() {
 			setSettingUp(false);
 			setFocusStart((n) => n + 1);
 		}} />}
-		<div className="app" hidden={settingUp} data-threads={threadsOpen || undefined} data-plans={(plansOpen && !plansOverlay) || undefined}>
+		{settingsPage}
+		<div className="app" hidden={settingUp || settings !== undefined} data-threads={threadsOpen || undefined} data-plans={(plansOpen && !plansOverlay) || undefined}>
 			{threadsOpen && (
 				<div className="left">
 					<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey} onNew={newConversation}

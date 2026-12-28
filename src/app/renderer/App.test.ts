@@ -833,7 +833,7 @@ test("M9b T8 (M10b): a conversation's rows: answers reach the planner's own sess
 	// The render callback changes only with what a row shows (and what's answered), so a conversation's delta re-renders none.
 	assert.ok(app.includes("), [connected, state.models, state.buildCap, state.orders, approving, approveError, questionErrors, answered]);"));
 	// Hooks before the window's early return.
-	assert.ok(app.indexOf("const renderWork = useCallback(") < app.indexOf("if (!project) return <OpenProject"));
+	assert.ok(app.indexOf("const renderWork = useCallback(") < app.indexOf("if (!project) return <>{settingsPage}<OpenProject"));
 });
 
 test("open screen: Recents' rules: its sizes, the alert's block, and a readable hint on the primary button", () => {
@@ -920,14 +920,38 @@ test("invariant 1, onboarding: Welcome and agents over a project never sends the
 	// The one way from a sign-in to a start needs sendAfterSignIn, which only a refused Send sets.
 	const signed = app.slice(app.indexOf("function signedIn(cli: Cli) {"), app.indexOf("// Sign in…: main starts"));
 	assert.ok(signed.indexOf("if (sendAfterSignIn.current !== cli) return;") < signed.indexOf("startConversation("));
-	assert.deepEqual(app.match(/sendAfterSignIn\.current = \w+;/g), ["sendAfterSignIn.current = null;", "sendAfterSignIn.current = null;", "sendAfterSignIn.current = cli;", "sendAfterSignIn.current = null;"]);
+	assert.deepEqual(app.match(/sendAfterSignIn\.current = \w+;/g), ["sendAfterSignIn.current = null;", "sendAfterSignIn.current = null;", "sendAfterSignIn.current = null;", "sendAfterSignIn.current = cli;", "sendAfterSignIn.current = null;"]);
 	assert.equal(app.match(/startConversation\(/g)?.length, 3, "its definition, that one, and the Composer's Send");
 	// The app stays mounted, hidden; Continue only closes the screen and puts the caret back.
-	assert.ok(app.includes('<div className="app" hidden={settingUp} data-threads='));
+	assert.ok(app.includes('<div className="app" hidden={settingUp || settings !== undefined} data-threads='));
 	assert.ok(app.includes("{settingUp && <Agents {...agentSetup} overProject onContinue={() => {\n\t\t\tsetSettingUp(false);\n\t\t\tsetFocusStart((n) => n + 1);\n\t\t}} />}"));
 	// A menu command leaves it first, in the page too, so no dialog opens in the hidden app.
 	const command = app.slice(app.indexOf("function onCommand(command: MenuCommand) {"), app.indexOf("switch (command.type) {"));
 	assert.ok(command.includes('if (current.current.settingUp && command.type !== "undo" && command.type !== "redo" && command.type !== "returned") flushSync(() => setSettingUp(false));'));
+});
+
+test("Settings: opens over the mounted project or open screen at the last section, closes with the focus back, and never in a hidden dialog", () => {
+	// The page stands beside the app, which stays mounted with its draft, transcripts and running work.
+	assert.ok(app.includes('{settingsPage}\n\t\t<div className="app" hidden={settingUp || settings !== undefined}'));
+	assert.ok(app.includes("if (!project) return <>{settingsPage}<OpenProject "), "and over Open a project");
+	assert.match(read("./app.css"), /\.settings ~ \.open-project,\s*\.settings ~ \.first-run \{\s*display: none;/);
+	const open = app.slice(app.indexOf("function showSection("), app.indexOf("const withoutSending ="));
+	const order = ['if (document.querySelector("dialog[open]:not(.worker-modal)")) return;', "if (current.current.modal) flushSync(() => setModal(undefined));", "settingsFrom.current = document.activeElement;", "showSection(asked ?? lastSection());"];
+	assert.deepEqual(order.map((line) => open.indexOf(line)).toSorted((a, b) => a - b), order.map((line) => open.indexOf(line)));
+	assert.ok(order.every((line) => open.includes(line)));
+	assert.ok(open.includes("rememberSection(section);"));
+	assert.ok(open.includes("(settingsFrom.current as HTMLElement | null)?.focus({ preventScroll: true });"), "the focus goes back, without moving the page");
+	assert.ok(app.includes("onSection={showSection}"));
+	// Commands: the gear toggles, a tab's click closes, ⌘W does nothing, and any other shows the project first.
+	const command = app.slice(app.indexOf("function onCommand(command: MenuCommand) {"), app.indexOf("switch (command.type) {"));
+	assert.ok(command.includes('if (command.type === "settings") return current.current.settings && !command.section ? setSettings(undefined) : openSettings(command.section);'));
+	assert.ok(command.includes('if (command.type === "close-settings") return setSettings(undefined);'));
+	assert.ok(command.includes('if (command.type === "close-session") return;'));
+	assert.ok(command.includes('if (command.type !== "undo" && command.type !== "redo" && command.type !== "returned") flushSync(() => setSettings(undefined));'));
+	// Invariant 1: a sign-in or a check made there never sends the kept draft.
+	const without = app.slice(app.indexOf("const withoutSending ="), app.indexOf("// Check again, after installing"));
+	assert.ok(without.indexOf("sendAfterSignIn.current = null;") > 0 && without.indexOf("sendAfterSignIn.current = null;") < without.indexOf("act(cli);"));
+	assert.ok(app.includes("agents={{ ...agentSetup, onSignIn: withoutSending(agentSetup.onSignIn), onCheckAgain: withoutSending(agentSetup.onCheckAgain) }}"));
 });
 
 test("invariant 1, first message: a suggestion only fills the field, and waits for a project whose saved state has no conversations", () => {
@@ -1021,7 +1045,7 @@ test("open screen: the window draws only its background until main has said whic
 	t.after(() => void Reflect.deleteProperty(globalThis, "window"));
 	assert.equal(render(App, {}), "");
 	const unknown = app.indexOf("if (project === undefined) return null;");
-	assert.ok(app.indexOf("const renderWork = useCallback(") < unknown && unknown < app.indexOf("if (!project) return <OpenProject"), "after every hook");
+	assert.ok(app.indexOf("const renderWork = useCallback(") < unknown && unknown < app.indexOf("if (!project) return <>{settingsPage}<OpenProject"), "after every hook");
 });
 
 test("M9b row 76, M10a T12: a closed conversation stays selected as its saved row; a Build stays selected; another tab hands over to its neighbour", async () => {
@@ -1827,7 +1851,7 @@ test("project tabs: the page reports its tab state from an effect when it change
 	assert.match(effect[0], /window\.lokkit\.reportTab\(report\);/);
 	assert.doesNotMatch(effect[0], /setInterval|setTimeout|requestAnimationFrame/);
 	assert.equal(app.match(/reportTab\(/g)?.length, 1, "sent from that one place");
-	assert.match(app, /const report = useMemo\(\(\) => tabReport\(sessions, needs, state\.builds, welcome\), \[sessions, needs, state\.builds, welcome\]\);/);
+	assert.match(app, /const report = useMemo\(\(\) => tabReport\(sessions, needs, state\.builds, welcome, settings !== undefined\), \[sessions, needs, state\.builds, welcome, settings !== undefined\]\);/);
 	assert.match(app, /onWelcome=\{setWelcome\}/);
 });
 

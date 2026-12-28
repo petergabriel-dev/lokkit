@@ -1631,6 +1631,244 @@ body {
 	padding: 0 var(--space-4);
 }
 
+/* --- Settings (Settings.md) --- */
+
+/* Over the project or the open screen, which stay behind it: the app hidden by its own attribute, the open screen here. */
+.settings {
+	position: fixed;
+	inset: 0;
+	display: grid;
+	grid-template-columns: var(--size-sidebar) minmax(0, 1fr);
+	gap: var(--space-2);
+	box-sizing: border-box;
+	padding: var(--space-2);
+}
+
+.settings ~ .open-project,
+.settings ~ .first-run {
+	display: none;
+}
+
+.settings p,
+.settings h1,
+.settings h2,
+.settings ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.settings-nav {
+	gap: var(--space-2);
+	padding: var(--space-3) var(--space-2);
+	overflow-y: auto;
+}
+
+.settings-nav-title,
+.settings-head h1,
+.settings-part-head h2 {
+	font: var(--type-title);
+}
+
+.settings .settings-nav-title {
+	padding: var(--space-1) var(--space-3);
+}
+
+.settings-nav ul {
+	display: grid;
+	gap: var(--space-half);
+}
+
+.settings-nav-row {
+	box-sizing: border-box;
+	width: 100%;
+	min-height: var(--size-button-large);
+	padding: var(--space-1) var(--space-3);
+	font: var(--type-body-strong);
+	color: var(--ink);
+	text-align: left;
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-md);
+	transition: background-color var(--duration-fade) var(--ease-out);
+}
+
+.settings-nav-row:hover,
+.settings-nav-row:active {
+	background: var(--float-hover);
+}
+
+.settings-nav-row[aria-current] {
+	background: var(--float-selected);
+}
+
+.settings-nav-row:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
+}
+
+.settings-main {
+	overflow: hidden;
+}
+
+.settings-head {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: var(--space-3);
+	padding: var(--space-3) var(--space-3) var(--space-3) var(--space-6);
+	border-bottom: 1px solid var(--glass-stroke);
+}
+
+.settings-head h1 {
+	flex: 1;
+}
+
+.settings-project,
+.settings-everywhere {
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.settings-project {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.settings-project .picker-select {
+	min-width: var(--size-select-min);
+	max-width: 32ch;
+	color: var(--ink);
+}
+
+.settings-body {
+	flex: 1;
+	min-height: 0;
+	padding: var(--space-6) var(--space-6) var(--space-8);
+	overflow-y: auto;
+	scrollbar-width: thin;
+}
+
+.settings-column {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-8);
+	max-width: var(--size-transcript);
+	margin: 0 auto;
+}
+
+.settings-part {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-3);
+}
+
+.settings-part-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--space-4);
+}
+
+.settings-part-head > div {
+	display: grid;
+	gap: var(--space-half);
+	max-width: var(--size-setting-copy);
+}
+
+.settings-part-head > .button {
+	flex: none;
+}
+
+.settings-note {
+	max-width: var(--size-setting-note);
+}
+
+/* A list: an inset pane whose rows are split by hairlines. */
+.settings-part > ul {
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+}
+
+.settings-part > ul > li {
+	box-sizing: border-box;
+	min-height: var(--size-setting-row);
+	padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+	border: 0;
+}
+
+.settings-part > ul > li + li {
+	border-top: 1px solid var(--glass-stroke);
+}
+
+/* Welcome and agents' rows, in this list's type: a line is caption weight only when it needs the user. */
+.settings .setup-line[data-tone="muted"] {
+	font: var(--type-detail);
+}
+
+.settings .setup-signed-in {
+	color: var(--ink-muted);
+}
+
+.settings .setup-agents > li {
+	padding-right: var(--space-4);
+}
+
+.settings .setup-agents > li:first-child {
+	border-top: 0;
+}
+
+/* One choice of a few, which acts at once. */
+.segmented {
+	display: flex;
+	flex: none;
+	padding: var(--space-half);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-md);
+}
+
+.segmented > button {
+	min-height: var(--size-control);
+	padding: 0 var(--space-segment);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+	white-space: nowrap;
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-segment);
+	transition: background-color var(--duration-fade) var(--ease-out), color var(--duration-fade) var(--ease-out);
+}
+
+.segmented > button:hover:not([aria-disabled]),
+.segmented > button:active:not([aria-disabled]) {
+	color: var(--ink);
+}
+
+.segmented > button[aria-checked="true"] {
+	color: var(--ink);
+	background: var(--float-selected);
+}
+
+.segmented > button[data-on] {
+	color: var(--on-action);
+	background: var(--action);
+}
+
+.segmented > button[data-on]:hover:not([aria-disabled]),
+.segmented > button[data-on]:active:not([aria-disabled]) {
+	color: var(--on-action);
+}
+
+.segmented > button:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
+}
+
+.segmented > button[data-on]:focus-visible {
+	outline-offset: 2px;
+}
+
 /* --- WorkerModal (M10b) --- */
 
 /* Inset --space-6 from the window, at most --size-modal wide and --size-modal-height high, centred, the same size on
@@ -5227,6 +5465,17 @@ button.preview-line:active {
 	.preview[data-open="true"] > .preview-head {
 		background: var(--surface-solid-raised);
 	}
+
+	.settings-nav-row:hover,
+	.settings-nav-row:active {
+		background: var(--surface-solid-raised);
+	}
+
+	.settings-nav-row[aria-current],
+	.segmented > button[aria-checked="true"]:not([data-on]) {
+		background: var(--surface-solid-raised);
+		box-shadow: inset 0 0 0 1px var(--glass-stroke);
+	}
 }
 
 /* Nothing moves. */
@@ -5234,6 +5483,8 @@ button.preview-line:active {
 	.button,
 	.suggestion,
 	.thread-item,
+	.settings-nav-row,
+	.segmented > button,
 	.thread-close,
 	.usage-summary,
 	.chat-tool-line,

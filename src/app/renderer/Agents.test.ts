@@ -120,7 +120,7 @@ test("Welcome and agents: help opens one at a time, install then version; focus 
 	assert.ok(source.includes(`["Lokkit looked in every folder on your shell's PATH. Run this in a new Terminal window to see if it installed.", \`\${cli}-version\`]`));
 	assert.ok(source.includes('["Paste this into Terminal. When it finishes, check again.", `${cli}-install`]'));
 	assert.ok(source.includes('scrollIntoView({ block: "nearest" })'));
-	assert.ok(source.includes('(row(held.current)?.querySelector("button") ?? next.current)?.focus();'));
+	assert.ok(source.includes('(row(held.current)?.querySelector("button") ?? rest.current)?.focus();'));
 	// A double-click on Sign in… doesn't cancel what it just started.
 	assert.ok(source.includes("onClick={(event) => event.detail < 2 && onCancel(cli)}"));
 	const box = render(CommandBox, { command: "git-identity", label: "your name and email", onCopy: async () => true });
