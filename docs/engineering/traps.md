@@ -433,11 +433,23 @@
 - **What to do:** merge nothing in each, and decide the order elsewhere. Cancel on the wait cancels the order (`checkout:cancel-wait` calls `Orders.waitCanceled`); the user's own Merge goes on, and its merge ends the order as done; a closed window leaves the order open. Don't stop or cancel the order in `#mergeOrdered` when the release is missing.
 - **Source:** `actions.ts` `#mergeOrdered`; `api.ts` `checkout:cancel-wait`; `actions.test.ts` "Orders T8: Cancel during the checkout wait merges nothing and cancels the order; a closed window leaves it open".
 
-### `parseState` names each `state.json` version inline
+### A `state.json` field belongs to the version that added it
 
-- **What goes wrong:** `store.ts` `parseState` names the versions it reads in four checks: the versions it accepts (`data.version === 2 || … || data.version === 6 || data.version === STATE_VERSION`), Home threads and defaults (4 and up), offers (6 and up) and orders (`data.version !== STATE_VERSION`). Only `STATE_VERSION` moves by itself. When it goes to 8, a version 7 file would be refused whole as "unknown state.json", and its offers and orders as "bad offer" and "bad order", unless 7 is added to each check.
-- **What to do:** at the next version, add the old number to every inline check, and add a test that reads a file of the old version with offers and orders.
-- **Source:** `store.ts` `parseState`; `store.test.ts` "Orders T4: a version 6 file with offers and planners reads as 7 with no orders; orders come only with version 7".
+- **What goes wrong:** `store.ts` `parseState` accepts versions 2 to `STATE_VERSION` and refuses a field in a file older than the version that added it (`version < 6` for offers, `< 7` for orders, `< 8` for `testCommand` and `connectors`). A new field without such a check is accepted from a file no Lokkit wrote.
+- **What to do:** at the next version, raise `STATE_VERSION`, add one `version < N` check for the new field, carry it in `relink`, and add a test that reads a file of the old version. Until version 8 (2026-12-28) each check named the versions inline and had to be edited one by one.
+- **Source:** `store.ts` `parseState`; `store.test.ts` "Orders T4: a version 6 file with offers and planners reads as this version with no orders; orders come only with version 7"; "version 8: a version 7 file reads as 8 with nothing added and nothing lost; a newer version, and a test command or connectors in an older one, are refused and kept".
+
+### Files the tests write can stop the merge they passed for
+
+- **What goes wrong:** the test command runs in the Build's worktree. If it leaves a file git doesn't ignore (a coverage folder, a snapshot, a changed lockfile), it passes and then the merge check refuses: "The Build's worktree has changes that aren't committed." The order stops with that reason.
+- **What to do:** ignore what the tests write, in the project's `.gitignore`. Don't have Lokkit clean the worktree or merge past the check: it can't tell a test's leftovers from work.
+- **Source:** `actions.test.ts` "tests that fail or run past the limit, and a Build they changed, stop the order; the first two show the output's end".
+
+### `spawn` can throw instead of sending `error`
+
+- **What goes wrong:** when a program can't start, Node usually emits `error` on the child. For some causes, such as an environment that is too large (`E2BIG`) or a NUL in an argument, `spawn` throws at once, so a promise that only listens for `error` rejects.
+- **What to do:** handle both, as `runSetup` does: its answer is a result either way, with `exit` null.
+- **Source:** `builds.ts` `runSetup`; `builds.test.ts` "the test command runs in a finished Build's worktree at its commit: exit 0 passes; an exit code, the time limit and a command that can't start each fail with their reason and the output's end".
 
 ### A long app-data path stops Lokkit from starting
 
