@@ -28,6 +28,8 @@ async page => {
   // A throw is one FAIL line after the checks that ran, never the only line.
   try {
   // ── Opening and closing ──
+  // run.sh keeps one browser, so an earlier matrix may have left the section used last.
+  await page.evaluate(() => localStorage.clear());
   await load("empty");
   await field.click(); await page.keyboard.type("Fix the header"); await page.keyboard.press("ArrowLeft"); await page.keyboard.press("ArrowLeft");
   await toggle();

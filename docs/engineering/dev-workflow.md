@@ -36,10 +36,20 @@ The window's own checks in Chromium, on fixtures: no agent, no Electron, no Lokk
 - **All of them:** `sh test/ui/composer/run.sh` from Terminal.app. It prints one PASS or FAIL line per check and exits 1 on any FAIL. **One matrix:** `ONLY=library sh test/ui/composer/run.sh`.
 - **Project tabs (2026-12-27):** the strip is `ONLY=strip sh test/ui/composer/run.sh` and the list and the note are `ONLY=overlay sh test/ui/composer/run.sh`. For their screenshots, open `?strip` with playwright-cli and run-code `shots-tabs.js`; the images go in `out/ui-composer/shots`. Neither has run yet: the Build that wrote them couldn't start a browser.
 - **The worker window (2026-12-28):** `ONLY=window sh test/ui/composer/run.sh` (`NESTED=1` inside a session) opens `?app&window`, the `windowFixture` in `test/ui/composer/app.tsx`. `window.js` checks each window state at 900×600 and 1440×900: the bar inside the window, both panes scrolling by themselves, the bar's words, the "…" rows, Escape's order, Refresh changes then Return, the wrapped diff line, Copy, and the 10,000-line task picked under 100 ms. Its screenshots go in `out/ui-composer/shots/window-*`; `vite build` empties that folder on every run, so copy them out first.
+- **Settings and the chat's cards (2026-12-28):** `settings`, `shots-settings` and `settings-snippets` for the page; `approvals`, `connections` and `sign-in` for the email card, the connection card and the sign-in line, all on `?app`. Their screenshots go in `out/ui-composer/shots`. They ran with `NESTED=1` in the Build that wrote them.
+- **A matrix can't count on a fresh browser:** `run.sh` uses one for all of them, so what an earlier one saved (`localStorage`) is still there. Clear it first where it matters, as `settings.js` does.
 - **Inside a Lokkit session, a Build included:** `NESTED=1 sh test/ui/composer/run.sh`. It starts Chromium with `nested.json`, which turns Chromium's own sandbox off, because it can't nest in Lokkit's rule ([traps](traps.md)). Only for this fixture page, which is Lokkit's own code on `127.0.0.1`: never open another page that way.
 - **One run at a time:** runs share `out/ui-composer`, a port and a browser session.
 - **What it needs:** `playwright-cli` and Chrome, both already installed. A Build never installs them.
 - **What it can't show:** VoiceOver, native menus and dialogs, notifications and real agents. Those are in the [live-session checklist](../checklists/live-sessions.md).
+
+### The fake MCP server (`test/fakes/mcp-server.ts`)
+
+For tests and the live checks (§37 of the [live-session checklist](../checklists/live-sessions.md)): made-up tools, on this Mac only. Its `send_message` sends nothing; it adds a line to a file.
+
+- **As a server on this Mac:** `node <path-to-lokkit>/test/fakes/mcp-server.ts`. `FAKE_MCP_FILE` says which file.
+- **At an address:** add `--http`, for `http://127.0.0.1:4810/mcp`. With `--sign-in` it wants a browser sign-in; `--at-once` skips its Allow page, `--refuse` lets no agent register, and `--seconds=60` makes a sign-in run out. `--port=<n>` changes the port.
+- **Never test with a real email connector** (Peter, 2026-12-28): added in Settings under the name `claude_ai_Gmail`, with the real one off, this server's tools carry Gmail's names, so the email card can be checked without an email.
 
 ### The server process (M8a)
 

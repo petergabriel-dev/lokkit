@@ -91,7 +91,9 @@ async page => {
   check("900×560, six long names", await fits(), [[], true, true, true, 6]);
   await answer("openRecent", { status: "error", error: "x", refused: { name: "scratch", reason: "It's in a temporary folder (/private/tmp). Choose a folder somewhere else." } });
   await page.keyboard.press("Enter"); await wait(200);
-  check("with an alert too", await fits(), [[], true, true, true, 6]);
+  // Under the strip the alert makes it taller than the page, so the card scrolls inside (OpenProject.md, "Height"): by part of its own bottom padding, with every row and button in view.
+  check("with an alert too, it scrolls inside", await fits(), [[], true, false, true, 6]);
+  check("and hides no more than its padding", await page.locator(".open-project").evaluate((el) => el.scrollHeight - el.clientHeight < parseFloat(getComputedStyle(el).paddingBottom)), true);
 
   // First run.
   await firstRun();
