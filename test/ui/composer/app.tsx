@@ -362,7 +362,7 @@ export function install() {
 // request the page made, as [name, argument]. The strip fits to the page's width, as the strip page does.
 
 const stripTab = (id: number, name: string, extra: Partial<TabView> = {}): TabView => ({ id, name, project: true, selected: false, mark: "folder", state: "", back: false, ...extra });
-const stripView = (tabs: TabView[], extra: Partial<TabsView> = {}): TabsView => ({ tabs, closed: { needs: 0, working: 0 }, fullScreen: false, welcome: false, ...extra });
+const stripView = (tabs: TabView[], extra: Partial<TabsView> = {}): TabsView => ({ tabs, closed: { needs: 0, working: 0 }, fullScreen: false, welcome: false, settings: false, ...extra });
 const NAMES = ["tidepool", "field-recorder", "invoice-parser", "ledger", "atlas", "notes", "storefront", "pi-extensions", "lokkit", "harbor", "orchard", "quarry"];
 
 export const STRIP_VIEWS: Record<string, TabsView> = {

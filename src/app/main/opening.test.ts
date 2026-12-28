@@ -94,7 +94,7 @@ test("opening: one tab per project: the tab that has it is selected, and the emp
 
 test("opening, on real tabs: a project open in a tab, a closed one, a new one, and an existing project opened from the empty tab", async () => {
 	let views = 100;
-	const tabs = new Tabs<number>({ createView: () => views++, contentsId: (view) => view, ownerClosed: () => {}, forget: () => {}, closeView: () => {} });
+	const tabs = new Tabs<number>({ createView: () => views++, contentsId: (view) => view, ownerClosed: () => {}, forget: () => {}, closeSettings: () => {}, closeView: () => {} });
 	const opening = new Opening<Tab<number>>({
 		tabs: () => tabs.all(),
 		gone: (tab) => tabs.get(tab.id) !== tab,
@@ -137,7 +137,7 @@ test("opening, on real tabs: a project open in a tab, a closed one, a new one, a
 
 test("⌘O from a project, on real tabs: the \"Open a project\" tab is selected or made, and its picker opens there; a project already in a tab is selected", async () => {
 	let views = 100;
-	const tabs = new Tabs<number>({ createView: () => views++, contentsId: (view) => view, ownerClosed: () => {}, forget: () => {}, closeView: () => {} });
+	const tabs = new Tabs<number>({ createView: () => views++, contentsId: (view) => view, ownerClosed: () => {}, forget: () => {}, closeSettings: () => {}, closeView: () => {} });
 	const picks: (string | undefined)[] = [];
 	const opening = new Opening<Tab<number>>({
 		tabs: () => tabs.all(),
@@ -181,7 +181,7 @@ test("⌘O from a project, on real tabs: the \"Open a project\" tab is selected 
 
 test("open recent from main (the list, File → Open Recent): never into a page that didn't ask: a new tab, or its tab; the empty tab it was asked from goes", async () => {
 	let views = 100;
-	const tabs = new Tabs<number>({ createView: () => views++, contentsId: (view) => view, ownerClosed: () => {}, forget: () => {}, closeView: () => {} });
+	const tabs = new Tabs<number>({ createView: () => views++, contentsId: (view) => view, ownerClosed: () => {}, forget: () => {}, closeSettings: () => {}, closeView: () => {} });
 	const opening = new Opening<Tab<number>>({
 		tabs: () => tabs.all(),
 		gone: (tab) => tabs.get(tab.id) !== tab,

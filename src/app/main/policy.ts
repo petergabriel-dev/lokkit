@@ -579,6 +579,10 @@ export function loginLine(raw: string): string | null {
 	return clean.length > LOGIN_LIMITS.line ? `${clean.slice(0, LOGIN_LIMITS.line - 1)}…` : clean;
 }
 
+/** The Settings page's sections, in its list's order (docs/design/components/Settings.md). */
+export const SETTINGS_SECTIONS = ["general", "notifications", "agents", "connections", "defaults", "builds", "snippets"] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
 export type MenuCommand =
 	| { type: "open-project" }
 	| { type: "new-conversation" }
@@ -604,6 +608,10 @@ export type MenuCommand =
 	| { type: "undo" }
 	| { type: "redo" }
 	| { type: "docs-init" }
+	/** Lokkit → Settings…, and the strip's gear: opens the page, or closes an open one; with a section, opens it there. */
+	| { type: "settings"; section?: SettingsSection }
+	/** The user picked a tab, this one included: an open Settings closes. */
+	| { type: "close-settings" }
 	/**
 	 * M9c: not a menu item. Main tells a project's window that the user came back to Lokkit after its
 	 * project changed while Lokkit was in the background, and for how long, in milliseconds.
@@ -1053,8 +1061,8 @@ export function parseProjectKey(value: unknown): string | null {
 
 /**
  * What a project page reports of its tab (`tab:state`): how many things need the user, how many ended badly, whether
- * an agent works and which, and whether Welcome and agents shows. Lokkit's own counts and known CLI ids only, never
- * agent text (invariant 10).
+ * an agent works and which, and whether Welcome and agents or Settings shows. Lokkit's own counts and known CLI ids
+ * only, never agent text (invariant 10).
  */
 export interface TabReport {
 	needs: number;
@@ -1062,18 +1070,20 @@ export interface TabReport {
 	working: boolean;
 	agents: Cli[];
 	welcome: boolean;
+	/** Settings covers the project. */
+	settings: boolean;
 }
 
 export const MAX_TAB_COUNT = 1000;
 
 /** `tab:state`'s payload, with exact keys: counts are whole numbers from 0 to 1000, agents distinct known CLIs. Anything else is refused whole. */
 export function parseTabReport(value: unknown): TabReport | null {
-	const r = record(value, ["needs", "failed", "working", "agents", "welcome"]);
+	const r = record(value, ["needs", "failed", "working", "agents", "welcome", "settings"]);
 	if (!r) return null;
 	const count = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= MAX_TAB_COUNT;
-	if (!count(r.needs) || !count(r.failed) || typeof r.working !== "boolean" || typeof r.welcome !== "boolean") return null;
+	if (!count(r.needs) || !count(r.failed) || typeof r.working !== "boolean" || typeof r.welcome !== "boolean" || typeof r.settings !== "boolean") return null;
 	if (!Array.isArray(r.agents) || !r.agents.every((cli) => (CLIS as readonly unknown[]).includes(cli)) || new Set(r.agents).size !== r.agents.length) return null;
-	return { needs: r.needs, failed: r.failed, working: r.working, agents: [...r.agents] as Cli[], welcome: r.welcome };
+	return { needs: r.needs, failed: r.failed, working: r.working, agents: [...r.agents] as Cli[], welcome: r.welcome, settings: r.settings };
 }
 
 /** `{ action }` of the note's buttons, from the overlay: Stop agents or Keep. */

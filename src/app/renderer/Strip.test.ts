@@ -8,7 +8,7 @@ const { Strip } = await import("./Strip.tsx");
 
 const nothing = () => {};
 const tab = (id: number, name: string, extra: Partial<TabView> = {}): TabView => ({ id, name, project: true, selected: false, mark: "folder", state: "", back: false, ...extra });
-const view = (tabs: TabView[], extra: Partial<TabsView> = {}): TabsView => ({ tabs, closed: { needs: 0, working: 0 }, fullScreen: false, welcome: false, ...extra });
+const view = (tabs: TabView[], extra: Partial<TabsView> = {}): TabsView => ({ tabs, closed: { needs: 0, working: 0 }, fullScreen: false, welcome: false, settings: false, ...extra });
 const draw = (v: TabsView, width = 1440, listOpen = false) => render(Strip, { view: v, width, listOpen, onSelect: nothing, onClose: nothing, onAdd: nothing, onMenu: nothing, onToggleList: nothing });
 const ARROW = '<button type="button" class="button button-quiet strip-projects" aria-haspopup="dialog" aria-expanded="false" aria-label="Projects">[chevron-down]</button>';
 const tabs = (html: string) => [...html.matchAll(/<button type="button" role="tab"[^>]*>/g)].map((m) => m[0]);

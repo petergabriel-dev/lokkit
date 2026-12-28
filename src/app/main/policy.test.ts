@@ -10,7 +10,7 @@ import {
 	checkProject, childEnv, NO_TELEMETRY, withoutTelemetry, CLIS, CODEX_DISABLED_FEATURES,
 	CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, START_MODES, parseCodexServers,
 	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, searchPath, parseAuthStatus, MAX_THREAD_TITLE, parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
-	tomlKey, viewOptions, windowOptions, parseNoteAction, parseTabId, parseTabReport, MAX_TAB_COUNT, STRIP_HEIGHT, type Form, type Mode,
+	tomlKey, viewOptions, windowOptions, parseNoteAction, parseTabId, parseTabReport, MAX_TAB_COUNT, SETTINGS_SECTIONS, STRIP_HEIGHT, type Form, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, relinkConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
@@ -477,7 +477,7 @@ test("invariant 10: windows get a sandboxed renderer with no Node access and no 
 });
 
 test("invariant 10: a page's tab report is only counts, booleans and known agent ids, with exact keys", () => {
-	const good = { needs: 2, failed: 0, working: true, agents: ["claude", "codex"], welcome: false };
+	const good = { needs: 2, failed: 0, working: true, agents: ["claude", "codex"], welcome: false, settings: true };
 	assert.deepEqual(parseTabReport(good), good);
 	assert.deepEqual(parseTabReport({ ...good, needs: MAX_TAB_COUNT, agents: [] }), { ...good, needs: MAX_TAB_COUNT, agents: [] });
 	for (const bad of [
@@ -487,7 +487,8 @@ test("invariant 10: a page's tab report is only counts, booleans and known agent
 		{ ...good, needs: -1 }, { ...good, needs: 1.5 }, { ...good, needs: "2" }, { ...good, needs: MAX_TAB_COUNT + 1 }, { ...good, needs: Number.NaN },
 		{ ...good, failed: -1 }, { ...good, failed: null }, { ...good, failed: MAX_TAB_COUNT + 1 },
 		{ ...good, working: 1 }, { ...good, working: "true" },
-		{ ...good, welcome: 0 },
+		{ ...good, welcome: 0 }, { ...good, settings: 1 }, { ...good, settings: "general" },
+		(({ settings: _s, ...rest }) => rest)(good),
 		{ ...good, agents: "claude" }, { ...good, agents: ["claude", "claude"] }, { ...good, agents: ["gemini"] }, { ...good, agents: ["<img src=x>"] }, { ...good, agents: [1] },
 	]) assert.equal(parseTabReport(bad), null, JSON.stringify(bad));
 	// The renderer caps its counts at the parser's limit, so a busy project is shown, never refused.
@@ -875,7 +876,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	assert.ok(main.includes("return !!shown && event.sender === shown.webContents && !!frame && frame === event.sender.mainFrame && isAllowedNavigation(frame.url, STRIP_URL);"));
 	assert.ok(main.includes("const stripOnly = (channel: string, handle: (payload: unknown) => void) => ipcMain.on(channel, (event, payload: unknown) => {\n\t\tif (!fromStrip(event)) return;"));
 	const tabChannels = [...main.matchAll(/"(tabs:[a-z-]+)"/g)].map((m) => m[1]!);
-	assert.deepEqual([...new Set(tabChannels)].sort(), ["tabs:add", "tabs:close", "tabs:list", "tabs:menu", "tabs:select", "tabs:stop", "tabs:view"]);
+	assert.deepEqual([...new Set(tabChannels)].sort(), ["tabs:add", "tabs:close", "tabs:list", "tabs:menu", "tabs:select", "tabs:settings", "tabs:stop", "tabs:view"]);
 	for (const channel of tabChannels.filter((c) => c !== "tabs:view")) {
 		assert.equal(main.split(`"${channel}"`).length, 2, `${channel} is handled once`);
 		assert.ok(main.includes(`stripOnly("${channel}", `), `${channel} is the strip's only`);
@@ -2192,4 +2193,24 @@ test("project tabs: File's order and accelerators, Open Recent by key, the Windo
 	assert.ok(main.includes('{ label: "Next Session", accelerator: "Shift+CmdOrCtrl+]", click: toFocused({ type: "next-session" }) },'));
 	assert.ok(main.includes('{ label: "Previous Session", accelerator: "Shift+CmdOrCtrl+[", click: toFocused({ type: "previous-session" }) },'));
 	for (const key of ["CmdOrCtrl+T", "CmdOrCtrl+W", "Shift+CmdOrCtrl+]", "Shift+CmdOrCtrl+["]) assert.equal(main.split(`"${key}"`).length, 2, `${key} once`);
+});
+
+test("settings: the Lokkit menu is written out in macOS's order with Settings… ⌘, after About; the menu and the gear send one command, and a picked tab closes Settings", () => {
+	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
+	const menu = main.slice(main.indexOf("label: app.name,"), main.indexOf('label: "File",'));
+	assert.deepEqual([...menu.matchAll(/\{ (?:role: "(\w+)"|type: "(separator)"|label: "([^"]+)", accelerator: "([^"]+)")/g)].map((m) => m[1] ?? m[2] ?? `${m[3]} ${m[4]}`), [
+		"about", "separator", "Settings… CmdOrCtrl+,", "separator", "services", "separator", "hide", "hideOthers", "unhide", "separator", "quit",
+	]);
+	assert.doesNotMatch(main, /role: "appMenu"/);
+	assert.ok(menu.includes('{ label: "Settings…", accelerator: "CmdOrCtrl+,", click: toggleSettings },'));
+	// The strip's gear carries nothing, and a payload is refused.
+	assert.ok(main.includes('stripOnly("tabs:settings", (payload) => {\n\t\tif (payload === undefined) toggleSettings();\n\t});'));
+	assert.ok(readFileSync(join(REPO, "src/app/preload/strip.ts"), "utf8").includes('settings: (): void => ipcRenderer.send("tabs:settings"),'));
+	// Nothing on Welcome and agents, or with no tab.
+	assert.ok(main.includes('if (!tab || tab.report.welcome) return;\n\tsend(tab.id, "menu:command", { type: "settings" } satisfies MenuCommand);'));
+	// Every pick of a tab (the strip, the list, ⌘1–⌘9) closes the selected one's Settings; a native dialog's own selectTab doesn't.
+	assert.equal(main.match(/pickedTab\(tab\);/g)?.length, 3);
+	assert.ok(main.includes("if (tab === tabs.selected()) tabs.closeSettings(tab);\n\tselectTab(tab);"));
+	assert.ok(main.includes("settings: selected?.report.settings ?? false,"));
+	assert.deepEqual([...SETTINGS_SECTIONS], ["general", "notifications", "agents", "connections", "defaults", "builds", "snippets"]);
 });

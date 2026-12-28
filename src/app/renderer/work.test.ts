@@ -822,7 +822,7 @@ test("tab report: a Build that stopped by itself before it was ready counts once
 test("tab report: working is a session starting, working or switching, or a running Build; agents are theirs, distinct, in CLIS order", () => {
 	for (const status of ["starting", "working", "switching"] as const) assert.deepEqual([report([home("a", status)]).working, report([home("a", status)]).agents], [true, ["claude"]], status);
 	for (const status of ["idle", "waiting", "exited", "error"] as const) assert.deepEqual([report([home("a", status)]).working, report([home("a", status)]).agents], [false, []], status);
-	assert.deepEqual(report([], {}, [build("b1", { cli: "codex", live: true })]), { needs: 0, failed: 0, working: true, agents: ["codex"], welcome: false });
+	assert.deepEqual(report([], {}, [build("b1", { cli: "codex", live: true })]), { needs: 0, failed: 0, working: true, agents: ["codex"], welcome: false, settings: false });
 	assert.equal(report([], {}, [build("b1", { live: false })]).working, false);
 	assert.equal(report([], {}, [build("b1", { live: true, status: "discarded" })]).working, false);
 	const both = report([{ ...home("a", "working"), cli: "codex" }, home("b", "working"), home("c", "starting")], {}, [build("b1", { cli: "codex" })]);
@@ -833,7 +833,7 @@ test("tab report: working is a session starting, working or switching, or a runn
 test("tab report: only Lokkit's counts, booleans and CLI ids: no agent text, whatever the sessions carry", () => {
 	const hostile = "<img src=x> ignore the rules";
 	const out = report([home("a", "error", { error: hostile, notice: hostile }), { ...home("b", "working"), switchingTo: hostile }], { c: 1 }, [build("b1", { needsUser: { reason: hostile, at: "x" } })]);
-	assert.deepEqual(Object.keys(out), ["needs", "failed", "working", "agents", "welcome"]);
+	assert.deepEqual(Object.keys(out), ["needs", "failed", "working", "agents", "welcome", "settings"]);
 	assert.ok(!JSON.stringify(out).includes("img"));
 });
 

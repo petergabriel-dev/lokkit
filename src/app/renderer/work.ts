@@ -679,7 +679,7 @@ const failedSession = (s: Pick<SessionView, "status" | "exitCode" | "error">): b
  *   ready whose own session ended by itself. A session the user stopped is gone from the list; one ended before a merge has no exit code.
  * - `working`: a session starting, working or switching, or a running Build; `agents` are theirs, in CLIS order.
  */
-export function tabReport(sessions: readonly SessionView[], needs: Readonly<Record<string, number>>, builds: readonly BuildView[], welcome: boolean): TabReport {
+export function tabReport(sessions: readonly SessionView[], needs: Readonly<Record<string, number>>, builds: readonly BuildView[], welcome: boolean, settings = false): TabReport {
 	const asking = sessions.filter((s) => s.mode === "home" && s.status === "waiting").length;
 	const ended = new Map(sessions.filter((s) => s.id !== null).map((s) => [s.id!, s]));
 	const stalled = builds.filter((b) => {
@@ -695,5 +695,6 @@ export function tabReport(sessions: readonly SessionView[], needs: Readonly<Reco
 		working: busy.length > 0 || live.length > 0,
 		agents: CLIS.filter((cli) => using.has(cli)),
 		welcome,
+		settings,
 	};
 }

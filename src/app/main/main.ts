@@ -53,6 +53,7 @@ const tabs = new Tabs<WebContentsView>({
 	contentsId: (view) => view.webContents.id,
 	ownerClosed,
 	forget: (path) => notifier.forget(path),
+	closeSettings: (id) => send(id, "menu:command", { type: "close-settings" } satisfies MenuCommand),
 	closeView: (view) => {
 		live()?.contentView.removeChildView(view);
 		if (!view.webContents.isDestroyed()) view.webContents.close();
@@ -223,6 +224,7 @@ function tabsView(announce?: string): TabsView {
 		closed: { needs: closed.filter((state) => state === "needs").length, working: closed.filter((state) => state === "working").length },
 		fullScreen: live()?.isFullScreen() ?? false,
 		welcome: selected?.report.welcome ?? false,
+		settings: selected?.report.settings ?? false,
 		listOpen: !!overlay && overlay.note === undefined,
 		...(announce ? { announce } : {}),
 	};
@@ -382,7 +384,21 @@ function stepTab(step: 1 | -1): void {
 function pickTab(n: number): void {
 	const strip = tabs.strip();
 	const tab = n === 9 ? strip.at(-1) : strip[n - 1];
-	if (tab && shownWindow()) selectTab(tab);
+	if (tab && shownWindow()) pickedTab(tab);
+}
+
+/** The user picked this tab: Settings closes even when it is the selected one, so the project shows. */
+function pickedTab(tab: ProjectTab): void {
+	if (tab === tabs.selected()) tabs.closeSettings(tab);
+	selectTab(tab);
+}
+
+/** Lokkit → Settings… (⌘,) and the strip's gear: the selected tab's page opens Settings, or closes an open one. Not on Welcome and agents. */
+function toggleSettings(): void {
+	const tab = shownWindow() && tabs.selected();
+	if (!tab || tab.report.welcome) return;
+	send(tab.id, "menu:command", { type: "settings" } satisfies MenuCommand);
+	focusSelected();
 }
 
 function bindProject(tab: ProjectTab, project: ProjectInfo): void {
@@ -561,7 +577,23 @@ function setAppMenu(recent: readonly RecentProject[] = []): void {
 		else focused[way]();
 	};
 	Menu.setApplicationMenu(Menu.buildFromTemplate([
-		{ role: "appMenu" },
+		{
+			// Electron's own app menu has no Settings…, so it is written out.
+			label: app.name,
+			submenu: [
+				{ role: "about" },
+				{ type: "separator" },
+				{ label: "Settings…", accelerator: "CmdOrCtrl+,", click: toggleSettings },
+				{ type: "separator" },
+				{ role: "services" },
+				{ type: "separator" },
+				{ role: "hide" },
+				{ role: "hideOthers" },
+				{ role: "unhide" },
+				{ type: "separator" },
+				{ role: "quit" },
+			],
+		},
 		{
 			label: "File",
 			submenu: [
@@ -864,7 +896,7 @@ function registerIpc(): void {
 		const tab = tabOf(payload);
 		if (!tab) return;
 		closeOverlay();
-		selectTab(tab);
+		pickedTab(tab);
 	});
 	stripOnly("tabs:close", (payload) => {
 		const tab = tabOf(payload);
@@ -892,6 +924,9 @@ function registerIpc(): void {
 	stripOnly("tabs:add", (payload) => {
 		if (payload === undefined) selectTab(addTab(null));
 	});
+	stripOnly("tabs:settings", (payload) => {
+		if (payload === undefined) toggleSettings();
+	});
 	stripOnly("tabs:list", (payload) => {
 		if (payload === undefined) void toggleList().catch((error) => console.error(error));
 	});
@@ -910,7 +945,7 @@ function registerIpc(): void {
 		const tab = tabOf(payload);
 		if (!tab) return;
 		closeOverlay();
-		selectTab(tab);
+		pickedTab(tab);
 	});
 	// Stop on a closed row: task 9's Stop; the list stays, without the row.
 	overlayOnly("overlay:stop", (payload) => {

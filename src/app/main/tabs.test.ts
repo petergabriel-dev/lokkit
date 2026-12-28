@@ -11,6 +11,8 @@ function setup() {
 	const made: number[] = [];
 	/** The calls that end a tab, in order. */
 	const ended: string[] = [];
+	/** The tabs told to close Settings, in order. */
+	const settings: number[] = [];
 	const tabs = new Tabs<number>({
 		createView: (id) => {
 			made.push(id);
@@ -20,9 +22,10 @@ function setup() {
 		ownerClosed: (id, final) => ended.push(`owner:closed ${id} ${final}`),
 		forget: (path) => ended.push(`forget ${path}`),
 		closeView: (view) => ended.push(`close view ${view}`),
+		closeSettings: (id) => settings.push(id),
 	});
 	const strip = () => tabs.strip().map((t) => `${t.project?.name ?? "open a project"}${t === tabs.selected() ? "*" : ""}`);
-	return { tabs, made, ended, strip, STRIP: 1, OVERLAY: 2 };
+	return { tabs, made, ended, settings, strip, STRIP: 1, OVERLAY: 2 };
 }
 
 test("tabs: ids count from 1 and are never reused after a removal; each tab holds its view, project, open and order", () => {
@@ -422,4 +425,45 @@ test("tab list with the server's recents: one in an open tab and one in a closed
 		{ key: "k-out", name: "out", lastActiveAt: "2026-12-25T00:00:00.000Z" },
 		{ key: "k-home", name: "me" },
 	], "alpha is open in a tab; beta is its closed tab, not its saved project again");
+});
+
+// --- Settings (ProjectTabs.md, The gear) ---
+
+test("settings: selecting another tab closes Settings in the tab being left, whatever selects it; picking the selected one closes its own", () => {
+	const { tabs, settings, a, b, c } = three();
+	tabs.select(b.id);
+	assert.deepEqual(settings, [], "no Settings open: nothing is sent");
+	tabs.apply(b.id, r({ settings: true }), 0);
+	tabs.select(b.id);
+	assert.deepEqual(settings, [], "selecting the same tab again, as a native dialog does, leaves it open");
+	tabs.closeSettings(b);
+	assert.deepEqual(settings, [b.id], "a pick of the selected tab closes it");
+	tabs.select(a.id);
+	assert.deepEqual(settings, [b.id, b.id], "a tab switch");
+	// Closing the selected tab leaves it too; a stopped one has no page left to tell.
+	tabs.apply(a.id, r({ settings: true }), 0);
+	tabs.close(a.id, 0);
+	assert.deepEqual(settings, [b.id, b.id, a.id]);
+	tabs.select(c.id);
+	settings.length = 0;
+	tabs.apply(c.id, r({ settings: true }), 0);
+	tabs.stop(c.id);
+	assert.deepEqual(settings, []);
+});
+
+test("settings: a project under Settings is out of view: its tab says what needs the user, and closing Settings is looking at it", () => {
+	const { tabs, a } = three();
+	tabs.apply(a.id, r({ settings: true, working: true }), 0);
+	assert.equal(tabs.inView(a), false);
+	assert.equal(tabs.state(a), "working");
+	tabs.apply(a.id, r({ settings: true }), 0);
+	assert.equal(tabs.state(a), "finished");
+	tabs.apply(a.id, r({ settings: true, needs: 1 }), 0);
+	assert.equal(tabs.state(a), "needs");
+	tabs.setShown(false);
+	tabs.setShown(true);
+	tabs.apply(a.id, r({ settings: true }), 0);
+	assert.equal(tabs.state(a), "finished", "showing the window isn't looking at a covered project");
+	tabs.apply(a.id, r(), 0);
+	assert.deepEqual([tabs.inView(a), tabs.state(a), a.finished], [true, "", false]);
 });

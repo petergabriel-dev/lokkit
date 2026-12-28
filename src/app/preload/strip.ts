@@ -25,6 +25,8 @@ export interface TabsView {
 	fullScreen: boolean;
 	/** Welcome and agents is showing: the strip shows only the window-button space. */
 	welcome: boolean;
+	/** Settings is open in the selected tab: the gear reads pressed, and no tab is drawn selected. */
+	settings: boolean;
 	/** The list of projects is open: the ProjectsButton reads expanded. */
 	listOpen?: boolean;
 	/** Said once by the polite live region. */
@@ -89,6 +91,8 @@ const api = {
 	add: (): void => ipcRenderer.send("tabs:add"),
 	/** The native tab menu. */
 	showTabMenu: (id: number): void => ipcRenderer.send("tabs:menu", { id }),
+	/** The gear: opens Settings in the selected tab, or closes it. */
+	settings: (): void => ipcRenderer.send("tabs:settings"),
 	/** Opens or closes the list of projects. */
 	toggleList: (): void => ipcRenderer.send("tabs:list"),
 	/** The overlay: a row's tab, open or closed. Its own channel: the tabs:* channels are the strip's only. */
