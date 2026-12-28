@@ -186,6 +186,7 @@ test("worker window: WorkerBody is a scrolling area and a bar with no height cap
 	assert.equal(render(modal.WorkerBody, { children: "x", foot: createElement("b", null, "bar") }), '<div class="worker-body"><div class="worker-scroll">x</div><div class="worker-foot"><b>bar</b></div></div>');
 	assert.match(rule(".worker-scroll"), /overflow-y: auto;/);
 	assert.match(rule(".worker-panel"), /overflow: hidden;/);
+	assert.match(rule(".worker-panel .chat-transcript"), /position: relative;/);
 	assert.doesNotMatch(rule(".worker-foot"), /height|overflow/);
 });
 
