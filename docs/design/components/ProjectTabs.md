@@ -82,7 +82,7 @@ From the Settings plan (`p-e5c8ea570120`), step 1, and [`reference/settings/`](.
 - **Props/types:** `TabsView.settings: boolean`; `onSettings()`. It sends `tabs:settings` with no payload.
 - **Name** "Settings", tooltip "Settings ⌘,", `aria-pressed` while the page is open in the selected tab. While it is open no tab is drawn selected, as in the pictures: the tab reads as an unselected one, with its mark and state. `aria-selected` stays on it.
 - **States:** default, hover, focus-visible (the inset ring), active, pressed (`--glass-fill` with `--ink`). Hidden on Welcome and agents. No disabled, loading, empty or error state.
-- **Place:** always at the strip's right end, in the `no-drag` list, after the ProjectsButton in the Tab order.
+- **Place:** always at the strip's right end, in the `no-drag` list, after the ProjectsButton in the Tab order. Its tooltip opens to its left, inside the strip: the project's page covers everything below the strip.
 - **Motion:** the fill over `--duration-fade`; none under `prefers-reduced-motion`.
 - **Verification viewports:** 900, 1280 and 1680 px wide.
 

@@ -9,6 +9,8 @@ export const ADD_SLOT = 32;
 /** The ProjectsButton with words, and as the arrow alone. */
 export const END_WITH_WORDS = 168;
 export const END_ARROW = 48;
+/** The gear's slot, at the strip's end: `--size-button` and a `--space-1` gap. */
+export const GEAR_SLOT = 32;
 /** `--size-tab-min` plus the `--space-1` gap. */
 export const SLOT = 140;
 export const GAP = 4;
@@ -30,7 +32,7 @@ export interface Fit {
  * and the selected one always: if it isn't among them, it takes the last slot.
  */
 export function fitTabs({ width, count, selected, text, fullScreen }: { width: number; count: number; selected: number; text: boolean; fullScreen: boolean }): Fit {
-	const room = (words: boolean) => width - (fullScreen ? WINDOW_BUTTONS_FULL_SCREEN : WINDOW_BUTTONS) - ADD_SLOT - (words ? END_WITH_WORDS : END_ARROW);
+	const room = (words: boolean) => width - (fullScreen ? WINDOW_BUTTONS_FULL_SCREEN : WINDOW_BUTTONS) - ADD_SLOT - (words ? END_WITH_WORDS : END_ARROW) - GEAR_SLOT;
 	const fits = (words: boolean) => Math.max(1, Math.floor((room(words) + GAP) / SLOT));
 	const words = text || count > fits(text);
 	const n = Math.min(count, fits(words));

@@ -378,6 +378,8 @@ export const STRIP_VIEWS: Record<string, TabsView> = {
 	long: stripView([stripTab(1, "a-project-with-a-very-long-name-".repeat(4), { selected: true }), stripTab(2, "another-very-long-project-name-".repeat(4), { state: "needs" })]),
 	welcome: stripView([stripTab(1, "Open a project", { project: false, selected: true })], { welcome: true }),
 	full: stripView([stripTab(1, "tidepool", { selected: true }), stripTab(2, "field-recorder")], { fullScreen: true }),
+	settings: stripView([stripTab(1, "tidepool", { selected: true, state: "needs" }), stripTab(2, "field-recorder", { mark: "ring" }), stripTab(3, "invoice-parser")], { settings: true }),
+	six: stripView(NAMES.slice(0, 6).map((name, i) => stripTab(i + 1, name, { selected: i === 0 }))),
 	announce: stripView([stripTab(1, "tidepool", { selected: true }), stripTab(2, "field-recorder", { state: "finished", back: true })], { announce: "field-recorder has finished." }),
 };
 
@@ -421,7 +423,7 @@ export function StripHarness() {
 	}, []);
 	return (
 		<Strip view={view} width={width} listOpen={listOpen} onSelect={record("select")} onClose={record("close")} onAdd={record("add")} onMenu={record("menu")}
-			onToggleList={() => { record("toggleList")(); setListOpen((open) => !open); }} />
+			onToggleList={() => { record("toggleList")(); setListOpen((open) => !open); }} onSettings={record("settings")} />
 	);
 }
 

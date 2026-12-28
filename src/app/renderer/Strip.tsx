@@ -16,6 +16,8 @@ export interface StripProps {
 	onAdd(): void;
 	onMenu(id: number): void;
 	onToggleList(): void;
+	/** Opens Settings in the selected tab, or closes it. */
+	onSettings(): void;
 }
 
 /** A state's words: in the pill, the title and the accessible name. */
@@ -42,13 +44,14 @@ function moveFocus(event: KeyboardEvent<HTMLElement>): void {
 	tabs[Math.max(0, Math.min(tabs.length - 1, to))]!.focus();
 }
 
-function Tab({ tab, onSelect, onClose, onMenu }: { tab: TabView } & Pick<StripProps, "onSelect" | "onClose" | "onMenu">) {
+function Tab({ tab, settings, onSelect, onClose, onMenu }: { tab: TabView; settings: boolean } & Pick<StripProps, "onSelect" | "onClose" | "onMenu">) {
 	const menu = (event: MouseEvent | KeyboardEvent) => {
 		event.preventDefault();
 		onMenu(tab.id);
 	};
 	return (
-		<div className="tab" data-selected={tab.selected || undefined} data-state={tab.state || undefined} data-back={tab.back || undefined}>
+		// While Settings is open no tab is drawn selected; `aria-selected` stays.
+		<div className="tab" data-selected={(tab.selected && !settings) || undefined} data-state={tab.state || undefined} data-back={tab.back || undefined}>
 			<button type="button" role="tab" className="tab-main" aria-selected={tab.selected} tabIndex={tab.selected ? 0 : -1}
 				aria-label={tabName(tab)} title={tabTitle(tab)} onClick={() => onSelect(tab.id)} onContextMenu={menu}
 				onKeyDown={(event) => {
@@ -85,7 +88,7 @@ function ProjectsButton({ summary, expanded, onToggle }: { summary: Summary; exp
 	);
 }
 
-export function Strip({ view, width, listOpen, onSelect, onClose, onAdd, onMenu, onToggleList }: StripProps) {
+export function Strip({ view, width, listOpen, onSelect, onClose, onAdd, onMenu, onToggleList, onSettings }: StripProps) {
 	// Each announcement is said once by the polite live region, then cleared so the next is said too.
 	const [said, setSaid] = useState(view.announce ?? "");
 	useEffect(() => {
@@ -114,10 +117,11 @@ export function Strip({ view, width, listOpen, onSelect, onClose, onAdd, onMenu,
 		<div className="strip" data-full-screen={view.fullScreen || undefined}>
 			<div className="strip-buttons" aria-hidden="true" />
 			<div className="strip-tabs" role="tablist" aria-label="Projects" onKeyDown={moveFocus}>
-				{fit.shown.map((i) => view.tabs[i]!).map((tab) => <Tab key={tab.id} tab={tab} onSelect={onSelect} onClose={onClose} onMenu={onMenu} />)}
+				{fit.shown.map((i) => view.tabs[i]!).map((tab) => <Tab key={tab.id} tab={tab} settings={view.settings} onSelect={onSelect} onClose={onClose} onMenu={onMenu} />)}
 			</div>
 			<IconButton icon="plus" name="Open another project" className="strip-add" onClick={onAdd} />
 			<ProjectsButton summary={summary} expanded={listOpen} onToggle={onToggleList} />
+			<IconButton icon="settings" name="Settings" shortcut="⌘," className="strip-settings" aria-pressed={view.settings} onClick={onSettings} />
 			{live}
 		</div>
 	);
