@@ -13,7 +13,7 @@
 // ("ok,ok" without it); window.lk.usage is what the next read finds.
 // Orders: window.lk.orders(phase, extra) gives the header conversation a finished Build, a Build request and its closed
 // planner, each with an order in that phase (OrderLine.md's table), and sends them; extra changes each order.
-import type { AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
+import type { McpServerView, AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
 import type { RecentProjects } from "../../../src/app/main/opening.ts";
 import type { ChatEvent, OpenProjectResult, OrderPhase, OrderView, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
 import type { SectionDiff } from "../../../src/app/main/plans.ts";
@@ -250,7 +250,12 @@ function fixture() {
 		state, logs, calls, answers, open, texts, diffs, tasks, reviews, delay: 30,
 		push: () => say("state", structuredClone(state)),
 		agents, usage, git: params.get("git"),
-		settings: { ["1".padStart(32, "0")]: { defaults: { home: { cli: "claude", model: "opus", effort: "high" } }, setupCommand: "npm ci" } } as Record<string, { defaults?: object; setupCommand?: string }>,
+		settings: { ["1".padStart(32, "0")]: { defaults: { home: { cli: "claude", model: "opus", effort: "high" } }, setupCommand: "npm ci", allowed: ["playwright", "tide-gauges"] } } as Record<string, { defaults?: object; setupCommand?: string; allowed?: string[] }>,
+		servers: [
+			{ name: "chrome-devtools", clis: ["claude", "codex"], command: "npx chrome-devtools-mcp@latest" },
+			{ name: "playwright", clis: ["claude"], command: "npx @playwright/mcp@latest" },
+			{ name: "postgres", clis: ["codex"], command: `/opt/homebrew/bin/${"a-long-folder/".repeat(8)}server-postgres` },
+		] as McpServerView[],
 		line: (cli: Cli, text: string) => say("auth", cli, text),
 		/** The person finished the sign-in in the browser. */
 		signed: (cli: Cli) => {
@@ -293,6 +298,12 @@ function fixture() {
 		// Settings, by project key: what a save there would keep. A script steers one answer with lk.answers.
 		projectSettings: (key: string) => ({ ok: true, name: "project", defaults: structuredClone(lk.settings[key]?.defaults ?? {}), models: structuredClone(state.models), ...(lk.settings[key]?.setupCommand ? { setupCommand: lk.settings[key]!.setupCommand } : {}) }),
 		setDefaults: (key: string, defaults: object) => ({ ok: true, defaults: ((lk.settings[key] ??= {}).defaults = defaults) }),
+		getConnections: (key: string) => ({ ok: true, servers: lk.servers, allowed: lk.settings[key]?.allowed ?? [] }),
+		setConnection: (key: string, name: string, scope: string) => {
+			const own = (lk.settings[key] ??= {});
+			own.allowed = [...(own.allowed ?? []).filter((n) => n !== name), ...(scope === "one" ? [name] : [])];
+			return { ok: true, mcpAllowlist: own.allowed };
+		},
 		setSetupCommand: (key: string, setupCommand: string) => ({ ok: true, setupCommand: ((lk.settings[key] ??= {}).setupCommand = setupCommand) }),
 		openProject: (): OpenProjectResult => ({ status: "canceled" }),
 		openRecent: opened,

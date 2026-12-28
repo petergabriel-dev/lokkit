@@ -1,13 +1,15 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import type { Cli, DefaultsResult, ProjectSettingsResult, SettingsSection, SetupCommandResult } from "../main/policy.ts";
+import type { Cli, ConnectionScope, DefaultsResult, McpAllowlistResult, McpServersResult, ProjectSettingsResult, SettingsSection, SetupCommandResult } from "../main/policy.ts";
 import type { RecentProject } from "../main/store.ts";
 import { AgentList, type AgentListProps } from "./Agents.tsx";
 import { IconButton } from "./Icon.tsx";
+import { ConnectionsSection } from "./SettingsConnections.tsx";
 import { agentOption, AWAY_MINUTES, CLIS, isAwayMinutes } from "./labels.ts";
 
 /** The sections there are, in order (Settings.md). `project`: it shows one project's settings, so it needs a saved one (D14). */
 const SECTIONS: readonly { id: SettingsSection; label: string; project?: boolean }[] = [
 	{ id: "agents", label: "Agents" },
+	{ id: "connections", label: "Connections", project: true },
 	{ id: "defaults", label: "Defaults", project: true },
 	{ id: "builds", label: "Builds", project: true },
 ];
@@ -24,10 +26,13 @@ export type DefaultsValue = { home?: Choice; planner?: Choice; awayMinutes?: num
 
 /** One project's settings, by its key: main and the server find the project, and check every value again. */
 export interface ProjectSettingsApi {
-	read(key: string): Promise<ProjectSettingsResult>;
+	projectSettings(key: string): Promise<ProjectSettingsResult>;
 	setDefaults(key: string, defaults: DefaultsValue): Promise<DefaultsResult>;
 	/** Lokkit asks before it saves. */
 	setSetupCommand(key: string, command: string): Promise<SetupCommandResult>;
+	getConnections(key: string): Promise<McpServersResult>;
+	/** Lokkit asks before it saves. */
+	setConnection(key: string, name: string, scope: ConnectionScope): Promise<McpAllowlistResult>;
 }
 
 export interface SettingsProps {
@@ -91,7 +96,8 @@ export function Settings({ section, projects, error, projectKey, onSection, onPr
 				<div className="settings-body" key={shown.project ? `${shown.id}:${projectKey}` : shown.id}>
 					<div className="settings-column">
 						{shown.id === "agents" && <AgentsSection {...agents} />}
-						{(shown.id === "defaults" || shown.id === "builds") && <ProjectSection section={shown.id} projectKey={projectKey} error={error} api={project} {...agents} />}
+						{shown.project && (projectKey === undefined ? <Unread error={error} /> : shown.id === "connections" ? <ConnectionsSection projectKey={projectKey} api={project} />
+							: <ProjectSection section={shown.id as "defaults" | "builds"} projectKey={projectKey} api={project} agents={agents.agents} />)}
 					</div>
 				</div>
 			</main>
@@ -100,7 +106,7 @@ export function Settings({ section, projects, error, projectKey, onSection, onPr
 }
 
 /** A request whose answer never came reads as a refusal. */
-const reached = <T,>(answer: Promise<T>) => answer.catch(() => ({ ok: false as const, error: "Lokkit couldn't reach its server. Try again." }));
+export const reached = <T,>(answer: Promise<T>) => answer.catch(() => ({ ok: false as const, error: "Lokkit couldn't reach its server. Try again." }));
 
 /**
  * A part of a section: its title, a line about it, at most one button at the right, then its list or fields.
@@ -143,23 +149,23 @@ function AgentsSection(agents: SettingsProps["agents"]) {
 
 interface ProjectSectionProps extends Pick<AgentListProps, "agents"> {
 	section: "defaults" | "builds";
-	projectKey: string | undefined;
-	error: string | undefined;
+	projectKey: string;
 	api: ProjectSettingsApi;
 }
 
+/** What waits, or why it can't show. */
+const Unread = ({ error }: { error: string | undefined }) => (error ? <p className="error" role="alert">{error}</p> : <p className="muted" role="status">Loading…</p>);
+
 /** Defaults and Builds: one project's values, read when the section opens. */
-function ProjectSection({ section, projectKey, error, api, agents }: ProjectSectionProps) {
+function ProjectSection({ section, projectKey, api, agents }: ProjectSectionProps) {
 	const [read, setRead] = useState<ProjectSettingsResult>();
 	useEffect(() => {
-		if (projectKey === undefined) return;
 		let shown = true;
-		void reached(api.read(projectKey)).then((result) => shown && setRead(result));
+		void reached(api.projectSettings(projectKey)).then((result) => shown && setRead(result));
 		return () => void (shown = false);
 	}, [projectKey]);
-	if (projectKey === undefined || !read) return error && projectKey === undefined ? <p className="error" role="alert">{error}</p> : <p className="muted" role="status">Loading…</p>;
-	if (!read.ok) return <p className="error" role="alert">{read.error}</p>;
-	if (section === "defaults") return <DefaultsSection saved={read.defaults} models={read.models} agents={agents} read={() => api.read(projectKey)} onSave={(next) => api.setDefaults(projectKey, next)} />;
+	if (!read?.ok) return <Unread error={read?.error} />;
+	if (section === "defaults") return <DefaultsSection saved={read.defaults} models={read.models} agents={agents} read={() => api.projectSettings(projectKey)} onSave={(next) => api.setDefaults(projectKey, next)} />;
 	return (
 		<CommandPart title="Setup command" about="Runs in each new Build worktree, outside any sandbox, before the agent works there. Leave it empty to run nothing."
 			help={<><code>LOKKIT_PROJECT</code> is your project's folder.</>} value={read.setupCommand ?? ""} onSave={(command) => api.setSetupCommand(projectKey, command)} />

@@ -1490,7 +1490,7 @@ export function App() {
 	};
 	const settingsPage = settings && (
 		<Settings section={settings.section} projects={saved?.error !== undefined && !saved.projects.length ? undefined : saved?.projects} error={saved?.error} projectKey={settings.project ?? saved?.selected ?? saved?.projects[0]?.key}
-			project={{ read: window.lokkit.projectSettings, setDefaults: window.lokkit.setDefaults, setSetupCommand: window.lokkit.setSetupCommand }}
+			project={window.lokkit}
 			onSection={showSection}
 			onProject={(key) => setSettings((now) => now && { ...now, project: key })} onClose={() => setSettings(undefined)}
 			agents={{ ...agentSetup, onSignIn: withoutSending(agentSetup.onSignIn), onCheckAgain: withoutSending(agentSetup.onCheckAgain) }} />

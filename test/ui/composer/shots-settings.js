@@ -14,6 +14,9 @@ async page => {
   const states = [
     ["agents", "signedout=codex", "agents"],
     ["agents-help", "signedout=claude&missing=codex", "agents", () => button("How to install Codex").click()],
+    ["connections", "", "connections"],
+    ["connections-none", "", "connections", async () => { await page.evaluate(() => { window.lk.servers = []; window.lk.settings = {}; }); await button("Agents").click(); await button("Connections").click(); }],
+    ["connections-failed", "", "connections", async () => { await page.evaluate(() => { window.lk.answers.getConnections = { ok: false, error: "Codex didn't answer." }; }); await button("Agents").click(); await button("Connections").click(); }],
     ["defaults", "", "defaults"],
     ["builds", "", "builds"],
   ];

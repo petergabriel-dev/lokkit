@@ -141,6 +141,32 @@ async page => {
   await part("Planners").getByRole("combobox", { name: "Agent", exact: true }).selectOption("claude"); await wait(150);
   check("another project's values, saved to it alone", [await values("Conversations"), await saved(OTHER), (await saved()).defaults.planner], [["Not set", "Default model (off)", "Default effort (off)"], { defaults: { planner: { cli: "claude" } } }, { cli: "codex", model: "gpt" }]);
 
+  // ── Connections ──
+  const scope = (name) => page.getByRole("radiogroup", { name, exact: true });
+  const chosen = async (name) => (await scope(name).locator('[aria-checked="true"]').textContent()) + ((await scope(name).getAttribute("aria-busy")) ? " (asking)" : "");
+  await load(); await toggle("connections"); await wait(150);
+  check("Connections: each server, where it came from, and its switch", await page.locator(".settings-row").evaluateAll((rows) => rows.map((r) => `${r.querySelector("p").textContent}|${(r.querySelector(".settings-row-line span") ?? r.querySelector(".settings-row-line")).textContent}|${r.querySelector('[aria-checked="true"]').textContent}`)),
+    ["chrome-devtools|From Claude Code and Codex|Off", "playwright|From Claude Code|This project", "postgres|From Codex|Off", "tide-gauges|Not in your Claude Code or Codex settings now.|This project"]);
+  await scope("postgres").locator('[tabindex="0"]').focus(); await page.keyboard.press("ArrowRight"); await wait();
+  check("the arrows only move the focus there", [await focus(), await count("setConnection"), await chosen("postgres")], ["This project", 0, "Off"]);
+  await page.evaluate(() => { window.lk.delay = 300; window.lk.answers.setConnection = { ok: false, canceled: true, error: "Canceled." }; });
+  await page.keyboard.press("Space"); await wait(80);
+  check("while Lokkit asks, the choice waits", await chosen("postgres"), "Off (asking)");
+  await wait(400); await page.evaluate(() => { window.lk.delay = 30; });
+  check("Cancel leaves it where it was, with no error", [await chosen("postgres"), await focus(), await alerts()], ["Off", "This project", []]);
+  await page.keyboard.press("Space"); await wait(150);
+  check("allowed, it's on in this project alone, and said", [await chosen("postgres"), (await saved()).allowed, await page.locator(".settings .visually-hidden[role=status]").textContent()], ["This project", ["playwright", "tide-gauges", "postgres"], "postgres is on in this project."]);
+  await answer("setConnection", { ok: false, error: "Those servers changed while you were asked. Try again." });
+  await scope("chrome-devtools").getByRole("radio", { name: "This project" }).click(); await wait(150);
+  check("a refusal says why, and it stays off", [await chosen("chrome-devtools"), await alerts()], ["Off", ["Those servers changed while you were asked. Try again."]]);
+  await scope("tide-gauges").getByRole("radio", { name: "Off" }).click(); await wait(150);
+  check("one found nowhere can only be turned off", [await scope("tide-gauges").getByRole("radio").allTextContents(), (await saved()).allowed, await alerts()], [["Off"], ["playwright", "postgres"], []]);
+  await answer("getConnections", { ok: false, error: "Codex didn't answer." });
+  await button("Agents").click(); await button("Connections").click(); await wait(150);
+  check("a read that failed", [await alerts(), await scope("postgres").count()], [["Codex didn't answer."], 0]);
+  await press("Try again", 150);
+  check("Try again reads it again", [await alerts(), await chosen("postgres")], [[], "This project"]);
+
   // ── Builds ──
   await page.evaluate(() => { window.lk.settings["1".padStart(32, "0")].setupCommand = "npm ci"; });
   await toggle(); await toggle("builds"); await wait();

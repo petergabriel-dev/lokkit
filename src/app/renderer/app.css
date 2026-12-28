@@ -1855,6 +1855,58 @@ fieldset.settings-part {
 	border-top: 1px solid var(--glass-stroke);
 }
 
+/* A setting: its name and the lines under it, and its control at the right. */
+.settings-row {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+}
+
+.settings-row-name {
+	flex: 1;
+	min-width: 0;
+}
+
+.settings-row-name > p:first-child {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--type-body-strong);
+}
+
+.settings-row-line {
+	font: var(--type-detail);
+	color: var(--ink-muted);
+}
+
+/* Where a server came from, then its command, cut where the row ends. */
+.settings-row-line:has(> code) {
+	display: flex;
+	gap: var(--space-2);
+}
+
+.settings-row-line > span {
+	flex: none;
+}
+
+.settings-row-line > code {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--type-code-caption);
+}
+
+/* No list to show: one sentence, and at most one button. */
+.settings-empty {
+	display: grid;
+	gap: var(--space-2);
+	justify-items: start;
+	padding: var(--space-4);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+}
+
 /* Welcome and agents' rows, in this list's type: a line is caption weight only when it needs the user. */
 .settings .setup-line[data-tone="muted"] {
 	font: var(--type-detail);

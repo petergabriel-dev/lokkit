@@ -12,7 +12,7 @@ const PROJECTS = [{ key: "a", name: "tidepool", path: "~/tidepool" }, { key: "b"
 const draw = (more: Partial<Props> = {}) => iconWords(render(Settings, {
 	section: "agents", projects: PROJECTS, projectKey: "a", onSection: nothing, onProject: nothing, onClose: nothing,
 	agents: { agents: { claude: { signedIn: true, version: "2.1.346" }, codex: { signedIn: false } }, logins: {}, onSignIn: nothing, onCancel: nothing, onCheckAgain: nothing, onCopy: async () => true },
-	project: { read: async () => ({ ok: false, error: "" }), setDefaults: async () => ({ ok: false, error: "" }), setSetupCommand: async () => ({ ok: false, error: "" }) },
+	project: { getConnections: async () => ({ ok: false, error: "" }), setConnection: async () => ({ ok: false, error: "" }), projectSettings: async () => ({ ok: false, error: "" }), setDefaults: async () => ({ ok: false, error: "" }), setSetupCommand: async () => ({ ok: false, error: "" }) },
 	...more,
 } as Props));
 const words = (html: string) => html.replace(/<[^>]*>/g, "|").replace(/\|+/g, "|");
@@ -24,13 +24,13 @@ test("the page: a named list of sections beside a main named by its one h1, and 
 	assert.match(html, /<main class="pane settings-main" aria-labelledby="settings-title"><header class="settings-head"><h1 id="settings-title">Agents<\/h1><span class="settings-everywhere">For all projects<\/span>/);
 	assert.equal(html.split("<h1").length, 2);
 	assert.match(html, />\[x\] Close settings<\/button>/);
-	assert.deepEqual(rows(html), ["[Agents]", "Defaults", "Builds"]);
+	assert.deepEqual(rows(html), ["[Agents]", "Connections", "Defaults", "Builds"]);
 	assert.doesNotMatch(html, /style=/);
 });
 
 test("D14: with no saved project the project sections aren't listed, and one asked for falls back to the first", () => {
 	assert.deepEqual(rows(draw({ section: "defaults", projects: [] })), ["[Agents]"]);
-	assert.deepEqual(rows(draw({ section: "defaults", projects: undefined })), ["Agents", "[Defaults]", "Builds"], "not while the list is being read");
+	assert.deepEqual(rows(draw({ section: "defaults", projects: undefined })), ["Agents", "Connections", "[Defaults]", "Builds"], "not while the list is being read");
 });
 
 test("a project section: the Project select, two of one name told apart by their folders; Loading…, or why the list wasn't read", () => {
@@ -76,7 +76,7 @@ test("Builds: the setup command's words, its field and its own Save…, off whil
 	assert.ok(source.includes("about=\"Runs in each new Build worktree, outside any sandbox, before the agent works there. Leave it empty to run nothing.\""));
 	assert.ok(source.includes("<><code>LOKKIT_PROJECT</code> is your project's folder.</>"));
 	const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
-	assert.ok(app.includes("project={{ read: window.lokkit.projectSettings, setDefaults: window.lokkit.setDefaults, setSetupCommand: window.lokkit.setSetupCommand }}"));
+	assert.ok(app.includes("project={window.lokkit}"));
 });
 
 test("Agents: the approved words, Welcome's own rows, and Check again", () => {
