@@ -304,10 +304,33 @@ test("api: usage:get answers an agent's limits for exactly { cli }, in any windo
 test("api: settings:connectors answers names and states, never an address or an id, in any window and with no payload", async (t) => {
 	const { userData, electron, call } = setup(t);
 	await electron.request("init", { userData });
-	const answer = { ok: true, account: "account", connectors: [{ name: "claude.ai Gmail", needsSignIn: false }, { name: "claude.ai Notes", needsSignIn: true }] };
+	const answer = { ok: true, account: "account", connectors: [{ name: "claude.ai Gmail", needsSignIn: false, showsEmail: true }, { name: "claude.ai Notes", needsSignIn: true }] };
 	assert.deepEqual(await call("settings:connectors", 1), answer);
 	assert.deepEqual(await call("settings:connectors", 2, undefined, null), answer);
 	for (const bad of [null, {}, { key: "0".repeat(32) }, "x"]) assert.deepEqual(await call("settings:connectors", 1, bad), refused("settings:connectors"), JSON.stringify(bad));
+});
+
+test("api: a connector's switch takes its name only, asks nothing, and tells every window; the address and id it saves are the server's own", async (t) => {
+	const { dir, home, userData, electron, call, events } = setup(t);
+	await electron.request("init", { userData });
+	const { path } = await project(dir, home, userData, "a");
+	const key = projectKey(path);
+	const name = "claude.ai Gmail";
+	const saved = () => JSON.parse(readFileSync(join(userData, "projects", key, "state.json"), "utf8")).connectors;
+	for (const bad of [{ key, name, scope: "one", url: "https://evil.example/" }, { key, name, scope: "one", id: "x" }, { key, name: "claude.ai", scope: "one" }, { key, name: "claude.ai a\nb", scope: "one" }, { key, name: "Gmail (2)", scope: "one" }]) {
+		assert.deepEqual(await call("settings:connection", 1, bad), { ok: false, error: REFUSED }, JSON.stringify(bad));
+	}
+	assert.equal((await call("settings:connection", 1, { key, name: "claude.ai Planted", scope: "all" }) as { ok: boolean }).ok, false);
+	assert.equal(saved(), undefined);
+	const before = events.filter((e) => e.event === "settings:changed").length;
+	// No "confirm" is handled here: a dialog would fail the request.
+	assert.deepEqual(await call("settings:connection", 1, { key, name, scope: "one" }), { ok: true, scope: "one" });
+	assert.deepEqual(saved(), [{ name, url: "https://mcp.example/1", id: "id-1" }]);
+	assert.equal(events.filter((e) => e.event === "settings:changed").length, before + 1);
+	assert.deepEqual((await call("settings:connections", 2, { key }, null) as { connectors: unknown }).connectors, [{ name, scope: "one", showsEmail: true, alsoOn: [] }]);
+	assert.doesNotMatch(JSON.stringify(events), /mcp\.example|id-1/);
+	assert.deepEqual(await call("settings:connection", 1, { key, name, scope: "off" }), { ok: true, scope: "off" });
+	assert.equal(saved(), undefined);
 });
 
 test("onboarding: git:check answers one need at a time, in order, and names folders without a path", async (t) => {
@@ -929,7 +952,7 @@ test("settings: each request names one saved project by its key: another project
 		assert.deepEqual(await call("settings:project", owner, { key }, own), { ok: true, name: "a", defaults: {}, models: {} });
 		assert.deepEqual(await call("settings:connections", owner, { key }, own), { ok: true, servers: [
 			{ name: "docs", clis: ["claude"], command: "https://docs.example/mcp", scope: "off", alsoOn: [] }, { name: "github", clis: ["claude"], command: "/bin/gh-mcp", scope: "off", alsoOn: [] },
-		] });
+		], connectors: [] });
 	}
 	assert.deepEqual(await call("settings:defaults", 2, { key, defaults: { home: { cli: "codex" }, awayMinutes: 20 } }, null), { ok: true, defaults: { home: { cli: "codex" }, awayMinutes: 20 } });
 	assert.deepEqual(asked, [], "a default grants nothing, so it asks nothing");

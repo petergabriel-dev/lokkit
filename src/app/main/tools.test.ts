@@ -705,7 +705,7 @@ test("M9a T10: no tool handler changes a default: only the window's settings:def
 	const source = readFileSync(fileURLToPath(new URL("./tools.ts", import.meta.url)), "utf8");
 	assert.doesNotMatch(source, /setDefaults?\(/);
 	// Settings (ADR-0043): no tool reaches any of its setters.
-	assert.doesNotMatch(source, /setSetupCommand|setTestCommand|setMcpAllowlist|setConnection|saveServer|removeServer|setAppSetting|settings:/);
+	assert.doesNotMatch(source, /setSetupCommand|setTestCommand|setMcpAllowlist|setConnection|setConnector|saveServer|removeServer|setAppSetting|settings:/);
 	const api = readFileSync(fileURLToPath(new URL("./api.ts", import.meta.url)), "utf8");
 	assert.equal(api.match(/store\.setDefaults?\(/g)?.join(), "store.setDefault(,store.setDefaults(");
 	assert.ok(api.indexOf("store.setDefault(") > api.indexOf('window("session:plan-handoff"'));

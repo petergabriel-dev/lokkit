@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import type { AppSettingsView, Cli, ConnectionScope, McpServerRow, McpServersResult, ServerInput, ServerSaveResult } from "../main/policy.ts";
+import type { ActionResult, AppSettingsView, Cli, ConnectionScope, McpServerRow, McpServersResult, ServerInput, ServerSaveResult } from "../main/policy.ts";
 import { Icon, IconButton } from "./Icon.tsx";
 import { Part, reached, Segmented, type ProjectSettingsApi } from "./Settings.tsx";
 
@@ -44,7 +44,7 @@ export function ConnectionsSection({ projectKey, project, api, saved }: Connecti
 			}}
 			onSwitch={async (name, scope) => {
 				const result = after(await reached(api.setConnection(projectKey, name, scope)));
-				if (result.ok) setRead((now) => (now?.ok ? { ok: true, servers: now.servers.map((s) => (s.name === name ? { ...s, scope: result.scope } : s)) } : now));
+				if (result.ok) setRead((now) => (now?.ok ? { ...now, servers: now.servers.map((s) => (s.name === name ? { ...s, scope: result.scope } : s)) } : now));
 				return result;
 			}}
 			onSave={async (server) => after(await reached(api.saveServer(projectKey, server)))}
@@ -55,7 +55,7 @@ export function ConnectionsSection({ projectKey, project, api, saved }: Connecti
 export interface ServersProps {
 	project: string;
 	/** Undefined while loading. */
-	read: McpServersResult | undefined;
+	read: ActionResult<{ servers: McpServerRow[] }> | undefined;
 	onAgain(): void;
 	/** Lokkit asks before it saves something wider, and before it removes one. */
 	onSwitch(name: string, scope: ConnectionScope): ReturnType<ProjectSettingsApi["setConnection"]>;

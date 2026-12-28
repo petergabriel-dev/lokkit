@@ -6,7 +6,8 @@
 // saving the setup command, the test command or a wider choice of MCP servers each happen only after `confirm` resolves true, and so does docs setup,
 // which is invariant 4's second exception: the one commit Lokkit makes on the user's branch outside a merge. `main.ts` answers it from a
 // native dialog whose text is built in policy.ts from this process's own data. Nothing else in the app
-// calls Builds.start, merge, discard or switchPlan, or Store.setSetupCommand, setTestCommand, setMcpAllowlist or setConnections (a test checks). Every
+// calls Builds.start, merge, discard or switchPlan, or Store.setSetupCommand, setTestCommand, setMcpAllowlist,
+// setConnections or setConnectors (a test checks). Every
 // answer is a result: nothing throws.
 //
 // ADR-0042: the one other way to start or merge a Build is the user's order. `approveOrdered` and `mergeOrdered` run
@@ -19,8 +20,8 @@ import type { Builds } from "./builds.ts";
 import type { Git } from "./git.ts";
 import { mergedNotice, startedNotice, type Orders } from "./orders.ts";
 import {
-	approveConfirmation, discardConfirmation, docsInitConfirmation, MAX_ADDED_SERVERS, MAX_MCP_ALLOWLIST, mergeConfirmation, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, serverViews, setupConfirmation, shownError, testConfirmation,
-	type AddedServer, type Cli, type ConnectionResult, type ConnectionScope, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult,
+	approveConfirmation, connectorError, discardConfirmation, docsInitConfirmation, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, serverViews, setupConfirmation, shownError, showsEmail, testConfirmation,
+	type AddedServer, type Cli, type ConnectionResult, type ConnectionScope, type Connector, type ConnectorRow, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult,
 	type ActionResult, type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DocsInitResult, type DiscardResult, type DismissResult, type MergeResult, type ReviewResult,
 	type RevisionResult, type SessionResult, type SetupCommandResult, type TestCommandResult,
 } from "./policy.ts";
@@ -31,7 +32,7 @@ export interface ActionsOptions {
 	store: Store;
 	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard"
 		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
-	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests">;
+	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "connector" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests">;
 	/** ADR-0042: what's in flight, and stopping an order with its notice. */
 	orders: Pick<Orders, "fly" | "landed" | "acted" | "stop" | "testing" | "tested">;
 	/** Docs setup's reads, and its one commit. */
@@ -517,13 +518,55 @@ export class BuildActions {
 				return on === "all" ? { ...view, scope: "all" as const, alsoOn: [], ...(trouble ? { trouble } : {}) }
 					: { ...view, ...(trouble ? { trouble } : {}), scope: on.includes(project) ? "one" as const : "off" as const, alsoOn: on.filter((path) => path !== project).map((path) => basename(path)) };
 			};
-			return { ok: true, servers: [...views.map(row), ...gone.map((name) => ({ ...row({ name, clis: [], command: "" }), gone: true as const }))] };
+			return { ok: true, servers: [...views.map(row), ...gone.map((name) => ({ ...row({ name, clis: [], command: "" }), gone: true as const }))], connectors: this.#connectorRows(project) };
 		});
 	}
 
-	/** One server's switch: off, on in this project, or on in all. The project lists stay as they were under "all". */
+	/** Each connector that is on somewhere, seen from one project: its name and where, never its address or id. */
+	#connectorRows(project: string): ConnectorRow[] {
+		const { everywhere, lists } = this.#o.store.connectorLists();
+		const now: Lists = { everywhere: everywhere.map((c) => c.name), lists: lists.map((l) => ({ path: l.path, names: l.connectors.map((c) => c.name) })) };
+		return [...new Set([...now.everywhere, ...now.lists.flatMap((l) => l.names)])].sort().map((name) => {
+			const on = places(now, name);
+			return {
+				name, scope: on === "all" ? "all" : on.includes(project) ? "one" : "off", ...(showsEmail(name) ? { showsEmail: true as const } : {}),
+				alsoOn: on === "all" ? [] : on.filter((path) => path !== project).map((path) => basename(path)),
+			};
+		});
+	}
+
+	/**
+	 * One connector's switch. No choice asks (settings README §5): it runs in conversations only. Its address and id are the
+	 * server's own, from its last list of the account; one already on here keeps those it has, so it can be narrowed when the
+	 * account no longer lists it.
+	 */
+	async #setConnector(project: string, name: string, scope: ConnectionScope): Promise<ConnectionResult> {
+		const { store, sessions } = this.#o;
+		const listed = scope === "off" ? undefined : await sessions.connector(name);
+		const { everywhere, lists } = store.connectorLists();
+		const own = lists.find((l) => l.path === project)?.connectors ?? [];
+		const forAll = everywhere.find((c) => c.name === name);
+		const here = scope === "all" ? forAll : forAll ?? own.find((c) => c.name === name);
+		if (scope !== "off" && !here && listed?.needsSignIn !== false) {
+			return { ok: false, error: listed ? `Sign in to ${name} on claude.ai first.` : `Lokkit can't find ${name} in your claude.ai account now.` };
+		}
+		const connector = here ?? (listed && { name, url: listed.url, id: listed.id });
+		const error = connector && scope !== "off" ? connectorError(connector) : undefined;
+		if (error !== undefined) return { ok: false, error };
+		const without = (list: readonly Connector[]) => list.filter((c) => c.name !== name);
+		const next = { own: scope === "one" ? [...without(own), connector!] : scope === "off" ? without(own) : own, everywhere: scope === "all" ? [...without(everywhere), connector!] : without(everywhere) };
+		const full = next.own.length > MAX_CONNECTORS ? "in one project" : next.everywhere.length > MAX_CONNECTORS ? "for all projects" : undefined;
+		if (full) return { ok: false, error: `At most ${MAX_CONNECTORS} connectors can be on ${full}. Turn one off first.` };
+		// Its own list first: stopped half way, it is where it already was, or nowhere.
+		store.setConnectors(project, next.own);
+		store.setConnectors(null, next.everywhere);
+		return { ok: true, scope };
+	}
+
+	/** One server's or connector's switch: off, on in this project, or on in all. The project lists stay as they were under "all". */
 	setConnection(owner: number, project: string, { name, scope }: { name: string; scope: ConnectionScope }): Promise<ConnectionResult> {
 		return answer<ConnectionResult>(async () => {
+			if (isConnectorName(name)) return this.#setConnector(project, name, scope);
 			const failed = await this.#change(owner, (now) => {
 				const view = now.views.find((v) => v.name === name);
 				if (scope !== "off") {

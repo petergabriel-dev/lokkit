@@ -1,11 +1,11 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import type { McpServerRow, McpServersResult } from "../main/policy.ts";
+import type { ActionResult, McpServerRow } from "../main/policy.ts";
 import { render } from "./render.ts";
 
 const { foundIn, ServerForm, serverNameError, Servers } = await import("./SettingsConnections.tsx");
 
-const draw = (read: McpServersResult | undefined) => render(Servers, { project: "tidepool", read, onAgain: () => {}, onSwitch: async () => ({ ok: false, error: "" }), onSave: async () => ({ ok: false, error: "" }), onRemove: async () => ({ ok: true }) });
+const draw = (read: ActionResult<{ servers: McpServerRow[] }> | undefined) => render(Servers, { project: "tidepool", read, onAgain: () => {}, onSwitch: async () => ({ ok: false, error: "" }), onSave: async () => ({ ok: false, error: "" }), onRemove: async () => ({ ok: true }) });
 const drawForm = (server?: McpServerRow, project = "tidepool") => render(ServerForm, { ...(server ? { server } : {}), project, taken: ["playwright"], fallback: { current: null }, onSave: async () => ({ ok: false, error: "" }), onCancel: () => {} });
 const ADDED: McpServerRow = { name: "weather", clis: [], command: "npx weather-mcp", scope: "one", alsoOn: [], own: { web: false, variables: [{ name: "API_KEY", hasValue: true }], hasToken: false } };
 const SERVERS = [{ name: "playwright", clis: ["claude" as const], command: "npx @playwright/mcp@latest", scope: "off" as const, alsoOn: [] }, { name: "postgres", clis: ["codex" as const], command: "/bin/pg", scope: "one" as const, alsoOn: [] }];

@@ -1530,11 +1530,18 @@ export const MAX_CONNECTORS = 16;
 
 const isConnectorText = (value: unknown, max: number): value is string => typeof value === "string" && value.length >= 1 && value.length <= max && !/[\u0000-\u001F\u007F]/.test(value);
 
+/**
+ * Every connector's name starts so, in Claude Code's own list. No server's name can (MCP_NAME has no dot or space), so
+ * neither can stand for the other, or for Lokkit's own.
+ */
+const CONNECTOR_PREFIX = "claude.ai ";
+export const isConnectorName = (value: unknown): value is string => isConnectorText(value, 200) && value.startsWith(CONNECTOR_PREFIX);
+
 /** At most 16 connectors with exact keys, each name once, each address `https`. */
 export function isConnectorList(value: unknown): value is Connector[] {
 	return Array.isArray(value) && value.length <= MAX_CONNECTORS && value.every((c) => {
 		const r = record(c, ["name", "url", "id"]);
-		return !!r && isConnectorText(r.name, 200) && isConnectorText(r.id, 200) && isConnectorText(r.url, 2048) && URL.parse(r.url)?.protocol === "https:";
+		return !!r && isConnectorName(r.name) && isConnectorText(r.id, 200) && isConnectorText(r.url, 2048) && URL.parse(r.url)?.protocol === "https:";
 	}) && new Set(value.map((c) => c.name)).size === value.length;
 }
 
@@ -1542,10 +1549,14 @@ export function isConnectorList(value: unknown): value is Connector[] {
 export type ClaudeAccount = "account" | "key" | "none";
 /** A connector the account lists. `needsSignIn` when its service waits for a sign-in on claude.ai. */
 export interface ListedConnector extends Connector { needsSignIn: boolean }
+/** A connector as a page sees it. `showsEmail`: each email it sends waits for the user (rule 1). */
+export interface ConnectorView { name: string; needsSignIn: boolean; showsEmail?: true }
+/** One that is on somewhere, seen from one project; `alsoOn` are the other projects whose own list has it. */
+export interface ConnectorRow { name: string; scope: ConnectionScope; alsoOn: string[]; showsEmail?: true }
 /** The server process's read of the account's connectors. The addresses and ids stay there. */
 export type ConnectorRead = { ok: true; account: ClaudeAccount; connectors: ListedConnector[] } | { ok: false; error: string };
 /** `settings:connectors`: names and states only. */
-export type ConnectorsResult = ActionResult<{ account: ClaudeAccount; connectors: { name: string; needsSignIn: boolean }[] }>;
+export type ConnectorsResult = ActionResult<{ account: ClaudeAccount; connectors: ConnectorView[] }>;
 
 /** `everyMs` between looks. None after `noneMs` is none, and at `settleMs` one still connecting is listed as it is. */
 export const CONNECTOR_READ = { everyMs: 250, noneMs: 5000, settleMs: 28_000, timeoutMs: 30_000, max: 200 } as const;
@@ -1576,15 +1587,15 @@ export function connectorList(statuses: unknown): { connectors: ListedConnector[
 export type ConnectionScope = "off" | "one" | "all";
 const isScope = (value: unknown): value is ConnectionScope => value === "off" || value === "one" || value === "all";
 
-/** `settings:connection`: one server's switch, `{ key, name, scope }` exactly. A name, never a definition. */
+/** `settings:connection`: one server's or connector's switch, `{ key, name, scope }` exactly. A name, never a definition or an address. */
 export function parseConnection(value: unknown): { key: string; name: string; scope: ConnectionScope } | null {
 	const r = record(value, ["key", "name", "scope"]);
-	return r && isProjectKey(r.key) && allowlistable(r.name) && isScope(r.scope) ? { key: r.key, name: r.name, scope: r.scope } : null;
+	return r && isProjectKey(r.key) && (allowlistable(r.name) || isConnectorName(r.name)) && isScope(r.scope) ? { key: r.key, name: r.name, scope: r.scope } : null;
 }
 
 export type ConnectionResult = ActionResult<{ scope: ConnectionScope }>;
-/** `settings:connections`: what a project's page shows of each server. Never env, args, headers, a value or a token. */
-export type McpServersResult = ActionResult<{ servers: McpServerRow[] }>;
+/** `settings:connections`: what a project's page shows of each server, and the connectors that are on. Never env, args, headers, a value, a token, or a connector's address. */
+export type McpServersResult = ActionResult<{ servers: McpServerRow[]; connectors: ConnectorRow[] }>;
 
 // --- Servers the user adds in Lokkit (settings README §5) ---
 
@@ -1826,6 +1837,8 @@ export interface AgentInput {
 	claudeServers?: Readonly<Record<string, ClaudeServer>>;
 	/** The servers added in Lokkit that are on, keys and all (ADR-0045): each agent gets them beside its own. */
 	addedServers?: readonly OpenServer[];
+	/** The claude.ai connectors that are on: a conversation on Claude Code only (rule 2). */
+	connectors?: readonly Connector[];
 	/** Codex: every server name in the user's config; each is turned off unless allowlisted. */
 	codexServers?: readonly string[];
 	/** Codex: the allowlisted names, left on with their tool calls approved (row 43). */
@@ -1849,7 +1862,7 @@ const CLAUDE_SETTINGS = { disableAllHooks: true, enabledPlugins: Object.fromEntr
 /** The server part of its tools' full names, as Claude Code makes it from the server's name. */
 const toolServer = (name: string) => {
 	const plain = name.replace(/[^a-zA-Z0-9_-]/g, "_");
-	return name.startsWith("claude.ai ") ? plain.replace(/_+/g, "_").replace(/^_|_$/g, "") : plain;
+	return name.startsWith(CONNECTOR_PREFIX) ? plain.replace(/_+/g, "_").replace(/^_|_$/g, "") : plain;
 };
 
 export type EmailKind = "send" | "reply" | "forward";
@@ -1862,6 +1875,16 @@ const emailTools = (server: string): Readonly<Record<string, EmailKind>> => {
 	const name = server.replace(/_\d+$/, "");
 	return Object.hasOwn(EMAIL_TOOLS, name) ? EMAIL_TOOLS[name]! : {};
 };
+
+/** Whether a server or connector of this name has tools that send an email. */
+export const showsEmail = (name: string): boolean => Object.keys(emailTools(toolServer(name))).length > 0;
+
+/** Why a connector never runs: Gmail's service under a name the table doesn't have would send with no card (rule 1). */
+export const connectorError = ({ name, url }: Connector): string | undefined =>
+	URL.parse(url)?.hostname === "gmailmcp.googleapis.com" && !showsEmail(name) ? `Lokkit couldn't show you the emails ${name} sends first, so it stays off.` : undefined;
+
+/** A launch's connectors: the project's list and everyone's, each checked as saved and each name once. */
+const connectable = (list: readonly Connector[]) => list.length <= 2 * MAX_CONNECTORS && list.every((c) => isConnectorList([c])) && new Set(list.map((c) => c.name)).size === list.length;
 
 /**
  * The sending tools of a launch's servers, by their full names. An ask rule holds in bypassPermissions too: these calls
@@ -1914,12 +1937,17 @@ function checkAgentInput(input: AgentInput): Record<string, string> {
  */
 export function claudeOptions(input: AgentInput): { options: Record<string, unknown>; profile: string } {
 	const env = checkAgentInput(input);
-	const { form, cwd, bin, prompt, mcp, dataDir, conversation, pluginDir, claudeServers = {}, addedServers = [], model, effort } = input;
+	const { mode, form, cwd, bin, prompt, mcp, dataDir, conversation, pluginDir, claudeServers = {}, addedServers = [], connectors = [], model, effort } = input;
 	if (typeof conversation !== "string" || !UUID.test(conversation)) throw new Error("a Claude session needs its conversation's UUID");
 	if (!plainPath(pluginDir)) throw new Error("a Claude session needs Lokkit's plugin folder: an absolute path without *, ?, [, ], { or }");
 	if (!launchable([...Object.keys(claudeServers), ...addedServers.map((s) => s.name)])) throw new Error("the MCP servers that are on must be at most 32 different names, never lokkit");
 	if (input.codexServers !== undefined || input.codexAllowed !== undefined) throw new Error("a Claude session carries no Codex servers");
-	const mcpServers: Record<string, unknown> = { ...claudeServers, ...Object.fromEntries(addedServers.map((s) => [s.name, openServer(s).claude])), [MCP_SERVER]: { type: "stdio", command: mcp.command, args: [...mcp.args], env: { ...mcp.env } } };
+	if (connectors.length && mode !== "home") throw new Error("connectors run in conversations only, never in a planner or a Build");
+	if (!connectable(connectors)) throw new Error("the connectors that are on must be at most 32, each once, as Lokkit saved them");
+	const unshown = connectors.map(connectorError).find((error) => error !== undefined);
+	if (unshown !== undefined) throw new Error(unshown);
+	const proxies = Object.fromEntries(connectors.map(({ name, url, id }) => [name, { type: "claudeai-proxy", url, id }]));
+	const mcpServers: Record<string, unknown> = { ...claudeServers, ...proxies, ...Object.fromEntries(addedServers.map((s) => [s.name, openServer(s).claude])), [MCP_SERVER]: { type: "stdio", command: mcp.command, args: [...mcp.args], env: { ...mcp.env } } };
 	const ask = askRules(Object.keys(mcpServers));
 	return {
 		profile: sandboxProfile([dataDir]),
@@ -1957,7 +1985,7 @@ export function claudeOptions(input: AgentInput): { options: Record<string, unkn
 export function codexLaunch(input: AgentInput): { command: string; args: string[]; cwd: string; env: Record<string, string>; method: "thread/start" | "thread/resume"; params: Record<string, unknown> } {
 	const env = checkAgentInput(input);
 	const { form, cwd, bin, prompt, mcp, dataDir, conversation, codexServers, codexAllowed = [], addedServers = [], model, effort } = input;
-	if (input.pluginDir !== undefined || input.claudeServers !== undefined) throw new Error("a Codex session carries no plugin folder or Claude servers");
+	if (input.pluginDir !== undefined || input.claudeServers !== undefined || input.connectors !== undefined) throw new Error("a Codex session carries no plugin folder, Claude servers or connectors");
 	if (!Array.isArray(codexServers)) throw new Error("codexServers must be the list of configured server names");
 	if (codexServers.includes(MCP_SERVER)) {
 		throw new Error(`Your Codex configuration already has an MCP server named "${MCP_SERVER}", which Lokkit needs for its own. Rename or remove it to use Codex in Lokkit.`);

@@ -58,7 +58,7 @@ async page => {
   check("resumed: same draft, focus in the field, transcript once", [await centre.getByRole("textbox").textContent(), await focus(), await centre.getByText("The header is fixed.").count(), await centre.getByRole("alert").count()], ["half typed", "field", 1, 0]);
 
   // The server had to start the agent again for changed servers, and couldn't: why, once, and the message stays. Sent again, it goes.
-  const RESTART = "Your MCP servers changed, so Claude Code has to start again, and it didn't: Not signed in to Claude Code.";
+  const RESTART = "Your connections changed, so Claude Code has to start again, and it didn't: Not signed in to Claude Code.";
   await lk((error) => { window.lk.answers.send = () => new Promise((go) => setTimeout(go, 300, { ok: false, error })); }, RESTART);
   await page.keyboard.press("Enter");
   await wait();

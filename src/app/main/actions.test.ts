@@ -10,7 +10,7 @@ import { BuildActions } from "./actions.ts";
 import { Builds, UNCOMMITTED_REFUSAL } from "./builds.ts";
 import { Git } from "./git.ts";
 import { Orders } from "./orders.ts";
-import { worktreesRoot, type ClaudeServer, type CodexServer, type Confirmation, type ConnectionScope, type ServerInput, type ServerTrouble, type SessionResult } from "./policy.ts";
+import { worktreesRoot, type ClaudeServer, type CodexServer, type Confirmation, type ConnectionScope, type Connector, type ListedConnector, type ServerInput, type ServerTrouble, type SessionResult } from "./policy.ts";
 import type { BuildTarget } from "./sessions.ts";
 import { projectKey, Store } from "./store.ts";
 
@@ -94,6 +94,8 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 		/** What Sessions says is wrong with this project's servers, and the names it was told changed. */
 		trouble: new Map<string, ServerTrouble>(),
 		changed: [] as string[],
+		/** The user's claude.ai account, as Sessions last listed it. */
+		account: [] as ListedConnector[],
 		session: SESSION as SessionResult, answers: [] as (boolean | Error)[], during: undefined as (() => unknown) | undefined,
 		// The user's own MCP servers, as Sessions.userMcpServers reads them (row 43).
 		mcp: { claude: {} as Record<string, ClaudeServer>, codex: [] as CodexServer[] },
@@ -142,7 +144,7 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 	const actions = new BuildActions({
 		store, builds, git,
 		encrypt: async (text) => (log.push("encrypt"), state.noKeys ? { ok: false, error: "no keys" } : { ok: true, encrypted: Buffer.from(`enc:${text}`).toString("base64") }),
-		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), userMcpServers: async () => structuredClone(state.mcp), serverTrouble: () => state.trouble, serverChanged: (name) => void state.changed.push(name),
+		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), userMcpServers: async () => structuredClone(state.mcp), connector: async (name) => (log.push(`sessions.connector ${name}`), state.account.find((c) => c.name === name)), serverTrouble: () => state.trouble, serverChanged: (name) => void state.changed.push(name),
 			waitForCheckout: (_project, what, owner) => {
 				log.push("sessions.waitForCheckout");
 				const key = "build" in what ? what.build : "docs";
@@ -732,6 +734,63 @@ test("a server on for all projects: the project lists stay as they were under it
 	assert.deepEqual([store.connections().everywhere, store.snapshot(project).mcpAllowlist, store.snapshot(other).mcpAllowlist], [[], undefined, ["docs", "github"]]);
 	assert.equal(count("confirm"), 2);
 	assert.deepEqual(state.changed, ["github", "github", "github", "github"], "each saved change ends what was wrong with it");
+});
+
+test("rules 1 and 2: a connector's switch asks nothing, and saves the address and id of Lokkit's own list, never the page's", async (t) => {
+	const { project, store, actions, log, state, count } = await fixture(t);
+	const [mail, notes] = [["Gmail", "1"], ["Notes", "2"]].map(([name, id]) => ({ name: `claude.ai ${name}`, url: `https://mcp.example/${id}`, id: `mcpsrv_${id}` })) as [Connector, Connector];
+	state.account = [{ ...mail, needsSignIn: false }, { ...notes, needsSignIn: true }];
+	const other = `${project}-other`;
+	const set = (name: string, scope: ConnectionScope, path = project) => actions.setConnection(7, path, { name, scope });
+	const rows = async (path = project) => {
+		const result = await actions.connections(path);
+		assert.ok(result.ok);
+		return result.connectors;
+	};
+	assert.deepEqual(await rows(), []);
+	assert.deepEqual(await set(mail.name, "one"), { ok: true, scope: "one" });
+	assert.deepEqual(store.snapshot(project).connectors, [mail], "exactly what Lokkit listed, with nothing else");
+	await set(mail.name, "one", other);
+	assert.deepEqual(await rows(), [{ name: mail.name, scope: "one", showsEmail: true, alsoOn: ["app-other"] }]);
+	assert.doesNotMatch(JSON.stringify(await actions.connections(project)), /mcp\.example|mcpsrv/, "a page gets no address or id");
+	assert.deepEqual(await set(mail.name, "all"), { ok: true, scope: "all" });
+	assert.deepEqual([store.connectorsOn(project), store.connectorsOn("/later")], [[mail], [mail]], "once, though both lists have it");
+	assert.deepEqual(await rows("/later"), [{ name: mail.name, scope: "all", showsEmail: true, alsoOn: [] }]);
+
+	// No longer in the account: narrower or off, never wider.
+	state.account = [];
+	assert.deepEqual(await set(mail.name, "one", "/tmp/narrow"), { ok: true, scope: "one" });
+	assert.deepEqual([store.snapshot("/tmp/narrow").connectors, store.connectorLists().everywhere], [[mail], []]);
+	assert.deepEqual(await set(mail.name, "all"), { ok: false, error: "Lokkit can't find claude.ai Gmail in your claude.ai account now." });
+	log.length = 0;
+	assert.deepEqual(await set(mail.name, "off"), { ok: true, scope: "off" });
+	assert.ok(!log.some((line) => line.startsWith("sessions.connector")), "turning one off reads nothing");
+	assert.deepEqual([store.snapshot(project).connectors, store.snapshot(other).connectors], [undefined, [mail]]);
+
+	// One that isn't there, one that needs a sign-in first, and Gmail's service under a name the cards don't know.
+	state.account = [{ ...notes, needsSignIn: true }, { name: "claude.ai Work", url: "https://gmailmcp.googleapis.com/mcp", id: "3", needsSignIn: false }];
+	for (const scope of ["one", "all"] as const) {
+		assert.deepEqual(await set("claude.ai Planted", scope), { ok: false, error: "Lokkit can't find claude.ai Planted in your claude.ai account now." });
+		assert.deepEqual(await set(notes.name, scope), { ok: false, error: "Sign in to claude.ai Notes on claude.ai first." });
+		assert.deepEqual(await set("claude.ai Work", scope), { ok: false, error: "Lokkit couldn't show you the emails claude.ai Work sends first, so it stays off." });
+	}
+	assert.deepEqual([store.snapshot(project).connectors, store.connectorLists().everywhere, count("confirm")], [undefined, [], 0]);
+});
+
+test("both limits: 16 connectors on in one project, 16 more for all; a server's lists stay as they are", async (t) => {
+	const { project, store, actions, state } = await fixture(t);
+	const many = (from: number) => Array.from({ length: 16 }, (_, i) => ({ name: `claude.ai C${String(from + i).padStart(2, "0")}`, url: "https://mcp.example/", id: `${from + i}` }));
+	store.setMcpAllowlist(project, ["docs"]);
+	store.setConnections({ servers: [], everywhere: ["github"] });
+	store.setConnectors(project, many(0));
+	store.setConnectors(null, many(16));
+	assert.equal(store.connectorsOn(project).length, 32);
+	state.account = [{ name: "claude.ai More", url: "https://mcp.example/", id: "x", needsSignIn: false }];
+	assert.deepEqual(await actions.setConnection(7, project, { name: "claude.ai More", scope: "one" }), { ok: false, error: "At most 16 connectors can be on in one project. Turn one off first." });
+	assert.deepEqual(await actions.setConnection(7, project, { name: "claude.ai More", scope: "all" }), { ok: false, error: "At most 16 connectors can be on for all projects. Turn one off first." });
+	assert.deepEqual([store.snapshot(project).connectors, store.connectorLists().everywhere, store.serversOn(project)], [many(0), many(16), ["docs", "github"]]);
+	store.setConnections({ servers: [], everywhere: [] });
+	assert.equal(store.connectorLists().everywhere.length, 16, "a server's change keeps them");
 });
 
 test("both limits: 16 servers on in one project, 16 more for all, refused before any dialog", async (t) => {

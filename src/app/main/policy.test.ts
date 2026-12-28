@@ -17,7 +17,7 @@ import {
 	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
-	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, sessionPath, summaryLine, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, claudeUsageOptions, claudeConnectorOptions, claudeAccount, connectorList, codexUsageLaunch, usageLimit, usageLimits, isModelList, modelList, parseAnswer, parseEmailAnswer, askRules, emailCard, emailTool, MAX_EMAIL, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
+	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, sessionPath, summaryLine, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, claudeUsageOptions, claudeConnectorOptions, claudeAccount, connectorList, codexUsageLaunch, usageLimit, usageLimits, isModelList, modelList, parseAnswer, parseEmailAnswer, askRules, emailCard, emailTool, MAX_EMAIL, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput, type Connector,
 	commandConfirmation, parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation,
 } from "./policy.ts";
 import { validatePlanDocsTags } from "./plans.ts";
@@ -1145,6 +1145,11 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		assert.equal(actions.split(call).length, 2, `${call} once`);
 		assert.ok(change.indexOf("if (!await confirm(owner, change.confirm)) return CANCELED;") > 0 && change.indexOf("return { ok: false, error: MCP_CHANGED };") < change.indexOf(call), call);
 	}
+	// A connector's switch asks nothing: one place saves it, with the address and id of the server process's own list.
+	const connector = actions.slice(actions.indexOf("	async #setConnector("), actions.indexOf("\n	}\n", actions.indexOf("	async #setConnector(")));
+	assert.deepEqual(sources.filter((f) => readFileSync(join(dir, f), "utf8").includes("store.setConnectors(")), ["actions.ts"]);
+	assert.deepEqual([actions.split("store.setConnectors(").length, connector.split("store.setConnectors(").length], [3, 3]);
+	assert.ok(connector.includes("await sessions.connector(name)") && connector.includes("name, url: listed.url, id: listed.id"));
 	// The gate reads the order from the store, and the ordered paths never ask the dialog.
 	assert.ok(actions.includes('return this.#o.store.snapshot(project).orders?.some((o) => o.id === orderId && o.state === "open") === true;'));
 	for (const path of ["approveOrdered(", "#startOrdered(", "mergeOrdered(", "#mergeOrdered("]) {
@@ -2255,6 +2260,34 @@ test("invariant 1: a launch with a server whose tools are named as Gmail's alway
 	assert.ok(!JSON.stringify(codexLaunch(codexAgent("home", "start"))).includes("claude_ai_"));
 });
 
+test("rules 1 and 2: a connector goes to a conversation on Claude Code only, and Gmail's never without the ask rule; no planner, Build or Codex launch can carry one", () => {
+	const mail: Connector = { name: "claude.ai Gmail", url: "https://mcp.example/mail", id: "mcpsrv_1" }, notes: Connector = { name: "claude.ai Notes", url: "https://mcp.example/notes", id: "mcpsrv_2" };
+	const github = { type: "stdio", command: "/bin/gh" };
+	for (const mode of LAUNCH_MODES) for (const form of FORMS) {
+		assert.deepEqual(claudeOptions(claudeAgent(mode, form, { connectors: [] })), claudeOptions(claudeAgent(mode, form)), "none on: as before");
+		assert.throws(() => codexLaunch(codexAgent(mode, form, { connectors: [notes] })), /a Codex session carries no .*connectors/);
+		assert.throws(() => codexLaunch(codexAgent(mode, form, { connectors: [] })), /a Codex session carries no .*connectors/);
+		if (mode !== "home") {
+			assert.throws(() => claudeOptions(claudeAgent(mode, form, { connectors: [notes] })), /conversations only, never in a planner or a Build/, mode);
+			continue;
+		}
+		const bare = claudeOptions(claudeAgent(mode, form, { claudeServers: { github } })), { options, profile } = claudeOptions(claudeAgent(mode, form, { claudeServers: { github }, connectors: [mail, notes] }));
+		assert.deepEqual(options.mcpServers, { ...bare.options.mcpServers as object, "claude.ai Gmail": { type: "claudeai-proxy", url: mail.url, id: mail.id }, "claude.ai Notes": { type: "claudeai-proxy", url: notes.url, id: notes.id } });
+		assert.deepEqual(options.settings, { ...bare.options.settings as object, permissions: { ask: GMAIL_ASK } });
+		assert.deepEqual([options.strictMcpConfig, profile], [true, bare.profile], "nothing else can get in");
+		assert.deepEqual({ ...options, mcpServers: 0, settings: 0 }, { ...bare.options, mcpServers: 0, settings: 0 }, "and nothing else changes");
+		assert.deepEqual(claudeOptions(claudeAgent(mode, form, { connectors: [notes] })).options.settings, bare.options.settings);
+	}
+	const home = (connectors: unknown, extra: Partial<AgentInput> = {}) => claudeOptions(claudeAgent("home", "start", { connectors: connectors as Connector[], ...extra }));
+	assert.deepEqual((home([{ ...mail, name: "claude.ai Gmail (2)" }]).options.settings as { permissions: unknown }).permissions, { ask: GMAIL_ASK.map((name) => name.replace("Gmail", "Gmail_2")) });
+	// Gmail's service under a name with no ask rule, and a server that shares its tools' names.
+	assert.throws(() => home([{ ...notes, url: "https://gmailmcp.googleapis.com/mcp" }]), /couldn't show you the emails claude\.ai Notes sends first/);
+	assert.throws(() => home([mail], { addedServers: [{ name: "claude_ai_Gmail", command: "mail-mcp", env: {} }] }), /can't tell the tools of claude\.ai Gmail and claude_ai_Gmail apart/);
+	const many = Array.from({ length: 33 }, (_, i) => ({ ...notes, name: `claude.ai ${i}` }));
+	assert.equal(Object.keys(home(many.slice(1)).options.mcpServers as object).length, 33);
+	for (const bad of [many, [mail, mail], [{ ...notes, name: "lokkit" }], [{ ...notes, name: "github" }], [{ ...notes, url: "http://mcp.example/" }], [{ ...notes, command: "/bin/sh" }]]) assert.throws(() => home(bad), /at most 32, each once, as Lokkit saved them/, JSON.stringify(bad).slice(0, 80));
+});
+
 test("two servers whose tools would have the same names never start together", () => {
 	assert.throws(() => askRules(["lokkit", "claude_ai_Gmail", "claude.ai Gmail"]), /can't tell the tools of claude_ai_Gmail and claude\.ai Gmail apart, so Lokkit won't start it with both/);
 	assert.throws(() => askRules(["claude.ai My  Mail", "claude.ai My Mail"]), /apart/);
@@ -2383,15 +2416,15 @@ test("connectors: only the account's own, each once and checked, with what still
 	const status = (name: string, state: string, config: object = {}, source = "claudeai") => ({ name, status: state, source, config: { type: "claudeai-proxy", url: `https://mcp.example/${encodeURIComponent(name)}`, id: `id-${name}`, ...config }, tools: [{ name: "t" }] });
 	assert.deepEqual(connectorList([
 		status("claude.ai Notes", "needs-auth"), status("claude.ai Gmail", "connected"), status("claude.ai Slow", "failed"), status("claude.ai Gmail", "connected"),
-		status("mine", "connected", {}, "user"), status("dyn", "pending", {}, "dynamic"), status("stdio", "connected", { type: "stdio" }), status("plain", "connected", { url: "http://mcp.example" }),
-		status("a\nb", "connected"), status("", "connected"), status("x".repeat(201), "connected"), status("noid", "connected", { id: 7 }), null, "x",
+		status("mine", "connected", {}, "user"), status("dyn", "pending", {}, "dynamic"), status("stdio", "connected", { type: "stdio" }), status("claude.ai Plain", "connected", { url: "http://mcp.example" }), status("lokkit", "connected"), status("Gmail", "connected"),
+		status("claude.ai a\nb", "connected"), status("", "connected"), status(`claude.ai ${"x".repeat(200)}`, "connected"), status("claude.ai No id", "connected", { id: 7 }), null, "x",
 	]), { pending: false, connectors: [
 		{ name: "claude.ai Gmail", url: "https://mcp.example/claude.ai%20Gmail", id: "id-claude.ai Gmail", needsSignIn: false },
 		{ name: "claude.ai Notes", url: "https://mcp.example/claude.ai%20Notes", id: "id-claude.ai Notes", needsSignIn: true },
 		{ name: "claude.ai Slow", url: "https://mcp.example/claude.ai%20Slow", id: "id-claude.ai Slow", needsSignIn: false },
 	] });
-	assert.equal(connectorList([status("a", "connected"), status("b", "pending")]).pending, true);
-	assert.equal(connectorList(Array.from({ length: 300 }, (_, i) => status(`c${i}`, "connected"))).connectors.length, 200);
+	assert.equal(connectorList([status("claude.ai A", "connected"), status("claude.ai B", "pending")]).pending, true);
+	assert.equal(connectorList(Array.from({ length: 300 }, (_, i) => status(`claude.ai ${i}`, "connected"))).connectors.length, 200);
 	for (const bad of [undefined, null, {}, "x"]) assert.deepEqual(connectorList(bad), { connectors: [], pending: false });
 });
 

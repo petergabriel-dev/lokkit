@@ -19,7 +19,7 @@ import { diffPlans } from "./plans.ts";
 import {
 	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseEmailAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
-	KEY_NOT_SAVED, KEY_UNREADABLE, parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
+	KEY_NOT_SAVED, KEY_UNREADABLE, showsEmail, parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type AppSettingsResult, type AppSettingsView, type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type FileSearchResult, type GitCheckResult, type ConnectionResult, type ConnectorsResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
 	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
@@ -347,6 +347,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				mcpAllowlist: (project) => store.serversOn(project),
 				addedServers: () => store.connections().servers,
 				decrypt: secrets.decrypt,
+				connectorsOn: (project) => store.connectorsOn(project),
 				// M9a: what Home's PlanHandoff card offers first; set through the window's requests only.
 				plannerDefault: (project) => store.snapshot(project).defaults?.planner,
 				pathNote: note,
@@ -958,7 +959,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	window("settings:connectors", ({ sessions }, { payload }) => guard<ConnectorsResult>((error) => ({ ok: false, error }), async () => {
 		if (payload !== undefined) return refused("settings:connectors") as ConnectorsResult;
 		const read = await sessions.connectors();
-		return read.ok ? { ...read, connectors: read.connectors.map(({ name, needsSignIn }) => ({ name, needsSignIn })) } : read;
+		return read.ok ? { ...read, connectors: read.connectors.map(({ name, needsSignIn }) => ({ name, needsSignIn, ...(showsEmail(name) ? { showsEmail: true as const } : {}) })) } : read;
 	}));
 
 	// Every tab hears of a change, so one that shows the servers reads them again.

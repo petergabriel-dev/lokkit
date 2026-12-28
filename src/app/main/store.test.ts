@@ -1247,6 +1247,19 @@ test("settings.json: added servers and those on for all projects are kept beside
 		assert.deepEqual(store.connections(), { servers: [], everywhere: [] }, JSON.stringify(more));
 		assert.ok(store.appSettings().error);
 	}
+	// The connectors on for all projects are kept there too, by the same rule.
+	rmSync(path);
+	const mail = { name: "claude.ai Example", url: "https://mcp.example/1", id: "mcpsrv_1" };
+	store.setConnectors(null, [mail]);
+	store.setAppSetting({ name: "keepAwake", value: true });
+	assert.deepEqual([JSON.parse(readFileSync(path, "utf8")).connectors, store.connectorsOn("/tmp/any")], [[mail], [mail]]);
+	assert.ok(!("connectors" in store.appSettings()) && !("connectors" in store.connections()));
+	for (const connectors of [mail, [mail, mail], [{ ...mail, url: "http://mcp.example/1" }], [{ ...mail, name: "lokkit" }], [{ ...mail, needsSignIn: false }]]) {
+		assert.throws(() => store.setConnectors(null, connectors as never), StoreError);
+		assert.throws(() => store.setConnectors("/tmp/any", connectors as never), StoreError);
+		writeFileSync(path, JSON.stringify({ version: 1, connectors }));
+		assert.deepEqual([store.connectorsOn("/tmp/any"), typeof store.appSettings().error], [[], "string"], JSON.stringify(connectors));
+	}
 	// Each saved project's own list, for "Also on in".
 	store.setMcpAllowlist("/tmp/one", ["b", "a"]);
 	store.snapshot("/tmp/two");

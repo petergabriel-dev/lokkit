@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import type { CommandSpec } from "./commands.ts";
-import { claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AddedServer, type AgentInput, type ChatEvent, type Cli, type ProjectStateView, type SessionInfo, type UsageInput, type UsageResult } from "./policy.ts";
+import { claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AddedServer, type AgentInput, type ChatEvent, type Cli, type Connector, type ProjectStateView, type SessionInfo, type UsageInput, type UsageResult } from "./policy.ts";
 import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type ReadConnectors, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { readCodexUsage } from "./codex.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
@@ -98,7 +98,7 @@ interface Launch {
 	retried: string[][];
 }
 
-function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, addedServers, decrypt, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage, connectors }: { connectors?: ReadConnectors; usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; addedServers?: AddedServer[]; decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>; failStart?: boolean | (() => boolean); confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, addedServers, decrypt, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage, connectors, connectorsOn }: { connectors?: ReadConnectors; connectorsOn?: Connector[]; usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; addedServers?: AddedServer[]; decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>; failStart?: boolean | (() => boolean); confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-sessions-")));
 	writeFileSync(join(dir, "claude"), FAKE_AGENT("9.9.9 (Claude Code)"));
 	writeFileSync(join(dir, "codex"), FAKE_AGENT("codex-cli 0.175.0"));
@@ -268,6 +268,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		...(worktrees ? { worktrees: { root: join(dir, "worktrees"), temps: [] } } : {}),
 		...(mcpAllowlist ? { mcpAllowlist: () => mcpAllowlist } : {}),
 		...(addedServers ? { addedServers: () => addedServers } : {}),
+		...(connectorsOn ? { connectorsOn: () => connectorsOn } : {}),
 		...(decrypt ? { decrypt } : {}),
 		drivers: { claude: fake("claude"), codex: fake("codex") },
 		...(confirm ? { confirm } : {}),
@@ -685,7 +686,7 @@ test("servers changed since the launch: when the agent doesn't start again, the 
 		const started = await sessions.start(1, PROJECT, { cli });
 		assert.ok(started.ok);
 		const { id } = started.session;
-		const words = `Your MCP servers changed, so ${cli === "claude" ? "Claude Code" : "Codex"} has to start again, and it didn't: `;
+		const words = `Your connections changed, so ${cli === "claude" ? "Claude Code" : "Codex"} has to start again, and it didn't: `;
 		sessions.send(1, id, "one");
 		list.push("weather");
 
@@ -3428,12 +3429,49 @@ test("connectors: pages that ask at once share one read, a later one reads again
 	(await read(4)).answer("three");
 	assert.deepEqual(await next, list("three"));
 
+	// One by its name, from the last list: read again only when a sign-in emptied it.
+	assert.deepEqual([(await sessions.connector("three"))?.id, await sessions.connector("one"), reads.length], ["1", undefined, 4]);
 	const last = sessions.connectors();
 	await read(5);
 	await sessions.closeAll();
 	assert.deepEqual([(await last).ok, reads[4]!.signal.aborted], [false, true]);
 	assert.deepEqual(await sessions.connectors(), { ok: false, error: "Lokkit stopped reading your connectors." });
 	assert.equal(reads.length, 5, "nothing starts after quit");
+});
+
+test("rule 2: only a conversation on Claude Code gets the connectors; one changed since the launch starts the agent again, and a switch to Codex drops them", async (t) => {
+	const mail: Connector = { name: "claude.ai Example", url: "https://mcp.example/1", id: "mcpsrv_1" };
+	const on = [mail];
+	const { dir, sessions, launches, last } = setup(t, {}, { connectorsOn: on });
+	const carried = () => launches.map((l) => l.input.connectors);
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok, JSON.stringify(home));
+	const { id } = home.session;
+	const codex = await sessions.start(1, PROJECT, { cli: "codex" });
+	const planner = await sessions.openPlanner(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }));
+	assert.ok(codex.ok && planner.ok, JSON.stringify([codex, planner]));
+	const build = await sessions.startBuild(1, PROJECT, target(dir, "claude"), "start");
+	assert.ok(build.ok, JSON.stringify(build));
+	assert.deepEqual(launches.map((l) => [l.cli, l.input.mode, l.input.connectors]), [["claude", "home", on], ["codex", "home", undefined], ["claude", "plan", undefined], ["claude", "build", undefined]]);
+	// One that didn't start is asked for again at the next message, as a server is.
+	last(id).server(mail.name, false);
+	assert.equal(sessions.send(1, id, "one"), true);
+	assert.deepEqual(last(id).retried, [[mail.name]]);
+
+	on.length = 0;
+	assert.equal(await sessions.send(1, id, "two"), true, "it starts again without it");
+	assert.deepEqual([launches.length, last(id).input.form, "connectors" in last(id).input], [5, "resume", false]);
+	assert.equal(sessions.send(1, codex.session.id, "hi"), true, "nothing changed for Codex: sent at once");
+	assert.equal(launches.length, 5);
+	on.push(mail);
+	assert.equal(await sessions.send(1, id, "three"), true);
+	assert.deepEqual(last(id).input.connectors, [mail]);
+	const switched = await sessions.switchSession(1, id, { cli: "codex" });
+	assert.ok(switched.ok, JSON.stringify(switched));
+	assert.deepEqual([launches.at(-1)!.cli, carried().at(-1)], ["codex", undefined]);
+	const back = await sessions.switchSession(1, id, { cli: "claude" });
+	assert.ok(back.ok, JSON.stringify(back));
+	assert.deepEqual(carried().at(-1), [mail]);
 });
 
 // ── Orders (ADR-0042): the message an order comes from, the idle signal, notices and the wake ──

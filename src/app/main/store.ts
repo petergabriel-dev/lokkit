@@ -390,6 +390,8 @@ const refusedKey = (project: string, thread: string) => `${project}\u0000${threa
 
 /** What settings.json holds of the MCP servers: those added in Lokkit, and the names on for all projects. */
 export interface Connections { servers: AddedServer[]; everywhere: string[] }
+/** All settings.json holds of what is on: the connectors on for all projects too. */
+interface Everywhere extends Connections { connectors: Connector[] }
 
 export class Store {
 	readonly #root: string;
@@ -1083,7 +1085,8 @@ export class Store {
 	/** Saves both, in one write. Only actions.ts calls this, after the user confirms a wider choice (a test checks). */
 	setConnections({ servers, everywhere }: Connections): void {
 		if (!isServerList(servers) || !isMcpAllowlist(everywhere)) throw new StoreError("Lokkit can't save those servers.");
-		this.#writeSettings(this.#settings().settings, { servers, everywhere: [...everywhere].sort() });
+		const saved = this.#settings();
+		this.#writeSettings(saved.settings, { ...saved, servers, everywhere: [...everywhere].sort() });
 	}
 
 	/** The servers that run in a project: its own list, then those on for all projects. */
@@ -1096,23 +1099,50 @@ export class Store {
 		return this.#saved().flatMap(({ path, state }) => state?.mcpAllowlist ? [{ path, names: state.mcpAllowlist }] : []);
 	}
 
+	/** The connectors a project's conversations get: its own, then those on for all projects, each name once. */
+	connectorsOn(project: string): Connector[] {
+		const own = this.snapshot(project).connectors ?? [];
+		return [...own, ...this.#settings().connectors.filter((c) => !own.some((o) => o.name === c.name))];
+	}
+
+	/** Where each connector is on: for all projects, and each saved project's own list. Never for a page: actions.ts makes its view. */
+	connectorLists(): { everywhere: Connector[]; lists: { path: string; connectors: Connector[] }[] } {
+		return { everywhere: this.#settings().connectors, lists: this.#saved().flatMap(({ path, state }) => state?.connectors ? [{ path, connectors: state.connectors }] : []) };
+	}
+
+	/** Saves a project's connectors, or (with null) those on for all projects. The same list again writes nothing. Only actions.ts calls this. */
+	setConnectors(project: string | null, connectors: readonly Connector[]): void {
+		if (!isConnectorList(connectors)) throw new StoreError("Lokkit can't save those connectors.");
+		const sorted = [...connectors].sort((a, b) => (a.name < b.name ? -1 : 1));
+		if (project === null) {
+			const saved = this.#settings();
+			if (JSON.stringify(saved.connectors) !== JSON.stringify(sorted)) this.#writeSettings(saved.settings, { ...saved, connectors: sorted });
+			return;
+		}
+		const state = this.#read(project);
+		if (JSON.stringify(state.connectors ?? []) === JSON.stringify(sorted)) return;
+		if (sorted.length) state.connectors = sorted;
+		else delete state.connectors;
+		this.#write(project, state);
+	}
+
 	// settings.json, whole. Anything in it that Lokkit doesn't know makes all of it the start values: nothing is on for all projects.
-	#settings(): Connections & { settings: AppSettings; error?: string } {
+	#settings(): Everywhere & { settings: AppSettings; error?: string } {
 		const settings = { ...START_SETTINGS, quiet: [...START_SETTINGS.quiet] };
 		try {
 			const parsed: unknown = JSON.parse(readFileSync(join(this.#root, "settings.json"), "utf8"));
 			if (!isObject(parsed)) throw new Error("not an object");
-			const { version, servers = [], everywhere = [], ...saved } = parsed;
-			if (version !== SETTINGS_VERSION || !Object.entries(saved).every(([name, value]) => isAppSetting(name, value)) || !isServerList(servers) || !isMcpAllowlist(everywhere)) throw new Error("not known");
-			return { settings: { ...settings, ...saved }, servers, everywhere };
+			const { version, servers = [], everywhere = [], connectors = [], ...saved } = parsed;
+			if (version !== SETTINGS_VERSION || !Object.entries(saved).every(([name, value]) => isAppSetting(name, value)) || !isServerList(servers) || !isMcpAllowlist(everywhere) || !isConnectorList(connectors)) throw new Error("not known");
+			return { settings: { ...settings, ...saved }, servers, everywhere, connectors };
 		} catch (error) {
-			return { settings, servers: [], everywhere: [], ...(code(error) === "ENOENT" ? {} : { error: SETTINGS_UNREAD }) };
+			return { settings, servers: [], everywhere: [], connectors: [], ...(code(error) === "ENOENT" ? {} : { error: SETTINGS_UNREAD }) };
 		}
 	}
 
-	#writeSettings(settings: AppSettings, { servers, everywhere }: Connections): void {
+	#writeSettings(settings: AppSettings, { servers, everywhere, connectors }: Everywhere): void {
 		this.#writeRoot("settings.json", {
-			version: SETTINGS_VERSION, ...settings, ...(servers.length ? { servers } : {}), ...(everywhere.length ? { everywhere } : {}),
+			version: SETTINGS_VERSION, ...settings, ...(servers.length ? { servers } : {}), ...(everywhere.length ? { everywhere } : {}), ...(connectors.length ? { connectors } : {}),
 		}, "your settings");
 	}
 

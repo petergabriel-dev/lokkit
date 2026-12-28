@@ -237,8 +237,8 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 		emit({ type: "command", id: run.row, name: run.name, state, ...(detail ? { detail } : {}), ...(error ? { error } : {}) });
 	};
 
-	// How the user's own servers are, until none is still starting, at most 30 reads: at the launch, then after each turn.
-	const servers = new Set([...Object.keys(input.claudeServers ?? {}), ...(input.addedServers ?? []).map((s) => s.name)]);
+	// How the user's own servers and connectors are, until none is still starting, at most 30 reads: at the launch, then after each turn.
+	const servers = new Set([...Object.keys(input.claudeServers ?? {}), ...[...input.addedServers ?? [], ...input.connectors ?? []].map((s) => s.name)]);
 	let checking = servers.size === 0 || !deps.onServer;
 	const checkServers = async () => {
 		if (checking) return;

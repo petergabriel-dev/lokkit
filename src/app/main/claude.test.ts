@@ -925,8 +925,8 @@ test("usage: a missing SDK method, a malformed answer, an error, an early exit, 
 // ── The account's connectors: the same short process, against a fake SDK. No connector is loaded. ──
 
 const ACCOUNT = { email: "someone@example.com", organization: "Org", subscriptionType: "max", apiProvider: "firstParty" };
-const listed = (states: Record<string, string>) => Object.entries(states).map(([name, status]) => ({ name, status, source: "claudeai", scope: "claudeai", config: { type: "claudeai-proxy", url: `https://mcp.example/${name}`, id: `id-${name}` } }));
-const got = (states: Record<string, boolean>) => Object.entries(states).map(([name, needsSignIn]) => ({ name, url: `https://mcp.example/${name}`, id: `id-${name}`, needsSignIn }));
+const listed = (states: Record<string, string>) => Object.entries(states).map(([name, status]) => ({ name: `claude.ai ${name}`, status, source: "claudeai", scope: "claudeai", config: { type: "claudeai-proxy", url: `https://mcp.example/${name}`, id: `id-${name}` } }));
+const got = (states: Record<string, boolean>) => Object.entries(states).map(([name, needsSignIn]) => ({ name: `claude.ai ${name}`, url: `https://mcp.example/${name}`, id: `id-${name}`, needsSignIn }));
 
 /** `looks` is what each `mcpServerStatus()` gives, the last one again and again; "hang" never answers. */
 function connectorRun(looks: unknown[], { info = ACCOUNT as unknown, program = "exec /bin/sleep 60", limits = {}, signal }: { info?: unknown; program?: string; limits?: Parameters<typeof readConnectors>[1] extends { limits?: infer L } | undefined ? L : never; signal?: AbortSignal } = {}) {

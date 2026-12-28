@@ -18,7 +18,7 @@ import {
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, summaryLine, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
 	skillsConfirmation, commandConfirmation, type CommandListResult, type CommandRunResult, type Confirmation, type MessagePart, type SendResult, type StartParts,
-	type AddedServer, type OpenServer, type ServerTrouble, type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type ConnectorRead, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
+	type AddedServer, type OpenServer, type ServerTrouble, type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Connector, type ConnectorRead, type ListedConnector, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
 } from "./policy.ts";
 import type { PlannerKind } from "./notify.ts";
 import type { ModelLists, ProposalContext } from "./proposals.ts";
@@ -180,6 +180,8 @@ export interface SessionOptions {
 	/** The servers added in Lokkit, their keys encrypted, and the Electron process's way to read one (ADR-0045). */
 	addedServers?: () => readonly AddedServer[];
 	decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>;
+	/** The claude.ai connectors on in the project, for it or for all (rule 2). */
+	connectorsOn?: (project: string) => readonly Connector[];
 	/** Why the login shell's PATH couldn't be read the last time, for a CLI that isn't found (M6). */
 	pathNote?: () => string | undefined;
 	/** Tests only: how long a status check may take, in place of STATUS_TIMEOUT_MS. */
@@ -372,6 +374,8 @@ export class Sessions {
 	readonly #usage = new Map<Cli, { result: Promise<UsageResult>; cancel: AbortController; at?: number }>();
 	/** The read of the account's connectors under way, or the last one that worked. Memory only: the addresses and ids stay here. */
 	#connectors: { result: Promise<ConnectorRead>; cancel: AbortController; done?: true } | undefined;
+	/** The account's connectors as last listed, addresses and all; a sign-in empties it. */
+	#listed: readonly ListedConnector[] | undefined;
 	#quitting = false;
 	readonly #locks = new Map<string, Checkout>();
 
@@ -1492,7 +1496,9 @@ export class Sessions {
 			this.#logins.delete(cli);
 			// The account may be another one now: what was read, or is being read, of the last one's limits goes.
 			this.#usage.get(cli)?.cancel.abort();
-			if (cli === "claude") this.#connectors?.cancel.abort();
+			if (cli !== "claude") return;
+			this.#connectors?.cancel.abort();
+			this.#listed = undefined;
 		});
 		this.#logins.set(cli, { result, cancel });
 		return result;
@@ -1547,13 +1553,21 @@ export class Sessions {
 			if (this.#quitting) return CONNECTORS_STOPPED;
 			try {
 				const answer = await connectors({ bin: await this.#bin("claude"), cwd: dirname(mcp.socket), dataDir, env }, { signal });
-				return signal.aborted ? CONNECTORS_STOPPED : answer;
+				if (signal.aborted) return CONNECTORS_STOPPED;
+				if (answer.ok) this.#listed = answer.connectors;
+				return answer;
 			} catch (error) {
 				return { ok: false, error: message(error) };
 			}
 		};
 		const entry: { result: Promise<ConnectorRead>; cancel: AbortController; done?: true } = { cancel, result: read().finally(() => (entry.done = true)) };
 		return (this.#connectors = entry).result;
+	}
+
+	/** One of the account's connectors by its name, from Lokkit's own last list; read first when there is none. */
+	async connector(name: string): Promise<ListedConnector | undefined> {
+		if (!this.#listed) await this.connectors();
+		return this.#listed?.find((c) => c.name === name);
 	}
 
 	/** Cancels the CLI's running login, for every window that waits on it. False when there is none. */
@@ -1734,18 +1748,23 @@ export class Sessions {
 		for (const found of this.#trouble.values()) found.delete(name);
 	}
 
-	/** The servers a project's sessions run now. `key` is the same while none of it changes: moving one from this project to all doesn't. */
-	#serversOn(project: string): { on: readonly string[]; added: AddedServer[]; key: string } {
+	/**
+	 * The servers and connectors a session runs with now. `key` is the same while none of it changes: moving one from this
+	 * project to all doesn't. Connectors are for a conversation on Claude Code only (rule 2).
+	 */
+	#serversOn({ project, mode, cli }: Session): { on: readonly string[]; added: AddedServer[]; connectors: readonly Connector[]; key: string } {
 		const on = this.#options.mcpAllowlist?.(project) ?? [];
+		const connectors = mode === "home" && cli === "claude" ? this.#options.connectorsOn?.(project) ?? [] : [];
 		const added = (this.#options.addedServers?.() ?? []).filter((s) => on.includes(s.name));
 		// ponytail: a found server is known by its name; its own agent's file changing isn't noticed until the next launch, as ever.
-		return { on, added, key: JSON.stringify([[...on].sort(), [...added].sort((a, b) => (a.name < b.name ? -1 : 1))]) };
+		const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : 1);
+		return { on, added, connectors, key: JSON.stringify([[...on].sort(), [...added].sort(byName), [...connectors].sort(byName)]) };
 	}
 
 	/** An idle conversation or planner launched with other servers than it should have now, or whose restart failed. A Build keeps its own until it is resumed. */
 	#stale(session: Session): boolean {
 		if (session.build || !session.driver || session.ended || session.restarting) return false;
-		return session.gone || (session.status === "idle" && !session.stopping && session.commanding === undefined && session.servers !== this.#serversOn(session.project).key);
+		return session.gone || (session.status === "idle" && !session.stopping && session.commanding === undefined && session.servers !== this.#serversOn(session).key);
 	}
 
 	/**
@@ -1785,7 +1804,7 @@ export class Sessions {
 		} catch (error) {
 			if (!held()) return SEND_GONE;
 			if (session.gone) session.status = "idle";
-			return `Your MCP servers changed, so ${CLI_NAMES[session.cli]} has to start again, and it didn't: ${message(error)}`;
+			return `Your connections changed, so ${CLI_NAMES[session.cli]} has to start again, and it didn't: ${message(error)}`;
 		} finally {
 			session.restarting = false;
 		}
@@ -1832,7 +1851,7 @@ export class Sessions {
 		this.#preflight(session);
 		const cwd = folder(session);
 		// Row 43: the allowlisted servers each CLI defines at user level. Nothing more runs while the list is empty.
-		const { on, added, key } = this.#serversOn(session.project);
+		const { on, added, connectors, key } = this.#serversOn(session);
 		const allowlist = on.filter((name) => !added.some((s) => s.name === name));
 		let codexServers: string[] = [];
 		let codexNames: string[] = [];
@@ -1871,7 +1890,7 @@ export class Sessions {
 			...(session.model !== undefined ? { model: session.model } : {}),
 			...(session.effort !== undefined ? { effort: session.effort } : {}),
 			...(session.cli === "claude"
-				? { conversation: session.claudeSessionId, pluginDir: this.#options.pluginDir, claudeServers }
+				? { conversation: session.claudeSessionId, pluginDir: this.#options.pluginDir, claudeServers, ...(connectors.length ? { connectors } : {}) }
 				: { codexServers, codexAllowed: codexNames, ...(form === "resume" ? { conversation: session.codexThreadId } : {}) }),
 		};
 		// A closed session's last events and exit aren't forwarded: a resume may already own its id.
@@ -1956,7 +1975,7 @@ export class Sessions {
 			}
 		};
 		const driver = (this.#options.drivers ?? DRIVERS)[session.cli](input, onEvent, (name, ok) => {
-			if (!current() || !on.includes(name)) return;
+			if (!current() || !(on.includes(name) || connectors.some((c) => c.name === name))) return;
 			if (ok) trouble.delete(name);
 			else trouble.set(name, "start");
 			session.failed[ok ? "delete" : "add"](name);
