@@ -1781,7 +1781,7 @@ test("project tabs: the page reports its tab state from an effect when it change
 	assert.match(effect[0], /window\.lokkit\.reportTab\(report\);/);
 	assert.doesNotMatch(effect[0], /setInterval|setTimeout|requestAnimationFrame/);
 	assert.equal(app.match(/reportTab\(/g)?.length, 1, "sent from that one place");
-	assert.match(app, /const report = useMemo\(\(\) => tabReport\(sessions, needs, state\.builds, welcome, settings !== undefined, state\.orders\), \[sessions, needs, state\.builds, welcome, settings !== undefined, state\.orders\]\);/);
+	assert.match(app, /const report = useMemo\(\(\) => tabReport\(sessions, needs, state\.builds, welcome, settings !== undefined, state\.orders, carded\.split\(","\)\), \[sessions, needs, state\.builds, welcome, settings !== undefined, state\.orders, carded\]\);/);
 	assert.match(app, /onWelcome=\{setWelcome\}/);
 });
 

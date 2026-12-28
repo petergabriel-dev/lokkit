@@ -154,6 +154,19 @@ test("L19: a question's row says how it ended, once, and nothing when the log do
 	assert.deepEqual(rows.map((r) => r.text), ["q1? [A] (answered: A)", "q2? [A] (answered in the user's next message)", "q3? [A] (not answered: stopped)", "q4? [A] (not answered)", "q5? [A]"]);
 });
 
+test("a connection change's row holds each change and how it ended, and only Lokkit's own end says it was made", () => {
+	const card = (id: string, what = "Turn on (made) Gmail"): LoggedEvent => ({ type: "connections", id, changes: [{ what, where: "tidepool", note: "All its tools." }] });
+	const texts = (...events: LoggedEvent[]) => conversationRows(events).map((r) => [r.kind, r.text]);
+	assert.deepEqual(texts(card("a"), card("b"), { type: "connectionsEnded", id: "b", state: "approved", needs: ["API_KEY", "REGION"] }, card("c"), { type: "connectionsEnded", id: "c", state: "notChanged" }, card("d"), { type: "connectionsEnded", id: "d", state: "stale" }, { type: "connectionsEnded", id: "z", state: "approved" }, { type: "connectionsRefused", id: "e", action: "add", name: "harbor-sync" }, { type: "text", id: "t", text: "Here it is.", before: "a" }), [
+		["agent", "Here it is."],
+		["connections", "Change to the connections (not made: the user hadn't answered)\nTurn on (made) Gmail, tidepool: All its tools."],
+		["connections", "Change to the connections (approved by the user, and made)\nTurn on (made) Gmail, tidepool: All its tools.\nThe user still has to add API_KEY, REGION in Settings."],
+		["connections", "Change to the connections (not made)\nTurn on (made) Gmail, tidepool: All its tools."],
+		["connections", "Change to the connections (not made: the connections had changed since)\nTurn on (made) Gmail, tidepool: All its tools."],
+		["connections", "Change to the connections (refused: the user's message didn't name harbor-sync)"],
+	]);
+});
+
 test("an email's row holds its fields, its message and its state, and only Lokkit's own end says it went out", () => {
 	const mail = (id: string, kind: "send" | "reply" | "forward" = "send"): LoggedEvent => ({ type: "email", id, kind, fields: [{ label: "To", value: "Ana (sent) <a@b.c>" }], body: "Hi", ...(kind === "forward" ? { html: "<p>" } : {}) });
 	const texts = (...events: LoggedEvent[]) => conversationRows(events).map((r) => [r.kind, r.text]);

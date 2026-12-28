@@ -3,11 +3,13 @@
 // text through React's escaping, never markup and never a link.
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ChatRow } from "../main/policy.ts";
+import { Icon } from "./Icon.tsx";
 
 export type EmailRow = Extract<ChatRow, { kind: "email" }>;
+export type ConnectionRow = Extract<ChatRow, { kind: "connections" }>;
 
-/** The shell: a badge, a title and how it ended, then the content, then the buttons while it waits. */
-function ApprovalCard({ label, badge, title, end, live, busy, error, actions, children }: { label: string; badge: string; title: string; end: string; live: boolean; busy: boolean; error?: string; actions: ReactNode; children: ReactNode }) {
+/** The shell: a badge, a title and how it ended, then the content, then the buttons it has. `live`: it waits for the user's click. */
+function ApprovalCard({ label, badge, title, end, live, busy, error, actions, children }: { label: string; badge: string; title: string; end: string; live: boolean; busy: boolean; error?: string; actions?: ReactNode; children: ReactNode }) {
 	const head = useRef<HTMLDivElement>(null);
 	// The buttons had the focus when they went: the head takes it, so the keyboard isn't back at the page's start.
 	const held = useRef(false);
@@ -24,7 +26,7 @@ function ApprovalCard({ label, badge, title, end, live, busy, error, actions, ch
 				<span className="approval-end" role="status">{end}</span>
 			</div>
 			{children}
-			{live && (
+			{actions && (
 				<div className="approval-actions" onFocus={() => (held.current = true)} onBlur={(event) => { if (event.relatedTarget) held.current = false; }}>
 					{actions}
 				</div>
@@ -65,7 +67,7 @@ export function EmailCard({ row: { id, card, state, reason }, onAnswer, error }:
 	const field = (label: string, value: string, i: number) => <div key={i}><dt>{label}</dt><dd>{value}</dd></div>;
 	return (
 		<ApprovalCard label="Email to send" badge="Email" title={emailTitle(card, state === "waiting")} end={EMAIL_ENDS[state]} live={live} busy={busy} {...(error && live ? { error } : {})}
-			actions={<>
+			actions={live && <>
 				<button type="button" className="button button-primary" aria-disabled={busy || undefined} onClick={() => answer(true)}>Send</button>
 				<button type="button" className="button button-quiet" aria-disabled={busy || undefined} onClick={() => answer(false)}>Don't send</button>
 			</>}>
@@ -83,5 +85,72 @@ export function EmailCard({ row: { id, card, state, reason }, onAnswer, error }:
 				{state === "notSent" && reason && <p className="email-body">{reason}</p>}
 			</div>
 		</ApprovalCard>
+	);
+}
+
+const list = new Intl.ListFormat("en-GB");
+const CONNECTION_ENDS: Readonly<Record<ConnectionRow["state"], string>> = { waiting: "", approved: "Approved", notChanged: "Not changed", stale: "Not changed" };
+
+export interface ConnectionActions {
+	/** The user's yes to all of it, by the card's id alone. Settles once Lokkit has made the change, or refused. */
+	onApprove(id: string): Promise<unknown>;
+	onDecline(id: string): Promise<unknown>;
+	onOpenSettings(): void;
+}
+
+export interface ConnectionCardProps {
+	row: ConnectionRow;
+	/** Without it the card is a record. */
+	actions?: ConnectionActions;
+	/** Why the last click changed nothing. */
+	error?: string;
+}
+
+/** A change to the user's connections that the agent proposes: every row of it, then one yes or no to all. */
+export function ConnectionCard({ row: { id, changes, state, needs, replayed }, actions, error }: ConnectionCardProps) {
+	const [busy, setBusy] = useState<"approve" | "decline">();
+	const waiting = state === "waiting" && actions !== undefined;
+	const live = waiting && busy !== "approve";
+	const click = (what: "approve" | "decline") => {
+		if (busy || !waiting) return;
+		setBusy(what);
+		void (what === "approve" ? actions.onApprove(id) : actions.onDecline(id)).finally(() => setBusy(undefined));
+	};
+	const stale = state === "stale" ? "Your connections changed since this was shown. Ask again." : undefined;
+	const shown = stale ?? (live ? error : undefined);
+	return (
+		<ApprovalCard label="Settings change" badge="Settings" title="Change your connections?" end={waiting && busy === "approve" ? "Applying…" : CONNECTION_ENDS[state]} live={live} busy={busy !== undefined} {...(shown ? { error: shown } : {})}
+			actions={live ? (
+				<>
+					<button type="button" className="button button-primary" aria-disabled={busy !== undefined || undefined} onClick={() => click("approve")}>{changes.length === 1 ? "Approve" : changes.length === 2 ? "Approve both" : "Approve all"}</button>
+					<button type="button" className="button button-quiet" aria-disabled={busy !== undefined || undefined} onClick={() => click("decline")}>Don't change</button>
+				</>
+			) : state === "approved" && actions && !replayed && <button type="button" className="button" onClick={actions.onOpenSettings}>Open Settings</button>}>
+			<ul className="approval-content connection-changes">
+				{changes.map(({ what, where, note }, i) => (
+					<li key={i}>
+						<div>
+							<p className="connection-what">{what}</p>
+							<p className="connection-note">{note}</p>
+						</div>
+						<span className="connection-where">{where}</span>
+					</li>
+				))}
+			</ul>
+			{state === "approved" && needs && <p className="connection-needs">Needs {list.format(needs)}. Add {needs.length > 1 ? "them" : "it"} in Settings.</p>}
+		</ApprovalCard>
+	);
+}
+
+const TRIED = { add: "add", turn_on: "turn on", turn_off: "turn off", remove: "remove" } as const;
+
+/** A change Lokkit refused, since the user's message didn't name it: the order line's stopped style, and nothing to click. */
+export function RefusedLine({ row: { action, name } }: { row: Extract<ChatRow, { kind: "connectionsRefused" }> }) {
+	return (
+		<div className="order-line" role="status" data-attention>
+			<Icon name="circle-alert" size="line" />
+			<span className="order-words">Settings not changed</span>
+			<span className="order-beside">The agent tried to {TRIED[action]} {name}, but your message didn't name it.</span>
+		</div>
 	);
 }

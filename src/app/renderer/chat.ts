@@ -80,6 +80,16 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 			const { kind, id, card } = state.rows[at] as Extract<ChatRow, { kind: "email" }>;
 			return replace(state, at, { kind, id, card, state: event.state, ...(event.reason ? { reason: event.reason } : {}) });
 		}
+		case "connections":
+			return append(state, { kind: "connections", id: event.id, changes: event.changes, state: "waiting" });
+		case "connectionsEnded": {
+			const at = find(state.rows, "connections", event.id);
+			if (at === -1) return state;
+			const { kind, id, changes } = state.rows[at] as Extract<ChatRow, { kind: "connections" }>;
+			return replace(state, at, { kind, id, changes, state: event.state, ...(event.needs ? { needs: event.needs } : {}) });
+		}
+		case "connectionsRefused":
+			return append(state, { kind: "connectionsRefused", id: event.id, action: event.action, name: event.name });
 		case "notice": {
 			// A Stop withdraws the turn's unanswered questions: their cards take no answer (row 77).
 			const stopped = event.level === "info" && event.text === STOPPED_NOTICE;
@@ -109,7 +119,8 @@ export function withHistory(past: ChatState, now: ChatState): ChatState {
 	// L19: so are their questions: the session that asked is gone, and only a logged end says how one went.
 	const earlier = closeQuestions(settleProposals(past)).rows.filter((r) => !ids.has(`${r.kind}:${r.id}`))
 		// L6: a command that ran before is never said to have ended now.
-		.map((r) => (r.kind === "command" ? { ...r, replayed: true as const } : r));
+		// Nor does a connection change made then offer Settings now.
+		.map((r) => (r.kind === "command" || r.kind === "connections" ? { ...r, replayed: true as const } : r));
 	const rows = [...earlier, ...now.rows];
 	const over = Math.max(0, rows.length - MAX_ROWS);
 	return { rows: rows.slice(over), hidden: past.hidden + now.hidden + over };
@@ -129,6 +140,9 @@ export function settleProposals(state: ChatState): ChatState {
 /** A question the agent still waits on: no answer, and no other end on record (L19). */
 export const isOpenQuestion = (r: ChatRow): r is Extract<ChatRow, { kind: "question" }> => r.kind === "question" && r.answers === undefined && !r.withdrawn && !r.ended;
 
+/** A card that waits for the user's click: an email, or a change to the connections. */
+export const isWaitingCard = (r: ChatRow): r is Extract<ChatRow, { kind: "email" | "connections" }> => (r.kind === "email" || r.kind === "connections") && r.state === "waiting";
+
 /** L35: the user's messages sent while a question of the agent's, or an email, is open, by id, with what they wait for: they aren't its answer. */
 export function waitingMessages(rows: readonly ChatRow[]): ReadonlyMap<string, "question" | "email"> {
 	const asked = rows.findIndex((r) => isOpenQuestion(r) || (r.kind === "email" && r.state === "waiting"));
@@ -138,13 +152,13 @@ export function waitingMessages(rows: readonly ChatRow[]): ReadonlyMap<string, "
 
 /**
  * L19: a saved transcript's questions with no end on record take no answer, and don't claim how they ended. An email's
- * Send is logged before its tool runs: with none it wasn't sent, and with no end after it nobody can tell. The same
- * state when there's none.
+ * Send is logged before its tool runs: with none it wasn't sent, and with no end after it nobody can tell. A connection
+ * change is logged as approved once it is saved: with no end it wasn't made. The same state when there's none.
  */
 export function closeQuestions(state: ChatState): ChatState {
-	const open = (r: ChatRow) => isOpenQuestion(r) || (r.kind === "email" && (r.state === "waiting" || r.state === "sending"));
+	const open = (r: ChatRow) => isOpenQuestion(r) || (r.kind === "email" && r.state === "sending") || isWaitingCard(r);
 	if (!state.rows.some(open)) return state;
-	return { rows: state.rows.map((r) => (!open(r) ? r : r.kind === "email" ? { ...r, state: r.state === "waiting" ? "notSent" as const : "unknown" as const } : { ...r, ended: "unknown" as const } as ChatRow)), hidden: state.hidden };
+	return { rows: state.rows.map((r) => (!open(r) ? r : r.kind === "connections" ? { ...r, state: "notChanged" as const } : r.kind === "email" ? { ...r, state: r.state === "waiting" ? "notSent" as const : "unknown" as const } : { ...r, ended: "unknown" as const } as ChatRow)), hidden: state.hidden };
 }
 
 /** A saved transcript, read-only: its rows from its log, with every question ended (L19). */

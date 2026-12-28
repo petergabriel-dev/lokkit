@@ -16,7 +16,7 @@ Two cards in a conversation that wait for one click, and two lines beside them: 
 - **Motion:** none.
 - **Accessibility:** a `section` with the name given below. Its arrival is announced as a question's is; the focus isn't taken. When the buttons go, the focus moves to the card's head (`tabindex="-1"`), never to the page.
 - **Replayed** (a saved transcript, or a card whose session has ended): how it ended, and no buttons.
-- **Needs you:** while a card waits, the conversation's status is `waiting`, and the tab says "Needs you" and the conversation's row "1 needs you".
+- **Needs you:** while a card waits, the tab says "Needs you" and the conversation's row "1 needs you". An email's agent waits with it, so the conversation's status is `waiting`; a settings change is answered after the agent's turn, so there the card alone counts.
 - **Reduce transparency:** the card stays clear on the solid column; the badge keeps its border.
 
 ## EmailCard (step 5)

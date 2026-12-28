@@ -924,4 +924,11 @@ test("a conversation's own cards that wait for a click count on its row, beside 
 	const chats = { a: chatFrom([mail("e1"), mail("e2"), { type: "emailed", id: "e2", state: "sending" }]), b: chatFrom([]) };
 	assert.deepEqual(withCards({ a: 2, c: 1 }, chats), { a: 3, c: 1 });
 	assert.deepEqual(withCards({}, chats), { a: 1 });
+	const change = (id: string): ChatEvent => ({ type: "connections", id, changes: [{ what: "Turn on Gmail", where: "tidepool", note: "" }] });
+	assert.deepEqual(withCards({}, { a: chatFrom([change("c1"), change("c2"), { type: "connectionsEnded", id: "c2", state: "approved" }]) }), { a: 1 });
+});
+
+test("tab report: a conversation with a card that waits counts once, idle or waiting", () => {
+	const needs = (sessions: SessionView[]) => tabReport(sessions, {}, [], false, false, [], ["c1"]).needs;
+	assert.deepEqual([needs([home("c1", "idle")]), needs([home("c1", "waiting")]), needs([home("c2", "idle")]), needs([home("c1", "idle"), home("c2", "waiting")])], [1, 1, 0, 2]);
 });

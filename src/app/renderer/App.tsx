@@ -430,15 +430,26 @@ export function App() {
 		return accepted;
 	}
 
-	/** The one click that sends an email, or doesn't: its card's id and yes or no. The card then follows Lokkit's own events. */
-	async function answerEmail(id: string, emailId: string, send: boolean): Promise<void> {
+	/** One click on a card: the card then follows Lokkit's own events. `ask` says why it did nothing. */
+	async function answerCard(id: string, card: string, ask: () => Promise<string | undefined>): Promise<void> {
 		const say = (error?: string) => setQuestionErrors((all) => {
-			const { [emailId]: _old, ...rest } = all[id] ?? {};
-			return { ...all, [id]: error ? { ...rest, [emailId]: error } : rest };
+			const { [card]: _old, ...rest } = all[id] ?? {};
+			return { ...all, [id]: error ? { ...rest, [card]: error } : rest };
 		});
 		say();
-		if (!(await window.lokkit.answerEmail(id, emailId, send).catch(() => false))) say("Lokkit couldn't send your answer: the agent isn't waiting for it.");
+		const error = await ask();
+		if (error) say(error);
 	}
+
+	/** The one click that sends an email, or doesn't: its card's id and yes or no. */
+	const answerEmail = (id: string, emailId: string, send: boolean) => answerCard(id, emailId, async () =>
+		await window.lokkit.answerEmail(id, emailId, send).catch(() => false) ? undefined : "Lokkit couldn't send your answer: the agent isn't waiting for it.");
+
+	/** The one click that makes a proposed connection change, or doesn't: the card's id alone. */
+	const answerConnections = (id: string, card: string, approve: boolean) => answerCard(id, card, async () => {
+		const result = await (approve ? window.lokkit.approveConnections(card) : window.lokkit.declineConnections(card)).catch(() => ({ ok: false as const, error: "Lokkit couldn't take your answer. Try again." }));
+		return result.ok ? undefined : result.error;
+	});
 
 	/** Reads the open screen's list; one that can't be read again keeps the last one shown, with the reason. */
 	async function readRecents() {
@@ -1312,7 +1323,8 @@ export function App() {
 	// Project tabs: this page's tab state, sent once each time it changes, from this effect: never from a timer or a frame,
 	// which a hidden page slows or stops.
 	const [welcome, setWelcome] = useState(false);
-	const report = useMemo(() => tabReport(sessions, needs, state.builds, welcome, settings !== undefined, state.orders), [sessions, needs, state.builds, welcome, settings !== undefined, state.orders]);
+	const carded = Object.keys(withCards({}, chats)).join();
+	const report = useMemo(() => tabReport(sessions, needs, state.builds, welcome, settings !== undefined, state.orders, carded.split(",")), [sessions, needs, state.builds, welcome, settings !== undefined, state.orders, carded]);
 	const tabReported = useRef("");
 	useEffect(() => {
 		const said = JSON.stringify(report);
@@ -1542,7 +1554,7 @@ export function App() {
 				onField={(handle) => (handle ? fields.current.set(session.key, handle) : fields.current.delete(session.key))}
 				attachments={attachmentsFor(session.key)} drop={dropFor(session.key)}
 				{...(session.id ? { mentions: mentionsFor(session.id) } : {})}
-				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)} onEmail={answerEmail}
+				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)} onEmail={answerEmail} onConnections={answerConnections} onOpenConnections={() => openSettings("connections")}
 				onSetModel={(key, model, effort) => void setModel(key, model, effort)}
 				savedModels={state.models} connected={connected} missing={missing} {...(session.id && !build ? resumeFor(session, session.id) : {})} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
 				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps} plans={renderPlan}

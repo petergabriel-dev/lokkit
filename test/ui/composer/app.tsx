@@ -386,6 +386,15 @@ function fixture() {
 			lk.emit(id, { type: "emailed", id: emailId, state: send ? "sending" : "notSent" });
 			return true;
 		},
+		// As the server: the card's own end, before the answer. A script gives another end, or a refusal, with lk.answers.
+		approveConnections: (card: string) => {
+			lk.emit(HEADER, { type: "connectionsEnded", id: card, state: "approved" });
+			return { ok: true };
+		},
+		declineConnections: (card: string) => {
+			lk.emit(HEADER, { type: "connectionsEnded", id: card, state: "notChanged" });
+			return { ok: true };
+		},
 		listSkills: () => ({ ok: true, skills: [] }),
 		// The same as Lokkit's, on store.ts.
 		listSnippets: snippetsApi.list, readSnippet: snippetsApi.read, createSnippet: snippetsApi.create, saveSnippet: snippetsApi.save, removeSnippet: snippetsApi.remove, revealSnippets: snippetsApi.reveal,

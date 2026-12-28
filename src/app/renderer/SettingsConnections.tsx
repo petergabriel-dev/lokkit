@@ -271,11 +271,14 @@ const TROUBLE = { start: "Didn't start. Lokkit tries again with your next messag
 
 function ServerRow({ server, onPick, onEdit, onRemove }: { server: McpServerRow; onPick(scope: ConnectionScope): Promise<void>; onEdit(): void; onRemove(): void }) {
 	const { name, scope, clis, command, gone, own, trouble, alsoOn } = server;
+	// Added from the chat, which never takes a key (D4): it stays off until the user types it.
+	const missing = own?.variables.filter((v) => !v.hasValue).map((v) => v.name) ?? [];
 	return (
 		<li className="settings-row">
 			<div className="settings-row-name">
 				<p title={name} translate="no">{name}</p>
 				{trouble && <p className="settings-row-line" data-trouble>{TROUBLE[trouble]}</p>}
+				{missing.length > 0 && <p className="settings-row-line" data-attention>Needs {names.format(missing)}. Edit it to enter {missing.length > 1 ? "them" : "it"}.</p>}
 				{alsoOn.length > 0 && <p className="settings-row-line">Also on in <span translate="no">{names.format(alsoOn)}</span></p>}
 				{/* On, but in neither agent's settings now: it can only be turned off. */}
 				{gone ? <p className="settings-row-line">Not in your Claude Code or Codex settings now.</p>

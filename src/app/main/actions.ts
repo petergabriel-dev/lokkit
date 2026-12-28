@@ -690,7 +690,7 @@ export class BuildActions {
 			if (typeof asked === "string") return { ok: false, error: asked };
 			const missing = unnamedChange(asked.text, changes);
 			if (missing) {
-				sessions.postConnectionRefused(id, missing.action, missing.name);
+				sessions.postConnectionRefused(id, missing.action, shownName(missing.name));
 				return { ok: false, error: `The user's message doesn't name ${shownName(missing.name)}, so Lokkit showed no card. If the user wants this change, ask them to name it in their next message.` };
 			}
 			if (asked.given) return { ok: false, error: ONE_CARD };

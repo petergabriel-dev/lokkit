@@ -2021,6 +2021,11 @@ fieldset.settings-part {
 	color: var(--danger);
 }
 
+.settings-row-line[data-attention] {
+	font-weight: 600;
+	color: var(--attention);
+}
+
 /* The fold of the connectors that need a sign-in: in the text's own type. */
 .settings-fold .pane-fold {
 	gap: var(--space-1);
@@ -5080,6 +5085,62 @@ button.preview-line:active {
 
 .email-html {
 	font: var(--type-code);
+}
+
+/* A connection card's rows: what and what it means, then where at the right, or under them when there's no room. */
+.connection-changes {
+	gap: 0;
+	margin: 0;
+	list-style: none;
+}
+
+.connection-changes > li {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-1) var(--space-3);
+}
+
+.connection-changes > li + li {
+	padding-top: var(--space-2);
+	margin-top: var(--space-2);
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.connection-changes > li > div {
+	flex: 1 1 40ch;
+	min-width: 0;
+}
+
+.connection-what,
+.connection-note,
+.connection-needs {
+	margin: 0;
+	unicode-bidi: plaintext;
+}
+
+.connection-what,
+.connection-needs {
+	font: var(--type-body-strong);
+}
+
+.connection-note {
+	font: var(--type-detail);
+	color: var(--ink-muted);
+}
+
+.connection-where {
+	min-width: 0;
+	font: var(--type-caption);
+	unicode-bidi: isolate;
+}
+
+.connection-needs {
+	color: var(--attention);
+}
+
+.connection-changes ~ .approval-actions {
+	padding-top: var(--space-1);
+	border-top: 0;
 }
 
 /* M9b: Home's work rows (Chat.md "WorkRow", "ApproveBuildCard"): Lokkit's own rows in the transcript, inset glass

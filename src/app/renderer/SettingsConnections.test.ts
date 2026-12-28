@@ -36,6 +36,13 @@ test("a server that is on but in neither agent's settings keeps its row", () => 
 	assert.deepEqual(choices(draw({ ok: true, servers: [{ name: "gone", clis: [], command: "", scope: "all", alsoOn: [], gone: true }] }), "gone"), ["Off", "[All projects]"]);
 });
 
+test("a server from the chat that still waits for its keys names them", () => {
+	const line = (...names: string[]) => draw({ ok: true, servers: [{ ...ADDED, scope: "off", own: { web: false, variables: [{ name: "SET", hasValue: true }, ...names.map((name) => ({ name, hasValue: false }))], hasToken: false } }] });
+	assert.ok(line("API_KEY").includes('data-attention="true">Needs API_KEY. Edit it to enter it.</p>'));
+	assert.ok(line("API_KEY", "REGION").includes("Needs API_KEY and REGION. Edit it to enter them."));
+	assert.doesNotMatch(line(), /Needs /);
+});
+
 test("a server's lines in order: what's wrong, where else it is on, and where it came from", () => {
 	const lines = (extra: Partial<McpServerRow>) => [...draw({ ok: true, servers: [{ ...ADDED, ...extra }] }).matchAll(/<p class="settings-row-line"[^>]*>(.*?)<\/p>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ""));
 	assert.deepEqual(lines({ trouble: "start", alsoOn: ["ledger", "atlas", "notes"] }), ["Didn&#x27;t start. Lokkit tries again with your next message.", "Also on in ledger, atlas and notes", "Added here npx weather-mcp"]);

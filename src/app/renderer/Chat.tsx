@@ -20,8 +20,8 @@ import { when } from "./labels.ts";
 import { Block, CodePreview, Following, ToolPreview, useOpened } from "./Preview.tsx";
 import { linesOf } from "./previewText.ts";
 import { snippetSource } from "./snippetForm.ts";
-import { EmailCard, type EmailCardProps } from "./ApprovalCards.tsx";
-import { endsStopped, waitingMessages } from "./chat.ts";
+import { ConnectionCard, EmailCard, RefusedLine, type ConnectionActions, type EmailCardProps } from "./ApprovalCards.tsx";
+import { endsStopped, isWaitingCard, waitingMessages } from "./chat.ts";
 import { Icon, IconButton, type IconName } from "./Icon.tsx";
 import { OfferAgain, OfferSlot, offerAnnouncement, offerState, type OfferProps } from "./Offer.tsx";
 import { ProposalCard } from "./Proposal.tsx";
@@ -68,7 +68,9 @@ export interface TranscriptProps {
 	onAnswer(id: string, answers: Record<string, string>): void;
 	/** Send or Don't send, for an email's card. Without it, emails are records. */
 	onEmail?: EmailCardProps["onAnswer"];
-	/** Why an answer was refused, by question or email id. */
+	/** A connection card's clicks. Without it, those cards are records. */
+	connections?: ConnectionActions;
+	/** Why an answer was refused, by question or card id. */
 	questionErrors?: Readonly<Record<string, string>>;
 	/** M8c: proposal cards. Without onProposal, cards are records. */
 	cards?: ProposalProps;
@@ -118,7 +120,7 @@ export interface ProposalProps {
 	onDismiss(cardId: string): void;
 }
 
-export function Transcript({ rows, hidden = 0, mode, status, onAnswer, onEmail, questionErrors = NO_ERRORS, cards, work, offers, thumbs, plans, sent = 0 }: TranscriptProps) {
+export function Transcript({ rows, hidden = 0, mode, status, onAnswer, onEmail, connections, questionErrors = NO_ERRORS, cards, work, offers, thumbs, plans, sent = 0 }: TranscriptProps) {
 	const scroller = useRef<HTMLDivElement>(null);
 	// L11: whether the view follows its last row: a state, not a measurement. Only the user's own scrolling up stops it.
 	const following = useRef(true);
@@ -167,12 +169,23 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, onEmail, 
 		const from = previous.current;
 		previous.current = status;
 		if (from === status) return;
+		// Its card says what it waits for, below.
+		if (status === "waiting" && waitingCard) return;
 		if (status === "idle" && from !== "working" && from !== "waiting") return;
 		// L29: a planner's end is said by its WorkerModal's header, on every tab, so not here too.
 		if (status === "ended" && mode === "plan") return;
 		const text = status === "idle" && endsStopped(rows) ? ANNOUNCE_STOPPED : ANNOUNCE[status];
 		if (text) setAnnouncement(text);
 	}, [status]);
+
+	// A card that waits for the user's click is said once.
+	const waitingCard = rows.findLast(isWaitingCard);
+	const saidCard = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		if (!waitingCard || saidCard.current === waitingCard.id) return;
+		saidCard.current = waitingCard.id;
+		setAnnouncement(waitingCard.kind === "email" ? "An email is waiting for you" : "A settings change is waiting for you");
+	}, [waitingCard]);
 
 	// A new live card's summary is announced once (M8c); a settled one or one from history isn't.
 	const announcedCard = useRef<string | undefined>(undefined);
@@ -318,7 +331,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, onEmail, 
 					// draws no box (display: contents); the marker finds the row by it.
 					<div key={`work:${entry.item.key}`} className="chat-work" data-work={entry.item.key}>{drawn.get(entry.item.key)}</div>
 				) : (
-					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} onAnswer={onAnswer} {...(onEmail ? { onEmail } : {})} error={entry.row.kind === "question" || entry.row.kind === "email" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} offers={offers} thumbs={thumbs} plans={plans} onSized={pin}
+					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} onAnswer={onAnswer} {...(onEmail ? { onEmail } : {})} {...(connections ? { connections } : {})} error={entry.row.kind === "question" || entry.row.kind === "email" || entry.row.kind === "connections" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} offers={offers} thumbs={thumbs} plans={plans} onSized={pin}
 						{...(waits.has(entry.row.id) ? { waits: waits.get(entry.row.id)! } : {})}
 						{...(entry.row.kind === "proposal" && entry.row.offer && cardRows.get(entry.row.offer) !== entry.row.id ? { repeat: true } : {})} />
 				))}
@@ -336,7 +349,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, onEmail, 
 	);
 }
 
-function Row({ row, onAnswer, onEmail, error, status, cards, offers, thumbs, plans, onSized, repeat, waits }: { plans?: TranscriptPlans; onSized(): void; repeat?: true; waits?: "question" | "email"; row: ChatRow; onAnswer: TranscriptProps["onAnswer"]; onEmail?: EmailCardProps["onAnswer"]; error?: string; status: AgentStatus; cards?: ProposalProps; offers?: OfferProps; thumbs?: Thumbs }) {
+function Row({ row, onAnswer, onEmail, connections, error, status, cards, offers, thumbs, plans, onSized, repeat, waits }: { plans?: TranscriptPlans; onSized(): void; repeat?: true; waits?: "question" | "email"; row: ChatRow; onAnswer: TranscriptProps["onAnswer"]; onEmail?: EmailCardProps["onAnswer"]; connections?: ConnectionActions; error?: string; status: AgentStatus; cards?: ProposalProps; offers?: OfferProps; thumbs?: Thumbs }) {
 	switch (row.kind) {
 		case "user":
 			return row.attachments?.length
@@ -360,6 +373,10 @@ function Row({ row, onAnswer, onEmail, error, status, cards, offers, thumbs, pla
 			);
 		case "email":
 			return <div className="chat-row"><EmailCard row={row} {...(onEmail ? { onAnswer: onEmail } : {})} {...(error ? { error } : {})} /></div>;
+		case "connections":
+			return <div className="chat-row"><ConnectionCard row={row} {...(connections ? { actions: connections } : {})} {...(error ? { error } : {})} /></div>;
+		case "connectionsRefused":
+			return <div className="chat-row"><RefusedLine row={row} /></div>;
 		case "proposal":
 			// M10c: a commit offer's card reads the offer's saved state, in live and saved transcripts alike.
 			// L25: a repeat points to it; one drawn before repeats were told apart names no files, so its summary stands.

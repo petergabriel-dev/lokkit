@@ -16,7 +16,7 @@ export const HANDOFF_END = "--- end of Lokkit's record ---";
 /** One row of a conversation, as the handoff and read_conversation number it: from 1, in log order. */
 export interface ConversationRow {
 	n: number;
-	kind: "user" | "agent" | "tool" | "question" | "email" | "notice" | "proposal";
+	kind: "user" | "agent" | "tool" | "question" | "email" | "connections" | "notice" | "proposal";
 	/** The row's whole text, one row per id: a tool row is its latest state. */
 	text: string;
 	/** A tool row's output and diff, kept apart so the handoff can keep a part of them. */
@@ -83,6 +83,17 @@ export function conversationRows(events: readonly LoggedEvent[]): ConversationRo
 				if (row) row.text = row.text.replace(/\([^)]*\)/, `(${EMAIL_WORDS[event.state]})`);
 				break;
 			}
+			case "connections":
+				put(`connections:${event.id}`, { kind: "connections", text: [`Change to the connections (${CONNECTION_WORDS.waiting})`, ...event.changes.map((c) => `${c.what}, ${c.where}: ${c.note}`)].join("\n") });
+				break;
+			case "connectionsEnded": {
+				const row = at.get(`connections:${event.id}`);
+				if (row) row.text = row.text.replace(/\([^)]*\)/, `(${CONNECTION_WORDS[event.state]})`) + (event.needs ? `\nThe user still has to add ${event.needs.join(", ")} in Settings.` : "");
+				break;
+			}
+			case "connectionsRefused":
+				put(`connections:${event.id}`, { kind: "connections", text: `Change to the connections (refused: the user's message didn't name ${event.name})` });
+				break;
 			case "notice":
 				put(`notice:${event.id}`, { kind: "notice", text: event.text });
 				break;
@@ -101,9 +112,11 @@ export function conversationRows(events: readonly LoggedEvent[]): ConversationRo
 }
 
 /** The kinds of row a reply can be placed before: those `Sessions` names in a text's `before`. */
-const PLACED = ["user", "notice", "question", "email", "proposal"] as const;
+const PLACED = ["user", "notice", "question", "email", "connections", "proposal"] as const;
 /** An email's state in the record: only Lokkit's own "sent" says that one went out. */
 const EMAIL_WORDS = { waiting: "not sent: the user hadn't answered", sending: "the user chose Send; whether it went out isn't known", sent: "sent", notSent: "not sent", unknown: "the user chose Send; whether it went out isn't known" } as const;
+/** A connection change's state in the record: only "approved" says that one was made. */
+const CONNECTION_WORDS = { waiting: "not made: the user hadn't answered", approved: "approved by the user, and made", notChanged: "not made", stale: "not made: the connections had changed since" } as const;
 const QUESTION_END_WORDS = { chat: "answered in the user's next message", stopped: "not answered: stopped", withdrawn: "not answered" } as const;
 
 export interface Handoff {

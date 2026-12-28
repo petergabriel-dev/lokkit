@@ -30,7 +30,7 @@ async page => {
   const before = await focus();
   await emit(said, mail("e1"), waiting); await wait();
   check("its arrival takes no focus", await focus(), before);
-  check("it's announced as a question is", await pane.locator("[role=status]").evaluateAll((all) => all.filter((el) => el.textContent === "Agent needs an answer").length), 1);
+  check("it's said, in Lokkit's words", await pane.locator("[role=status]").evaluateAll((all) => all.filter((el) => el.textContent === "An email is waiting for you").length), 1);
   check("the tab counts it", await page.evaluate(() => window.lk.calls.filter((c) => c.name === "reportTab").at(-1)?.args[0].needs ?? window.lk.calls.filter((c) => c.name === "reportTab").at(-1)?.args[0]), 1);
   check("the conversation's row says it needs you", /needs you/i.test(await page.getByRole("button", { name: /Fix the header/ }).first().textContent()), true);
   await page.evaluate(() => { window.lk.delay = 250; });
