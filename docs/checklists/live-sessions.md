@@ -22,6 +22,7 @@
   - A canary line means a hook fired.
 - **App:** from the repo root, run `npm start`. It builds Lokkit, then opens it.
   - **Open a project:** File → Open Project… (⌘O). In the folder picker, ⇧⌘G accepts a typed path, and ⇧⌘. shows hidden folders.
+  - **Settings** (since 2026-12-28): File → Build Setup Command…, MCP Servers…, Defaults… and Snippets… below are now Settings (⌘,) → Builds, Connections, Defaults and Snippets.
   - **New sessions:** File → New Session: ⌘T for Claude Code · Discuss, ⇧⌘T for Codex · Discuss. The Plan items have no shortcut. The "+" button opens the same menu.
 - **You start every session yourself**, in Lokkit or, for §6 AF4, in the terminal (invariant 6). No step asks an agent or a script to start one.
 - **Folder trust:** if Claude or Codex asks whether you trust the fixture folder, accept. That prompt belongs to the CLI; it isn't one of Lokkit's limits.

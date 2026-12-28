@@ -81,7 +81,7 @@ Code:
 - `src/app/main/actions.ts` (M4a: approve, merge and discard behind confirmations)
 - `src/app/main/policy.ts` (M4a: `worktreesRoot`, `checkWorktree`)
 - `src/app/main/store.ts` (M4a: Build records and the setup command)
-- `src/app/renderer/SetupCommandDialog.tsx`
+- `src/app/renderer/Settings.tsx` (the setup command, since [ADR-0043](ADR-0043-settings-is-one-page-reached-by-the-projects-key.md))
 
 ## Consequences
 

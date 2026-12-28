@@ -177,7 +177,7 @@ M0 verified this on 2026-12-09 with Claude Code 2.1.340 and Codex 0.172.0, and r
 **M5 plan A, the MCP allowlist (row 43; user, 2026-12-12):** an MCP server the user adds to a project's allowlist runs outside the agent's sandbox, with the user's permissions, in every mode, its tool calls approved. This is the one exception to [invariants 2 and 3](../invariants.md), approved by the user in plan A's Discuss (§12.2 Q4, Q5). Built and unit-tested in plan A; no allowlisted server has run live yet.
 
 - **The list:** per project, `mcpAllowlist` in `state.json`: at most 16 different names matching `^[A-Za-z0-9_-]{1,64}$`, never `lokkit` (`isMcpAllowlist` in `src/app/main/policy.ts`). Absent means empty. `parseState` refuses a file with a bad list whole.
-- **Who sets it:** only the user, through File → MCP Servers…. `actions.setMcpAllowlist` reads the user's servers and the saved list, asks in a native dialog (`mcpConfirmation`) that names each new server's CLIs and command and says it runs outside the sandbox with the user's permissions, then reads both again and saves only if neither changed. Cancel is the default. `Store.setMcpAllowlist` is called from there only (a test checks), and the window's payload is `{ names }` exactly (`parseMcpAllowlist`).
+- **Who sets it:** only the user, in Settings → Connections (File → MCP Servers… until 2026-12-28, [ADR-0043](ADR-0043-settings-is-one-page-reached-by-the-projects-key.md)). `actions.setMcpAllowlist` reads the user's servers and the saved list, asks in a native dialog (`mcpConfirmation`) that names each new server's CLIs and command and says it runs outside the sandbox with the user's permissions, then reads both again and saves only if neither changed. Cancel is the default. `Store.setMcpAllowlist` is called from there only (a test checks), and the window's payload is `{ key, name, scope }` exactly (`parseConnection`).
 - **Which definitions:** the user's own only.
   - Claude Code: the top-level `mcpServers` of `$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json`. Never `projects.*` in that file, nor a project's `.mcp.json`.
   - Codex: `codex mcp list --json` run from Lokkit's run folder (`<app data>/run`), outside every project. It runs, besides the existing listing from the project folder, only when the allowlist isn't empty.
@@ -266,7 +266,7 @@ Code:
 - `src/app/main/sessions.ts`
 - `src/app/main/main.ts` (M3: the relay's command and socket)
 - `src/app/main/git.ts` (M4a: agent settings files stay out of Build commits)
-- `src/app/main/store.ts`, `src/app/main/actions.ts` and `src/app/renderer/McpServersDialog.tsx` (M5: the MCP allowlist)
+- `src/app/main/store.ts`, `src/app/main/actions.ts` and `src/app/renderer/SettingsConnections.tsx` (M5: the MCP allowlist)
 
 ## Consequences
 

@@ -22,7 +22,7 @@ readWhen: touching the "What now?" heading or gatherWork, the Notifier's away tr
   - a Build of the project is ready to review.
 
   Otherwise `Sessions.whatNow` sends Home one fixed message, `HOME_WHAT_NOW` (`src/app/main/policy.ts`), which carries no worker text. Home's transcript shows the message as Lokkit's notice "Lokkit asked Home what's next.", and the log keeps that notice. No user row is shown, and no user message is counted. In that turn `start_plan` is refused until the user's own next message (`WHAT_NOW_NO_PLAN`).
-- **The away time is a per-project default:** `defaults.awayMinutes`, a whole number from 1 to 240. It is set in File → Defaults… under "What now?", and is 5 minutes when absent; saving 5 removes the key. `state.json` stays version 4.
+- **The away time is a per-project default:** `defaults.awayMinutes`, a whole number from 1 to 240. It is set in Settings → Defaults under "What now?", and is 5 minutes when absent; saving 5 removes the key. `state.json` stays version 4.
 - **Home gets two read-only views of the project's work, both refused outside Home:**
   - The twentieth tool, `get_work`, lists open Builds, the other live conversations and the Build requests, newest first, at most 50 of each. Given a plan, it details that plan's Build.
   - `read_conversation` with `thread` reads another conversation of the project. That result starts with the fixed line `OTHER_CONVERSATION`, which marks it as a record and as data. Home's own id and unknown threads are refused.
@@ -104,7 +104,7 @@ readWhen: touching the "What now?" heading or gatherWork, the Notifier's away tr
 Docs:
 
 - `docs/engineering/architecture.md`, `invariants.md`, `traps.md`, `dev-workflow.md`
-- `docs/design/components/Chat.md` (the "What now?" heading), `SessionPanel.md`, `DefaultsDialog.md` (Away time)
+- `docs/design/components/Chat.md` (the "What now?" heading), `SessionPanel.md`, `Settings.md` (Away time)
 - `docs/checklists/live-sessions.md` §20, `docs/roadmap.md` (M9c)
 
 Code:
@@ -113,7 +113,7 @@ Code:
 - `src/app/main/policy.ts` (`HOME_WHAT_NOW`, `WHAT_NOW_NOTICE`, `WHAT_NOW_NO_PLAN`, `WhatNowResult`, `MenuCommand`'s `returned`), `sessions.ts` (`whatNow`, `liveSessions`, `planHandoff`'s guard), `api.ts` (`session:what-now`, the work sink), `store.ts` (`Defaults.awayMinutes`)
 - `src/app/main/tools.ts` (`get_work`, `read_conversation`'s `thread`, `OTHER_CONVERSATION`, `WORK_TEXT`), `src/mcp/tools.ts`, `src/app/prompts/home.md`
 - `src/app/preload/preload.ts` (`whatNow`)
-- `src/app/renderer/work.ts` (`workRank`, `gatherWork`, `returnAction`, `interleave`'s heading), `App.tsx` (`onReturned`), `Chat.tsx` (the heading), `DefaultsDialog.tsx` (Away time), `labels.ts` (`AWAY_MINUTES`, `isAwayMinutes`), `app.css`
+- `src/app/renderer/work.ts` (`workRank`, `gatherWork`, `returnAction`, `interleave`'s heading), `App.tsx` (`onReturned`), `Chat.tsx` (the heading), `Settings.tsx` (Away time), `labels.ts` (`AWAY_MINUTES`, `isAwayMinutes`), `app.css`
 
 ## Consequences
 
