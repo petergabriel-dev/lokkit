@@ -3,7 +3,7 @@ id: ADR-0045
 title: Servers are on per project or for all, and their keys are encrypted
 status: Active
 date: 2026-12-28
-readWhen: touching MCP servers added or switched in Lokkit, settings:server-save, settings:server-remove or settings:connection, Store.connections, secret:encrypt or secret:decrypt, safeStorage, a launch's servers, Sessions.#freshen or retryServers, or rules 2, 6 and 10
+readWhen: touching MCP servers added or switched in Lokkit, settings:server-save, settings:server-remove or settings:connection, Store.connections, secret:encrypt or secret:decrypt, safeStorage, a launch's servers or connectors, settings:connectors, readConnectors, Store.setConnectors, Sessions.#freshen or retryServers, or rules 2, 6 and 10
 ---
 
 # ADR-0045: Servers are on per project or for all, and their keys are encrypted
@@ -35,6 +35,15 @@ readWhen: touching MCP servers added or switched in Lokkit, settings:server-save
 - **A server that only failed is asked for again** at a message, and nothing waits for it: `reconnectMcpServer` in the SDK, `config/mcpServer/reload` in Codex, the latter only while Codex's own list is the one at launch ([traps](../traps.md)).
 - **What failed is kept in memory,** per project, and shown on the server's row.
 
+**claude.ai connectors** (step 5)
+
+- **For conversations on Claude Code only.** `#serversOn` gives them to no planner, Build or Codex session, and `claudeOptions` and `codexLaunch` refuse a launch that has one there. They have their own launch parameter (`connectors`), since their names aren't server names.
+- **Way A: `strictMcpConfig` stays true,** and each connector that is on goes into the SDK's `mcpServers` under its reported name, as `{ type: "claudeai-proxy", url, id }`. Nothing else can get in, so there is no list to keep right.
+- **The same three choices, and no dialog.** Each is saved whole (`{ name, url, id }`): `connectors` in the project's `state.json`, and in `settings.json` for all projects, at most 16 in each. A change applies at the next message, as a server's does. Moving to Codex drops them.
+- **The address and the id are the server process's own.** A short Claude Code process lists the account's connectors (`readConnectors`): no message, no tool, no saved session, none of the user's settings, and only `https` servers allowed. The page gets names and states, and sends a name and a choice. One already on keeps the address it was saved with, so it can be narrowed or turned off when the account no longer lists it, but not widened.
+- **Read when Connections opens,** and once when the window gets the focus after a visit to claude.ai. Lokkit can't sign in to a connector itself.
+- **Two names that Claude Code would turn into the same tool names** never start together (`askRules`), and Gmail's service under a name the email table doesn't have stays off (`connectorError`): Lokkit couldn't show its emails first ([ADR-0046](ADR-0046-an-email-waits-for-a-click-on-its-own-card.md)).
+
 ## Why
 
 - Peter chose per-project connections that can also be on everywhere, and adding servers in Lokkit, and approved the new words of rules 2, 6 and 10 on 2026-12-28 ([RULES.md](../../design/reference/settings/RULES.md)).
@@ -43,6 +52,9 @@ readWhen: touching MCP servers added or switched in Lokkit, settings:server-save
 - Rejected: restarting at the moment of the change. It would end agents in conversations the user isn't looking at, and once per click.
 - Rejected: writing servers into the agents' own settings. Lokkit would change files that belong to the user's other sessions.
 - Rejected: asking before a narrower choice. Nothing new runs.
+- Way A was tried first and worked on Peter's Mac (Claude Code 2.1.358, 2026-12-28, no message sent): only `lokkit` and the one connector connected, in 1.6 s.
+- Rejected, way B: `strictMcpConfig: false` with a list of what may load in `managedSettings`. Everything the user has would try to load, and one mistake in the list lets it in. Claude Code also drops that list on a Mac with an administrator's settings.
+- Rejected: asking in a dialog for a connector. It runs nothing on this Mac, in conversations only, and Peter approved it that way.
 
 ## Affects
 
@@ -53,7 +65,7 @@ Docs:
 
 Code:
 
-- `src/app/main/main.ts`, `api.ts` (`secretsOver`, `settings:server-save`, `settings:server-remove`), `policy.ts` (`encryptSecret`, `commandWords`, `serverAddress`, `serverInputError`, `serverConfirmation`, `openServer`), `actions.ts` (`connections`, `setConnection`, `saveServer`, `removeServer`), `store.ts` (`connections`, `serversOn`), `sessions.ts` (`#serversOn`, `#stale`, `#freshen`, `#retryServers`, `serverTrouble`), `claude.ts` and `codex.ts` (`onServer`, `ready`, `retryServers`)
+- `src/app/main/main.ts`, `api.ts` (`secretsOver`, `settings:server-save`, `settings:server-remove`), `policy.ts` (`encryptSecret`, `commandWords`, `serverAddress`, `serverInputError`, `serverConfirmation`, `openServer`), `actions.ts` (`connections`, `setConnection`, `saveServer`, `removeServer`), `store.ts` (`connections`, `serversOn`, `connectorsOn`, `setConnectors`), `sessions.ts` (`connectors`, `connector`, `#serversOn`, `#stale`, `#freshen`, `#retryServers`, `serverTrouble`), `claude.ts` and `codex.ts` (`onServer`, `ready`, `retryServers`), `claude.ts` (`readConnectors`)
 - `src/app/renderer/SettingsConnections.tsx`, `App.tsx` (`sentResult`)
 
 Evidence:
@@ -61,13 +73,16 @@ Evidence:
 - The tests named under rules 2, 6 and 10 in [invariants](../invariants.md), and in `sessions.test.ts` the eight that start "servers changed since the launch".
 - `test/ui/composer/settings.js` and `sessions.js`: the page, the form and a failed restart, in Chromium on fixtures.
 - Codex 0.179.0's reload was run offline, with an empty `CODEX_HOME` and fake servers on this Mac. 0.175.0's wasn't.
-- Not checked yet: `safeStorage` in `npm start` and in the packaged app, and an added server with a real agent (checklist §37).
+- Connectors: the tests named under rules 1 and 2, and those that start "connectors:" in `claude.test.ts`, `policy.test.ts`, `sessions.test.ts` and `SettingsConnections.test.ts`. One live read with this code listed 20 connectors in 2.4 s and left no process, without the data-folder wrapper: a sandbox can't start inside another.
+- Not checked yet: a connector in a conversation inside Lokkit, with the wrapper; `safeStorage` in `npm start` and in the packaged app, and an added server with a real agent (checklist §37).
 
 ## Consequences
 
 - Good: a server is set up once, for both agents, and its key is typed once.
 - Good: no conversation has to be closed for a change to apply.
 - Bad/risk: a server runs with the user's rights and its tools run without asking. An agent runs as the user too, so a determined one could still find a key a server was given.
+- Bad/risk: a connector that is on brings all its tools, and only the email tools of Gmail wait for the user. Another connector can post or send without asking.
+- Bad/risk: a connector removed and added again on claude.ai can get another id. The saved one then doesn't connect until it is turned off and on.
 - Bad/risk: the first message after a change waits for the agent to start again.
 - Bad/risk: a found server is known by its name. A change to its definition in the agent's own settings applies at the next launch, with no question.
 - Bad/risk: a damaged `settings.json` reads as no added servers and nothing on for all, and the next change replaces it, keys included. The keys must then be typed again.

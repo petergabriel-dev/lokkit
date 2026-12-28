@@ -1245,3 +1245,21 @@
 - **What goes wrong:** a new row's field focused in `requestAnimationFrame` gets the focus after the user, or a test, has moved on, and a key meant for "Value" lands in "Variable name", in plain sight.
 - **What to do:** focus as the field mounts (`autoFocus`), or in the same event for one that is there already.
 - **Source:** `test/ui/composer/shots-settings.js` (`server-add-key`); `ServerForm` in `src/app/renderer/SettingsConnections.tsx`.
+
+### claude.ai connectors appear late, and "none pending" is true before the first one
+
+- **What goes wrong:** right after Claude Code starts, `mcpServerStatus()` lists no connector and nothing pending. Connectors appear at 0.6 to 0.9 s, all pending, and settle by 2.4 s (20 connectors, 2026-12-28). A read that stops at "none pending" finds none.
+- **What to do:** wait until one is listed and none is pending, and take none for an answer only after 5 s (`readConnectors`, `CONNECTOR_READ`). An API key in the environment also lists none, so read the kind of sign-in first (`claudeAccount`).
+- **Source:** live reads with Claude Code 2.1.358; `src/app/main/claude.test.ts` ("connectors: late ones are waited for until none is connecting; …").
+
+### A connector passed to a session says `source: "dynamic"`
+
+- **What goes wrong:** listed from the account, a connector's `source` is `claudeai`. The same one passed in `mcpServers` reports `dynamic`, so a check for `claudeai` finds none of a session's connectors.
+- **What to do:** in a session, match a status by the name Lokkit passed (`checkServers` in `claude.ts`). Only the listing reads `source`.
+- **Source:** probed on 2026-12-28 with Claude Code 2.1.358, no message sent ([ADR-0045](decisions/ADR-0045-servers-are-on-per-project-or-for-all-and-their-keys-are-encrypted.md)).
+
+### An email call with a `draftId` doesn't hold the email
+
+- **What goes wrong:** Gmail's `send_message` can send a saved draft by its id. The call then has no text, or other text than the draft's, so a card built from it would show the user something else than what goes out.
+- **What to do:** decline it with no card, and ask the agent for the whole email in the call (`emailCard`, `DRAFT_EMAIL`). Treat any new field that points at content elsewhere the same way.
+- **Source:** the tool's definition, read on 2026-12-28 and never called; `src/app/main/claude.test.ts` ("invariant 1: a saved draft, an email too long to show, …").
