@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lokkit · Settings</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/lokkitglass/tokens.css">
+<link rel="stylesheet" href="ds/lokkitglass/components/bundle.css">
+<link rel="stylesheet" href="lokkit.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div data-theme="{{theme}}" data-transparency="{{transparency}}" class="{{rootCls}}" style="width: {{rootW}}px; height: {{rootH}}px" onKeyDown="{{onKey}}">
+<nav class="lk-glass st-nav" aria-label="Settings">
+<div class="ch-bar"><h2 class="lk-title">Settings</h2></div>
+<div class="st-nav__list"><sc-for list="{{nav}}" as="n" hint-placeholder-count="5"><button class="ch-row" aria-current="{{n.on}}" onClick="{{n.go}}">{{n.name}}</button></sc-for></div>
+</nav>
+<main class="lk-glass st-main" aria-labelledby="st-title">
+<header class="st-head"><h1 class="lk-title" id="st-title">{{title}}</h1>
+<div class="st-head__end"><sc-if value="{{perProject}}" hint-placeholder-val="{{true}}"><label>Project<select class="lk-picker cx-select" value="{{project}}" onChange="{{onProject}}"><sc-for list="{{projects}}" as="p" hint-placeholder-count="3"><option value="{{p}}">{{p}}</option></sc-for></select></label></sc-if><sc-if value="{{wholeApp}}" hint-placeholder-val="{{false}}"><span class="lk-caption lk-muted">For all projects</span></sc-if>
+<button class="lk-btn lk-btn--quiet ch-ic ch-down ch-end" aria-label="Close settings" data-tip="Close settings" onClick="{{close}}"><i class="ic" data-i="x" aria-hidden="true"></i></button></div></header>
+<div class="st-body"><div class="st-col">
+
+<sc-if value="{{at.connections}}" hint-placeholder-val="{{true}}">
+<section class="st-sec" aria-labelledby="st-c1">
+<div class="st-sec__head"><div><h2 class="lk-title" id="st-c1">Connectors</h2><p class="lk-muted">From your claude.ai account. Only conversations on Claude Code can use them, never planners or Builds.</p></div><button class="lk-btn lk-btn--quiet">Open claude.ai<i class="ic" data-i="external-link" aria-hidden="true" style="width: 14px; height: 14px"></i></button></div>
+<sc-if value="{{connOk}}" hint-placeholder-val="{{true}}">
+<ul class="lk-glass lk-glass--inset st-list"><sc-for list="{{connectors}}" as="c" hint-placeholder-count="4"><li><span class="st-row__name"><span class="lk-strong">{{c.name}}</span><sc-if value="{{c.line}}" hint-placeholder-val="{{false}}"><span>{{c.line}}</span></sc-if></span><div class="st-scope" role="radiogroup" aria-label="{{c.name}}"><sc-for list="{{c.scopes}}" as="o" hint-placeholder-count="3"><button role="radio" aria-checked="{{o.sel}}" data-on="{{o.lit}}" onClick="{{o.go}}">{{o.name}}</button></sc-for></div></li></sc-for></ul>
+<div><button class="ch-fold" aria-expanded="{{moreAttr}}" onClick="{{toggleMore}}"><i class="ic" data-i="chevron-right" aria-hidden="true"></i>3 more need sign-in on claude.ai</button></div>
+<sc-if value="{{moreOpen}}" hint-placeholder-val="{{false}}"><ul class="lk-glass lk-glass--inset st-list"><sc-for list="{{signins}}" as="c" hint-placeholder-count="3"><li><span class="st-row__name"><span class="lk-strong">{{c}}</span></span><button class="lk-btn">Sign in on claude.ai<i class="ic" data-i="external-link" aria-hidden="true" style="width: 14px; height: 14px"></i></button></li></sc-for></ul></sc-if>
+</sc-if>
+<sc-if value="{{connOut}}" hint-placeholder-val="{{false}}"><div class="lk-glass lk-glass--inset st-empty"><p>Sign in to Claude Code with your claude.ai account to see your connectors.</p><button class="lk-btn" onClick="{{goAgents}}">Open Agents</button></div></sc-if>
+</section>
+
+<section class="st-sec" aria-labelledby="st-c2">
+<div class="st-sec__head"><div><h2 class="lk-title" id="st-c2">MCP servers</h2><p class="lk-muted">They run in conversations, planners and Builds, outside the agent's sandbox, with your permissions.</p></div><button class="lk-btn" onClick="{{add}}"><i class="ic" data-i="plus" aria-hidden="true" style="width: 14px; height: 14px"></i>Add server…</button></div>
+<sc-if value="{{hasServers}}" hint-placeholder-val="{{true}}"><ul class="lk-glass lk-glass--inset st-list"><sc-for list="{{servers}}" as="c" hint-placeholder-count="4"><li><span class="st-row__name"><span class="lk-strong">{{c.name}}</span><sc-if value="{{c.bad}}" hint-placeholder-val="{{false}}"><span class="st-row__bad">{{c.bad}}</span></sc-if><sc-if value="{{c.todo}}" hint-placeholder-val="{{false}}"><span class="st-row__todo">{{c.todo}}</span></sc-if><span class="st-row__cmd" title="{{c.cmd}}"><span>{{c.from}}</span><span class="cx-mono cx-cut">{{c.cmd}}</span></span></span><sc-if value="{{c.todo}}" hint-placeholder-val="{{false}}"><button class="lk-btn st-row__go" onClick="{{c.login}}">Sign in…</button></sc-if><div class="st-scope" role="radiogroup" aria-label="{{c.name}}"><sc-for list="{{c.scopes}}" as="o" hint-placeholder-count="3"><button role="radio" aria-checked="{{o.sel}}" data-on="{{o.lit}}" onClick="{{o.go}}">{{o.name}}</button></sc-for></div>
+<div class="st-more"><button class="lk-btn lk-btn--quiet ch-ic ch-down ch-end" aria-label="{{c.moreName}}" data-tip="{{c.moreTip}}" aria-expanded="{{c.menuAttr}}" onClick="{{c.toggle}}"><i class="ic" data-i="ellipsis" aria-hidden="true"></i></button><sc-if value="{{c.menu}}" hint-placeholder-val="{{false}}"><div class="lk-glass lk-glass--float st-pop" style="width: {{c.menuW}}px"><sc-if value="{{c.hasAuth}}" hint-placeholder-val="{{false}}"><button class="ch-row" onClick="{{c.login}}">Sign-ins…</button></sc-if><sc-if value="{{c.own}}" hint-placeholder-val="{{true}}"><button class="ch-row" onClick="{{c.edit}}">Edit…</button><button class="ch-row" style="color: var(--danger)" onClick="{{c.remove}}">Remove…</button></sc-if><sc-if value="{{c.theirs}}" hint-placeholder-val="{{false}}"><p class="ch-hint">{{c.theirs}}</p></sc-if></div></sc-if></div></li></sc-for></ul></sc-if>
+<sc-if value="{{noServers}}" hint-placeholder-val="{{false}}"><div class="lk-glass lk-glass--inset st-empty"><p class="lk-muted">No MCP servers yet. The ones you set up in Claude Code or Codex show here too.</p></div></sc-if>
+</section>
+<p class="lk-muted">Changes apply from your next message. All projects includes ones you open later.</p>
+</sc-if>
+
+<sc-if value="{{at.general}}" hint-placeholder-val="{{false}}">
+<ul class="lk-glass lk-glass--inset st-list" aria-label="General"><sc-for list="{{general}}" as="g" hint-placeholder-count="2"><li><span class="st-row__name"><span class="lk-strong">{{g.name}}</span><sc-if value="{{g.line}}" hint-placeholder-val="{{true}}"><span>{{g.line}}</span></sc-if></span><div class="st-scope" role="radiogroup" aria-label="{{g.name}}"><sc-for list="{{g.opts}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.sel}}" data-on="{{o.lit}}" onClick="{{o.go}}">{{o.name}}</button></sc-for></div></li></sc-for></ul>
+</sc-if>
+
+<sc-if value="{{at.notifications}}" hint-placeholder-val="{{false}}">
+<section class="st-sec" aria-labelledby="st-n1">
+<div class="st-sec__head"><div><h2 class="lk-title" id="st-n1">Tell me when</h2><p class="lk-muted">Lokkit sends a macOS notification while you're in another app.</p></div></div>
+<ul class="lk-glass lk-glass--inset st-list"><sc-for list="{{notices}}" as="g" hint-placeholder-count="4"><li><span class="st-row__name"><span class="lk-strong">{{g.name}}</span><sc-if value="{{g.line}}" hint-placeholder-val="{{true}}"><span>{{g.line}}</span></sc-if></span><div class="st-scope" role="radiogroup" aria-label="{{g.name}}"><sc-for list="{{g.opts}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.sel}}" data-on="{{o.lit}}" onClick="{{o.go}}">{{o.name}}</button></sc-for></div></li></sc-for></ul>
+<div class="st-sec__head" style="align-items: center"><p class="lk-muted">If none show up, macOS may be blocking them.</p><button class="lk-btn lk-btn--quiet">Open macOS settings<i class="ic" data-i="external-link" aria-hidden="true" style="width: 14px; height: 14px"></i></button></div>
+</section>
+</sc-if>
+
+<sc-if value="{{at.agents}}" hint-placeholder-val="{{false}}">
+<section class="st-sec" aria-labelledby="st-a1">
+<div class="st-sec__head"><div><h2 class="lk-title" id="st-a1">Your agents</h2><p class="lk-muted">You need one to send a message.</p></div><button class="lk-btn lk-btn--quiet">Check again</button></div>
+<ul class="lk-glass lk-glass--inset st-list"><sc-for list="{{agents}}" as="a" hint-placeholder-count="2"><li style="padding-right: var(--space-4)"><span class="st-row__name"><span class="lk-strong">{{a.name}}</span><span>{{a.line}}</span></span><sc-if value="{{a.ok}}" hint-placeholder-val="{{true}}"><span class="lk-caption lk-muted">Signed in</span></sc-if><sc-if value="{{a.out}}" hint-placeholder-val="{{false}}"><button class="lk-btn" onClick="{{a.go}}">Sign in…</button></sc-if></li></sc-for></ul>
+</section>
+<section class="st-sec" aria-labelledby="st-a2"><h2 class="lk-title" id="st-a2">Agents have full access to your Mac</h2><p class="lk-muted" style="max-width: 64ch">They run as you, and can change any file or run any command without asking first. Only Lokkit's own data is protected.</p></section>
+</sc-if>
+
+<sc-if value="{{at.defaults}}" hint-placeholder-val="{{false}}">
+<sc-for list="{{defRows}}" as="f" hint-placeholder-count="2"><section class="st-sec" aria-label="{{f.legend}}"><div class="st-sec__head"><div><h2 class="lk-title">{{f.legend}}</h2><p class="lk-muted">{{f.help}}</p></div></div>
+<div class="cx-selects"><label class="cx-label">Agent<select class="lk-picker cx-select" value="{{f.agent}}" onChange="{{f.onAgent}}"><sc-for list="{{f.agents}}" as="o" hint-placeholder-count="2"><option value="{{o}}">{{o}}</option></sc-for></select></label><label class="cx-label">Model<select class="lk-picker cx-select" value="{{f.model}}" disabled="{{f.off}}" onChange="{{f.onModel}}"><sc-for list="{{f.models}}" as="o" hint-placeholder-count="2"><option value="{{o}}">{{o}}</option></sc-for></select></label><label class="cx-label">Effort<select class="lk-picker cx-select" value="{{f.effort}}" disabled="{{f.effortOff}}" onChange="{{f.onEffort}}"><sc-for list="{{f.efforts}}" as="o" hint-placeholder-count="2"><option value="{{o}}">{{o}}</option></sc-for></select></label></div></section></sc-for>
+<section class="st-sec" aria-labelledby="st-d3"><div class="st-sec__head"><div><h2 class="lk-title" id="st-d3">What now?</h2><p class="lk-muted">After Lokkit has been in the background this long and something changed, a conversation gathers open work and suggests what's next.</p></div></div>
+<label class="cx-label" style="justify-self: start">Away time (minutes)<input class="lk-field" style="width: 88px" inputmode="numeric" placeholder="5" value="{{away}}" onChange="{{onAway}}"></label>
+<sc-if value="{{awayBad}}" hint-placeholder-val="{{false}}"><p class="cx-error" role="alert">Enter a whole number of minutes from 1 to 240.</p></sc-if></section>
+</sc-if>
+
+<sc-if value="{{at.builds}}" hint-placeholder-val="{{false}}">
+<section class="st-sec" aria-labelledby="st-b1"><div class="st-sec__head"><div><h2 class="lk-title" id="st-b1">Setup command</h2><p class="lk-muted">Runs in each new Build worktree, outside any sandbox, before the agent works there. Leave it empty to run nothing.</p></div></div>
+<label class="cx-label">Command<input class="lk-field cx-mono" value="{{command}}" onChange="{{onCommand}}"></label>
+<p class="lk-muted"><span class="cx-mono">LOKKIT_PROJECT</span> is your project's folder.</p>
+<div><button class="lk-btn lk-btn--primary" disabled="{{commandOff}}" onClick="{{askCommand}}">Save…</button></div></section>
+<section class="st-sec" aria-labelledby="st-b2"><div class="st-sec__head"><div><h2 class="lk-title" id="st-b2">Test command</h2><p class="lk-muted">When you order a merge ahead, Lokkit runs this in the Build's worktree first, outside any sandbox. If it fails, nothing is merged and you're asked. Leave it empty and the agent picks the tests.</p></div></div>
+<label class="cx-label">Command<input class="lk-field cx-mono" placeholder="npm test" value="{{test}}" onChange="{{onTest}}"></label>
+<div><button class="lk-btn lk-btn--primary" disabled="{{testOff}}" onClick="{{saveTest}}">Save…</button></div></section>
+</sc-if>
+
+<sc-if value="{{at.snippets}}" hint-placeholder-val="{{false}}">
+<sc-if value="{{snipList}}" hint-placeholder-val="{{true}}"><section class="st-sec" aria-labelledby="st-s1">
+<div class="st-sec__head"><div><h2 class="lk-title" id="st-s1">Your snippets</h2><p class="lk-muted">Short texts you can insert from / in any message.</p></div><button class="lk-btn" onClick="{{newSnip}}"><i class="ic" data-i="plus" aria-hidden="true" style="width: 14px; height: 14px"></i>New snippet</button></div>
+<ul class="lk-glass lk-glass--inset st-list"><sc-for list="{{snips}}" as="n" hint-placeholder-count="4"><li style="padding: 0"><button class="ch-row" style="min-height: 52px; padding: var(--space-2) var(--space-4); border-radius: var(--radius-lg)" onClick="{{n.open}}"><span class="st-row__name"><span class="lk-strong">{{n.name}}</span><span class="cx-cut">{{n.text}}</span></span><i class="ic lk-muted" data-i="chevron-right" aria-hidden="true"></i></button></li></sc-for></ul>
+<div class="st-sec__head" style="align-items: center"><p class="lk-muted cx-mono" style="font-size: 12px; overflow-wrap: anywhere; min-width: 0">~/Library/Application Support/Lokkit/snippets</p><button class="lk-btn lk-btn--quiet">Show in Finder</button></div>
+</section></sc-if>
+<sc-if value="{{snipEdit}}" hint-placeholder-val="{{false}}"><section class="st-sec" aria-label="Snippet">
+<div style="margin-left: calc(-1 * var(--space-3))"><button class="lk-btn lk-btn--quiet" onClick="{{snipBack}}">All snippets</button></div>
+<label class="cx-label">Name<input class="lk-field" value="{{ed.name}}" onChange="{{ed.onName}}"></label>
+<label class="cx-label">Text<textarea class="lk-field" rows="8" value="{{ed.text}}" onChange="{{ed.onText}}"></textarea></label>
+<div class="lk-row"><button class="lk-btn lk-btn--primary" disabled="{{ed.off}}" onClick="{{ed.save}}">Save</button><sc-if value="{{ed.saved}}" hint-placeholder-val="{{true}}"><button class="lk-btn lk-btn--danger" style="margin-left: auto" onClick="{{ed.remove}}">Delete…</button></sc-if></div>
+</section></sc-if>
+</sc-if>
+</div></div>
+</main>
+
+<sc-if value="{{adding}}" hint-placeholder-val="{{false}}"><div class="st-scrim">
+<section class="lk-glass lk-glass--modal cx-dialog" role="dialog" aria-modal="true" aria-labelledby="st-add">
+<h2 id="st-add" class="lk-title">{{form.title}}</h2>
+<div class="st-scope st-scope--wide" role="radiogroup" aria-label="Kind of server"><sc-for list="{{form.kinds}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.sel}}" onClick="{{o.go}}">{{o.name}}</button></sc-for></div>
+<label class="cx-label">Name<input class="lk-field" placeholder="chrome-devtools" value="{{form.name}}" onChange="{{form.onName}}"></label>
+<sc-if value="{{form.nameBad}}" hint-placeholder-val="{{false}}"><p class="cx-error lk-caption" role="alert">{{form.nameBad}}</p></sc-if>
+<sc-if value="{{form.mac}}" hint-placeholder-val="{{true}}">
+<label class="cx-label">Command<input class="lk-field cx-mono" placeholder="npx chrome-devtools-mcp@latest" value="{{form.cmd}}" onChange="{{form.onCmd}}"></label>
+<div class="st-vars"><span class="lk-caption lk-muted">Keys and other variables</span><sc-for list="{{form.vars}}" as="v" hint-placeholder-count="1"><div class="st-var"><input class="lk-field cx-mono" aria-label="Variable name" placeholder="API_KEY" value="{{v.key}}" onChange="{{v.onKey}}"><input class="lk-field cx-mono" type="password" aria-label="Value" placeholder="Value" value="{{v.val}}" onChange="{{v.onVal}}"><button class="lk-btn lk-btn--quiet ch-ic" aria-label="Remove variable" onClick="{{v.drop}}"><i class="ic" data-i="x" aria-hidden="true"></i></button></div></sc-for><button class="lk-btn lk-btn--quiet" style="margin-left: calc(-1 * var(--space-3))" onClick="{{form.addVar}}"><i class="ic" data-i="plus" aria-hidden="true" style="width: 14px; height: 14px"></i>Add a variable</button></div>
+</sc-if>
+<sc-if value="{{form.web}}" hint-placeholder-val="{{false}}">
+<label class="cx-label">Address<input class="lk-field cx-mono" placeholder="https://" value="{{form.url}}" onChange="{{form.onUrl}}"></label>
+<label class="cx-label">Access token, if it needs one<input class="lk-field cx-mono" type="password" value="{{form.token}}" onChange="{{form.onToken}}"></label>
+<p class="lk-muted st-hint">Leave it empty if the server signs you in through your browser. Lokkit asks you to sign in after you add it.</p>
+</sc-if>
+<div class="st-vars"><span class="lk-caption lk-muted">Turn it on for</span><div class="st-scope" role="radiogroup" aria-label="Turn it on for"><sc-for list="{{form.wheres}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.sel}}" onClick="{{o.go}}">{{o.name}}</button></sc-for></div></div>
+<p class="lk-muted">Lokkit encrypts keys and tokens on this Mac and doesn't show them in the chat.</p>
+<div class="cx-actions"><button class="lk-btn" onClick="{{form.cancel}}">Cancel</button><button class="lk-btn lk-btn--primary" disabled="{{form.off}}" onClick="{{form.save}}">{{form.saveName}}</button></div>
+</section></div></sc-if>
+
+<sc-if value="{{loginOpen}}" hint-placeholder-val="{{false}}"><div class="st-scrim">
+<section class="lk-glass lk-glass--modal cx-dialog" role="dialog" aria-modal="true" aria-labelledby="st-login">
+<h2 id="st-login" class="lk-title">{{login.title}}</h2>
+<p class="lk-muted">{{login.help}}</p>
+<ul class="lk-glass lk-glass--inset st-list"><sc-for list="{{login.agents}}" as="a" hint-placeholder-count="2"><li style="padding-right: var(--space-3)"><span class="st-row__name"><span class="lk-strong">{{a.name}}</span><sc-if value="{{a.line}}" hint-placeholder-val="{{true}}"><span role="status" class="{{a.cls}}">{{a.line}}</span></sc-if></span>
+<sc-if value="{{a.out}}" hint-placeholder-val="{{true}}"><button class="{{a.btn}}" aria-label="{{a.goName}}" onClick="{{a.go}}">{{a.goText}}</button></sc-if>
+<sc-if value="{{a.wait}}" hint-placeholder-val="{{false}}"><button class="lk-btn lk-btn--quiet">Open the page again<i class="ic" data-i="external-link" aria-hidden="true" style="width: 14px; height: 14px"></i></button><button class="lk-btn" onClick="{{a.stop}}">Cancel</button></sc-if>
+<sc-if value="{{a.canLeave}}" hint-placeholder-val="{{false}}"><button class="lk-btn lk-btn--quiet" aria-label="{{a.leaveName}}" onClick="{{a.leave}}">Sign out</button></sc-if></li></sc-for></ul>
+<sc-if value="{{login.token}}" hint-placeholder-val="{{false}}"><div class="st-sec__head" style="align-items: center"><p class="lk-muted">If the server gives you an access token, you can add that instead.</p><button class="lk-btn" onClick="{{login.edit}}">Edit server…</button></div></sc-if>
+<div class="cx-actions"><button class="{{login.doneCls}}" onClick="{{login.done}}">{{login.doneName}}</button></div>
+</section></div></sc-if>
+
+<sc-if value="{{sheetOpen}}" hint-placeholder-val="{{false}}"><div class="st-sheet"><div role="alertdialog" aria-modal="true" aria-labelledby="st-sheet"><h2 id="st-sheet">{{sheet.title}}</h2><p>{{sheet.detail}}</p><div class="st-sheet__acts"><button class="lk-btn" onClick="{{sheet.yes}}">{{sheet.confirm}}</button><button class="lk-btn lk-btn--primary" onClick="{{sheet.no}}">Cancel</button></div></div></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme": {"editor": "enum", "options": ["dark", "light"], "default": "dark"}, "section": {"editor": "enum", "options": ["general", "notifications", "agents", "connections", "defaults", "builds", "snippets"], "default": "connections"}, "show": {"editor": null}, "from": {"editor": null}, "projects": {"editor": null}, "kept": {"editor": null}, "h": {"editor": null}, "onClose": {"editor": null}, "onLook": {"editor": null}, "onSigned": {"editor": null}, "size": {"editor": "enum", "options": ["full", "min"], "default": "full"}, "transparency": {"editor": "enum", "options": ["normal", "reduced"], "default": "normal"}, "$preview": {"width": 1440, "height": 860}}'>
+// Names, servers and versions are samples. The rules are the same for any connector, server or agent.
+const CLAUDE = "Claude Code", CODEX = "Codex", ALL = "All projects";
+const NAV = [["general", "General"], ["notifications", "Notifications"], ["agents", "Agents"], ["connections", "Connections"], ["defaults", "Defaults"], ["builds", "Builds"], ["snippets", "Snippets"]];
+// on: the projects it's on in. all: on in every project. Turning "all" off brings back the projects in "on".
+const CONNECTORS = [
+  { name: "Gmail", on: ["tidepool"], line: "Shows you each email before it's sent." },
+  { name: "Google Calendar", on: ["field-recorder"] }, { name: "Google Drive", on: [], all: true }, { name: "Linear", on: [] }
+];
+const SERVERS = [
+  { name: "chrome-devtools", from: "Added here", own: true, cmd: "npx chrome-devtools-mcp@latest", on: ["tidepool"] },
+  { name: "context7", from: "From Claude Code and Codex", cmd: "npx -y @upstash/context7-mcp", on: [], all: true },
+  { name: "playwright", from: "From Claude Code", cmd: "npx @playwright/mcp@latest", on: ["tidepool", "invoice-parser"] },
+  { name: "postgres", from: "From Codex", cmd: "npx -y @modelcontextprotocol/server-postgres", on: [] }
+];
+// A server at a web address that signs you in through the browser. auth: each agent's own sign-in: out, wait, in, fail, or no when the server turns that agent away.
+const TIDE = { name: "tide-gauges", from: "Added here", own: true, cmd: "https://mcp.tide-gauges.example/mcp", on: ["tidepool"], auth: { [CLAUDE]: "out", [CODEX]: "out" }, form: { kind: "web", cmd: "", vars: [], url: "https://mcp.tide-gauges.example/mcp", token: "" } };
+const AUTHS = { "auth": ["out", "out"], "auth-open": ["out", "out"], "auth-chat": ["out", "out"], "auth-wait": ["wait", "out"], "auth-half": ["in", "out"], "auth-row": ["in", "out"], "auth-fail": ["fail", "no"], "auth-in": ["in", "in"], "auth-menu": ["in", "in"] };
+const site = (v) => v.cmd.replace(/^https?:\/\//, "").split("/")[0];
+const SNIPS = [
+  { name: "handoff summary", text: "Summarize what changed, what's left and what you'd check first. Keep it under ten lines." },
+  { name: "review", text: "Review this change for bugs first, then for clarity.\nList each finding with its file and line.\nSay so if there's nothing to fix." },
+  { name: "small steps", text: "Work in small steps. After each one, run the tests and tell me what passed." },
+  { name: "test first", text: "Write a failing test before the fix, and show me that it fails." }
+];
+const MODELS = { [CLAUDE]: ["Default model", "Opus", "Sonnet"], [CODEX]: ["Default model", "GPT-5"], "Not set": ["Default model"] };
+const EFFORTS = ["Default effort", "low", "medium", "high"];
+// What Lokkit can notify about. Each is on until you turn it off, as today.
+const NOTICES = [
+  ["needs", "An agent needs you", "It asks you something, stops, or waits for your approval."],
+  ["build", "A Build is ready to review", ""],
+  ["plan", "A plan is ready", "Or a planner has replied."],
+  ["merge", "A merge you ordered is done", ""]
+];
+const BLANK = { kind: "mac", name: "", cmd: "", vars: [], url: "", token: "", where: "one" };
+const and = (l) => l.length < 2 ? l.join("") : l.slice(0, -1).join(", ") + " and " + l[l.length - 1];
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    const show = props.show || "", s = { section: props.section || "connections", project: props.from || "tidepool", conns: CONNECTORS, servers: SERVERS, more: show === "signin", menu: show === "menu" ? "chrome-devtools" : show === "menu-theirs" ? "playwright" : "", form: null, sheet: null, codex: show === "codex-in",
+      def: { home: [CLAUDE, "Opus", "high"], planner: ["Not set", "Default model", "Default effort"] }, away: "", command: "npm ci", saved: "npm ci", test: "npm test", testSaved: "npm test", look: "auto", awake: false, quiet: [], snips: SNIPS, ed: null };
+    if (show === "add" || show === "add-confirm") { s.servers = SERVERS.slice(1); s.form = { ...BLANK, name: "chrome-devtools", cmd: "npx chrome-devtools-mcp@latest" }; }
+    if (show === "add-key") s.form = { ...BLANK, name: "weather", cmd: "npx -y weather-mcp-server", vars: [{ key: "WEATHER_API_KEY", val: "aaaaaaaaaaaaaaaa" }], where: "all" };
+    if (show === "add-web") s.form = { ...BLANK, kind: "web", name: "deepwiki", url: "https://mcp.deepwiki.com/mcp" };
+    if (show === "trouble") { s.out = true; s.servers = SERVERS.map((v) => v.name === "playwright" ? { ...v, bad: "Didn't start. Lokkit tries again with your next message." } : v); }
+    if (show === "none") s.servers = [];
+    if (show === "snippet") s.ed = { was: "review", ...SNIPS[1] };
+    if ((!show || show === "auth-chat") && props.kept && props.kept.data) Object.assign(s, props.kept.data);
+    if (AUTHS[show] && !s.servers.some((v) => v.name === TIDE.name)) { const [a, b] = AUTHS[show]; s.servers = [{ ...TIDE, auth: { [CLAUDE]: a, [CODEX]: b } }].concat(s.servers.filter((v) => v.name !== "postgres")); s.codex = true; }
+    if (["auth-open", "auth-chat", "auth-wait", "auth-half", "auth-fail", "auth-in"].includes(show)) s.login = TIDE.name;
+    if (show === "auth-menu") s.menu = TIDE.name;
+    if (show === "add-login") s.form = { ...BLANK, ...TIDE.form, name: TIDE.name };
+    if (props.kept) props.kept.section = s.section;
+    this.state = s;
+    if (show === "add-confirm") s.sheet = this.allow({ name: "chrome-devtools", cmd: "npx chrome-devtools-mcp@latest" }, "one", () => this.saveForm());
+    if (show === "remove") s.sheet = this.removal("chrome-devtools");
+  }
+  // The window holds on to what you changed, so it's still there when Settings opens again.
+  componentDidUpdate(prev) { const s = this.state; if (this.props.kept) this.props.kept.section = s.section; if (this.props.kept) this.props.kept.data = { look: s.look, awake: s.awake, quiet: s.quiet, test: s.testSaved, testSaved: s.testSaved, conns: s.conns, servers: s.servers, codex: s.codex, def: s.def, away: s.away, command: s.saved, saved: s.saved, snips: s.snips }; if (prev.section !== this.props.section || prev.from !== this.props.from) this.setState({ section: this.props.section || "connections", project: this.props.from || "tidepool" }); }
+  componentWillUnmount() { clearTimeout(this.t); }
+  componentDidMount() { if (this.props.show === "auth-row" && this.props.size === "min") requestAnimationFrame(() => { const b = document.querySelector(".st-body"); if (b) b.scrollTop = b.scrollHeight; }); }
+  no = () => this.setState({ sheet: null });
+  agents(v) { return (v.own ? [CLAUDE, CODEX] : [CLAUDE, CODEX].filter((a) => v.from.includes(a))).filter((a) => a === CLAUDE || this.state.codex); }
+  mark(name, agent, to) { this.setState({ servers: this.state.servers.map((v) => v.name === name ? { ...v, auth: { ...v.auth, [agent]: to } } : v) }); if (to === "in" && this.props.onSigned) this.props.onSigned(name); }
+  // The agent opens the browser and waits for the answer. In Play it comes back by itself.
+  signIn(name, agent) { clearTimeout(this.t); const v = this.state.servers.find((x) => x.name === name); for (const a of Object.keys(v.auth)) if (v.auth[a] === "wait") v.auth[a] = "out"; this.mark(name, agent, "wait"); this.t = setTimeout(() => this.mark(name, agent, "in"), 2600); }
+  stopSignIn(name) { clearTimeout(this.t); this.setState({ servers: this.state.servers.map((v) => v.name === name && v.auth ? { ...v, auth: Object.fromEntries(Object.entries(v.auth).map(([a, x]) => [a, x === "wait" ? "out" : x])) } : v) }); }
+  closeLogin() { this.stopSignIn(this.state.login); this.setState({ login: "" }); if (this.props.show === "auth-chat" && this.props.onClose) this.props.onClose(); }
+  allow(v, where, yes) { return { title: "Let " + v.name + " run in " + (where === "all" ? "all your projects" : this.state.project) + "?", detail: v.cmd + "\n\nIt runs in conversations, planners and Builds, outside the agent's sandbox, with your permissions. Agents use its tools without asking.", confirm: "Allow", yes, no: this.no }; }
+  removal(name) { const v = this.state.servers.find((x) => x.name === name); return { title: "Remove " + name + "?", detail: (v.all ? "It's on in all your projects." : v.on.length ? "It's on in " + and(v.on) + "." : "It isn't on in any project.") + (v.auth ? " Lokkit also signs out of it." : " Lokkit also deletes its saved keys."), confirm: "Remove", yes: () => this.setState({ sheet: null, menu: "", servers: this.state.servers.filter((x) => x.name !== name) }), no: this.no }; }
+  scope(key, v) {
+    const p = this.state.project, now = v.all ? "all" : v.on.includes(p) ? "one" : "off";
+    const set = (to) => this.setState({ sheet: null, [key]: this.state[key].map((x) => x.name !== v.name ? x : { ...x, all: to === "all", on: to === "all" ? x.on : x.on.filter((q) => q !== p).concat(to === "one" ? [p] : []) }) });
+    return [["off", "Off"], ["one", "This project"], ["all", ALL]].map(([id, name]) => ({ name, sel: now === id ? "true" : "false", lit: now === id && id !== "off" ? "true" : "false",
+      go: () => { if (id === now) return; const wider = id === "all" || (id === "one" && now === "off"); if (key === "servers" && wider) this.setState({ sheet: this.allow(v, id, () => set(id)) }); else set(id); } }));
+  }
+  onOff(now, to) { return [[false, "Off"], [true, "On"]].map(([v, name]) => ({ name, sel: now === v ? "true" : "false", lit: now && v ? "true" : "false", go: () => to(v) })); }
+  elsewhere(v) { const others = v.on.filter((q) => q !== this.state.project); return !v.all && others.length ? "Also on in " + and(others) : ""; }
+  saveForm() { const f = this.state.form, cmd = f.kind === "mac" ? f.cmd.trim() : f.url.trim(), next = { name: f.name.trim(), from: "Added here", own: true, cmd, on: f.where === "one" ? [this.state.project] : [], all: f.where === "all", form: f }, was = this.state.servers.find((v) => v.name === f.was); if (f.kind === "web" && !f.token && !cmd.includes("deepwiki")) next.auth = was && was.auth && was.cmd === cmd && was.name === next.name ? was.auth : { [CLAUDE]: "out", [CODEX]: "out" }; this.setState({ form: null, sheet: null, login: next.auth && !(was && next.auth === was.auth) ? next.name : "", servers: [next].concat(this.state.servers.filter((v) => v.name !== f.was)) }); }
+  renderVals() {
+    const s = this.state, min = (this.props.size ?? "full") === "min", set = (p) => () => this.setState(p), f = s.form || BLANK, put = (k) => (e) => this.setState({ form: { ...this.state.form, [k]: e.target.value } }), form = (p) => () => this.setState({ form: { ...this.state.form, ...p } });
+    const nameBad = f.name && !/^[A-Za-z0-9_-]{1,64}$/.test(f.name) ? "Use letters, numbers, dashes and underscores." : f.name && f.name !== f.was && s.servers.some((v) => v.name === f.name) ? "There's already a server named " + f.name + "." : "";
+    const target = f.kind === "mac" ? f.cmd.trim() : f.url.trim(), okTarget = f.kind === "mac" ? !!target : /^https?:\/\/\S+\.\S+/.test(target);
+    const def = (k, legend, help) => { const [a, m, e] = s.def[k], to = (v) => this.setState({ def: { ...this.state.def, [k]: v } }); return { legend, help, agent: a, model: m, effort: e, agents: ["Not set", CLAUDE, CODEX], models: MODELS[a], efforts: EFFORTS, off: a === "Not set", effortOff: m === "Default model", onAgent: (ev) => to([ev.target.value, "Default model", "Default effort"]), onModel: (ev) => to([a, ev.target.value, ev.target.value === "Default model" ? "Default effort" : e]), onEffort: (ev) => to([a, m, ev.target.value]) }; };
+    const ed = s.ed || { name: "", text: "" }, edit = (k) => (e) => this.setState({ ed: { ...this.state.ed, [k]: e.target.value } }), old = s.snips.find((n) => n.name === ed.was);
+    const lv = s.servers.find((v) => v.name === s.login), all = lv && lv.auth ? this.agents(lv) : [], left = all.filter((a) => lv.auth[a] !== "in"), first = left.find((a) => lv.auth[a] === "out"), busy = all.some((a) => lv.auth[a] === "wait");
+    const todo = (v) => { if (!v.auth || !(v.all || v.on.includes(s.project))) return ""; const who = this.agents(v), out = who.filter((a) => v.auth[a] !== "in"); return !out.length ? "" : out.length === who.length ? "Needs sign-in" : out[0] + " needs sign-in"; };
+    return {
+      loginOpen: !!(lv && lv.auth), login: lv && lv.auth ? { title: left.length ? "Sign in to " + lv.name : "Signed in to " + lv.name, help: left.length ? "Your browser opens " + site(lv) + ". Each agent keeps its own sign-in, and uses it in all your projects." : "Each agent keeps its own sign-in, and uses it in all your projects.",
+        agents: all.map((a) => { const x = lv.auth[a]; return { name: a, line: { out: "Not signed in", wait: "Waiting for your browser…", in: "Signed in", fail: "The sign-in wasn't finished.", no: "This server doesn't accept " + a + "." }[x], cls: x === "fail" || x === "no" ? "st-row__bad" : "", out: x === "out" || x === "fail", btn: "lk-btn" + (a === first && !busy ? " lk-btn--primary" : ""), goText: x === "fail" ? "Try again" : "Sign in", goName: (x === "fail" ? "Try again with " : "Sign in with ") + a, go: () => this.signIn(lv.name, a), wait: x === "wait", stop: () => this.stopSignIn(lv.name), canLeave: x === "in" && lv.own, leaveName: "Sign out of " + lv.name + " in " + a, leave: () => this.mark(lv.name, a, "out") }; }),
+        token: lv.own && all.some((a) => lv.auth[a] === "no"), edit: set({ login: "", form: { ...BLANK, ...lv.form, name: lv.name, was: lv.name, where: lv.all ? "all" : "one" } }), done: () => this.closeLogin(), doneName: left.length === all.length ? "Not now" : "Done", doneCls: "lk-btn" + (left.length ? "" : " lk-btn--primary") } : {},
+      theme: this.props.theme ?? "dark", transparency: this.props.transparency ?? "normal", rootW: min ? 900 : 1440, rootH: this.props.h ?? (min ? 560 : 860), rootCls: "st" + (this.props.h ? "" : " lk-ambient"),
+      onKey: (e) => { if (e.key !== "Escape") return; e.stopPropagation(); if (s.sheet) this.no(); else if (s.login) this.closeLogin(); else if (s.form) this.setState({ form: null }); else if (s.menu) this.setState({ menu: "" }); else if (this.props.onClose) this.props.onClose(); },
+      nav: NAV.map(([id, name]) => ({ name, on: s.section === id ? "page" : "false", go: set({ section: id, ed: null, menu: "" }) })), title: NAV.find((n) => n[0] === s.section)[1], at: { [s.section]: true },
+      perProject: ["connections", "defaults", "builds"].includes(s.section), wholeApp: ["general", "notifications", "agents", "snippets"].includes(s.section), project: s.project, projects: this.props.projects || ["tidepool", "field-recorder", "invoice-parser"], onProject: (e) => this.setState({ project: e.target.value, menu: "" }), close: () => this.props.onClose && this.props.onClose(),
+      connOk: !s.out, connOut: !!s.out, goAgents: set({ section: "agents" }), connectors: s.conns.map((v) => ({ name: v.name, line: [v.line, this.elsewhere(v)].filter(Boolean).join(" "), scopes: this.scope("conns", v) })), moreAttr: s.more ? "true" : "false", moreOpen: s.more, toggleMore: set({ more: !s.more }), signins: ["Figma", "Notion", "Slack"],
+      hasServers: s.servers.length > 0, noServers: !s.servers.length, add: set({ form: BLANK, menu: "" }),
+      servers: s.servers.map((v) => ({ ...v, bad: v.bad || "", todo: todo(v), hasAuth: !!v.auth, login: set({ menu: "", login: v.name }), theirs: v.own ? "" : "Lokkit found it in " + v.from.slice(5) + "'s settings. Edit or remove it there.", moreName: "More for " + v.name, moreTip: "More", menu: s.menu === v.name, menuW: v.own ? 160 : 240, menuAttr: s.menu === v.name ? "true" : "false", toggle: set({ menu: s.menu === v.name ? "" : v.name }), scopes: this.scope("servers", v),
+        edit: set({ menu: "", form: { ...BLANK, ...(v.form || { cmd: v.cmd }), name: v.name, was: v.name, where: v.all ? "all" : "one" } }), remove: () => this.setState({ menu: "", sheet: this.removal(v.name) }) })),
+      adding: !!s.form, form: { title: f.was ? "Edit " + f.was : "Add an MCP server", saveName: f.was ? "Save…" : "Add…", kinds: [["mac", "Runs on this Mac"], ["web", "At a web address"]].map(([k, name]) => ({ name, sel: f.kind === k ? "true" : "false", go: form({ kind: k }) })), mac: f.kind === "mac", web: f.kind === "web", name: f.name, onName: put("name"), nameBad, cmd: f.cmd, onCmd: put("cmd"), url: f.url, onUrl: put("url"), token: f.token, onToken: put("token"),
+        vars: f.vars.map((v, i) => { const to = (p) => form({ vars: f.vars.map((x, j) => j === i ? { ...x, ...p } : x) })(); return { ...v, onKey: (e) => to({ key: e.target.value }), onVal: (e) => to({ val: e.target.value }), drop: form({ vars: f.vars.filter((x, j) => j !== i) }) }; }), addVar: form({ vars: f.vars.concat([{ key: "", val: "" }]) }),
+        wheres: [["one", s.project], ["all", ALL]].map(([k, name]) => ({ name, sel: f.where === k ? "true" : "false", go: form({ where: k }) })), off: !f.name || !!nameBad || !okTarget, cancel: set({ form: null }), save: () => this.setState({ sheet: this.allow({ name: f.name, cmd: target }, f.where, () => this.saveForm()) }) },
+      agents: [{ name: CLAUDE, line: s.out ? "Signed in with an API key" : "2.1.346", ok: true }, { name: CODEX, line: s.codex ? "0.175.0" : "Not signed in", ok: s.codex, out: !s.codex, go: set({ codex: true }) }],
+      defRows: [def("home", "Conversations", "A new conversation starts with these."), def("planner", "Planners", "A planner uses these unless you pick others when you start it.")], away: s.away, onAway: (e) => this.setState({ away: e.target.value }), awayBad: s.away !== "" && !(/^\d+$/.test(s.away) && +s.away >= 1 && +s.away <= 240),
+      command: s.command, onCommand: (e) => this.setState({ command: e.target.value }), commandOff: s.command.trim() === s.saved, askCommand: () => { const c = s.command.trim(); this.setState({ sheet: { title: c ? "Save this setup command?" : "Remove the setup command?", detail: c ? c + "\n\nLokkit runs it in every new Build worktree, outside any sandbox, before the agent works there." : "New Build worktrees will start without one.", confirm: c ? "Save" : "Remove", yes: set({ sheet: null, saved: c, command: c }), no: this.no } }); },
+      test: s.test, onTest: (e) => this.setState({ test: e.target.value }), testOff: s.test.trim() === s.testSaved, saveTest: () => { const c = s.test.trim(); this.setState({ sheet: { title: c ? "Save this test command?" : "Remove the test command?", detail: c ? c + "\n\nLokkit runs it in a Build's worktree, outside any sandbox, before a merge you ordered ahead." : "Before a merge you ordered ahead, the agent picks the tests to run.", confirm: c ? "Save" : "Remove", yes: set({ sheet: null, test: c, testSaved: c }), no: this.no } }); },
+      general: [
+        { name: "Appearance", line: "", opts: [["auto", "Match the Mac"], ["light", "Light"], ["dark", "Dark"]].map(([id, name]) => ({ name, sel: s.look === id ? "true" : "false", lit: "false", go: () => { this.setState({ look: id }); if (this.props.onLook) this.props.onLook(id); } })) },
+        { name: "Keep the Mac awake", line: "While an agent is working. The screen can still turn off, and closing the lid works as usual.", opts: this.onOff(s.awake, (awake) => this.setState({ awake })) }
+      ],
+      notices: NOTICES.map(([id, name, line]) => ({ name, line, opts: this.onOff(!s.quiet.includes(id), (on) => this.setState({ quiet: s.quiet.filter((q) => q !== id).concat(on ? [] : [id]) })) })),
+      snipList: !s.ed, snipEdit: !!s.ed, snips: s.snips.map((n) => ({ ...n, open: set({ ed: { was: n.name, ...n } }) })), newSnip: set({ ed: { was: "", name: "", text: "" } }), snipBack: set({ ed: null }),
+      ed: { name: ed.name, text: ed.text, saved: !!ed.was, onName: edit("name"), onText: edit("text"), off: !ed.name.trim() || !ed.text.trim() || (!!old && old.name === ed.name && old.text === ed.text), save: () => this.setState({ ed: null, snips: s.snips.filter((n) => n.name !== ed.was).concat([{ name: ed.name.trim(), text: ed.text }]).sort((a, b) => a.name < b.name ? -1 : 1) }), remove: () => this.setState({ sheet: { title: "Delete the snippet " + ed.was + "?", detail: "Lokkit keeps its file in the snippets folder's .deleted folder.", confirm: "Delete", yes: set({ sheet: null, ed: null, snips: s.snips.filter((n) => n.name !== ed.was) }), no: this.no } }) },
+      sheetOpen: !!s.sheet, sheet: s.sheet || {}
+    };
+  }
+}
+</script>
+</body>
+</html>
