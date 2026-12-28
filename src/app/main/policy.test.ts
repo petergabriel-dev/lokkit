@@ -851,6 +851,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		["settings:project", "keyOnly", "ready.store.snapshot(path)"], ["settings:connections", "keyOnly", "ready.store.snapshot(path)"],
 		["settings:defaults", "parseSettingsDefaults", "ready.store.setDefaults(path, defaults)"],
 		["settings:setup-command", "parseSetupCommand", "ready.actions.setSetupCommand(owner, path, command)"],
+		["settings:test-command", "parseSetupCommand", "ready.actions.setTestCommand(owner, path, command)"],
 		["settings:connection", "parseConnection", "ready.actions.setConnection(owner, path, request)"],
 	] as const) {
 		const at = api.indexOf(`window("${channel}"`);
@@ -980,7 +981,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	for (const [file, source] of [["main.ts", main], ["api.ts", api]] as const) {
 		assert.doesNotMatch(source, /\b(?:applyInit|planInit|commitPaths)\(/, `${file} sets up docs only through the action`);
 		// Neither reaches what the actions guard.
-		assert.doesNotMatch(source, /\b(?:builds|store)\.(?:start|merge|mergePreflight|discard|preflight|requestChanges|setSetupCommand|setMcpAllowlist|finishMerge|createBuild|discardBuild|switchPlan|switchBuildPlan|revisionPreflight|dismissPlanChange|clearPlanChange|planChangeDelivered)\(/, file);
+		assert.doesNotMatch(source, /\b(?:builds|store)\.(?:start|merge|mergePreflight|discard|preflight|requestChanges|setSetupCommand|setTestCommand|setMcpAllowlist|finishMerge|createBuild|discardBuild|switchPlan|switchBuildPlan|revisionPreflight|dismissPlanChange|clearPlanChange|planChangeDelivered)\(/, file);
 		assert.doesNotMatch(source, /\.(?:startBuild|resumeBuild|endBuild)\(|sessions\.requestChanges\(/, file);
 	}
 	// The server gives agents' tools only the done signals.
@@ -1014,7 +1015,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	const actions = read("main/actions.ts");
 	// ADR-0042: builds.start( and builds.merge( also appear once each in the ordered paths, after the open-order gate.
 	const ordered = new Set(["builds.start(", "builds.merge("]);
-	for (const [call, confirmation] of [["builds.start(", "approveConfirmation"], ["builds.merge(", "mergeConfirmation"], ["builds.discard(", "discardConfirmation"], ["store.setSetupCommand(", "setupConfirmation"],
+	for (const [call, confirmation] of [["builds.start(", "approveConfirmation"], ["builds.merge(", "mergeConfirmation"], ["builds.discard(", "discardConfirmation"], ["store.setSetupCommand(", "setupConfirmation"], ["store.setTestCommand(", "testConfirmation"],
 		["builds.switchPlan(", "revisionConfirmation"], ["store.setMcpAllowlist(", "mcpConfirmation"]] as const) {
 		const users = sources.filter((f) => readFileSync(join(dir, f), "utf8").includes(call));
 		assert.deepEqual(users, ["actions.ts"], call);
@@ -1364,9 +1365,9 @@ test("M8a: refused(method) is each window request's refusal from before the serv
 	// M11a: attachment:save-image and files:search (T2). M11b: skills:list (T2) and object:snapshot (T3).
 	// M11c T5: commands:list and commands:run, and the five snippets:* requests. Onboarding: auth:cancel and git:check. The Usage panel: usage:get.
 	// Settings (ADR-0043): five settings:* requests, in place of defaults:set, setup-command:set, mcp-servers:get and mcp-servers:set.
-	// settings.json: settings:get and settings:set.
-	assert.equal(WINDOW_METHODS.length, 55);
-	assert.equal(new Set(WINDOW_METHODS).size, 55);
+	// settings.json: settings:get and settings:set. The test command: settings:test-command.
+	assert.equal(WINDOW_METHODS.length, 56);
+	assert.equal(new Set(WINDOW_METHODS).size, 56);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1598,7 +1599,7 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
 	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list and T3 object:snapshot, reads;
 	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; the Usage panel usage:get, a read; settings:*, by a project's key, and the whole app's settings:get and settings:set; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 55);
+	assert.equal(WINDOW_METHODS.length, 56);
 	assert.ok(!WINDOW_METHODS.some((m) => /(^|[:-])mode($|[:-])|switch-to/.test(m)), "no mode request (set-model is the model picker)");
 });
 

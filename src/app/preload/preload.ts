@@ -6,7 +6,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "ele
 import type {
 	AppSetting, AppSettingsResult, AppSettingsView, ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	CommandListResult, CommandRunResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved,
-	FileSearchResult, GitCheckResult, McpAllowlistResult, McpServersResult, OfferResult, OrderCancelResult, OutsideLink, ConnectionScope, ProjectSettingsResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
+	FileSearchResult, GitCheckResult, McpAllowlistResult, McpServersResult, OfferResult, OrderCancelResult, OutsideLink, ConnectionScope, ProjectSettingsResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, TestCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { CommandName } from "../main/copy.ts";
 import type { RecentProjects } from "../main/opening.ts";
@@ -160,6 +160,8 @@ const api = {
 	setDefaults: (key: string, defaults: Defaults): Promise<DefaultsResult> => ipcRenderer.invoke("settings:defaults", { key, defaults }),
 	/** Saves the command run in every new Build worktree, or removes it when empty, after main's native confirmation. */
 	setSetupCommand: (key: string, command: string): Promise<SetupCommandResult> => ipcRenderer.invoke("settings:setup-command", { key, command }),
+	/** Saves the command run in a Build's worktree before a merge ordered ahead, or removes it when empty, after main's native confirmation. */
+	setTestCommand: (key: string, command: string): Promise<TestCommandResult> => ipcRenderer.invoke("settings:test-command", { key, command }),
 	/** The user's MCP servers (names, CLIs and commands only) and which are on in the project. */
 	getConnections: (key: string): Promise<McpServersResult> => ipcRenderer.invoke("settings:connections", { key }),
 	/** Turns one server on in the project, or off, after main's native confirmation. */

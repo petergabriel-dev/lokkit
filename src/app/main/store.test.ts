@@ -30,7 +30,7 @@ const thread = (id: string, extra: Partial<ThreadRecord> = {}): ThreadRecord =>
 
 test("a project with no saved state reads as empty and creates nothing", (t) => {
 	const { root, project, store } = setup(t);
-	assert.deepEqual(store.snapshot(project), { version: 7, threads: [], plans: [], notes: [], builds: [] });
+	assert.deepEqual(store.snapshot(project), { version: 8, threads: [], plans: [], notes: [], builds: [] });
 	assert.equal(existsSync(root), false);
 });
 
@@ -276,7 +276,7 @@ test("a corrupt or unknown state.json is never overwritten", (t) => {
 	const { project, store, dir } = setup(t);
 	store.savePlan(project, A, plan());
 	const path = join(dir, "state.json");
-	for (const bad of ["{not json", JSON.stringify({ version: 8, threads: [], plans: [], notes: [], builds: [] }), JSON.stringify({ version: 2, threads: [], plans: [], notes: [] })]) {
+	for (const bad of ["{not json", JSON.stringify({ version: STATE_VERSION + 1, threads: [], plans: [], notes: [], builds: [] }), JSON.stringify({ version: 2, threads: [], plans: [], notes: [] })]) {
 		writeFileSync(path, bad);
 		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/);
 		assert.throws(() => store.savePlan(project, A, plan("new")), StoreError);
@@ -392,14 +392,14 @@ test("version 1 → 4 round trip without loss", (t) => {
 	const v1 = `${JSON.stringify({ version: 1, threads, plans, notes })}\n`;
 	writeFileSync(path, v1);
 
-	assert.deepEqual(store.snapshot(project), { version: 7, threads, plans, notes, builds: [] });
+	assert.deepEqual(store.snapshot(project), { version: 8, threads, plans, notes, builds: [] });
 	assert.equal(store.getPlan(project, saved.id).text, plan());
 	assert.equal(readFileSync(path, "utf8"), v1, "reading rewrites nothing");
 
 	// The next write saves version 4, with every old record as it was.
 	store.addNotes(project, A, [{ type: "lesson", text: "added under version 4" }]);
 	const written = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(written.version, 7);
+	assert.equal(written.version, STATE_VERSION);
 	assert.deepEqual(written.builds, []);
 	assert.deepEqual(written.threads, threads);
 	assert.deepEqual(written.plans, plans);
@@ -652,6 +652,58 @@ test("the setup command is one line, set and removed by name, and kept in state"
 	assert.ok(!("setupCommand" in store.snapshot(project)));
 });
 
+test("the test command is one line, set and removed by name, and kept in state beside the setup command", (t) => {
+	const { project, store, changes, dir } = setup(t);
+	assert.equal(store.setTestCommand(project, ""), undefined);
+	assert.equal(changes.length, 0, "nothing to remove, nothing written");
+	store.setSetupCommand(project, "npm ci");
+	assert.equal(store.setTestCommand(project, "  npm test  "), "npm test");
+	const { setupCommand, testCommand } = JSON.parse(readFileSync(join(dir, "state.json"), "utf8"));
+	assert.deepEqual([setupCommand, testCommand], ["npm ci", "npm test"]);
+	const saved = readFileSync(join(dir, "state.json"), "utf8");
+	for (const bad of ["npm test\nrm -rf ~", "a\tb", "x".repeat(MAX_SETUP_COMMAND + 1), "a\u0000b", "a\ud800", 5, null]) {
+		assert.throws(() => store.setTestCommand(project, bad as string), /A test command is one line of at most 2000 characters/);
+	}
+	assert.equal(readFileSync(join(dir, "state.json"), "utf8"), saved, "a refused line writes nothing");
+	assert.equal(store.setTestCommand(project, "x".repeat(MAX_SETUP_COMMAND))?.length, MAX_SETUP_COMMAND);
+	assert.equal(store.setTestCommand(project, " "), undefined);
+	assert.ok(!("testCommand" in store.snapshot(project)));
+	assert.equal(store.snapshot(project).setupCommand, "npm ci");
+});
+
+test("version 8: a version 7 file reads as 8 with nothing added and nothing lost; a newer version, and a test command or connectors in an older one, are refused and kept", (t) => {
+	const { project, store, dir, build } = built(t);
+	const path = join(dir, "state.json");
+	store.setSetupCommand(project, "npm ci");
+	store.setMcpAllowlist(project, ["github"]);
+	const { version, ...rest } = JSON.parse(readFileSync(path, "utf8"));
+	assert.equal(version, 8);
+	const v7 = JSON.stringify({ version: 7, ...rest });
+	writeFileSync(path, v7);
+	assert.deepEqual(store.snapshot(project), { version: 8, ...rest }, "nothing added, nothing lost");
+	assert.equal(readFileSync(path, "utf8"), v7, "a read writes nothing");
+	store.setNeedsUser(project, build.id, "Which table?");
+	const written = JSON.parse(readFileSync(path, "utf8"));
+	assert.equal(written.version, 8, "the next write saves 8");
+	assert.ok(!("testCommand" in written) && !("connectors" in written));
+	const mail = { name: "claude.ai Example", url: "https://mcp.example.com/v1", id: "mcpsrv_1" };
+	const full = { version: 8, ...rest, testCommand: "npm test", connectors: [mail] };
+	writeFileSync(path, JSON.stringify(full));
+	assert.deepEqual(store.snapshot(project), full);
+	for (const bad of [
+		{ ...full, version: 9 }, { ...full, version: 7 }, { ...full, version: "8" }, { ...full, version: 7.5 }, { ...full, version: 0 }, { version: 7, ...rest, testCommand: "npm test" }, { version: 7, ...rest, connectors: [] },
+		{ ...full, testCommand: "" }, { ...full, testCommand: "a\nb" }, { ...full, testCommand: 5 },
+		...[mail, [{ ...mail, extra: 1 }], [{ name: "x", url: mail.url }], [mail, mail], [{ ...mail, url: "http://mcp.example.com" }], [{ ...mail, url: "file:///etc" }], [{ ...mail, url: "x" }], [{ ...mail, name: "" }], [{ ...mail, id: "a\nb" }],
+			Array.from({ length: 17 }, (_, i) => ({ ...mail, name: `c${i}` }))].map((connectors) => ({ ...full, connectors })),
+	]) {
+		const text = JSON.stringify(bad);
+		writeFileSync(path, text);
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, text.slice(-200));
+		assert.throws(() => store.setTestCommand(project, "npm test"), StoreError);
+		assert.equal(readFileSync(path, "utf8"), text);
+	}
+});
+
 test("invariant 1, row 43: the MCP allowlist is checked, sorted, removed when empty, and kept in state", (t) => {
 	const { project, store, changes, dir } = setup(t);
 	assert.deepEqual(store.setMcpAllowlist(project, []), []);
@@ -746,8 +798,11 @@ test("a bad Build record stops writes, as other bad records do", (t) => {
 	assert.equal(store.snapshot(project).builds.length, 1, "the untouched state still reads");
 });
 
-test("relink carries a moved project's Builds, setup command and MCP allowlist", (t) => {
-	const { base, project, store, build } = built(t);
+test("relink carries a moved project's Builds, commands, MCP allowlist and connectors; the project's own win", (t) => {
+	const { base, project, store, dir, build } = built(t);
+	const connectors = [{ name: "claude.ai Example", url: "https://mcp.example.com/v1", id: "mcpsrv_1" }];
+	writeFileSync(join(dir, "state.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(dir, "state.json"), "utf8")), connectors }));
+	store.setTestCommand(project, "npm test");
 	store.setSetupCommand(project, "npm ci");
 	store.setMcpAllowlist(project, ["github"]);
 	const moved = join(base, "work", "moved");
@@ -755,9 +810,16 @@ test("relink carries a moved project's Builds, setup command and MCP allowlist",
 	const merged = store.relink(projectKey(project), moved);
 	assert.deepEqual(merged.builds.map((x) => x.id), [build.id]);
 	assert.equal(merged.setupCommand, "npm ci");
+	assert.equal(merged.testCommand, "npm test");
 	assert.deepEqual(merged.mcpAllowlist, ["github"]);
+	assert.deepEqual(merged.connectors, connectors);
 	assert.deepEqual(merged.threads.map((x) => x.mode), ["plan", "build"]);
 	assert.deepEqual(store.snapshot(moved), merged);
+	const again = join(base, "work", "again");
+	mkdirSync(again);
+	store.setTestCommand(again, "make test");
+	rmSync(moved, { recursive: true });
+	assert.equal(store.relink(projectKey(moved), again).testCommand, "make test");
 });
 
 // ── Plan changes (M4b; ADR-0018) ──
@@ -985,11 +1047,11 @@ test("version 2 → 4: a version 2 file reads as 4, keeps every record, and the 
 	const v2 = `${JSON.stringify({ ...now, version: 2 })}\n`;
 	writeFileSync(path, v2);
 
-	assert.deepEqual(store.snapshot(project), { ...now, version: 7 });
+	assert.deepEqual(store.snapshot(project), { ...now, version: 8 });
 	assert.equal(readFileSync(path, "utf8"), v2, "reading rewrites nothing");
 	store.upsertThread(project, thread(B, { mode: "code", cli: "codex", model: "gpt-6.2-sol", effort: "medium" }));
 	const written = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(written.version, 7);
+	assert.equal(written.version, STATE_VERSION);
 	assert.deepEqual(written.threads[0], now.threads[0]);
 	assert.deepEqual(written.threads[1], thread(B, { mode: "code", cli: "codex", model: "gpt-6.2-sol", effort: "medium" }));
 
@@ -1214,7 +1276,7 @@ test("M9a T3: version 3 → 4 without loss; Home threads and defaults come only 
 	store.addNotes(project, A, [{ type: "decision", text: "kept" }]);
 	const path = join(dir, "state.json");
 	const now = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(now.version, 7);
+	assert.equal(now.version, STATE_VERSION);
 	const v3 = `${JSON.stringify({ ...now, version: 3 })}\n`;
 	writeFileSync(path, v3);
 	assert.deepEqual(store.snapshot(project), now);
@@ -1222,7 +1284,7 @@ test("M9a T3: version 3 → 4 without loss; Home threads and defaults come only 
 	// The next write saves version 4, with a Home thread beside the old records.
 	store.upsertThread(project, thread(B, { mode: "home", cli: "codex" }));
 	const written = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(written.version, 7);
+	assert.equal(written.version, STATE_VERSION);
 	assert.deepEqual(written.threads, [now.threads[0], thread(B, { mode: "home", cli: "codex" })]);
 	assert.deepEqual(written.notes, now.notes);
 	// An older file holding a Home thread or defaults isn't one Lokkit wrote: refused whole, never rewritten.
@@ -1350,7 +1412,7 @@ test("M9c T2: the away time saves a whole number from 1 to 240, removes 5 or a l
 	assert.deepEqual(store.setDefault(project, "home", { cli: "claude" }), { home: { cli: "claude" }, planner: { cli: "codex" }, awayMinutes: 30 });
 	store.setDefault(project, "home", undefined);
 	assert.deepEqual(store.setDefault(project, "planner", undefined), { awayMinutes: 30 });
-	assert.equal(JSON.parse(readFileSync(path, "utf8")).version, 7);
+	assert.equal(JSON.parse(readFileSync(path, "utf8")).version, STATE_VERSION);
 });
 
 test("M9c T2: the away time in the file is checked, and a version 4 file without it round-trips unchanged", (t) => {
@@ -1480,7 +1542,7 @@ test("M10c T3: version 6 adds offers; every older version migrates; a bad offer 
 	assert.deepEqual(offer, { id: offer.id, conversation: A, files: ["src/a.ts", "docs/b.md"], message: "Fix the a and b", state: "offered", at: "2026-12-10T12:00:00.000Z", taken: [] });
 	const path = join(dir, "state.json");
 	const written = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(written.version, 7);
+	assert.equal(written.version, STATE_VERSION);
 	assert.deepEqual(written.offers, [offer]);
 	assert.deepEqual(store.snapshot(project).offers, [offer]);
 
@@ -1488,7 +1550,7 @@ test("M10c T3: version 6 adds offers; every older version migrates; a bad offer 
 	const v5 = { version: 5, threads: [thread(A, { mode: "home" }), thread(B, { mode: "plan", startedBy: A })], plans: [], notes: [], builds: [] };
 	writeFileSync(path, JSON.stringify(v5));
 	const read = store.snapshot(project);
-	assert.equal(read.version, 7);
+	assert.equal(read.version, STATE_VERSION);
 	assert.equal(read.offers, undefined);
 	assert.equal(read.threads[1].startedBy, A);
 
@@ -1901,19 +1963,19 @@ function ordering(t: TestContext) {
 	return { ...fx, draft, path, take, refused, buildOf, order };
 }
 
-test("Orders T4: a version 6 file with offers and planners reads as 7 with no orders; orders come only with version 7", (t) => {
+test("Orders T4: a version 6 file with offers and planners reads as this version with no orders; orders come only with version 7", (t) => {
 	const { project, store, path } = ordering(t);
 	const offer = store.addOffer(project, H, ["src/a.ts"], "Fix a").offer!;
 	const v6 = { ...JSON.parse(readFileSync(path, "utf8")), version: 6 };
 	delete v6.orders;
 	writeFileSync(path, JSON.stringify(v6));
 	const read = store.snapshot(project);
-	assert.equal(read.version, 7);
+	assert.equal(read.version, STATE_VERSION);
 	assert.equal(read.orders, undefined);
 	assert.deepEqual(read.offers, [offer]);
 	assert.equal(read.threads.find((x) => x.id === P)!.startedBy, H);
 	store.renameThread(project, H, "Kept");
-	assert.equal(JSON.parse(readFileSync(path, "utf8")).version, 7, "the next write saves 7");
+	assert.equal(JSON.parse(readFileSync(path, "utf8")).version, STATE_VERSION, "the next write saves it");
 	for (const version of [6, 5]) {
 		const bad = JSON.stringify({ ...v6, version, offers: version === 6 ? v6.offers : undefined, orders: [] });
 		writeFileSync(path, bad);
@@ -1926,7 +1988,7 @@ test("Orders T4: a damaged order, or two orders with one id, refuses the whole f
 	const { project, store, path, take } = ordering(t);
 	const order = take();
 	const good = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(good.version, 7);
+	assert.equal(good.version, STATE_VERSION);
 	assert.deepEqual(good.orders, [order]);
 	const ended = { ...order, state: "stopped", endedAt: "2026-12-10T12:00:00.000Z", reason: "Gone" };
 	const broken = [

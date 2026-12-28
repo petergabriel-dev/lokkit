@@ -765,7 +765,7 @@ export const WINDOW_METHODS = [
 	"build:deliver-plan-change", "build:approve-revision", "build:dismiss-plan-change",
 	"docs:init", "checkout:cancel-wait",
 	// Settings (ADR-0043): one project's settings, named by its key. No tool reaches a setter.
-	"settings:project", "settings:defaults", "settings:setup-command", "settings:connections", "settings:connection",
+	"settings:project", "settings:defaults", "settings:setup-command", "settings:test-command", "settings:connections", "settings:connection",
 	// The whole app's settings (settings.json), for every project: read them, and change one by its name.
 	"settings:get", "settings:set",
 	"offer:commit", "offer:decline",
@@ -826,8 +826,9 @@ export type ChangesResult = ActionResult<{ session: SessionResult }>;
 export type MergeResult = ActionResult<{ kind: "ff" | "merge"; commit: string; warnings: string[] }>;
 export type DiscardResult = ActionResult<object>;
 export type SetupCommandResult = ActionResult<{ setupCommand?: string }>;
+export type TestCommandResult = ActionResult<{ testCommand?: string }>;
 /** `settings:project`: what Defaults and Builds show for one saved project. */
-export type ProjectSettingsResult = StoreResult<{ name: string; defaults: Defaults; setupCommand?: string; models: { [K in Cli]?: ModelOption[] } }>;
+export type ProjectSettingsResult = StoreResult<{ name: string; defaults: Defaults; setupCommand?: string; testCommand?: string; models: { [K in Cli]?: ModelOption[] } }>;
 /** M9a: the project's defaults after a save. */
 export type DefaultsResult = StoreResult<{ defaults: Defaults }>;
 /** Delivering a plan change: the planner's session, opened with it. */
@@ -998,6 +999,16 @@ export function setupConfirmation(command: string): Confirmation {
 	return {
 		message: "Save this setup command?",
 		detail: `${command}\n\nLokkit runs it in every new Build worktree, outside any sandbox, before the agent works there.`,
+		confirm: "Save",
+	};
+}
+
+/** Saving the test command, which also runs outside any sandbox. */
+export function testConfirmation(command: string): Confirmation {
+	if (!command) return { message: "Remove the test command?", detail: "Before a merge you ordered ahead, the agent picks the tests to run.", confirm: "Remove" };
+	return {
+		message: "Save this test command?",
+		detail: `${command}\n\nLokkit runs it in a Build's worktree, outside any sandbox, before a merge you ordered ahead.`,
 		confirm: "Save",
 	};
 }
@@ -1291,7 +1302,7 @@ export function parseRevisionApprove(value: unknown): { buildId: string; planId:
 	return { buildId: r.buildId, planId: r.planId };
 }
 
-/** `settings:setup-command`. The store checks the command, and says what's wrong with it; empty removes it. */
+/** `settings:setup-command` and `settings:test-command`. The store checks the command, and says what's wrong with it; empty removes it. */
 export function parseSetupCommand(value: unknown): { key: string; command: string } | null {
 	const r = record(value, ["key", "command"]);
 	return r && isProjectKey(r.key) && isText(r.command) ? { key: r.key, command: r.command } : null;
@@ -1430,6 +1441,21 @@ export const MAX_MCP_ALLOWLIST = 16;
 /** A project's MCP allowlist: at most 16 unique names, each allowlistable, never `lokkit`. */
 export function isMcpAllowlist(value: unknown): value is string[] {
 	return Array.isArray(value) && value.length <= MAX_MCP_ALLOWLIST && value.every(allowlistable) && new Set(value).size === value.length;
+}
+
+/** A claude.ai connector as Lokkit keeps it: its reported name, address and id. */
+export interface Connector { name: string; url: string; id: string }
+/** At most this many connectors on per project, and the same for all projects. */
+export const MAX_CONNECTORS = 16;
+
+const isConnectorText = (value: unknown, max: number): value is string => typeof value === "string" && value.length >= 1 && value.length <= max && !/[\u0000-\u001F\u007F]/.test(value);
+
+/** At most 16 connectors with exact keys, each name once, each address `https`. */
+export function isConnectorList(value: unknown): value is Connector[] {
+	return Array.isArray(value) && value.length <= MAX_CONNECTORS && value.every((c) => {
+		const r = record(c, ["name", "url", "id"]);
+		return !!r && isConnectorText(r.name, 200) && isConnectorText(r.id, 200) && isConnectorText(r.url, 2048) && URL.parse(r.url)?.protocol === "https:";
+	}) && new Set(value.map((c) => c.name)).size === value.length;
 }
 
 /** Where a server runs: nowhere, or in one project. */

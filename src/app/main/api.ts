@@ -22,7 +22,7 @@ import {
 	parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseAppSetting, parseConnection, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type AppSettingsResult, type AppSettingsView, type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type FileSearchResult, type GitCheckResult, type McpAllowlistResult, type McpServersResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
-	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
+	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import { readLoginPath, Sessions, type ReadUsage, type StartDriver, type TokenSession } from "./sessions.ts";
@@ -880,10 +880,10 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	};
 
 	window("settings:project", (ready, { project, payload }): Promise<ProjectSettingsResult> => settings(ready, project, keyOnly(payload), (path): ProjectSettingsResult => {
-		const { defaults, setupCommand } = ready.store.snapshot(path);
+		const { defaults, setupCommand, testCommand } = ready.store.snapshot(path);
 		const saved = ready.store.models();
 		return {
-			ok: true, name: basename(path), defaults: defaults ?? {}, ...(setupCommand !== undefined ? { setupCommand } : {}),
+			ok: true, name: basename(path), defaults: defaults ?? {}, ...(setupCommand !== undefined ? { setupCommand } : {}), ...(testCommand !== undefined ? { testCommand } : {}),
 			models: { ...(saved.claude ? { claude: saved.claude.list } : {}), ...(saved.codex ? { codex: saved.codex.list } : {}) },
 		};
 	}));
@@ -895,6 +895,9 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 
 	window("settings:setup-command", (ready, { owner, project, payload }): Promise<SetupCommandResult> => settings(ready, project, parseSetupCommand(payload), (path, { command }) =>
 		ready.actions.setSetupCommand(owner, path, command)));
+
+	window("settings:test-command", (ready, { owner, project, payload }): Promise<TestCommandResult> => settings(ready, project, parseSetupCommand(payload), (path, { command }) =>
+		ready.actions.setTestCommand(owner, path, command)));
 
 	// Row 43: the user's own MCP servers as names, CLIs and commands only (mcpServerViews), never env, args or headers.
 	window("settings:connections", (ready, { project, payload }): Promise<McpServersResult> => settings(ready, project, keyOnly(payload), async (path): Promise<McpServersResult> => {

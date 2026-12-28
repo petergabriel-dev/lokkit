@@ -798,7 +798,7 @@ test("settings: each request names one saved project by its key: another project
 	const a = await project(dir, home, userData, "a");
 	const key = projectKey(a.path);
 	const requests: [WindowMethod, Record<string, unknown>][] = [
-		["settings:project", {}], ["settings:defaults", { defaults: { home: { cli: "codex" } } }], ["settings:setup-command", { command: "npm ci" }],
+		["settings:project", {}], ["settings:defaults", { defaults: { home: { cli: "codex" } } }], ["settings:setup-command", { command: "npm ci" }], ["settings:test-command", { command: "npm test" }],
 		["settings:connections", {}], ["settings:connection", { name: "github", scope: "one" }],
 	];
 
@@ -834,10 +834,11 @@ test("settings: each request names one saved project by its key: another project
 	assert.deepEqual(files(), saved);
 	answer = true;
 	assert.deepEqual(await call("settings:setup-command", 2, { key, command: "npm ci" }, null), { ok: true, setupCommand: "npm ci" });
+	assert.deepEqual(await call("settings:test-command", 2, { key, command: "npm test" }, null), { ok: true, testCommand: "npm test" });
 	assert.deepEqual(await call("settings:connection", 1, { key, name: "github", scope: "one" }), { ok: true, mcpAllowlist: ["github"] });
 	assert.deepEqual(await call("settings:connection", 1, { key, name: "docs", scope: "one" }), { ok: true, mcpAllowlist: ["docs", "github"] });
 	assert.deepEqual(await call("settings:connection", 1, { key, name: "github", scope: "off" }), { ok: true, mcpAllowlist: ["docs"] }, "one switch leaves the others");
-	assert.deepEqual(await call("settings:project", 1, { key }), { ok: true, name: "a", defaults: { home: { cli: "codex" }, awayMinutes: 20 }, setupCommand: "npm ci", models: {} });
+	assert.deepEqual(await call("settings:project", 1, { key }), { ok: true, name: "a", defaults: { home: { cli: "codex" }, awayMinutes: 20 }, setupCommand: "npm ci", testCommand: "npm test", models: {} });
 	assert.ok(events.some((e) => e.event === "state:changed" && e.payload.project === a.path), "a tab that shows it hears of the change");
 	assert.doesNotMatch(JSON.stringify([asked, events]), /ENV-SECRET|HEADER-SECRET/);
 

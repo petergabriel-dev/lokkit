@@ -3,10 +3,10 @@
 // project. No Electron here, so tests drive every path with a fake confirmation.
 //
 // Invariants 1 and 10: starting, merging and discarding a Build, switching it to a revised plan, and
-// saving the setup command or the MCP allowlist each happen only after `confirm` resolves true, and so does docs setup,
+// saving the setup command, the test command or the MCP allowlist each happen only after `confirm` resolves true, and so does docs setup,
 // which is invariant 4's second exception: the one commit Lokkit makes on the user's branch outside a merge. `main.ts` answers it from a
 // native dialog whose text is built in policy.ts from this process's own data. Nothing else in the app
-// calls Builds.start, merge, discard or switchPlan, or Store.setSetupCommand or setMcpAllowlist (a test checks). Every
+// calls Builds.start, merge, discard or switchPlan, or Store.setSetupCommand, setTestCommand or setMcpAllowlist (a test checks). Every
 // answer is a result: nothing throws.
 //
 // ADR-0042: the one other way to start or merge a Build is the user's order. `approveOrdered` and `mergeOrdered` run
@@ -18,13 +18,13 @@ import type { Builds } from "./builds.ts";
 import type { Git } from "./git.ts";
 import { mergedNotice, startedNotice, type Orders } from "./orders.ts";
 import {
-	approveConfirmation, discardConfirmation, docsInitConfirmation, isMcpAllowlist, MAX_MCP_ALLOWLIST, mcpConfirmation, mcpServerViews, mergeConfirmation, revisionConfirmation, setupConfirmation, type ConnectionScope,
+	approveConfirmation, discardConfirmation, docsInitConfirmation, isMcpAllowlist, MAX_MCP_ALLOWLIST, mcpConfirmation, mcpServerViews, mergeConfirmation, revisionConfirmation, setupConfirmation, testConfirmation, type ConnectionScope,
 	type Cli, type McpAllowlistResult, type McpServerView,
 	type ActionResult, type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DocsInitResult, type DiscardResult, type DismissResult, type MergeResult, type ReviewResult,
-	type RevisionResult, type SessionResult, type SetupCommandResult,
+	type RevisionResult, type SessionResult, type SetupCommandResult, type TestCommandResult,
 } from "./policy.ts";
 import type { BuildTarget, Sessions } from "./sessions.ts";
-import { lastRecorded, MAX_SETUP_COMMAND, StoreError, type BuildRecord, type OrderRecord, type Store } from "./store.ts";
+import { commandError, lastRecorded, StoreError, type BuildRecord, type OrderRecord, type Store } from "./store.ts";
 
 export interface ActionsOptions {
 	store: Store;
@@ -390,14 +390,28 @@ export class BuildActions {
 			const { store, confirm } = this.#o;
 			const clean = command.trim();
 			// The store's rule, checked before the dialog: its text must be the one line that would be saved.
-			if (clean.length > MAX_SETUP_COMMAND || /[\u0000-\u001F\u007F]/.test(clean) || !clean.isWellFormed()) {
-				return { ok: false, error: `A setup command is one line of at most ${MAX_SETUP_COMMAND} characters.` };
-			}
+			const error = commandError("setupCommand", clean);
+			if (error !== undefined) return { ok: false, error };
 			const current = store.snapshot(project).setupCommand;
 			if ((current ?? "") === clean) return { ok: true, ...(current !== undefined ? { setupCommand: current } : {}) };
 			if (!await confirm(owner, setupConfirmation(clean))) return CANCELED;
 			const saved = store.setSetupCommand(project, clean);
 			return { ok: true, ...(saved !== undefined ? { setupCommand: saved } : {}) };
+		});
+	}
+
+	/** Saves the project's test command, or removes it when `command` is empty. As the setup command: the user confirms the exact text. */
+	setTestCommand(owner: number, project: string, command: string): Promise<TestCommandResult> {
+		return answer<TestCommandResult>(async () => {
+			const { store, confirm } = this.#o;
+			const clean = command.trim();
+			const error = commandError("testCommand", clean);
+			if (error !== undefined) return { ok: false, error };
+			const current = store.snapshot(project).testCommand;
+			if ((current ?? "") === clean) return { ok: true, ...(current !== undefined ? { testCommand: current } : {}) };
+			if (!await confirm(owner, testConfirmation(clean))) return CANCELED;
+			const saved = store.setTestCommand(project, clean);
+			return { ok: true, ...(saved !== undefined ? { testCommand: saved } : {}) };
 		});
 	}
 

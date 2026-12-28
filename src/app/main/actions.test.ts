@@ -69,6 +69,11 @@ async function fixture(t: TestContext) {
 		log.push("store.setSetupCommand");
 		return save(...args);
 	};
+	const saveTest = store.setTestCommand.bind(store);
+	store.setTestCommand = (...args) => {
+		log.push("store.setTestCommand");
+		return saveTest(...args);
+	};
 	const saveMcp = store.setMcpAllowlist.bind(store);
 	store.setMcpAllowlist = (...args) => {
 		log.push("store.setMcpAllowlist");
@@ -177,6 +182,8 @@ test("invariant 1: without the confirm button nothing starts, merges, discards o
 	const failed = await actions.approve(7, project, { planId: saved.id });
 	assert.ok(!failed.ok && /couldn't do that: no window/.test(failed.error) && !("canceled" in failed), JSON.stringify(failed));
 	assert.deepEqual(await actions.setSetupCommand(7, project, "npm ci"), CANCELED);
+	assert.deepEqual(await actions.setTestCommand(7, project, "npm test"), CANCELED);
+	assert.deepEqual([count("store.setTestCommand"), store.snapshot(project).testCommand], [0, undefined]);
 	assert.deepEqual([reached(), calls, store.snapshot(project).builds, store.snapshot(project).setupCommand, existsSync(root), await raw(project, "branch", "--list", "lokkit/*")],
 		[[0, 0, 0, 0], [], [], undefined, false, ""]);
 	assert.equal(store.snapshot(project).plans[0]!.status, "draft");
@@ -213,6 +220,10 @@ test("invariant 1: without the confirm button nothing starts, merges, discards o
 	state.answers.push(true);
 	assert.deepEqual(await actions.setSetupCommand(7, project, "  npm ci  "), { ok: true, setupCommand: "npm ci" });
 	assert.deepEqual(log, ["confirm", "store.setSetupCommand"]);
+	log.length = 0;
+	state.answers.push(true);
+	assert.deepEqual(await actions.setTestCommand(7, project, "  npm test  "), { ok: true, testCommand: "npm test" });
+	assert.deepEqual(log, ["confirm", "store.setTestCommand"]);
 });
 
 test("approve shows what will start, and starts exactly that", async (t) => {
@@ -398,6 +409,23 @@ test("merge, discard and setup-command confirmations say what will happen, and a
 	state.answers.push(true);
 	assert.deepEqual(await actions.setSetupCommand(7, project, ""), { ok: true });
 	assert.equal(store.snapshot(project).setupCommand, undefined);
+
+	// The test command: the same rules, with its own words.
+	shown.length = 0;
+	for (const bad of ["a\nb", "x".repeat(2001), "a\u0000b"]) {
+		assert.deepEqual(await actions.setTestCommand(7, project, bad), { ok: false, error: "A test command is one line of at most 2000 characters." });
+	}
+	assert.deepEqual(await actions.setTestCommand(7, project, ""), { ok: true });
+	assert.equal(shown.length, 0);
+	state.answers.push(true);
+	assert.deepEqual(await actions.setTestCommand(7, project, " npm test "), { ok: true, testCommand: "npm test" });
+	assert.deepEqual(shown, [{ message: "Save this test command?", detail: "npm test\n\nLokkit runs it in a Build's worktree, outside any sandbox, before a merge you ordered ahead.", confirm: "Save" }]);
+	assert.deepEqual(await actions.setTestCommand(7, project, "npm test"), { ok: true, testCommand: "npm test" });
+	assert.equal(shown.length, 1);
+	state.answers.push(true);
+	assert.deepEqual(await actions.setTestCommand(7, project, ""), { ok: true });
+	assert.deepEqual(shown.at(-1), { message: "Remove the test command?", detail: "Before a merge you ordered ahead, the agent picks the tests to run.", confirm: "Remove" });
+	assert.equal(store.snapshot(project).testCommand, undefined);
 });
 
 // ── A plan change (ADR-0018) ──
