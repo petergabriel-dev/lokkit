@@ -827,7 +827,7 @@ export interface ComposerProps {
 	commands?: ComposerCommands;
 	/** L1: once the session has ended: its line, and Resume when a saved conversation can continue. The draft stays. */
 	ended?: { line: string; resume?: { busy: boolean; error?: string; onResume(): void } };
-	/** M11c: opens the SnippetsDialog's editor with this text; given, "Save as Snippet…" is the last action in the / list. */
+	/** M11c: opens a new snippet in Settings with this text; given, "Save as Snippet…" is the last action in the / list. */
 	onSaveSnippet?(text: string): void;
 	/** The square's name and tooltip: "Stop this turn" in the worker window, "Stop" elsewhere. */
 	stopName?: string;
@@ -910,7 +910,7 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	// M11a/M11b: the trigger the caret ends: @ for files and Lokkit items, / for skills and actions. Escape closes it until the caret leaves it.
 	const shut = status === "starting" || status === "ended" || status === "error";
 	const atOn = mentions !== undefined || objects !== undefined;
-	// M11c: Save as Snippet… is the last action where the SnippetsDialog can open: the whole draft (the token gone) as text.
+	// M11c: Save as Snippet… is the last action where Settings can open: the whole draft (the token gone) as text.
 	const saveSnippet = useRef(onSaveSnippet);
 	saveSnippet.current = onSaveSnippet;
 	const actions = onSaveSnippet ? [...(given ?? []), { id: "snippet" as const, run: () => saveSnippet.current?.(snippetSource(latest.current)) }] : given;
@@ -1553,7 +1553,7 @@ export function CommandPrompt({ command, onRun, onCancel }: {
 			event.preventDefault();
 			if (!running) onCancel();
 		}} onClose={() => {
-			// As in SnippetsDialog: a repeated Escape while running closes it whatever onCancel says. It comes back.
+			// Chromium closes a dialog itself at a repeated Escape, whatever onCancel says. While running, it comes back.
 			if (dialog.current && !dialog.current.open) dialog.current.showModal();
 		}}>
 			<form className="dialog-form" onSubmit={(event) => void submit(event)}>

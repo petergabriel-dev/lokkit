@@ -151,9 +151,9 @@ test("M11b T7: @ groups files, folders, plans, conversations and Builds; @plan, 
 
 test("M11b T7: / lists every copy of a skill with its source and location, then the actions here in the menu's order and words", () => {
 	const run = () => {};
-	const actions = [{ id: "mcp" as const, run }, { id: "attach" as const, run }, { id: "defaults" as const, run }];
+	const actions = [{ id: "connections" as const, run }, { id: "attach" as const, run }, { id: "defaults" as const, run }];
 	const result = slashGroups("", SKILLS, actions);
-	assert.deepEqual(labels(result), ["Skills: review, review, deploy", "Actions: Attach Files…, Defaults…, MCP Servers…"]);
+	assert.deepEqual(labels(result), ["Skills: review, review, deploy", "Actions: Attach Files…, Defaults…, Connections…"]);
 	const [lokkit, project] = result.groups[0]!.hits;
 	assert.equal(lokkit!.detail, "Lokkit");
 	assert.equal(lokkit!.name, "review, Lokkit skill");
@@ -162,7 +162,7 @@ test("M11b T7: / lists every copy of a skill with its source and location, then 
 	assert.deepEqual(labels(slashGroups("rev", SKILLS, actions)), ["Skills: review, review"]);
 	assert.deepEqual(labels(slashGroups("att", SKILLS, [{ id: "attach", run }])), ["Actions: Attach Files…"], "a worker's Chat tab: Attach Files… only");
 	assert.deepEqual(slashGroups("tmp", SKILLS, actions).groups, []);
-	assert.deepEqual(Object.values(ACTION_LABELS), ["Attach Files…", "Show Plans and Notes", "Defaults…", "Build Setup Command…", "MCP Servers…", "Save as Snippet…"], "M11c: Save as Snippet… last, where the SnippetsDialog can open");
+	assert.deepEqual(Object.values(ACTION_LABELS), ["Attach Files…", "Show Plans and Notes", "Defaults…", "Build Setup Command…", "Connections…", "Save as Snippet…"], "M11c: Save as Snippet… last, where Settings can open");
 	assert.equal(atMatches(1), "1 match");
 	assert.equal(atMatches(3), "3 matches");
 	assert.equal(slashMatches(4), "4 skills and actions");

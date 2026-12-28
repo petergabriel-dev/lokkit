@@ -224,12 +224,12 @@ export const slashMatches = (n: number) => `${n} skills and actions`;
 export const OBJECT_WORDS: Record<ObjectKind, string> = { plan: "plan", thread: "conversation", build: "Build" };
 export const SOURCE_WORDS: Record<SkillSource, string> = { lokkit: "Lokkit", personal: "personal", project: "project" };
 
-/** Lokkit's actions in a `/` list, in this order, with the menu's own labels (main.ts). */
-export type ComposerActionId = "attach" | "plans" | "defaults" | "setup" | "mcp" | "snippet";
+/** Lokkit's actions in a `/` list, in this order; the last four open Settings. */
+export type ComposerActionId = "attach" | "plans" | "defaults" | "setup" | "connections" | "snippet";
 export const ACTION_LABELS: Record<ComposerActionId, string> = {
-	attach: "Attach Files…", plans: "Show Plans and Notes", defaults: "Defaults…", setup: "Build Setup Command…", mcp: "MCP Servers…", snippet: "Save as Snippet…",
+	attach: "Attach Files…", plans: "Show Plans and Notes", defaults: "Defaults…", setup: "Build Setup Command…", connections: "Connections…", snippet: "Save as Snippet…",
 };
-const ACTION_ORDER: readonly ComposerActionId[] = ["attach", "plans", "defaults", "setup", "mcp", "snippet"];
+const ACTION_ORDER: readonly ComposerActionId[] = ["attach", "plans", "defaults", "setup", "connections", "snippet"];
 /** An action the owner can run here: it opens existing UI, and sends nothing to the agent. */
 export interface ComposerAction {
 	id: ComposerActionId;

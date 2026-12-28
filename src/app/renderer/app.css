@@ -3144,7 +3144,7 @@ fieldset.settings-part {
 }
 
 /* M8b: a native select's label and the select, at the small controls' height, border and radius; each at most 16ch,
-   its options carrying the full label (DefaultsDialog, Approve Build…'s "Build with", a proposal's "Plan with"). */
+   its options carrying the full label (Settings, Approve Build…'s "Build with", a proposal's "Plan with"). */
 .picker-label {
 	font: var(--type-caption);
 	color: var(--ink-muted);
@@ -3293,7 +3293,7 @@ fieldset.settings-part {
 	margin: 0;
 }
 
-/* --- SetupCommandDialog --- */
+/* --- Dialogs --- */
 
 /* M10d: every dialog, the WorkerModal included, is modal glass over --scrim; it fades in and lifts --space-2 as it
    opens (the close is instant). */
@@ -3388,145 +3388,6 @@ fieldset.settings-part {
 	color: var(--ink);
 }
 
-/* --- DefaultsDialog (M9a) --- */
-
-/* Each role a fieldset: its legend above its three selects, which wrap; each select at most 16ch (.picker-select). */
-.defaults-row {
-	min-width: 0;
-	margin: 0;
-	padding: 0;
-	border: 0;
-}
-
-.defaults-legend {
-	padding: 0;
-	margin-bottom: var(--space-1);
-	font: var(--type-caption);
-	color: var(--ink-muted);
-}
-
-.defaults-fields {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--space-2);
-}
-
-.defaults-field {
-	display: flex;
-	flex-direction: column;
-	gap: var(--space-1);
-}
-
-.defaults-error {
-	margin: 0;
-	color: var(--danger);
-}
-
-/* --- SnippetsDialog (M11c) --- */
-
-/* Inside the window at every viewport: the pane scrolls past it. */
-.snippets-dialog {
-	max-height: calc(100vh - 2 * var(--space-6));
-	overflow-y: auto;
-	overscroll-behavior: contain;
-}
-
-.snippets-dialog .dialog-actions {
-	flex-wrap: wrap;
-	align-items: center;
-}
-
-/* Names and text are the user's words, not code. */
-.snippets-dialog .dialog-input {
-	font: var(--type-body);
-}
-
-/* Grows with its text to --size-composer-max, then scrolls. */
-.snippets-text {
-	min-height: calc(3 * var(--size-control));
-	max-height: var(--size-composer-max);
-	padding: var(--space-1) var(--space-2);
-	field-sizing: content;
-	resize: none;
-	overflow-y: auto;
-}
-
-.snippets-folder {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--space-2);
-	margin: 0;
-}
-
-.snippets-folder .button {
-	flex: none;
-	white-space: nowrap;
-}
-
-.snippets-path {
-	min-width: 0;
-	font: var(--type-caption);
-	font-family: var(--font-mono);
-	color: var(--ink-muted);
-	overflow-wrap: anywhere;
-}
-
-/* Past 8 rows the list scrolls; its padding keeps a row's focus ring in view. */
-.snippets-list {
-	max-height: calc(8 * var(--size-button));
-	margin: 0;
-	padding: var(--space-1);
-	overflow-y: auto;
-	overscroll-behavior: contain;
-	list-style: none;
-}
-
-.snippets-row {
-	display: block;
-	box-sizing: border-box;
-	width: 100%;
-	min-height: var(--size-button);
-	padding: 0 var(--space-2);
-	overflow: hidden;
-	font: var(--type-body);
-	color: var(--ink);
-	text-align: left;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	background: transparent;
-	border: 0;
-	border-radius: var(--radius-sm);
-	cursor: pointer;
-}
-
-.snippets-row:hover:not(:disabled),
-.snippets-row:active:not(:disabled) {
-	background: var(--glass-fill);
-}
-
-.snippets-row:focus-visible {
-	outline: 2px solid var(--focus);
-	outline-offset: 2px;
-}
-
-.snippets-subhead {
-	margin: 0;
-	font: var(--type-caption);
-	color: var(--ink-muted);
-}
-
-.snippets-skipped {
-	margin: 0;
-	padding-left: var(--space-3);
-	font: var(--type-caption);
-	color: var(--ink-muted);
-}
-
-.snippets-top {
-	display: flex;
-}
-
 .snippets-conflict p {
 	margin: 0;
 }
@@ -3538,26 +3399,7 @@ fieldset.settings-part {
 	margin-top: var(--space-2);
 }
 
-.snippets-field-error {
-	margin: 0;
-	font: var(--type-caption);
-	color: var(--danger);
-}
-
-/* Delete… stands apart at the left of the foot. */
-.snippets-delete {
-	margin-right: auto;
-}
-
-.snippets-guard-question {
-	flex: 1 1 100%;
-	margin: 0;
-	color: var(--ink);
-}
-
-/* --- McpServersDialog --- */
-
-/* M10d: the attention Alert. */
+/* M10d: the attention Alert, on a dialog or a settings page. */
 .dialog-warning {
 	margin: 0;
 	padding: var(--space-2) var(--space-3);
@@ -3565,59 +3407,6 @@ fieldset.settings-part {
 	background: var(--attention-tint);
 	border: 1px solid var(--attention);
 	border-radius: var(--radius-md);
-}
-
-/* One row per server, split by hairlines; past 8 rows the list scrolls. No box of its own. */
-.mcp-list {
-	max-height: calc(8 * var(--size-button));
-	min-width: 0;
-	margin: 0;
-	padding: 0;
-	overflow-y: auto;
-	overscroll-behavior: contain;
-	border: 0;
-}
-
-.mcp-row {
-	display: flex;
-	align-items: center;
-	gap: var(--space-2);
-	min-height: var(--size-button);
-	padding: 0 var(--space-1);
-	white-space: nowrap;
-	border-bottom: 1px solid var(--glass-stroke);
-}
-
-.mcp-row input {
-	flex: none;
-	margin: 0;
-}
-
-.mcp-row input:focus-visible {
-	outline: 2px solid var(--focus);
-	outline-offset: 2px;
-}
-
-/* A long name or command is cut with an ellipsis and shown in full in its title. */
-.mcp-name {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	font: var(--type-body-strong);
-}
-
-.mcp-clis {
-	flex: none;
-	color: var(--ink-muted);
-}
-
-.mcp-command {
-	flex: 1;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	font: var(--type-code-caption);
-	color: var(--ink-muted);
 }
 
 /* --- DiffView (DiffView.md, 2026-12-27): one file of a diff, its lines wrapping in place, never sideways --- */
@@ -5329,16 +5118,6 @@ button.preview-line:active {
 .chat-question-answer,
 .chat-question-error {
 	margin: 0;
-}
-
-/* M9c: the Away time input, 8ch wide; the dialog's input rule otherwise. */
-.defaults-away {
-	width: 8ch;
-	box-sizing: content-box;
-}
-
-.defaults-away:focus-visible {
-	outline-offset: 2px;
 }
 
 /* A saved plan in its planner's chat (docs/design/components/Chat.md, "PlanCard"). The native summary keeps its

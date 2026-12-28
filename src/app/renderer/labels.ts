@@ -87,7 +87,7 @@ export type BuildState = "" | "merged" | "discarded" | "plan change" | "needs yo
 /** Agent and error text as one plain line: no control characters, whatever it contains (invariant 10). */
 /**
  * M9c: how long Lokkit must be in the background before a return gathers Home's open work under
- * "What now?". A project's default in File → Defaults…; the store checks it, and the window reads it.
+ * "What now?". A project's default in Settings → Defaults; the store checks it, and the window reads it.
  */
 export const AWAY_MINUTES = { min: 1, max: 240, default: 5 } as const;
 /** A whole number of minutes from 1 to 240. */

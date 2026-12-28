@@ -61,8 +61,8 @@ async page => {
   check("a refusal", [await page.getByRole("alert").locator("p").allTextContents(), await at(), await count("recentProjects")], [["Lokkit can't open “storefront”", "It isn't a folder."], same("storefront"), 2]);
   await picker.click(); await wait(200);
   check("cleared by the next attempt", await page.getByRole("alert").count(), 0);
-  await page.evaluate(() => window.lk.menu({ type: "mcp-servers" })); await wait();
-  check("a message that isn't a refusal has no title", await page.getByRole("alert").locator("p").allTextContents(), ["Open a project first, then choose its MCP servers."]);
+  await page.evaluate(() => window.lk.menu({ type: "attach" })); await wait();
+  check("a message that isn't a refusal has no title", await page.getByRole("alert").locator("p").allTextContents(), ["Open a project first, then attach files."]);
 
   // A missing folder.
   await load("missing");

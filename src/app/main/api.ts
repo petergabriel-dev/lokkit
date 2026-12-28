@@ -156,7 +156,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		if (project === undefined || !ready) return EMPTY_PROJECT_STATE;
 		try {
 			const state = ready.store.snapshot(project);
-			const { notes, setupCommand, defaults } = state;
+			const { notes, defaults } = state;
 			const plans = state.plans.map(plan => {
 				const conversation = conversationOf(state, plan.id);
 				return conversation ? { ...plan, conversation } : plan;
@@ -175,7 +175,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const offers = offerViews(state);
 			const orders = ready.orders.views(project, state);
 			return {
-				checkout: ready.sessions.checkout(project), threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(setupCommand !== undefined ? { setupCommand } : {}), ...(defaults !== undefined ? { defaults } : {}), ...(docsMissing ? { docsMissing } : {}),
+				checkout: ready.sessions.checkout(project), threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(defaults !== undefined ? { defaults } : {}), ...(docsMissing ? { docsMissing } : {}),
 				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}), ...(orders.length ? { orders } : {}),
 			};
 		} catch (error) {

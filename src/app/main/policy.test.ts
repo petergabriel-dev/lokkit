@@ -1063,8 +1063,6 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	assert.ok(get.includes("servers: mcpServerViews(claude, codex), allowed: ready.store.snapshot(path).mcpAllowlist ?? []"), get);
 	assert.equal(api.split("userMcpServers(").length, 2, "the server reads the definitions in that handler only");
 	assert.equal(main.split("userMcpServers(").length, 1, "main never reads them");
-	assert.ok(main.includes('{ label: "MCP Servers…", click: toFocused({ type: "mcp-servers" }) }'));
-	assert.ok(main.includes('{ label: "Build Setup Command…", click: toFocused({ type: "setup-command" }) }'));
 });
 
 test("the cap: buildCap counts active Builds and starts under way, and main's projectState sends its reason", () => {
@@ -2056,14 +2054,11 @@ test("L16: Edit → Undo and Redo are commands for the page, not the roles that 
 	assert.equal(commands.length, 2);
 });
 
-test("M11c T7: File → Snippets… and Save as Snippet… (⌥⌘S) follow Attach Files…, each a menu command for the focused window", () => {
+test("M11c T7: File → Save as Snippet… (⌥⌘S) follows Attach Files…, a menu command for the focused window", () => {
 	const main = readFileSync(fileURLToPath(new URL("./main.ts", import.meta.url)), "utf8");
 	const attach = main.indexOf('{ label: "Attach Files…"');
-	const list = main.indexOf('{ label: "Snippets…", click: toFocused({ type: "snippets" }) }');
 	const save = main.indexOf('{ label: "Save as Snippet…", accelerator: "Alt+CmdOrCtrl+S", click: toFocused({ type: "save-snippet" }) }');
-	assert.ok(attach > 0 && list > attach && save > list, "after Attach Files…, in order");
-	const commands: MenuCommand[] = [{ type: "snippets" }, { type: "save-snippet" }];
-	assert.deepEqual(commands.map((c) => c.type), ["snippets", "save-snippet"]);
+	assert.ok(attach > 0 && save > attach, "after Attach Files…");
 });
 
 test("L3, L19: chatEvent keeps a text's place and a question's end, exact and capped, and refuses a malformed end", () => {
@@ -2190,8 +2185,8 @@ test("project tabs: File's order and accelerators, Open Recent by key, the Windo
 	const lines = [...file.matchAll(/\{ (?:label: "([^"]+)"|role: "close", label: "([^"]+)")(?:, accelerator: "([^"]+)")?/g)].map((m) => [m[1] ?? m[2], m[3] ?? ""]);
 	assert.deepEqual(lines, [
 		["Open Project…", "CmdOrCtrl+O"], ["Open Recent", ""], ["No Recent Projects", ""],
-		["New Session", "CmdOrCtrl+T"], ["Attach Files…", "Shift+CmdOrCtrl+A"], ["Snippets…", ""], ["Save as Snippet…", "Alt+CmdOrCtrl+S"],
-		["Build Setup Command…", ""], ["MCP Servers…", ""], ["Defaults…", ""], ["Set Up Engineering Docs…", ""], ["Re-link Moved Project…", ""],
+		["New Session", "CmdOrCtrl+T"], ["Attach Files…", "Shift+CmdOrCtrl+A"], ["Save as Snippet…", "Alt+CmdOrCtrl+S"],
+		["Set Up Engineering Docs…", ""], ["Re-link Moved Project…", ""],
 		["Close Tab", "Shift+CmdOrCtrl+W"], ["Stop Agents and Close", "Alt+Shift+CmdOrCtrl+W"], ["Close Window", ""],
 	]);
 	// Open Recent: the server's projects by key, names as plain menu labels, rebuilt after each remember.

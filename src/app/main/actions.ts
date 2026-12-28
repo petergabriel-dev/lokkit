@@ -45,7 +45,7 @@ const DOCS_CHANGED = "The project's files changed while the confirmation was ope
 const REVISION_CHANGED = "The revision or the Build changed while the confirmation was open, so nothing was switched. Read the revision again.";
 const NO_ORDER = "There's no open order from the user for that. Ask the user, and take their order with take_order first.";
 const IN_FLIGHT = "Lokkit is already acting on that order.";
-const MCP_CHANGED = "Your MCP servers or this project's list changed while the confirmation was open, so nothing was saved. Open MCP Servers again.";
+const MCP_CHANGED = "Your MCP servers or this project's list changed while the confirmation was open, so nothing was saved. Try again.";
 
 export class BuildActions {
 	readonly #o: ActionsOptions;

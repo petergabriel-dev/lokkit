@@ -51,10 +51,19 @@ async page => {
   check("⌘W does nothing", [await open(), await typed()], [1, "Fix the headXer"]);
   await menu({ type: "toggle-plans" });
   check("another command shows the project first", [await open(), await appShown(), await page.locator(".app[data-plans], .pane[data-overlay]").count()], [0, true, 1]);
-  await toggle(); await menu({ type: "defaults" });
-  check("a dialog opens over the project, never in a hidden one", [await open(), await page.locator("dialog[open]").isVisible()], [0, true]);
+  await page.evaluate(() => document.body.appendChild(document.createElement("dialog")).showModal());
   await toggle();
-  check("and Settings stays closed under a dialog", await open(), 0);
+  check("Settings stays closed under a dialog", await open(), 0);
+
+  // ── The / list ──
+  for (const [label, section] of [["Defaults…", "Defaults"], ["Build Setup Command…", "Builds"], ["Connections…", "Connections"]]) {
+    await load("empty"); await field.click(); await page.keyboard.type(`Fix /${label.slice(0, 5).toLowerCase()}`); await wait(150);
+    await page.locator(".mention-option", { hasText: label }).click(); await wait(150);
+    const at = await title();
+    await page.keyboard.press("Escape"); await wait();
+    check(`${label} opens its section, and the message stays`, [at, await open(), await typed()], [section, 0, "Fix "]);
+  }
+  await toggle("agents");
 
   // ── A worker window, a running conversation ──
   await load("window");

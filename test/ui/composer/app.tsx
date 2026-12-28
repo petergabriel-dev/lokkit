@@ -455,7 +455,7 @@ export function OverlayHarness() {
 	// Main closes the overlay on a dismiss; the fixture hides it.
 	const dismiss = () => { record("dismiss")(); setShown(false); };
 	return shown ? (
-		<Overlay key={page} view={view} now={new Date()} onSelect={record("select")} onStop={record("stop")} onOpenRecent={record("openRecent")} onOpenAnother={record("openAnother")}
+		<Overlay key={page} view={view} now={new Date()} onSelect={record("select")} onStop={record("stop")} onOpenRecent={record("openRecent")} onOpenAnother={() => record("openAnother")()}
 			onDismiss={dismiss} onNote={record("note")} />
 	) : null;
 }

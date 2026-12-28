@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import type { AgentStatus, AuthStatus, BuildView, ChatEvent, Cli, McpAllowlistResult, McpServerView, MenuCommand, ModelOption, OfferResult, OpenProjectResult, OrderView, ProjectInfo, ProjectStateView, SessionInfo, SessionResult, SettingsSection } from "../main/policy.ts";
+import type { AgentStatus, AuthStatus, BuildView, ChatEvent, Cli, MenuCommand, ModelOption, OfferResult, OpenProjectResult, OrderView, ProjectInfo, ProjectStateView, SessionInfo, SessionResult, SettingsSection } from "../main/policy.ts";
 import type { RecentProjects } from "../main/opening.ts";
 import type { CommandName } from "../main/copy.ts";
 import { Agents, type AgentStatuses } from "./Agents.tsx";
@@ -16,10 +16,7 @@ import { isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, ty
 import { PlanCard } from "./PlanCard.tsx";
 import { focusPlans, PlansPane, PLANS_WIDE, plansVisible, type BuildChoice, type PlansChoice } from "./PlansPane.tsx";
 import { isSuggestion, planAlone, type GitView } from "./SessionPanel.tsx";
-import { McpServersDialog } from "./McpServersDialog.tsx";
-import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
-import { DefaultsDialog } from "./DefaultsDialog.tsx";
-import { lastSection, rememberSection, Settings, type DefaultsValue, type SettingsHold, type SnippetsApi } from "./Settings.tsx";
+import { lastSection, rememberSection, Settings, type SettingsHold, type SnippetsApi } from "./Settings.tsx";
 import { checkoutWait, CLI_LABELS, CLIS, conversationName, MODE_LIMITS, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
@@ -155,8 +152,6 @@ export function App() {
 	const [attachErrors, setAttachErrors] = useState<Record<string, string>>({});
 	const [saving, setSaving] = useState<Record<string, number>>({});
 	const [dragging, setDragging] = useState<string | null>(null);
-	// M9a: File → Defaults….
-	const [defaultsOpen, setDefaultsOpen] = useState(false);
 	const know = (cli: Cli, status: AuthStatus) => setAgents((all) => ({ ...all, [cli]: status }));
 	/** A login or a start said whether the agent is signed in; its version is still the one read before. */
 	const connect = (cli: Cli, signedIn: boolean) => setAgents(({ [cli]: was, ...rest }) => ({ ...rest, [cli]: { signedIn, ...(was?.version ? { version: was.version } : {}) } }));
@@ -193,14 +188,11 @@ export function App() {
 	// Sessions being switched to another agent; checked synchronously, unlike React state, so a second
 	// switch before a re-render does nothing.
 	const switching = useRef(new Set<string>());
-	// Builds: the plan whose Build is starting, each Build's review, and the setup-command dialog.
+	// Builds: the plan whose Build is starting, and each Build's review.
 	const [approving, setApproving] = useState<string>();
 	// Why the last approval was refused, and of which plan: Home's card shows it only under its own plan.
 	const [approveError, setApproveError] = useState<{ plan: string; text: string }>();
 	const [reviews, setReviews] = useState<Record<string, ReviewState>>({});
-	const [setup, setSetup] = useState<{ open: boolean; error?: string }>({ open: false });
-	// The MCP Servers dialog (row 43): the list from main, undefined while it loads.
-	const [mcp, setMcp] = useState<{ open: boolean; servers?: McpServerView[]; allowed: string[]; error?: string }>({ open: false, allowed: [] });
 	const busyBuilds = useRef(new Set<string>());
 	// Plan changes: each proposal delivered once, by Build and time; the plan Read revision opens; docs setup.
 	const deliveries = useRef(new Set<string>());
@@ -405,16 +397,15 @@ export function App() {
 	const objects: ComposerObjects = { items: objectItems, snapshot: (kind, id) => window.lokkit.snapshot(kind, id) };
 
 	/**
-	 * M11b: the / list's actions: each opens the UI its menu item opens, with its own dialog and confirmations,
-	 * and sends nothing. A worker's Chat tab offers Attach Files… only: the WorkerModal holds focus.
+	 * M11b: the / list's actions: each opens existing UI, the project's settings on their page, and sends nothing. A worker's Chat tab offers Attach Files… only: the WorkerModal holds focus.
 	 */
 	const actionsFor = (key: string, worker: boolean): ComposerAction[] => [
 		{ id: "attach", run: () => void pickFor(key) },
 		...(worker ? [] : [
 			{ id: "plans", run: showPlans },
-			{ id: "defaults", run: () => setDefaultsOpen(true) },
-			{ id: "setup", run: () => setSetup({ open: true }) },
-			{ id: "mcp", run: () => void openMcpServers() },
+			{ id: "defaults", run: () => openSettings("defaults") },
+			{ id: "setup", run: () => openSettings("builds") },
+			{ id: "connections", run: () => openSettings("connections") },
 		] satisfies ComposerAction[]),
 	];
 
@@ -761,17 +752,6 @@ export function App() {
 		setFocusStart((n) => n + 1);
 	}
 
-	/** M9a: the Defaults dialog's Save. Resolves to the server's refusal; success closes it, and the state push shows the new defaults. */
-	/** This tab's project, as the settings requests name it. */
-	const ownKey = async () => (await window.lokkit.recentProjects()).selected ?? "";
-
-	async function saveDefaults(next: DefaultsValue): Promise<string | undefined> {
-		const result = await window.lokkit.setDefaults(await ownKey(), next);
-		if (!result.ok) return result.error;
-		setDefaultsOpen(false);
-		return undefined;
-	}
-
 	// Continues a past thread in a new tab, its earlier messages above. Main runs the launch checks and refuses a thread
 	// that's already open, in this tab or another.
 	async function resumeThread(id: string) {
@@ -1018,32 +998,6 @@ export function App() {
 		}
 	}
 
-	async function saveSetupCommand(command: string) {
-		setSetup({ open: true });
-		const result = await window.lokkit.setSetupCommand(await ownKey(), command);
-		// Cancel in the main process's confirmation leaves the dialog open, with the text as typed.
-		setSetup(result.ok ? { open: false } : { open: true, ...(result.canceled ? {} : { error: result.error }) });
-	}
-
-	async function openMcpServers() {
-		setMcp({ open: true, allowed: [] });
-		const result = await window.lokkit.getConnections(await ownKey());
-		// Closed while loading: it stays closed.
-		setMcp((m) => (!m.open ? m : result.ok ? { open: true, servers: result.servers, allowed: result.allowed } : { open: true, servers: [], allowed: [], error: result.error }));
-	}
-
-	async function saveMcpAllowlist(names: string[]) {
-		setMcp(({ error: _, ...m }) => m);
-		const key = await ownKey();
-		let result: McpAllowlistResult = { ok: true, mcpAllowlist: [...mcp.allowed] };
-		// One request, and one confirmation, for each tick that changed.
-		for (const name of new Set([...mcp.allowed, ...names])) {
-			if (result.ok && names.includes(name) !== mcp.allowed.includes(name)) result = await window.lokkit.setConnection(key, name, names.includes(name) ? "one" : "off");
-		}
-		// Cancel in the main process's confirmation leaves the dialog open, with the ticks as they were.
-		setMcp((m) => (result.ok ? { open: false, allowed: [] } : result.canceled ? m : { ...m, error: result.error }));
-	}
-
 	// A new plan from a running session shows in its header: "Plan saved: <title>".
 	function onProjectState(next: ProjectStateView) {
 		// M10a: no agent starts on open. The most recently active conversation is selected as a past thread, or nothing.
@@ -1157,12 +1111,8 @@ export function App() {
 			// M10b: F6 and ⇧F6 do nothing while the WorkerModal is open.
 			case "focus-threads": return current.current.modal ? undefined : showThreads();
 			case "focus-plans": return current.current.modal ? undefined : showPlans();
-			case "setup-command": return current.current.project ? setSetup({ open: true }) : setError("Open a project first, then set its Build setup command.");
-			case "mcp-servers": return current.current.project ? void openMcpServers() : setError("Open a project first, then choose its MCP servers.");
-			case "defaults": return current.current.project ? setDefaultsOpen(true) : setError("Open a project first, then set its defaults.");
 			case "returned": return onReturned(command.awayMs);
 			case "docs-init": return void initDocs();
-			case "snippets": return current.current.project ? openSettings("snippets") : setError("Open a project first, then open your snippets.");
 			case "save-snippet": {
 				if (!current.current.project) return setError("Open a project first, then save a snippet.");
 				const key = snippetTarget();
@@ -1755,9 +1705,6 @@ export function App() {
 				onTab={openWorkerTab} onClose={() => setModal(undefined)}>
 				{workerModal?.panel}
 			</WorkerModal>
-			<SetupCommandDialog open={setup.open} value={state.setupCommand ?? ""} error={setup.error} onSave={saveSetupCommand} onClose={() => setSetup({ open: false })} />
-			<DefaultsDialog open={defaultsOpen} defaults={state.defaults ?? {}} lists={state.models ?? {}} connected={connected} missing={missing} checking={checking} onSave={saveDefaults} onClose={() => setDefaultsOpen(false)} />
-			<McpServersDialog open={mcp.open} servers={mcp.servers} allowed={mcp.allowed} error={mcp.error} onSave={saveMcpAllowlist} onClose={() => setMcp({ open: false, allowed: [] })} />
 			{plansOpen && (
 				// M10b: the read-only library. A plan opens its planner's Plan tab; "Open its Build" opens the Build; no Approve here.
 				<PlansPane state={state} needing={needingPlans} {...(conversation !== undefined ? { conversation } : {})} overlay={plansOverlay} onClose={() => setPlansOpen(false)}

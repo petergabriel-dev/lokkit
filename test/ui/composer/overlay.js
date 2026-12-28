@@ -34,7 +34,7 @@ async page => {
 
   // The rows ask main: a tab, Stop (pressed until main answers), a recent by key or its idle tab, Open another project.
   await page.getByRole("button", { name: "Stop agents in harbor", exact: true }).click();
-  await page.getByRole("button", { name: "Stop agents in harbor", exact: true }).click();
+  await page.getByRole("button", { name: "Stop agents in harbor", exact: true }).click({ force: true });
   check("Stop once, then it reads pressed", [await calls(), await page.getByRole("button", { name: "Stop agents in harbor" }).getAttribute("aria-disabled")], [[["stop", 7]], "true"]);
   await page.locator(".overlay-row", { hasText: "field-recorder" }).click();
   await page.locator(".overlay-row", { hasText: "quarry" }).click();

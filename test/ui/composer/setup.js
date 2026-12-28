@@ -166,8 +166,8 @@ async page => {
   await load("empty&signedout=claude,codex");
   await press("Set up an agent", 200); await menu("new-conversation");
   check("⌘T leaves it, for the field", [await title(), await field.evaluate((el) => el === document.activeElement)], [[], true]);
-  await press("Set up an agent", 200); await menu("defaults");
-  check("Defaults… leaves it, for its dialog", [await title(), await page.locator("dialog[open]").count(), await page.locator("dialog[open]").isVisible()], [[], 1, true]);
+  await press("Set up an agent", 200); await menu("save-snippet");
+  check("Save as Snippet… leaves it, for Settings", [await title(), await page.locator(".settings h1").textContent(), await page.locator(".settings-snippet").isVisible()], [["Snippets"], "Snippets", true]);
 
   // ── The suggestions ──
   await load("empty");

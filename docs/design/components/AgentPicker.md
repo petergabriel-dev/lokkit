@@ -16,7 +16,7 @@ One button that opens one pane to choose the agent, its model and its effort, wi
 | The three selects in a plan suggestion ([Chat, PlanHandoff](Chat.md#planhandoff-m9a)) | "Plan with" and the bordered button |
 | The three selects in `ApproveBuild` ([PlansPane](PlansPane.md)), in the chat, the plan's card and the planner's Plan tab | "Build with" and the bordered button; "Suggested by the planner: …" stays under it |
 
-The DefaultsDialog and a planner's own header keep their selects.
+[Settings](Settings.md) → Defaults and a planner's own header keep their selects.
 
 ## The button
 

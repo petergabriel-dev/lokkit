@@ -610,7 +610,7 @@ const MCP_SERVERS = {
 	claude: { github: { type: "stdio", command: "/usr/local/bin/gh-mcp", env: { TOKEN: "ENV-SECRET" } }, docs: { type: "http", url: "https://docs.example/mcp", headers: { A: "HEADER-SECRET" } } },
 	codex: [{ name: "github", transport: { type: "stdio", command: "/opt/gh-mcp", args: ["ARG-SECRET"] } }],
 };
-const MCP_CHANGED = "Your MCP servers or this project's list changed while the confirmation was open, so nothing was saved. Open MCP Servers again.";
+const MCP_CHANGED = "Your MCP servers or this project's list changed while the confirmation was open, so nothing was saved. Try again.";
 
 test("invariants 1 and 10, row 43: the allowlist is saved only after the main-process confirmation, which names each new server", async (t) => {
 	const { project, store, actions, log, shown, state, count } = await fixture(t);

@@ -595,14 +595,9 @@ export type MenuCommand =
 	| { type: "toggle-plans" }
 	| { type: "focus-threads" }
 	| { type: "focus-plans" }
-	| { type: "setup-command" }
-	| { type: "mcp-servers" }
-	/** M9a: File → Defaults…, the project's Home and planner defaults. */
-	| { type: "defaults" }
 	/** M11a: File → Attach Files…, the native file dialog for the active Composer. */
 	| { type: "attach" }
-	/** M11c: File → Snippets…, and Save as Snippet… with the active Composer's text. */
-	| { type: "snippets" }
+	/** M11c: File → Save as Snippet…, with the active Composer's text. */
 	| { type: "save-snippet" }
 	/** L16: Edit → Undo and Redo, for the field with focus: the Composer keeps its own history. */
 	| { type: "undo" }
@@ -638,8 +633,6 @@ export interface ProjectStateView {
 	builds: BuildView[];
 	/** Each agent's last reported model list (M8b), for the selects beside Approve Build. Agent-written: plain text. */
 	models?: { [K in Cli]?: ModelOption[] };
-	/** Run in each new Build worktree, outside any sandbox. Only the user sets it, in Lokkit. */
-	setupCommand?: string;
 	/** What Home and a planner start with (M9a). Only the user sets them, in Lokkit. */
 	defaults?: Defaults;
 	/** The project has no `docs/engineering/manifest.json`: Lokkit offers to set up its engineering docs. */
@@ -1289,7 +1282,7 @@ export interface CodexServer {
 	name: string;
 	transport: Readonly<Record<string, unknown>>;
 }
-/** What the MCP Servers dialog shows of a server. */
+/** What Settings → Connections shows of a server. */
 export interface McpServerView {
 	name: string;
 	clis: Cli[];
@@ -2250,7 +2243,7 @@ export function parseSnippetRemove(value: unknown): { name: string; revision: st
 	const r = record(value, ["name", "revision"]);
 	return r && snippetName(r.name) && revision(r.revision) ? { name: r.name, revision: r.revision } : null;
 }
-/** M11c: the native dialog before a snippet is deleted (SnippetsDialog's words). The name is the server's, checked. */
+/** M11c: the native dialog before a snippet is deleted (Settings.md's words). The name is the server's, checked. */
 export function snippetDeleteConfirmation(name: string): Confirmation {
 	return { message: `Delete the snippet ${shown(name, 64)}?`, detail: "Lokkit keeps its file in the snippets folder's .deleted folder.", confirm: "Delete" };
 }

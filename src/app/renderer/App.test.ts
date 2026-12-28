@@ -16,15 +16,12 @@ test("a waiting proposal is delivered once, with no click, and its planner's ses
 	assert.ok(app.includes("onRedeliver: () => deliverPlanChange(build, true)"), "Send to planner again is the only retry");
 });
 
-test("the plan-change buttons, docs setup and MCP servers reach their actions", () => {
+test("the plan-change buttons and docs setup reach their actions", () => {
 	for (const call of [
 		"window.lokkit.approveRevision(build.id, planId)",
 		"window.lokkit.dismissPlanChange(build.id)",
 		"window.lokkit.initDocs()",
 		'case "docs-init": return void initDocs();',
-		'case "mcp-servers": return current.current.project ? void openMcpServers() : setError("Open a project first, then choose its MCP servers.");',
-		"window.lokkit.getConnections(await ownKey())",
-		'window.lokkit.setConnection(key, name, names.includes(name) ? "one" : "off")',
 		// M10b: Read revision opens the Build's WorkerModal on Plan & tasks.
 		'onReadRevision: () => openWorker({ kind: "build", build: build.id }, "tasks"),',
 	]) assert.ok(app.includes(call), call);
@@ -672,37 +669,6 @@ test("M9a T9: a planner Home opened joins the list without focus; a past convers
 	assert.doesNotMatch(read("./app.css") + read("./tokens.css"), /-{2}(color-|text-(xs|sm|md|lg)\b|radius-[12]\b|font-ui\b|space-inset\b|mode-(color|tint)\b|slate-|blue-)/);
 });
 
-test("M9a T10: the Defaults dialog: two fieldsets of Agent, Model and Effort with Lokkit's labels; Not set; not signed in; Save until changed; no confirmation", async () => {
-	const { render } = await import("./render.ts");
-	const { DefaultsDialog } = await import("./DefaultsDialog.tsx");
-	const noop = () => {};
-	const lists = { codex: [{ id: "gpt-6", label: "GPT-6", efforts: ["low", "high"] }], claude: [{ id: "opus", label: "Opus", efforts: [] }] };
-	const html = render(DefaultsDialog, { open: false, defaults: { planner: { cli: "codex", model: "gpt-6", effort: "high" } }, lists, connected: ["codex"], onSave: async () => undefined, onClose: noop });
-	assert.match(html, /^<dialog class="dialog" aria-labelledby="([^"]+)"><form class="dialog-form"><h2 id="\1" class="dialog-title">Defaults<\/h2>/);
-	assert.deepEqual([...html.matchAll(/<legend class="defaults-legend">(\w+)<\/legend>/g)].map((m) => m[1]), ["Conversations", "Planner"]);
-	assert.equal([...html.matchAll(/<label class="picker-label" for="([^"]+)">(?:Agent|Model|Effort)<\/label><select id="\1" class="picker-select"/g)].length, 6);
-	const [home, planner] = html.split('<fieldset class="defaults-row"').slice(1);
-	// Home has no default: Not set, and its Model and Effort disabled. An agent not signed in is still listed, marked.
-	assert.match(home!, /<option value="" selected="">Not set<\/option><option value="claude">Claude Code \(not signed in\)<\/option><option value="codex">Codex<\/option>/);
-	assert.equal([...home!.matchAll(/class="picker-select" disabled="">/g)].length, 2);
-	// Planner: the saved choice selected, with Lokkit's labels.
-	assert.match(planner!, /<option value="codex" selected="">Codex<\/option>/);
-	assert.match(planner!, /<option value="">Default model<\/option><option value="gpt-6" selected="">GPT-6<\/option>/);
-	assert.match(planner!, /<option value="">Default effort<\/option><option value="low">low<\/option><option value="high" selected="">high<\/option>/);
-	assert.match(html, /A new conversation starts with these\. A planner uses them unless you pick others on the card\. Choosing on the card also updates Planner\./);
-	assert.match(html, /<button type="button" class="button button-small">Cancel<\/button><button type="submit" class="button button-small" disabled="" aria-busy="false">Save<\/button>/);
-	const source = read("./DefaultsDialog.tsx");
-	assert.ok(source.includes('{saving ? "Saving…" : "Save"}') && source.includes("aria-busy={saving || undefined}"));
-	assert.ok(source.includes('{error && <p className="error defaults-error" role="alert">{error}</p>}'));
-	assert.doesNotMatch(source, /confirm\(|style=|dangerouslySetInnerHTML|window\.lokkit/);
-	// App: File → Defaults… opens it; Save goes through settings:defaults.
-	assert.ok(read("../main/main.ts").includes('{ label: "Defaults…", click: toFocused({ type: "defaults" }) },'));
-	assert.ok(app.includes('case "defaults": return current.current.project ? setDefaultsOpen(true) :'));
-	assert.ok(app.includes("const result = await window.lokkit.setDefaults(await ownKey(), next);"));
-	for (const selector of [".defaults-row", ".defaults-legend", ".defaults-fields", ".defaults-field", ".defaults-error"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
-	assert.match(rule(".defaults-fields"), /flex-wrap: wrap;/);
-});
-
 test("M10b T11: a worker never takes the centre: rows open the WorkerModal on the tab asked for; only conversations are selected, drawn or cycled", () => {
 	assert.doesNotMatch(app, /const openThread =|const openReview =/, "M9b's routes into the centre are gone");
 	const open = app.slice(app.indexOf("const openWorker = (worker: ModalWorker, tab?: WorkerTab) => {"), app.indexOf("/**\n\t * M10b: a Reply goes"));
@@ -877,7 +843,7 @@ test("onboarding: one record per agent, from which the signed-in, missing and ch
 	assert.doesNotMatch(app, /setConnected|setMissing/);
 	const { agentOption } = await import("./labels.ts");
 	assert.equal(agentOption("codex", [], [], ["codex"]), "Codex", "no mark while it's being checked");
-	assert.equal(app.match(/checking=\{checking\}/g)?.length, 3, "every picker");
+	assert.equal(app.match(/checking=\{checking\}/g)?.length, 2, "every picker");
 	// Check again asks for a new search, and tells not found from not signed in; an agent installed since starts over.
 	const check = app.slice(app.indexOf("async function checkSignIn(cli: Cli, afresh = false) {"), app.indexOf("async function switchSession("));
 	assert.ok(check.includes("await window.lokkit.authStatus(cli, true)"));
@@ -1087,39 +1053,6 @@ test("M9c T7: a return gathers Home's open rows after the away time (5 minutes u
 	assert.doesNotMatch(handler, /setError|lokkit\.send\(|history\(/, "nothing shown for a skip, nothing sent or logged but the one request");
 	// Hooks stay above App's early return: onReturned is a plain function, not a hook.
 	assert.doesNotMatch(handler, /use[A-Z]\w*\(/);
-});
-
-test("M9c T7: the Defaults dialog's What now? row: Away time with its help, the saved value, its error, and Save sends it with the roles", async () => {
-	const { render } = await import("./render.ts");
-	const { AWAY_HELP, DefaultsDialog } = await import("./DefaultsDialog.tsx");
-	const { AWAY_ERROR, parseAway } = await import("./Settings.tsx");
-	const noop = () => {};
-	const props = (defaults: object) => ({ open: false, defaults, lists: {}, connected: [], onSave: async () => undefined, onClose: noop });
-	const unset = render(DefaultsDialog, props({}));
-	assert.deepEqual([...unset.matchAll(/<legend class="defaults-legend">([^<]+)<\/legend>/g)].map((m) => m[1]), ["Conversations", "Planner", "What now?"]);
-	const input = unset.match(/<label class="picker-label" for="([^"]+)">Away time \(minutes\)<\/label><input id="\1" class="dialog-input defaults-away"([^>]*)\/>/);
-	assert.ok(input, "a visible label for the input");
-	for (const attr of ['name="awayMinutes"', 'autoComplete="off"', 'type="number"', 'inputMode="numeric"', 'min="1"', 'max="240"', 'step="1"', 'placeholder="5"', `aria-describedby="${input[1]}-help"`, 'value=""']) {
-		assert.ok(input[2]!.includes(attr), attr);
-	}
-	assert.doesNotMatch(input[2]!, /aria-invalid/);
-	assert.ok(unset.includes(`<p id="${input[1]}-help" class="muted dialog-help">${AWAY_HELP.replace(/'/g, "&#x27;")}</p>`));
-	assert.doesNotMatch(unset, /role="alert"/);
-	// The saved value shows.
-	assert.match(render(DefaultsDialog, props({ awayMinutes: 12 })), /class="dialog-input defaults-away"[^>]* value="12"\/>/);
-	// What the field's text saves as: empty is unset; 1 to 240 whole; anything else is the error.
-	assert.deepEqual(["", " ", "1", "5", "240", " 30 "].map(parseAway), [undefined, undefined, 1, 5, 240, 30]);
-	for (const bad of ["0", "241", "2.5", "-1", "1e2", "abc", "5 5"]) assert.equal(parseAway(bad), null, bad);
-	assert.equal(AWAY_ERROR, "Enter a whole number of minutes from 1 to 240.");
-	const source = read("./DefaultsDialog.tsx");
-	assert.ok(source.includes('{invalid && <p id={`${awayId}-error`} className="error defaults-error" role="alert">{AWAY_ERROR}</p>}'));
-	assert.ok(source.includes("aria-invalid={invalid || undefined}"));
-	assert.ok(source.includes("aria-describedby={invalid ? `${awayId}-help ${awayId}-error` : `${awayId}-help`}"));
-	assert.ok(source.includes("disabled={unchanged || invalid || saving}"), "an error disables Save");
-	assert.ok(source.includes("if (minutes !== undefined) next.awayMinutes = minutes;"), "Save sends the away time with the roles, in one settings:defaults");
-	assert.ok(app.includes("const result = await window.lokkit.setDefaults(await ownKey(), next);"));
-	assert.match(rule(".defaults-away"), /width: 8ch;/);
-	assert.match(rule(".defaults-away:focus-visible"), /outline-offset: 2px;/);
 });
 
 test("M10a T14: a conversation's header shows its name and limits, its agent once it has no picker, and the checkout chip in words when it holds or waits; a planner's and a Build's are unchanged", async () => {
@@ -1635,13 +1568,13 @@ test("M11a T9: the @ list is a float pane, solid under Reduce transparency; the 
 	assert.ok(app.includes("const mentionsFor = (id?: string): ComposerMentions => ({ search: (query) => window.lokkit.searchFiles(query, id) });"));
 });
 
-test("M11b T7: the / list's actions open the menu's own UI and send nothing; a worker's Chat tab gets Attach Files… only; @ lists what the window shows", () => {
+test("M11b T7: the / list's actions open existing UI, the settings' sections among it, and send nothing; a worker's Chat tab gets Attach Files… only; @ lists what the window shows", () => {
 	const actions = app.slice(app.indexOf("const actionsFor = (key: string, worker: boolean): ComposerAction[] => ["), app.indexOf("];", app.indexOf("const actionsFor")));
 	assert.ok(actions.includes('{ id: "attach", run: () => void pickFor(key) },\n\t\t...(worker ? [] : ['));
 	assert.ok(actions.includes('{ id: "plans", run: showPlans },'));
-	assert.ok(actions.includes('{ id: "defaults", run: () => setDefaultsOpen(true) },'));
-	assert.ok(actions.includes('{ id: "setup", run: () => setSetup({ open: true }) },'));
-	assert.ok(actions.includes('{ id: "mcp", run: () => void openMcpServers() },'));
+	assert.ok(actions.includes('{ id: "defaults", run: () => openSettings("defaults") },'));
+	assert.ok(actions.includes('{ id: "setup", run: () => openSettings("builds") },'));
+	assert.ok(actions.includes('{ id: "connections", run: () => openSettings("connections") },'));
 	assert.doesNotMatch(actions, /window\.lokkit\.(send|startSession|sendParts|startParts)/);
 	assert.ok(app.includes('objects={objects} actions={actionsFor(session.key, session.mode !== "home" || build !== undefined)}'), "a planner's or Build's panel is a worker's");
 	assert.equal(app.split("panelFor(session, true, true)").length - 1, 2, "a planner's and a Build's Chat tab draw the panel in window mode");
@@ -1651,9 +1584,7 @@ test("M11b T7: the / list's actions open the menu's own UI and send nothing; a w
 	assert.ok(app.includes("snapshot: (kind, id) => window.lokkit.snapshot(kind, id)"));
 });
 
-test("M11c review: with no project, Snippets… and Save as Snippet… say to open one first, and open nothing later", () => {
-	assert.ok(app.includes('case "snippets": return current.current.project ? openSettings("snippets") :'));
-	assert.ok(app.includes('setError("Open a project first, then open your snippets.");'));
+test("M11c review: with no project, Save as Snippet… says to open one first, and opens nothing later", () => {
 	assert.ok(app.includes('case "save-snippet": {\n\t\t\t\tif (!current.current.project) return setError("Open a project first, then save a snippet.");'));
 });
 
@@ -1664,8 +1595,7 @@ test("L30: an agent whose program wasn't found reads (not found), one signed out
 	const { agentOption } = await import("./labels.ts");
 	assert.deepEqual([agentOption("claude", [], ["claude"]), agentOption("claude", []), agentOption("codex", ["codex"], ["claude"])], ["Claude Code (not found)", "Claude Code (not signed in)", "Codex"]);
 	assert.deepEqual(pickerAgents(["codex"], ["claude"]).map((a) => a.note), ["Not found", undefined]);
-	const dialog = read("./DefaultsDialog.tsx");
-	assert.ok(dialog.includes("{agentOption(c, connected, missing, checking)}"));
+	assert.ok(read("./Settings.tsx").includes("agentOption("));
 	// Only a signed-out start offers sign-in; a missing program's refusal has none.
 	assert.ok(app.includes("...(result.signedOut ? { signIn: cli } : {})"));
 });
@@ -1701,12 +1631,6 @@ test("L29: End planner ends only the planner asked for, once; ⌘W, Escape and C
 	const menu = app.slice(app.indexOf("\t\t\t\tmenu: (\n\t\t\t\t\t<PlannerActions"), app.indexOf("status: <PlannerEnded"));
 	assert.ok(menu.includes("onEnd={() => void endPlanner(thread)}"), "the button is in \"…\"");
 	assert.ok(app.includes("onTab={openWorkerTab} onClose={() => setModal(undefined)}>"));
-});
-
-test("L33: the MCP servers dialog's warning names conversations, planners and Builds", async () => {
-	const [{ McpServersDialog }, { render }] = await Promise.all([import("./McpServersDialog.tsx"), import("./render.ts")]);
-	const html = render(McpServersDialog, { open: true, servers: [], allowed: [], onSave: () => {}, onClose: () => {} });
-	assert.ok(html.includes("Servers you tick run outside the agent&#x27;s sandbox with your permissions, in conversations, planners and Builds, and can write wherever you can."));
 });
 
 const PLAN_A = { id: "p-aaaaaaaaaaaa", thread: "t1", title: "Add the picker", status: "draft" as const, sha256: "a".repeat(64), bytes: 10, taskCount: 2, createdAt: "2026-12-26T00:00:00.000Z" };

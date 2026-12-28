@@ -5,10 +5,7 @@ import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { ObjectKind } from "../../../src/app/main/policy.ts";
 import { AppHarness, install, installStrip, OverlayHarness, StripHarness } from "./app.tsx";
-import { Composer, editStep, Transcript, type FieldHandle } from "../../../src/app/renderer/Chat.tsx";
-import { SnippetsDialog } from "../../../src/app/renderer/SnippetsDialog.tsx";
-import { snippetsApi } from "./store.ts";
-import { SetupCommandDialog } from "../../../src/app/renderer/SetupCommandDialog.tsx";
+import { Composer, editStep, Transcript } from "../../../src/app/renderer/Chat.tsx";
 import type { Draft } from "../../../src/app/renderer/draft.ts";
 
 const page = window as any;
@@ -49,7 +46,7 @@ const revision = (name: string) => page.snippetRevision[name] ?? (name === "revi
 const snippets = {
 	list: () => new Promise<any>((resolve) => setTimeout(() => resolve({
 		ok: true, folder: "/data/snippets", skipped: [],
-		snippets: Object.keys(page.snippetText).sort().map((name) => ({ name, revision: revision(name), size: 1 })),
+		snippets: Object.keys(page.snippetText).sort().map((name) => ({ name, revision: revision(name), size: 1, start: "" })),
 	}), params.has("slow") ? 500 : 10)),
 	read: async (name: string): Promise<any> => (page.snippetText[name] === undefined ? { ok: false, error: "gone" } : { ok: true, name, revision: revision(name), text: page.snippetText[name] }),
 };
@@ -86,7 +83,7 @@ function Harness() {
 			}}
 			snippets={snippets} {...(held ? {} : { commands })}
 			mentions={{ search }} skills={{ agent: "Claude Code", list: async () => ({ ok: true, skills }) }} objects={{ items, snapshot }}
-			actions={[{ id: "attach", run: () => page.ran.push("attach") }, { id: "defaults", run: () => page.ran.push("defaults") }, { id: "mcp", run: () => page.ran.push("mcp") }]} />
+			actions={[{ id: "attach", run: () => page.ran.push("attach") }, { id: "defaults", run: () => page.ran.push("defaults") }, { id: "connections", run: () => page.ran.push("connections") }]} />
 	);
 }
 
@@ -109,36 +106,17 @@ function Gallery() {
 		</div>
 	);
 }
-// M11c T7: `?dialog` puts the SnippetsDialog over a Composer holding a draft with pills, on store.ts;
-// window.menu("snippets" | "save-snippet") stands in for the File menu.
-if (params.has("dialog")) page.store.set("standup", { text: "Yesterday:\nToday:", revision: "r0".padEnd(32, "0") });
-function DialogHarness() {
-	const [draft, setDraft] = useState<Draft>(seed);
-	const [ui, setUi] = useState<{ open: boolean; text?: string; request: number }>({ open: false, request: 0 });
-	const field = useRef<FieldHandle>(null);
-	page.draft = draft;
-	page.setDraft = setDraft;
-	page.menu = (type: string) => setUi((now) => type === "snippets" ? { open: true, request: now.request + 1 } : { open: true, text: field.current?.snippetText() ?? "", request: now.request + 1 });
-	return (
-		<>
-			<Composer agent="Claude Code" status="idle" draft={draft} onDraft={setDraft} fieldRef={field} onStop={() => {}} onSend={() => {}}
-				onSaveSnippet={(text) => setUi((now) => ({ open: true, text, request: now.request + 1 }))} />
-			<SnippetsDialog open={ui.open} {...(ui.text !== undefined ? { initialText: ui.text } : {})} request={ui.request} snippets={snippetsApi} onClose={() => setUi((now) => ({ open: false, request: now.request }))} />
-		</>
-	);
-}
-
-// L15, L16: `?edit` puts the Build setup command dialog and a plain field beside the Composer; window.editMenu
-// stands in for Edit → Undo and Redo, window.openSetup for File → Build Setup Command….
+// L15, L16: `?edit` puts a native dialog, which gives the focus back as it closes, and a plain field beside the
+// Composer; window.editMenu stands in for Edit → Undo and Redo, window.openDialog for what opens a dialog.
 function EditHarness() {
-	const [open, setOpen] = useState(false);
+	const dialog = useRef<HTMLDialogElement>(null);
 	page.editMenu = editStep;
-	page.openSetup = () => setOpen(true);
+	page.openDialog = () => dialog.current!.showModal();
 	return (
 		<>
 			<Composer agent="Claude Code" status="idle" onStop={() => {}} onSend={() => {}} />
 			<textarea id="plain" />
-			<SetupCommandDialog open={open} value="" onSave={() => {}} onClose={() => setOpen(false)} />
+			<dialog ref={dialog}><input /><button onClick={() => dialog.current!.close()}>Cancel</button></dialog>
 		</>
 	);
 }
@@ -147,4 +125,4 @@ if (params.has("gallery") || params.has("app") || params.has("strip") || params.
 if (params.has("app")) install();
 // Project tabs: `?strip` and `?overlay` (app.tsx), with the strip page's styles.
 if (params.has("strip") || params.has("overlay")) await installStrip(params.has("overlay"));
-createRoot(document.getElementById("root")!).render(params.has("strip") ? <StripHarness /> : params.has("overlay") ? <OverlayHarness /> : params.has("app") ? <AppHarness /> : params.has("gallery") ? <Gallery /> : params.has("edit") ? <EditHarness /> : params.has("dialog") ? <DialogHarness /> : <Harness />);
+createRoot(document.getElementById("root")!).render(params.has("strip") ? <StripHarness /> : params.has("overlay") ? <OverlayHarness /> : params.has("app") ? <AppHarness /> : params.has("gallery") ? <Gallery /> : params.has("edit") ? <EditHarness /> : <Harness />);
