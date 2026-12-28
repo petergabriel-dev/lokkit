@@ -1883,6 +1883,15 @@ fieldset.settings-part {
 	margin-left: auto;
 }
 
+/* A line under a list, and its button. */
+.settings-under {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-1) var(--space-4);
+}
+
 .settings-folder {
 	display: flex;
 	align-items: center;

@@ -22,6 +22,8 @@ async page => {
   const states = [
     ["general", "", "general"],
     ["general-on", "", "general", async () => { await page.evaluate(() => window.lk.tell({ appearance: "dark", keepAwake: true, quiet: [], error: "Lokkit couldn't read your settings, so it's using the start values. Your next change replaces the file." })); }],
+    ["notifications", "", "notifications"],
+    ["notifications-off", "", "notifications", async () => { await page.evaluate(() => { window.lk.tell({ appearance: "system", keepAwake: false, quiet: ["needs", "plan"] }); window.lk.answers.openLink = { ok: false, error: "Your Mac couldn't open that." }; }); await button("Open macOS settings for notifications").click(); }],
     ["agents", "signedout=codex", "agents"],
     ["agents-help", "signedout=claude&missing=codex", "agents", () => button("How to install Codex").click()],
     ["connections", "", "connections"],

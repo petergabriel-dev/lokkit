@@ -13,13 +13,13 @@ import inspector from "node:inspector";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-	ATTACHMENT_LIMITS, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseNoteAction, parseSwitchMenu, parseTabId, parseTabReport, parseThumb, refused, REFUSED, STRIP_HEIGHT, switchMenuItems,
+	ATTACHMENT_LIMITS, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, OUTSIDE_LINKS, parseNoteAction, parseOutsideLink, parseSwitchMenu, parseTabId, parseTabReport, parseThumb, refused, REFUSED, STRIP_HEIGHT, switchMenuItems,
 	START_SETTINGS, viewOptions, WINDOW_METHODS, windowOptions, withoutTelemetry,
 	type AppSettings, type AttachmentKind, type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type WindowMethod,
 } from "./policy.ts";
 import { parseCopy } from "./copy.ts";
 import type { InitResult } from "./api.ts";
-import { Notifier } from "./notify.ts";
+import { Notifier, SWITCH_OF, type NotifyEvent } from "./notify.ts";
 import { Opening, type RecentProjects } from "./opening.ts";
 import { Peer, processPort } from "./rpc.ts";
 import type { Orphan, RecentProject } from "./store.ts";
@@ -187,9 +187,9 @@ async function startServer(): Promise<string | undefined> {
 	});
 	// A Build or (M9b) planner event, as Lokkit's own text: only for a project in a tab, open or closed.
 	peer.on("notify", (payload) => {
-		const { project, body } = payload as { project: string; body: string };
+		const { project, kind, body } = payload as NotifyEvent;
 		if (!tabs.byProject(project)) return;
-		notifier.post(body, () => showProject(project), project);
+		notifier.post(body, () => showProject(project), project, settings.quiet.includes(SWITCH_OF[kind]));
 	});
 	// The server asks; the user answers here, in a native dialog on the one window, its tab selected (invariants 1 and 10).
 	peer.handle("confirm", (params) => {
@@ -855,6 +855,14 @@ function registerIpc(): void {
 		if (!info?.isDirectory()) return { ok: false, error: "The snippets folder isn't there yet. Save a snippet first." };
 		const failed = await shell.openPath(folder);
 		return failed ? { ok: false, error: "Finder couldn't open the snippets folder." } : { ok: true };
+	}));
+
+	// Settings' two links out of Lokkit, by name: only these fixed addresses are opened, never one from a page.
+	ipcMain.handle("settings:link", (event, payload: unknown) => guard<{ ok: true } | { ok: false; error: string }>(() => ({ ok: false, error: "Your Mac couldn't open that." }), async () => {
+		const name = parseOutsideLink(payload);
+		if (!senderTab(event) || name === null) return { ok: false, error: REFUSED };
+		await shell.openExternal(OUTSIDE_LINKS[name]);
+		return { ok: true };
 	}));
 
 	// A command Lokkit shows, copied by its name: web permissions stay refused, and the page never sends the text.

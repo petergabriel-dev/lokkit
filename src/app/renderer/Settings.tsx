@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import type { AppSetting, AppSettingsResult, AppSettingsView, Cli, ConnectionScope, DefaultsResult, McpAllowlistResult, McpServersResult, ProjectSettingsResult, SettingsSection, SetupCommandResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved } from "../main/policy.ts";
+import type { AppSetting, AppSettingsResult, AppSettingsView, Cli, ConnectionScope, DefaultsResult, McpAllowlistResult, McpServersResult, NotifySwitch, OutsideLink, ProjectSettingsResult, SettingsSection, SetupCommandResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved } from "../main/policy.ts";
 import type { RecentProject } from "../main/store.ts";
 import { AgentList, type AgentListProps } from "./Agents.tsx";
 import { Icon, IconButton } from "./Icon.tsx";
@@ -10,6 +10,7 @@ import { changedOutside, cleanName, copyName, deletedOutside, discardQuestion, n
 /** The sections there are, in order (Settings.md). `project`: it shows one project's settings, so it needs a saved one (D14). */
 const SECTIONS: readonly { id: SettingsSection; label: string; project?: boolean }[] = [
 	{ id: "general", label: "General" },
+	{ id: "notifications", label: "Notifications" },
 	{ id: "agents", label: "Agents" },
 	{ id: "connections", label: "Connections", project: true },
 	{ id: "defaults", label: "Defaults", project: true },
@@ -70,6 +71,8 @@ export interface SettingsProps {
 	/** The whole app's settings; undefined until they're read. */
 	app: AppSettingsView | undefined;
 	onSet(setting: AppSetting): Promise<AppSettingsResult>;
+	/** Opens one of Lokkit's fixed links outside it. */
+	onLink(name: OutsideLink): Promise<{ ok: true } | { ok: false; error: string }>;
 	agents: Omit<AgentListProps, "rest">;
 	project: ProjectSettingsApi;
 	snippets: SnippetsApi;
@@ -80,7 +83,7 @@ export interface SettingsProps {
 }
 
 /** The Settings page (Settings.md): it covers the project, which stays mounted and running behind it. */
-export function Settings({ section, projects, error, projectKey, onSection, onProject, onClose, app, onSet, agents, project, snippets, snippetText, hold }: SettingsProps) {
+export function Settings({ section, projects, error, projectKey, onSection, onProject, onClose, app, onSet, onLink, agents, project, snippets, snippetText, hold }: SettingsProps) {
 	const nav = useRef<HTMLElement>(null);
 	const listed = SECTIONS.filter((s) => !s.project || !projects || projects.length > 0);
 	const shown = listed.find((s) => s.id === section) ?? listed[0]!;
@@ -129,6 +132,7 @@ export function Settings({ section, projects, error, projectKey, onSection, onPr
 				<div className="settings-body" key={shown.project ? `${shown.id}:${projectKey}` : shown.id}>
 					<div className="settings-column">
 						{shown.id === "general" && (app ? <GeneralSection {...app} onSet={onSet} /> : <Unread error={undefined} />)}
+						{shown.id === "notifications" && (app ? <NotificationsSection {...app} onSet={onSet} onLink={onLink} /> : <Unread error={undefined} />)}
 						{shown.id === "agents" && <AgentsSection {...agents} />}
 						{shown.id === "snippets" && <SnippetsSection snippets={snippets} initialText={snippetText} hold={hold} />}
 						{shown.project && (projectKey === undefined ? <Unread error={error} /> : shown.id === "connections" ? <ConnectionsSection projectKey={projectKey} api={project} />
@@ -192,7 +196,9 @@ function useSet({ error, onSet }: Pick<AppSectionProps, "error" | "onSet">) {
 			setFailed(undefined);
 			const result = await reached(onSet(setting));
 			if (!result.ok) setFailed(result.error);
+			return result;
 		},
+		setFailed,
 		alert: said && <p className="error" role="alert">{said}</p>,
 	};
 }
@@ -212,6 +218,44 @@ export function GeneralSection({ appearance, keepAwake, ...rest }: AppSectionPro
 					</SettingRow>
 				</ul>
 			</div>
+		</>
+	);
+}
+
+const SWITCHES: readonly { id: NotifySwitch; name: string; line?: string }[] = [
+	{ id: "needs", name: "An agent needs you", line: "It asks you something, stops, or waits for your approval." },
+	{ id: "ready", name: "A Build is ready to review" },
+	{ id: "plan", name: "A plan is ready", line: "Or a planner has replied." },
+	{ id: "merged", name: "A merge you ordered is done" },
+];
+
+export function NotificationsSection({ quiet, onLink, ...rest }: AppSectionProps & Pick<SettingsProps, "onLink">) {
+	const { set, setFailed, alert } = useSet(rest);
+	// One save at a time, each on what is saved by then: the setting is all four switches, and a click changes one.
+	const queue = useRef<Promise<unknown>>(Promise.resolve());
+	const now = useRef(quiet);
+	useEffect(() => void (now.current = quiet), [quiet]);
+	const pick = (id: NotifySwitch, on: boolean) => (queue.current = queue.current.then(async () => {
+		const result = await set({ name: "quiet", value: [...now.current.filter((s) => s !== id), ...(on ? [] : [id])] });
+		if (result.ok) now.current = result.settings.quiet;
+	}));
+	const link = async () => {
+		setFailed(undefined);
+		const result = await reached(onLink("notifications"));
+		if (!result.ok) setFailed(result.error);
+	};
+	return (
+		<>
+			{alert}
+			<Part title="Tell me when" about="Lokkit sends a macOS notification while you're in another app.">
+				<ul>
+					{SWITCHES.map(({ id, name, line }) => <SettingRow key={id} name={name} line={line}><OffOn name={name} on={!quiet.includes(id)} onPick={(on) => pick(id, on)} /></SettingRow>)}
+				</ul>
+				<div className="settings-under">
+					<p className="muted">If none show up, macOS may be blocking them.</p>
+					<button type="button" className="button button-quiet" aria-label="Open macOS settings for notifications" onClick={() => void link()}>Open macOS settings<Icon name="external-link" size="line" /></button>
+				</div>
+			</Part>
 		</>
 	);
 }

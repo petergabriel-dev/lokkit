@@ -14,7 +14,7 @@ import { mergeOrdered, Orders } from "./orders.ts";
 import { Builds } from "./builds.ts";
 import { Channel } from "./channel.ts";
 import { Git, GitError, type Where } from "./git.ts";
-import { notificationBody, plannerBody, type NotifyKind } from "./notify.ts";
+import { notificationBody, plannerBody, type NotifyEvent, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
 	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
@@ -183,6 +183,9 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		}
 	}
 
+	/** Lokkit's own text for one event, and its kind: the Electron process decides whether it shows. */
+	const notify = (project: string, kind: NotifyEvent["kind"], body: string) => peer.emit("notify", { project, kind, body } satisfies NotifyEvent);
+
 	/**
 	 * One Build event, posted after the write or exit that caused it, as Lokkit's own text (ADR-0019). The
 	 * Electron process shows it only for a project open in a window. "stopped" only when the Build now
@@ -198,7 +201,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				// D8: a Build the user ordered merged isn't "ready" for them: the conversation checks it first.
 				if (kind === "ready" && mergeOrdered(state, buildId)) return;
 				const title = state.plans.find((p) => p.id === build.plan)?.title ?? "Untitled plan";
-				peer.emit("notify", { project, body: notificationBody(basename(project), title, kind) });
+				notify(project, kind, notificationBody(basename(project), title, kind));
 			} catch (error) {
 				console.error(`lokkit: couldn't notify: ${errorText(error)}`);
 			}
@@ -279,7 +282,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					// M9a: a planner Home handed off to, for its window's list.
 					opened: (owner, session) => peer.emit("session:opened", { owner, session }),
 					// M9b: a planner asks or replied, as Lokkit's own words (ADR-0019). Electron shows it only for an open project.
-					planner: (_owner, project, kind) => peer.emit("notify", { project, body: plannerBody(basename(project), kind) }),
+					planner: (_owner, project, kind) => notify(project, kind, plannerBody(basename(project), kind)),
 				},
 				// Each conversation's log (ADR-0024): written only here, by the store.
 				log: store,
@@ -310,7 +313,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			});
 			// Builds: starting, merging and discarding go through `actions`, each behind the user's
 			// confirmation in a native dialog in the Electron process (invariants 1 and 10).
-			orders = new Orders({ store, sessions, notify: (project, title, kind) => peer.emit("notify", { project, body: notificationBody(basename(project), title, kind) }) });
+			orders = new Orders({ store, sessions, notify: (project, title, kind) => notify(project, kind, notificationBody(basename(project), title, kind)) });
 			// ADR-0042: the ordered approve and merge mark what's in flight and stop orders through orders.ts.
 			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders });
 			offers = new Offers({ store, git, sessions });

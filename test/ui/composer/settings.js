@@ -109,6 +109,26 @@ async page => {
   await page.evaluate(() => window.lk.tell({ appearance: "system", keepAwake: false, quiet: [], error: "Lokkit couldn't read your settings, so it's using the start values. Your next change replaces the file." })); await wait();
   check("a file that couldn't be read says so", await alert(), ["Lokkit couldn't read your settings, so it's using the start values. Your next change replaces the file."]);
 
+  // ── Notifications ──
+  const EVENTS = ["An agent needs you", "A Build is ready to review", "A plan is ready", "A merge you ordered is done"];
+  const switches = () => Promise.all(EVENTS.map(picked));
+  await load(); await toggle("notifications"); await wait();
+  check("Notifications: all on", [await title(), await switches(), await alert()], ["Notifications", ["On (filled)", "On (filled)", "On (filled)", "On (filled)"], []]);
+  await group(EVENTS[2]).locator('[tabindex="0"]').focus(); await page.keyboard.press("ArrowLeft"); await wait(150);
+  check("the arrows switch one off", [await switches(), await focus(), (await app()).quiet], [["On (filled)", "On (filled)", "Off", "On (filled)"], "Off", ["plan"]]);
+  await page.evaluate(() => { window.lk.delay = 200; });
+  for (const name of [EVENTS[0], EVENTS[3]]) await group(name).getByRole("radio", { name: "Off", exact: true }).click();
+  await wait(600); await page.evaluate(() => { window.lk.delay = 30; });
+  check("two switched before the first saved: both are kept", [await switches(), (await app()).quiet], [["Off", "On (filled)", "Off", "Off"], ["plan", "needs", "merged"]]);
+  await answerSet({ ok: false, error: "Lokkit couldn't save that. Nothing changed." });
+  await group(EVENTS[0]).getByRole("radio", { name: "On", exact: true }).click(); await wait(150);
+  check("a failed save says so, and it stays off", [await picked(EVENTS[0]), await alert()], ["Off", ["Lokkit couldn't save that. Nothing changed."]]);
+  await press("Open macOS settings for notifications", 150);
+  check("the link goes by its name, and clears the error", [await page.evaluate(() => window.lk.calls.filter((c) => c.name === "openLink").map((c) => c.args)), await alert()], [[["notifications"]], []]);
+  await page.evaluate(() => { window.lk.answers.openLink = { ok: false, error: "Your Mac couldn't open that." }; });
+  await press("Open macOS settings for notifications", 150);
+  check("one that didn't open says so", await alert(), ["Your Mac couldn't open that."]);
+
   // ── Agents ──
   await load("signedout=codex");
   await toggle("agents");
@@ -218,7 +238,7 @@ async page => {
   check("a project that can't be read says why", await alerts(), ["Lokkit no longer has that project saved."]);
   await load("open=none"); await menu({ type: "close-settings" });
   await toggle("defaults"); await wait();
-  check("with no saved project, only what's for all projects", await page.locator(".settings-nav-row").allTextContents(), ["General", "Agents", "Snippets"]);
+  check("with no saved project, only what's for all projects", await page.locator(".settings-nav-row").allTextContents(), ["General", "Notifications", "Agents", "Snippets"]);
   } catch (error) {
     check(`the script ran to its end (${String(error).slice(0, 300)})`, "threw", "no error");
   }

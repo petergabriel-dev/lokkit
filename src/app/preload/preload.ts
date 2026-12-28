@@ -6,7 +6,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "ele
 import type {
 	AppSetting, AppSettingsResult, AppSettingsView, ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	CommandListResult, CommandRunResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved,
-	FileSearchResult, GitCheckResult, McpAllowlistResult, McpServersResult, OfferResult, OrderCancelResult, ConnectionScope, ProjectSettingsResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
+	FileSearchResult, GitCheckResult, McpAllowlistResult, McpServersResult, OfferResult, OrderCancelResult, OutsideLink, ConnectionScope, ProjectSettingsResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { CommandName } from "../main/copy.ts";
 import type { RecentProjects } from "../main/opening.ts";
@@ -151,6 +151,8 @@ const api = {
 	/** Changes one of them; every tab hears of it through onSettings. */
 	setSetting: ({ name, value }: AppSetting): Promise<AppSettingsResult> => ipcRenderer.invoke("settings:set", { name, value }),
 	onSettings: (callback: (settings: AppSettingsView) => void): (() => void) => subscribe("settings:changed", callback),
+	/** Opens one of Lokkit's fixed links outside it, by its name. Main answers it and has the address. */
+	openLink: (name: OutsideLink): Promise<{ ok: true } | { ok: false; error: string }> => ipcRenderer.invoke("settings:link", { name }),
 	// Settings (ADR-0043): each names one saved project by its key, never a path. It need not be this tab's.
 	/** A project's defaults, away time, setup command, and each agent's saved models. */
 	projectSettings: (key: string): Promise<ProjectSettingsResult> => ipcRenderer.invoke("settings:project", { key }),

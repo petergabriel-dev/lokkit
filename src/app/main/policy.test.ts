@@ -13,7 +13,7 @@ import {
 	tomlKey, viewOptions, windowOptions, parseNoteAction, parseTabId, parseTabReport, MAX_TAB_COUNT, SETTINGS_SECTIONS, STRIP_HEIGHT, type Form, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, relinkConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
-	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseAppSetting, parseConnection, parseSettingsDefaults, readClaudeServers,
+	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, OUTSIDE_LINKS, parseAppSetting, parseOutsideLink, parseConnection, parseSettingsDefaults, readClaudeServers,
 	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
@@ -917,7 +917,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	assert.ok(main.includes("for (const method of WINDOW_METHODS) {"));
 	// M11a: main answers the picker and the thumbnail itself, each only for its own page's sender.
 	// The open screen's four too: their window has no project to forward them with. open-top opens a window.
-	for (const own of ["attachment:pick", "attachment:thumb", "snippets:reveal", "copy:command", "project:recent", "project:open-recent", "project:open-dropped", "project:locate", "project:open-top"]) {
+	for (const own of ["attachment:pick", "attachment:thumb", "snippets:reveal", "settings:link", "copy:command", "project:recent", "project:open-recent", "project:open-dropped", "project:locate", "project:open-top"]) {
 		const at = main.indexOf(`ipcMain.handle("${own}"`);
 		assert.ok(at > 0 && main.split(`"${own}"`).length === 2, `${own} is handled once`);
 		assert.match(main.slice(at, main.indexOf("\n\t}));", at)), /senderTab\(event\)/, own);
@@ -947,7 +947,14 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	const reveal = main.slice(main.indexOf('ipcMain.handle("snippets:reveal"'), main.indexOf("\n\t}));", main.indexOf('ipcMain.handle("snippets:reveal"')));
 	assert.ok(reveal.includes("payload !== undefined") && reveal.includes('join(await realpath(USER_DATA), "snippets")') && reveal.includes("lstat(folder)") && reveal.includes("shell.openPath(folder)"), reveal);
 	assert.ok(!(WINDOW_METHODS as readonly string[]).includes("snippets:reveal"));
-	assert.doesNotMatch(main, /shell\.(openExternal|showItemInFolder)|shell\.openPath\((?!folder\))/, "openPath is used for that folder only");
+	assert.doesNotMatch(main, /shell\.showItemInFolder|shell\.openPath\((?!folder\))/, "openPath is used for that folder only");
+	// Settings' links: main opens a fixed address by its name, and no other.
+	const link = main.slice(main.indexOf('ipcMain.handle("settings:link"'), main.indexOf("\n\t}));", main.indexOf('ipcMain.handle("settings:link"')));
+	assert.ok(link.includes("const name = parseOutsideLink(payload);\n\t\tif (!senderTab(event) || name === null) return { ok: false, error: REFUSED };\n\t\tawait shell.openExternal(OUTSIDE_LINKS[name]);"), link);
+	assert.equal(main.match(/openExternal/g)?.length, 1);
+	assert.deepEqual(OUTSIDE_LINKS, { connectors: "https://claude.ai/customize/connectors", notifications: "x-apple.systempreferences:com.apple.Notifications-Settings.extension" });
+	for (const name of ["connectors", "notifications"]) assert.equal(parseOutsideLink({ name }), name);
+	for (const bad of [undefined, null, "connectors", {}, { name: "https://example.com" }, { name: "constructor" }, { name: "__proto__" }, { name: 1 }, { name: "connectors", url: "https://example.com" }]) assert.equal(parseOutsideLink(bad), null, JSON.stringify(bad));
 	assert.ok(read("preload/preload.ts").includes('ipcRenderer.invoke("snippets:reveal")'));
 	const thumb = main.slice(main.indexOf('ipcMain.handle("attachment:thumb"'), main.indexOf("\n\t}));", main.indexOf('ipcMain.handle("attachment:thumb"')));
 	assert.ok(thumb.indexOf("parseThumb(payload)") < thumb.indexOf("imageInfo(header)") && thumb.indexOf("if (!imageInfo(header)) return null;") < thumb.indexOf("createThumbnailFromPath("), "checked, then sniffed, then drawn");

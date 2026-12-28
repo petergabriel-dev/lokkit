@@ -689,8 +689,8 @@ test("M9b T3: a planner's question and turn end reach Electron as notify events 
 	await until(() => notes().length === 2, "two notify events");
 	const folder = basename(PROJECT);
 	assert.deepEqual(notes(), [
-		{ project: PROJECT, body: `${folder}: a planner is asking you something` },
-		{ project: PROJECT, body: `${folder}: a planner replied` },
+		{ project: PROJECT, kind: "asks", body: `${folder}: a planner is asking you something` },
+		{ project: PROJECT, kind: "replied", body: `${folder}: a planner replied` },
 	]);
 	for (const id of [discuss.session.id, plan.session.id]) assert.equal(await call("session:close", 7, { id }), true);
 });

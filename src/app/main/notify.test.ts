@@ -1,7 +1,8 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { notificationBody, Notifier, NOTIFY_TITLE, plannerBody, type NotifyCalls, type NotifyKind } from "./notify.ts";
+import { notificationBody, Notifier, NOTIFY_TITLE, NOTIFY_WORDS, plannerBody, PLANNER_WORDS, SWITCH_OF, type NotifyCalls, type NotifyKind } from "./notify.ts";
+import { NOTIFY_SWITCHES } from "./policy.ts";
 
 test("each kind's text: the folder name, the plan title in quotes, and Lokkit's own words", () => {
 	const words: Record<NotifyKind, string> = {
@@ -73,6 +74,35 @@ test("nothing while a window is focused; otherwise a banner, a bounce, and a bad
 	assert.equal(f.log.at(-1), "badge 1", "the count starts again after focus");
 });
 
+test("every kind has a switch: what needs the user, a ready Build, a planner's reply, and an ordered merge", () => {
+	assert.deepEqual(Object.keys(SWITCH_OF).sort(), [...Object.keys(NOTIFY_WORDS), ...Object.keys(PLANNER_WORDS)].sort());
+	const covers = (name: string) => Object.entries(SWITCH_OF).filter(([, of]) => of === name).map(([kind]) => kind).sort();
+	assert.deepEqual(Object.fromEntries(NOTIFY_SWITCHES.map((name) => [name, covers(name)])), {
+		needs: ["asks", "needsUser", "orderStopped", "orderWaits", "planChange", "revision", "stopped"], ready: ["ready"], plan: ["replied"], merged: ["orderMerged"],
+	});
+});
+
+test("a switch that is off: no banner, bounce or badge for its events, and the project's return still counts them; the others post as before", () => {
+	for (const off of NOTIFY_SWITCHES) {
+		const f = fake();
+		const notifier = new Notifier(f.calls);
+		for (const [kind, name] of Object.entries(SWITCH_OF)) notifier.post(kind, () => {}, "/p", name === off);
+		const loud = Object.entries(SWITCH_OF).filter(([, name]) => name !== off).map(([kind]) => kind);
+		assert.deepEqual(f.log, loud.flatMap((kind, i) => [`show ${NOTIFY_TITLE}: ${kind}`, "bounce", `badge ${i + 1}`]), off);
+		assert.equal(notifier.unseen, loud.length, "the badge counts what was shown");
+	}
+	const f = fake();
+	const notifier = new Notifier(f.calls);
+	notifier.blur();
+	f.tick(6 * 60_000);
+	notifier.post("a", () => {}, "/p", true);
+	f.setFocused(true);
+	assert.equal(notifier.focus("/p"), 6 * 60_000, "What now? still hears of it");
+	assert.deepEqual(f.log, [], "and no badge to clear");
+	notifier.post("b", () => {}, "/p", true);
+	assert.equal(notifier.focus("/p"), undefined, "nothing while focused, as before");
+});
+
 test("a throwing call is logged and changes nothing else; the next post still works", (t) => {
 	const errors: string[] = [];
 	t.mock.method(console, "error", (text: string) => errors.push(text));
@@ -97,7 +127,7 @@ test("notify.ts imports no Electron, and main posts no notification at start", (
 	// Events come only from the seams, never from reading saved state at start.
 	assert.equal(api.match(/notifyBuild\(/g)?.length, 4, "the function, and its calls from Builds, the store and the sessions' stopped event");
 	assert.ok(api.includes('buildStopped: (_owner, project, build) => notifyBuild(project, build, "stopped"),'));
-	assert.ok(api.includes('peer.emit("notify", { project, body: notificationBody(basename(project), title, kind) });'));
+	assert.ok(api.includes('notify(project, kind, notificationBody(basename(project), title, kind));'));
 	// main posts only on the server's notify event, and only for a project in a tab, open or closed.
 	assert.equal(main.match(/notifier\.post\(/g)?.length, 1);
 	assert.ok(main.includes('peer.on("notify", (payload) => {') && main.includes("if (!tabs.byProject(project)) return;"));
@@ -105,7 +135,8 @@ test("notify.ts imports no Electron, and main posts no notification at start", (
 	assert.ok(main.includes('const awayMs = notifier.focus(state?.project?.path);\n\t\tif (state && awayMs !== undefined) send(state.id, "menu:command", { type: "returned", awayMs } satisfies MenuCommand);'));
 	assert.ok(main.includes('if (!live()?.isFocused()) return;\n\tconst awayMs = notifier.focus(tab.project.path);\n\tif (awayMs !== undefined) send(tab.id, "menu:command", { type: "returned", awayMs } satisfies MenuCommand);'));
 	assert.ok(main.includes('app.on("browser-window-blur", () => {\n\t\tnotifier.blur();\n\t});'));
-	assert.ok(main.includes("notifier.post(body, () => showProject(project), project);"));
+	assert.equal(api.match(/peer\.emit\("notify"/g)?.length, 1, "every event carries its kind");
+	assert.ok(main.includes("notifier.post(body, () => showProject(project), project, settings.quiet.includes(SWITCH_OF[kind]));"));
 	// One tab per project: a tab that ends forgets its project's return.
 	assert.equal(main.match(/notifier\.forget\(/g)?.length, 1, "passed to tabs.ts, whose stop and clear call it (tabs.test.ts)");
 	assert.ok(main.includes("forget: (path) => notifier.forget(path),"));

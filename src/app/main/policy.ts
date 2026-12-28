@@ -1105,6 +1105,20 @@ export function parseAppSetting(value: unknown): AppSetting | null {
 export type AppSettingsView = AppSettings & { error?: string };
 export type AppSettingsResult = ActionResult<{ settings: AppSettingsView }>;
 
+/** The pages outside Lokkit that Settings opens, by name: a page never sends an address (invariant 10). */
+export const OUTSIDE_LINKS = {
+	connectors: "https://claude.ai/customize/connectors",
+	// Apple doesn't document this address; checklist §37 checks that it opens the right pane.
+	notifications: "x-apple.systempreferences:com.apple.Notifications-Settings.extension",
+} as const;
+export type OutsideLink = keyof typeof OUTSIDE_LINKS;
+
+/** `settings:link`: `{ name }` exactly, one of the fixed links. */
+export function parseOutsideLink(value: unknown): OutsideLink | null {
+	const r = record(value, ["name"]);
+	return r && typeof r.name === "string" && Object.hasOwn(OUTSIDE_LINKS, r.name) ? r.name as OutsideLink : null;
+}
+
 /**
  * What a project page reports of its tab (`tab:state`): how many things need the user, how many ended badly, whether
  * an agent works and which, and whether Welcome and agents or Settings shows. Lokkit's own counts and known CLI ids

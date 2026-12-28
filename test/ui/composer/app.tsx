@@ -310,6 +310,7 @@ function fixture() {
 			say("settings", lk.app);
 			return { ok: true, settings: lk.app };
 		},
+		openLink: () => ({ ok: true }),
 		// Settings, by project key: what a save there would keep. A script steers one answer with lk.answers.
 		projectSettings: (key: string) => ({ ok: true, name: "project", defaults: structuredClone(lk.settings[key]?.defaults ?? {}), models: structuredClone(state.models), ...(lk.settings[key]?.setupCommand ? { setupCommand: lk.settings[key]!.setupCommand } : {}) }),
 		setDefaults: (key: string, defaults: object) => ({ ok: true, defaults: ((lk.settings[key] ??= {}).defaults = defaults) }),

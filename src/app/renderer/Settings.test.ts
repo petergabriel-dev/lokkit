@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { SETTINGS_SECTIONS } from "../main/policy.ts";
 import { iconWords, render } from "./render.ts";
 
-const { AWAY_ERROR, CommandPart, DefaultsSection, GeneralSection, lastSection, parseAway, rememberSection, Segmented, Settings, SnippetsSection } = await import("./Settings.tsx");
+const { AWAY_ERROR, CommandPart, DefaultsSection, GeneralSection, lastSection, NotificationsSection, parseAway, rememberSection, Segmented, Settings, SnippetsSection } = await import("./Settings.tsx");
 
 const nothing = () => {};
 type Props = Parameters<typeof Settings>[0];
@@ -12,7 +12,7 @@ const SNIPPETS = Object.fromEntries(["list", "read", "create", "save", "remove",
 const PROJECTS = [{ key: "a", name: "tidepool", path: "~/tidepool" }, { key: "b", name: "ledger", path: "~/ledger" }];
 const START = { appearance: "system", keepAwake: false, quiet: [] } as const;
 const draw = (more: Partial<Props> = {}) => iconWords(render(Settings, {
-	section: "agents", app: START, onSet: async () => ({ ok: false, error: "" }), projects: PROJECTS, projectKey: "a", onSection: nothing, onProject: nothing, onClose: nothing,
+	section: "agents", app: START, onSet: async () => ({ ok: false, error: "" }), onLink: async () => ({ ok: true }), projects: PROJECTS, projectKey: "a", onSection: nothing, onProject: nothing, onClose: nothing,
 	agents: { agents: { claude: { signedIn: true, version: "2.1.346" }, codex: { signedIn: false } }, logins: {}, onSignIn: nothing, onCancel: nothing, onCheckAgain: nothing, onCopy: async () => true },
 	project: { getConnections: async () => ({ ok: false, error: "" }), setConnection: async () => ({ ok: false, error: "" }), projectSettings: async () => ({ ok: false, error: "" }), setDefaults: async () => ({ ok: false, error: "" }), setSetupCommand: async () => ({ ok: false, error: "" }) },
 	snippets: SNIPPETS, hold: { current: null },
@@ -27,13 +27,13 @@ test("the page: a named list of sections beside a main named by its one h1, and 
 	assert.match(html, /<main class="pane settings-main" aria-labelledby="settings-title"><header class="settings-head"><h1 id="settings-title">Agents<\/h1><span class="settings-everywhere">For all projects<\/span>/);
 	assert.equal(html.split("<h1").length, 2);
 	assert.match(html, />\[x\] Close settings<\/button>/);
-	assert.deepEqual(rows(html), ["General", "[Agents]", "Connections", "Defaults", "Builds", "Snippets"]);
+	assert.deepEqual(rows(html), ["General", "Notifications", "[Agents]", "Connections", "Defaults", "Builds", "Snippets"]);
 	assert.doesNotMatch(html, /style=/);
 });
 
 test("D14: with no saved project the project sections aren't listed, and one asked for falls back to the first", () => {
-	assert.deepEqual(rows(draw({ section: "defaults", projects: [] })), ["[General]", "Agents", "Snippets"]);
-	assert.deepEqual(rows(draw({ section: "defaults", projects: undefined })), ["General", "Agents", "Connections", "[Defaults]", "Builds", "Snippets"], "not while the list is being read");
+	assert.deepEqual(rows(draw({ section: "defaults", projects: [] })), ["[General]", "Notifications", "Agents", "Snippets"]);
+	assert.deepEqual(rows(draw({ section: "defaults", projects: undefined })), ["General", "Notifications", "Agents", "Connections", "[Defaults]", "Builds", "Snippets"], "not while the list is being read");
 });
 
 test("a project section: the Project select, two of one name told apart by their folders; Loading…, or why the list wasn't read", () => {
@@ -55,6 +55,15 @@ test("General: Appearance is never filled, Keep the Mac awake fills for On; the 
 	assert.doesNotMatch(html, /role="alert"/);
 	assert.match(general({ error: "Lokkit couldn't read your settings." }), /^<p class="error" role="alert">Lokkit couldn&#x27;t read your settings\.<\/p><div class="settings-part">/);
 	assert.match(draw({ section: "general", app: undefined }), /<p class="muted" role="status">Loading…<\/p>/);
+});
+
+test("Notifications: four switches, on unless the settings name them, and the macOS link by its full name", () => {
+	const notifications = (quiet: string[]) => iconWords(render(NotificationsSection, { ...START, quiet, onSet: async () => ({ ok: false, error: "" }), onLink: async () => ({ ok: true }) } as unknown as Parameters<typeof NotificationsSection>[0]));
+	const html = notifications(["plan"]);
+	assert.equal(words(html), "|Tell me when|Lokkit sends a macOS notification while you're in another app.|An agent needs you|It asks you something, stops, or waits for your approval.|Off|On|A Build is ready to review|Off|On|A plan is ready|Or a planner has replied.|Off|On|A merge you ordered is done|Off|On|If none show up, macOS may be blocking them.|Open macOS settings[external-link]|".replace("you're", "you&#x27;re"));
+	assert.deepEqual([...html.matchAll(/role="radiogroup" aria-label="([^"]+)"/g)].map((m) => m[1]), ["An agent needs you", "A Build is ready to review", "A plan is ready", "A merge you ordered is done"]);
+	assert.deepEqual([...html.matchAll(/aria-checked="true"[^>]*>([^<]+)</g)].map((m) => m[1]), ["On", "On", "Off", "On"]);
+	assert.ok(html.includes('aria-label="Open macOS settings for notifications"'));
 });
 
 const MODELS = { codex: [{ id: "gpt-6", label: "GPT-6", efforts: ["low", "high"] }], claude: [{ id: "opus", label: "Opus", efforts: [] }] };
