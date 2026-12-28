@@ -8,7 +8,7 @@ import type { Builds } from "./builds.ts";
 import { conversationRows, type ConversationRow } from "./handoff.ts";
 import { checkPlan, diffPlans, type PlanEdit, type PlanTask } from "./plans.ts";
 import { BUILD_STATE_WORDS, buildState } from "../renderer/labels.ts";
-import type { AgentStatus, Cli, Mode, SessionResult } from "./policy.ts";
+import { connectionRequests, type AgentStatus, type Cli, type ConnectionRequest, type Mode, type SessionResult } from "./policy.ts";
 import { againSummary, offerSummary, parseProposal, proposalOptions, type ProposalContext } from "./proposals.ts";
 import { buildViews, conversationOf, lastRecorded, MAX_NEEDS_USER, MAX_PLAN_CHANGE_PROPOSAL, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, StoreError, type BuildRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
@@ -98,6 +98,15 @@ export interface OrderSink {
 	list(sessionId: string): OrderRecord[];
 }
 
+/**
+ * All that connections can reach (ADR-0046), for the calling session only: what Settings shows of its project's
+ * connections, and one card that proposes a change. It saves nothing: only the user's click does (invariant 1).
+ */
+export interface ConnectionSink {
+	read(sessionId: string): Promise<OrderAnswer>;
+	propose(sessionId: string, changes: ConnectionRequest[]): Promise<OrderAnswer>;
+}
+
 type OrderWhat = "build" | "merge" | "build_and_merge";
 type OrderAnswer = { ok: true; text: string } | { ok: false; error: string };
 
@@ -132,17 +141,17 @@ const fail = (text: string): ToolResult => ({ content: [{ type: "text", text }],
 /**
  * Runs one tool for one session. Never throws. `builds` carries the done signals for Build sessions.
  */
-export async function callTool(store: Store, session: ToolSession, name: unknown, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink, checkout?: ClaimSink, savedPlans?: SavedPlanSink, orders?: OrderSink): Promise<ToolResult> {
+export async function callTool(store: Store, session: ToolSession, name: unknown, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink, checkout?: ClaimSink, savedPlans?: SavedPlanSink, orders?: OrderSink, connections?: ConnectionSink): Promise<ToolResult> {
 	try {
 		if (typeof name !== "string" || !TOOL_NAMES.includes(name)) return fail(`Lokkit has no tool named ${JSON.stringify(name)}.`);
-		return await handlers[name]!(store, session, args ?? {}, builds, proposals, planner, work, checkout, savedPlans, orders);
+		return await handlers[name]!(store, session, args ?? {}, builds, proposals, planner, work, checkout, savedPlans, orders, connections);
 	} catch (error) {
 		if (error instanceof ArgumentError || error instanceof StoreError) return fail(error.message);
 		return fail(`Lokkit couldn't do that: ${error instanceof Error ? error.message : String(error)}`);
 	}
 }
 
-type Handler = (store: Store, session: ToolSession, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink, checkout?: ClaimSink, savedPlans?: SavedPlanSink, orders?: OrderSink) => Promise<ToolResult> | ToolResult;
+type Handler = (store: Store, session: ToolSession, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink, checkout?: ClaimSink, savedPlans?: SavedPlanSink, orders?: OrderSink, connections?: ConnectionSink) => Promise<ToolResult> | ToolResult;
 
 // One handler per tool in src/mcp/tools.ts; a test checks the two lists match.
 export const handlers: Readonly<Record<string, Handler>> = {
@@ -429,6 +438,17 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		if (!posted.ok) throw new ArgumentError(posted.error);
 		return ok({ shown: true, summary: card.summary },
 			"The card is shown to the user in Lokkit. Nothing has changed: no agent, model or mode switches, and no conversation starts, unless the user clicks one of its actions. Don't say that anything has switched.");
+	},
+
+	// ADR-0046: reads, or shows one card. The session is the caller's own, and only the user's click saves a change.
+	async connections(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, _orders, connections) {
+		const args = parse(raw, [], ["changes"]);
+		if (mode !== "home") throw new ArgumentError(`connections is for conversations only. This is a ${mode} session.`);
+		if (!connections) return fail("Lokkit can't reach the connections now.");
+		if (args.changes === undefined) return answered(await connections.read(id));
+		const asked = connectionRequests(args.changes);
+		if ("error" in asked) throw new ArgumentError(asked.error);
+		return answered(await connections.propose(id, asked.changes));
 	},
 
 	// ADR-0042: the user's order, from their message in this turn. Orders.take makes every check of §3.2.

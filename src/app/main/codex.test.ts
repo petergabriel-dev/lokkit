@@ -1,12 +1,12 @@
 import { strict as assert } from "node:assert";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { asyncCard, codexLimits, itemEvents, readCodexUsage, startCodex, unwrapShell, type CodexDeps } from "./codex.ts";
+import { asyncCard, codexLimits, codexSignIn, itemEvents, readCodexUsage, startCodex, unwrapShell, type CodexDeps } from "./codex.ts";
 import { commandsBelow, endProcesses } from "./sessions.ts";
-import { CODEX_DISABLED_FEATURES, SANDBOX_EXEC, sandboxProfile, type AgentInput, type ChatEvent } from "./policy.ts";
+import { CODEX_DISABLED_FEATURES, codexLaunch, SANDBOX_EXEC, sandboxProfile, type AgentInput, type ChatEvent } from "./policy.ts";
 
 // The Codex driver against a fake app-server script in a temp folder: no test starts `codex`.
 const THREAD = "0b5c6d7e-8f90-4a1b-9c2d-3e4f5a6b7c8d";
@@ -130,6 +130,18 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 		})();
 	}
 	if (m.method === "initialized") return;
+	if (m.method === "config/mcpServer/reload") {
+		note("mcpServer/startupStatus/updated", { name: "docs", status: m.params === undefined ? "ready" : "failed", error: null, failureReason: null });
+		return out({ id: m.id, result: {} });
+	}
+	if (m.method === "thread/start" && process.argv.includes("servers")) {
+		// Its servers start while the thread opens: before its id is known.
+		for (const [name, status] of [["weather", "starting"], ["weather", "ready"], ["docs", "failed"], ["slow", "cancelled"]]) note("mcpServer/startupStatus/updated", { name, status, error: "STDERR-SECRET", failureReason: null });
+		// What Codex 0.179.0 says of a server that needs the user's sign-in: never signed in to, and one whose sign-in ran out.
+		note("mcpServer/startupStatus/updated", { name: "never", status: "failed", error: "The never MCP server is not logged in. Run \`codex mcp login never\`.", failureReason: null });
+		note("mcpServer/startupStatus/updated", { name: "ranOut", status: "failed", error: "STDERR-SECRET", failureReason: "reauthenticationRequired" });
+		return out({ id: m.id, result: { thread: { id: THREAD, turns: [] }, model: "gpt", reasoningEffort: null } });
+	}
 	if (m.method === "thread/start" && process.argv[2]) {
 		// Started with the thread, like an MCP server: Stop must spare it.
 		const relay = require("node:child_process").spawn("/bin/sleep", ["60"], { stdio: "ignore" });
@@ -164,7 +176,7 @@ function input(extra: Partial<AgentInput> = {}): AgentInput {
 	};
 }
 
-function run(extra: Partial<AgentInput> = {}, deps: Pick<CodexDeps, "processes" | "commandTimeoutMs"> = {}, serverArgs: string[] = []) {
+function run(extra: Partial<AgentInput> = {}, deps: Pick<CodexDeps, "processes" | "commandTimeoutMs" | "onServer"> = {}, serverArgs: string[] = []) {
 	const events: ChatEvent[] = [];
 	const spawned: { command: string; args: string[] }[] = [];
 	const session = startCodex(input(extra), {
@@ -186,6 +198,19 @@ function run(extra: Partial<AgentInput> = {}, deps: Pick<CodexDeps, "processes" 
 }
 const without = (events: ChatEvent[], ...types: string[]) => events.filter((e) => !types.includes(e.type));
 const statuses = (events: ChatEvent[]) => events.filter((e) => e.type === "status").map((e) => (e as { status: string }).status);
+
+test("the user's servers: Codex says which started and which didn't, before the thread's id is known; keys are in no argument, and a server's error goes nowhere", async () => {
+	const told: string[] = [];
+	const { events, spawned, session, idle } = run({ addedServers: [{ name: "weather", command: "npx weather", env: { API_KEY: "ADDED-KEY" } }] }, { onServer: (name, now) => void told.push(`${name} ${now}`) }, ["servers"]);
+	await idle(1);
+	assert.deepEqual(told, ["weather ready", "docs failed", "never signIn", "ranOut signIn"]);
+	session.retryServers(["docs"]);
+	for (let i = 0; i < 200 && told.length < 5; i++) await new Promise((r) => setTimeout(r, 5));
+	assert.equal(told[4], "docs ready", "one that didn't start is asked for again");
+	await session.ready;
+	assert.doesNotMatch(JSON.stringify([events, spawned, told]), /STDERR-SECRET|ADDED-KEY/);
+	await session.close();
+});
 
 test("invariant 2: start runs codex app-server under the data-folder rule and reports the thread at once", async () => {
 	const { events, spawned, session, idle } = run();
@@ -896,6 +921,108 @@ test("usage: Codex's limits are named by their length, the codex bucket first; n
 	assert.deepEqual(messages.map((m) => m.method ?? "answer").slice(0, 3), ["initialize", "initialized", "account/rateLimits/read"]);
 	assert.ok(!messages.some((m) => /thread|turn/.test(m.method ?? "")));
 	for (const m of messages.slice(3)) assert.equal(m.error.code, -32601, "a request of Codex's gets an error");
+});
+
+// ── Browser sign-ins (settings README §9), against a fake app-server. No browser opens. ──
+
+const SIGN_IN_SERVER = String.raw`
+const fs = require("node:fs"), rl = require("node:readline").createInterface({ input: process.stdin });
+const [log, raw] = process.argv.slice(2), plan = JSON.parse(raw);
+if (process.argv.includes("logout")) process.exit(plan.logout ?? 0);
+const out = (m) => process.stdout.write(JSON.stringify(m) + "\n");
+let looks = 0;
+rl.on("line", (line) => {
+	fs.appendFileSync(log, line + "\n");
+	const m = JSON.parse(line);
+	if (m.method === "initialize") out({ id: m.id, result: {} });
+	if (m.method === "thread/start") out({ id: m.id, result: { thread: { id: "t1" } } });
+	if (m.method === "mcpServerStatus/list") out({ id: m.id, result: { data: [{ name: "other", authStatus: "oAuth" }, { name: "notes", ...plan.looks[Math.min(looks++, plan.looks.length - 1)] }] } });
+	if (m.method === "mcpServer/oauth/login") {
+		if (plan.refuse) return out({ id: m.id, error: { code: -1, message: plan.refuse } });
+		out({ id: m.id, result: { authorizationUrl: "https://auth.example/a", loginId: "l" } });
+		if (plan.stop) return process.exit(3);
+		out({ method: "mcpServer/oauthLogin/completed", params: { name: "other", success: true } });
+		if (plan.completed) out({ method: "mcpServer/oauthLogin/completed", params: { name: "notes", threadId: "t1", ...plan.completed } });
+	}
+});
+`;
+let signIns = 0;
+function signInRun(plan: object, input: Partial<Parameters<typeof codexSignIn>[0]> = {}) {
+	const file = join(dir, "sign-in-server.cjs");
+	writeFileSync(file, SIGN_IN_SERVER);
+	const log = join(dir, `sign-in-${++signIns}.log`);
+	const spawned: string[][] = [];
+	const children: ChildProcess[] = [];
+	const agent = codexSignIn({ bin: "/usr/local/bin/codex", cwd: dir, dataDir: DATA, env: { PATH: "/usr/bin" }, name: "notes", url: "https://mcp.example/mcp", codexServers: ["mine"], ...input }, {
+		everyMs: 2,
+		spawn: (command, args, options) => {
+			spawned.push([command, ...args]);
+			const child = spawn(process.execPath, [file, log, JSON.stringify(plan), ...args.slice(3)], options);
+			children.push(child);
+			return child;
+		},
+	});
+	const ended = async () => {
+		await agent.end();
+		for (const child of children) assert.throws(() => process.kill(-child.pid!, 0), /ESRCH|EPERM/, "its process group has ended");
+	};
+	return { agent, spawned, ended, sent: () => readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line)) };
+}
+
+test("sign-in, Codex: needed, started, finished when Codex says so, in a thread that is never saved with every other server off", async () => {
+	const { agent, spawned, sent, ended } = signInRun({ looks: [{ authStatus: "notLoggedIn", runtimeStatus: "starting" }, { authStatus: "notLoggedIn", runtimeStatus: "authenticationRequired" }], completed: { success: true } });
+	assert.equal(await agent.state(), "needed");
+	const { address, done } = await agent.start();
+	assert.equal(address, "https://auth.example/a");
+	await done;
+	await ended();
+	const messages = sent();
+	const thread = messages.find((m) => m.method === "thread/start").params;
+	assert.equal(thread.ephemeral, true);
+	const session = codexLaunch({ mode: "home", form: "start", cwd: dir, bin: "/usr/local/bin/codex", prompt: "Discuss.", env: {}, session: THREAD, mcp: { command: "/x", args: [], env: {} }, dataDir: DATA, codexServers: ["mine"], addedServers: [{ name: "notes", url: "https://mcp.example/mcp" }] }).params.config as { mcp_servers: Record<string, unknown> };
+	assert.deepEqual(thread.config.mcp_servers, { mine: { enabled: false }, notes: session.mcp_servers.notes }, "as a session gets it");
+	assert.deepEqual(messages.find((m) => m.method === "mcpServer/oauth/login").params, { name: "notes", threadId: "t1" });
+	assert.ok(!messages.some((m) => /turn/.test(m.method ?? "")));
+	assert.deepEqual(spawned.map((line) => line.slice(0, 5)), [[SANDBOX_EXEC, "-p", sandboxProfile([DATA]), "/usr/local/bin/codex", "app-server"]], "invariant 2, and one process");
+});
+
+test("sign-in, Codex: its states; one that ran out is needed again; a refusal, a failure and a process that stops fail with its words", async () => {
+	for (const [look, state] of [[{ authStatus: "oAuth", runtimeStatus: "connected" }, "signedIn"], [{ authStatus: "oAuth", runtimeStatus: "authenticationRequired" }, "needed"], [{ authStatus: "unsupported" }, "none"], [{ authStatus: "bearerToken" }, "none"], [{ authStatus: "notLoggedIn" }, "needed"]] as const) {
+		const { agent, ended } = signInRun({ looks: [look] });
+		assert.equal(await agent.state(), state);
+		await ended();
+	}
+	const looks = [{ authStatus: "notLoggedIn" }];
+	const already = signInRun({ looks: [{ authStatus: "oAuth" }] });
+	assert.equal((await already.agent.start()).address, undefined);
+	await already.ended();
+	const unknown = signInRun({ looks: [{ authStatus: "unknown" }] });
+	await assert.rejects(unknown.agent.state(), /couldn't check/);
+	await unknown.ended();
+	const refused = signInRun({ looks, refuse: "Registration failed: HTTP 403 Forbidden" });
+	await assert.rejects(refused.agent.start(), /HTTP 403/);
+	await refused.ended();
+	for (const [plan, words] of [[{ completed: { success: false, error: "Access denied" } }, /Access denied/], [{ stop: true }, /Codex stopped/]] as const) {
+		const run = signInRun({ looks, ...plan });
+		const { done } = await run.agent.start();
+		await assert.rejects(done, words);
+		await run.ended();
+	}
+});
+
+test("sign-in, Codex: a sign-out is its own command, with the address; a server of its own list keeps its definition; the same name twice is refused", async () => {
+	const { agent, spawned, ended } = signInRun({ looks: [] });
+	await agent.out();
+	assert.deepEqual(spawned, [[SANDBOX_EXEC, "-p", sandboxProfile([DATA]), "/usr/local/bin/codex", "mcp", "logout", "notes", "-c", 'mcp_servers.notes.url="https://mcp.example/mcp"']]);
+	await ended();
+	const failing = signInRun({ looks: [], logout: 1 });
+	await assert.rejects(failing.agent.out(), /ended with code 1/);
+	await failing.ended();
+	const own = signInRun({ looks: [{ authStatus: "notLoggedIn" }] }, { url: undefined, codexServers: ["mine", "notes"] });
+	await own.agent.state();
+	await own.ended();
+	assert.deepEqual(own.sent().find((m) => m.method === "thread/start").params.config.mcp_servers, { mine: { enabled: false }, notes: { default_tools_approval_mode: "approve" } });
+	await assert.rejects(signInRun({ looks: [] }, { codexServers: ["notes"] }).agent.state(), /also have an MCP server named notes/);
 });
 
 test("usage: Codex's other lengths, a single bucket, and an answer that isn't one", () => {

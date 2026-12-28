@@ -4,7 +4,7 @@
 // covers it: no React and no I/O.
 import type { ChatRow, Cli, OrderPhase, ProjectStateView, TabReport } from "../main/policy.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
-import { endsStopped, isOpenQuestion, type ChatState } from "./chat.ts";
+import { endsStopped, isOpenQuestion, isWaitingCard, type ChatState } from "./chat.ts";
 import { AWAY_MINUTES, buildState, CLIS, isAwayMinutes, planThreadName, threadLabel, type BuildState } from "./labels.ts";
 import type { SessionView } from "./SessionPanel.tsx";
 
@@ -374,6 +374,16 @@ export function pruneAnswered(answered: Answered, items: Iterable<WorkItem>): An
 	return next ?? answered;
 }
 
+/** Each conversation's count with its own cards that wait for the user's click, for the list: the tab counts such a conversation by its status. */
+export const withCards = (needs: Readonly<Record<string, number>>, chats: Readonly<Record<string, ChatState>>): Record<string, number> => {
+	const all = { ...needs };
+	for (const [id, chat] of Object.entries(chats)) {
+		const cards = chat.rows.filter(isWaitingCard).length;
+		if (cards) all[id] = (all[id] ?? 0) + cards;
+	}
+	return all;
+};
+
 /** M10b: a conversation's count in the list: its rows that need the user and that they haven't answered. */
 export const needsCount = (items: readonly WorkItem[], answered: Answered): number =>
 	items.reduce((n, item) => (needsYou(item) && !isAnswered(item, answered) ? n + 1 : n), 0);
@@ -674,13 +684,15 @@ const failedSession = (s: Pick<SessionView, "status" | "exitCode" | "error">): b
 
 /**
  * What this page reports of its tab, for the strip and the list (ProjectTabs.md). Lokkit's counts and CLI ids only.
- * - `needs`: each conversation's count (planners, Builds and Build requests, `needsCount`), plus each conversation asking its own question.
+ * - `needs`: each conversation's count (planners, Builds and Build requests, `needsCount`), plus each conversation asking its own question
+ *   or with a card that waits (`carded`, their ids): a connection card outlasts the turn that showed it.
  * - `failed`: each session that ended badly after its agent exited by itself, plus each active Build that is neither running nor
  *   ready whose own session ended by itself. A session the user stopped is gone from the list; one ended before a merge has no exit code.
- * - `working`: a session starting, working or switching, or a running Build; `agents` are theirs, in CLIS order.
+ * - `working`: a session starting, working or switching, a running Build, or Lokkit running a Build's tests for an order; `agents` are
+ *   the sessions' and Builds', in CLIS order.
  */
-export function tabReport(sessions: readonly SessionView[], needs: Readonly<Record<string, number>>, builds: readonly BuildView[], welcome: boolean): TabReport {
-	const asking = sessions.filter((s) => s.mode === "home" && s.status === "waiting").length;
+export function tabReport(sessions: readonly SessionView[], needs: Readonly<Record<string, number>>, builds: readonly BuildView[], welcome: boolean, settings = false, orders: Orders = undefined, carded: readonly string[] = []): TabReport {
+	const asking = sessions.filter((s) => s.mode === "home" && (s.status === "waiting" || (s.id !== null && carded.includes(s.id)))).length;
 	const ended = new Map(sessions.filter((s) => s.id !== null).map((s) => [s.id!, s]));
 	const stalled = builds.filter((b) => {
 		const own = ended.get(b.thread);
@@ -692,8 +704,9 @@ export function tabReport(sessions: readonly SessionView[], needs: Readonly<Reco
 	return {
 		needs: Math.min(TAB_COUNT_CAP, Object.values(needs).reduce((sum, n) => sum + n, 0) + asking),
 		failed: Math.min(TAB_COUNT_CAP, sessions.filter(failedSession).length + stalled),
-		working: busy.length > 0 || live.length > 0,
+		working: busy.length > 0 || live.length > 0 || orders?.some((o) => o.phase === "tests") === true,
 		agents: CLIS.filter((cli) => using.has(cli)),
 		welcome,
+		settings,
 	};
 }

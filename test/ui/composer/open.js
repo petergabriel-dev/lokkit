@@ -61,8 +61,8 @@ async page => {
   check("a refusal", [await page.getByRole("alert").locator("p").allTextContents(), await at(), await count("recentProjects")], [["Lokkit can't open “storefront”", "It isn't a folder."], same("storefront"), 2]);
   await picker.click(); await wait(200);
   check("cleared by the next attempt", await page.getByRole("alert").count(), 0);
-  await page.evaluate(() => window.lk.menu({ type: "mcp-servers" })); await wait();
-  check("a message that isn't a refusal has no title", await page.getByRole("alert").locator("p").allTextContents(), ["Open a project first, then choose its MCP servers."]);
+  await page.evaluate(() => window.lk.menu({ type: "attach" })); await wait();
+  check("a message that isn't a refusal has no title", await page.getByRole("alert").locator("p").allTextContents(), ["Open a project first, then attach files."]);
 
   // A missing folder.
   await load("missing");
@@ -91,7 +91,9 @@ async page => {
   check("900×560, six long names", await fits(), [[], true, true, true, 6]);
   await answer("openRecent", { status: "error", error: "x", refused: { name: "scratch", reason: "It's in a temporary folder (/private/tmp). Choose a folder somewhere else." } });
   await page.keyboard.press("Enter"); await wait(200);
-  check("with an alert too", await fits(), [[], true, true, true, 6]);
+  // Under the strip the alert makes it taller than the page, so the card scrolls inside (OpenProject.md, "Height"): by part of its own bottom padding, with every row and button in view.
+  check("with an alert too, it scrolls inside", await fits(), [[], true, false, true, 6]);
+  check("and hides no more than its padding", await page.locator(".open-project").evaluate((el) => el.scrollHeight - el.clientHeight < parseFloat(getComputedStyle(el).paddingBottom)), true);
 
   // First run.
   await firstRun();

@@ -9,10 +9,11 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { applyInit, planInit } from "../../docs/docs.ts";
-import { confirmOver, serve } from "./api.ts";
+import { confirmOver, secretsOver, serve } from "./api.ts";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
-import { EMPTY_PROJECT_STATE, HOME_WHAT_NOW, ORDER_BUILD_READY, ORDER_PLAN_READY, REFUSED, refused, WHAT_NOW_NOTICE, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type WindowMethod } from "./policy.ts";
+import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type SecretStorage, type SignInInput, type WindowMethod } from "./policy.ts";
+import type { AgentSignIn } from "./signins.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
 import { ATTACH_REFUSED, NOT_A_REPOSITORY } from "./attachments.ts";
@@ -68,7 +69,11 @@ interface Launch {
 	end(): void;
 	/** Sends an event as the agent would. */
 	emit(event: ChatEvent): void;
+	/** Says how one of the user's MCP servers is. */
+	server(name: string, now: "ready" | "failed" | "signIn"): void;
 }
+
+const SIGN_IN_PAGE = "https://auth.example/authorize?state=hush";
 
 function setup(t: TestContext, envExtra: (dir: string) => Record<string, string | undefined> = () => ({})) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lk-api-")));
@@ -81,14 +86,21 @@ function setup(t: TestContext, envExtra: (dir: string) => Record<string, string 
 		chmodSync(join(dir, name), 0o755);
 	}
 	const launches: Launch[] = [];
-	const fake = (cli: Cli): StartDriver => (input, onEvent) => {
+	// No test signs in to a real server: `signing.done` settles the fake CLI's.
+	const signing = { done: Promise.withResolvers<void>(), left: 0, asked: [] as string[], outs: [] as string[] };
+	const signer = (cli: Cli) => (input: SignInInput): AgentSignIn => {
+		signing.asked.push(`${cli} ${input.name} ${input.url}`);
+		signing.left++;
+		return { state: async () => "needed", start: async () => ({ address: SIGN_IN_PAGE, done: signing.done.promise }), out: async () => void signing.outs.push(`${cli} ${input.name}`), end: async () => void signing.left-- };
+	};
+	const fake = (cli: Cli): StartDriver => (input, onEvent, onServer) => {
 		const child = spawn(input.bin, [], { cwd: input.cwd, detached: true, stdio: ["pipe", "ignore", "ignore"] });
 		let exitCode: number | null = null;
 		const exited = new Promise<void>((resolve) => child.on("exit", (code) => {
 			exitCode = code;
 			resolve();
 		}));
-		const launch: Launch = { cli, input, pid: child.pid!, sent: [], extras: [], stops: 0, end: () => child.stdin.end(), emit: onEvent };
+		const launch: Launch = { cli, input, pid: child.pid!, sent: [], extras: [], stops: 0, end: () => child.stdin.end(), emit: onEvent, server: (name, now) => onServer?.(name, now) };
 		launches.push(launch);
 		onEvent({ type: "conversation", id: input.conversation ?? randomUUID() });
 		onEvent({ type: "status", status: "idle" });
@@ -109,8 +121,11 @@ function setup(t: TestContext, envExtra: (dir: string) => Record<string, string 
 				launch.stops += 1;
 			},
 			answer: (question) => question === "ask-1",
+			answerEmail: (email, send) => email === "e1" && send,
 			history: async () => [{ type: "user", id: "earlier", text: "an earlier message" }],
 			setModel: async () => {},
+			ready: Promise.resolve(),
+			retryServers() {},
 			async close() {
 				child.stdin.end();
 				await exited;
@@ -140,12 +155,15 @@ function setup(t: TestContext, envExtra: (dir: string) => Record<string, string 
 				throw new Error("boom");
 			},
 		},
+		// Nor lists a real account's connectors.
+		connectors: async () => ({ ok: true, account: "account", connectors: [{ name: "claude.ai Gmail", url: "https://mcp.example/1", id: "id-1", needsSignIn: false }, { name: "claude.ai Notes", url: "https://mcp.example/2", id: "id-2", needsSignIn: true }] }),
+		signIns: { claude: signer("claude"), codex: signer("codex") },
 		worktrees: { root: join(dir, "worktrees"), temps: [] },
 		attachments: join(dir, "attachments"),
 	});
 	const electron = new Peer(electronSide);
 	const events: { event: string; payload: Record<string, unknown> }[] = [];
-	for (const event of ["session:event", "session:exit", "session:opened", "auth:line", "state:changed", "notify"]) {
+	for (const event of ["session:event", "session:exit", "session:opened", "auth:line", "state:changed", "settings:changed", "notify"]) {
 		electron.on(event, (payload) => events.push({ event, payload: payload as Record<string, unknown> }));
 	}
 	const userData = join(dir, "data");
@@ -163,7 +181,7 @@ function setup(t: TestContext, envExtra: (dir: string) => Record<string, string 
 		}
 		assert.fail(`timed out waiting for ${what}`);
 	};
-	return { dir, home, userData, electron, server, close, launches, events, call, until };
+	return { dir, home, userData, electron, server, close, launches, events, call, until, signing };
 }
 
 const alive = (pid: number) => {
@@ -181,7 +199,7 @@ test("api: every window method is refused before init, and init opens the data f
 		assert.deepEqual(await call(method, 1, {}), refused(method), method);
 	}
 	const start = performance.now();
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: { appearance: "system", keepAwake: false, quiet: [] } });
 	const took = performance.now() - start;
 	assert.ok(took < 500, `init took ${took.toFixed(1)} ms`);
 	assert.equal(statSync(userData).mode & 0o777, 0o700);
@@ -203,7 +221,7 @@ test("api: bad payloads and bad params are refused with each method's refusal, a
 	const { userData, electron, call, launches } = setup(t);
 	await electron.request("init", { userData });
 	const bad = { bogus: 1 };
-	for (const method of ["session:start", "session:close", "session:send", "session:answer", "session:history", "auth:status", "auth:login", "auth:cancel", "usage:get"] as const) {
+	for (const method of ["session:start", "session:close", "session:send", "session:answer", "email:answer", "session:history", "auth:status", "auth:login", "auth:cancel", "usage:get"] as const) {
 		assert.deepEqual(await call(method, 1, bad), refused(method), method);
 	}
 	assert.equal(await call("session:stop", 1, bad), undefined);
@@ -239,6 +257,13 @@ test("api: a session's methods reach its owner's session, and its events carry t
 	assert.equal(await call("session:stop", 7, { id }), undefined);
 	assert.equal(launches[0]!.stops, 1);
 	assert.equal(await call("session:answer", 7, { id, questionId: "ask-1", answers: { q: "a" } }), true);
+	assert.equal(await call("email:answer", 7, { id, emailId: "e1", send: true }), true);
+	assert.equal(await call("email:answer", 8, { id, emailId: "e1", send: true }), false, "another window's");
+	assert.equal(await call("email:answer", 7, { id, emailId: "e1", send: true, to: "x@y.z" }), false, "nothing of the email comes from a page");
+	for (const method of ["connections:approve", "connections:decline"] as const) {
+		assert.deepEqual(await call(method, 7, { id: "connections-1", changes: [] }), { ok: false, error: REFUSED }, "nothing of the change comes from a page");
+		assert.deepEqual(await call(method, 7, { id: "connections-1" }), { ok: false, error: "This card takes no answer any more, so nothing was changed." });
+	}
 	// History comes from the conversation's log, which holds what the window was sent: the start's message first (M10a).
 	assert.deepEqual(await call("session:history", 7, { id }), [{ type: "user", id: "user-1", text: "hi" }, { type: "user", id: "user-2", text: "hello" }]);
 	assert.equal(await call("session:close", 7, { id }), true);
@@ -291,6 +316,87 @@ test("api: usage:get answers an agent's limits for exactly { cli }, in any windo
 	assert.deepEqual(await call("usage:get", 2, { cli: "claude" }, null), answer, "a window with no project");
 	assert.deepEqual(await call("usage:get", 1, { cli: "codex" }), { ok: false, error: "boom" });
 	for (const bad of [undefined, null, "claude", {}, { cli: "pi" }, { cli: "claude", fresh: true }, ["claude"]]) assert.deepEqual(await call("usage:get", 1, bad), refused("usage:get"), JSON.stringify(bad));
+});
+
+test("api: settings:connectors answers names and states, never an address or an id, in any window and with no payload", async (t) => {
+	const { userData, electron, call } = setup(t);
+	await electron.request("init", { userData });
+	const answer = { ok: true, account: "account", connectors: [{ name: "claude.ai Gmail", needsSignIn: false, showsEmail: true }, { name: "claude.ai Notes", needsSignIn: true }] };
+	assert.deepEqual(await call("settings:connectors", 1), answer);
+	assert.deepEqual(await call("settings:connectors", 2, undefined, null), answer);
+	for (const bad of [null, {}, { key: "0".repeat(32) }, "x"]) assert.deepEqual(await call("settings:connectors", 1, bad), refused("settings:connectors"), JSON.stringify(bad));
+});
+
+test("api: a server's sign-in and sign-out: the page sends a name and an agent, main alone gets the address, and every window hears of the end", async (t) => {
+	const { dir, home, userData, electron, server, call, events, until, signing } = setup(t);
+	await electron.request("init", { userData });
+	const { path } = await project(dir, home, userData, "a");
+	const key = projectKey(path);
+	electron.handle("confirm", () => true);
+	const opened: unknown[] = [];
+	electron.handle("signin:open", (address) => Boolean(opened.push(address)));
+	const logged: unknown[] = [];
+	const { error } = console;
+	console.error = (...args) => void logged.push(args);
+	t.after(() => void (console.error = error));
+
+	const notes = { name: "notes", cli: "claude" };
+	const all = ["signin:status", "signin:start", "signin:open-again", "signin:cancel", "signin:out"] as const;
+	for (const method of all) for (const bad of [undefined, { name: "notes" }, { ...notes, url: SIGN_IN_PAGE }, { ...notes, key }]) assert.deepEqual(await call(method, 1, bad), { ok: false, error: REFUSED }, method);
+	assert.equal((await call("signin:start", 1, notes) as { ok: boolean }).ok, false, "not on");
+	assert.deepEqual(await call("settings:server-save", 1, { key, was: null, name: "notes", scope: "one", url: "https://mcp.example/mcp", token: "" }), { ok: true, name: "notes" });
+
+	assert.deepEqual(await call("signin:status", 1, notes), { ok: true, state: "needed" });
+	const before = events.length;
+	const answer = call("signin:start", 1, notes);
+	await until(() => opened.length === 1, "the page to open");
+	assert.deepEqual(await call("signin:open-again", 1, notes), { ok: true, state: "waiting" });
+	assert.equal((await call("signin:open-again", 2, notes) as { ok: boolean }).ok, false, "another window's");
+	assert.deepEqual(opened, [SIGN_IN_PAGE, SIGN_IN_PAGE]);
+	signing.done.resolve();
+	assert.deepEqual(await answer, { ok: true, state: "signedIn" });
+	assert.deepEqual(events.slice(before).map((e) => e.event), ["settings:changed"]);
+	assert.deepEqual(await call("signin:out", 1, notes), { ok: true, state: "needed" });
+
+	// Removing it signs both agents out, once the user agreed.
+	signing.outs.length = 0;
+	assert.deepEqual(await call("settings:server-remove", 1, { key, name: "notes" }), { ok: true });
+	assert.deepEqual([[...signing.outs].sort(), signing.left], [["claude notes", "codex notes"], 0]);
+	assert.deepEqual(await call("settings:server-save", 1, { key, was: null, name: "notes", scope: "one", url: "https://mcp.example/mcp", token: "" }), { ok: true, name: "notes" });
+
+	// A reload and a quit end the one that waits.
+	for (const end of [() => electron.request("owner:closed", { owner: 1, final: false }), () => server.shutdown()]) {
+		signing.done = Promise.withResolvers();
+		const waiting = call("signin:start", 1, notes);
+		await until(() => signing.left === 1, "a sign-in");
+		await end();
+		assert.deepEqual([await waiting, signing.left], [{ ok: true, state: "needed" }, 0]);
+	}
+	assert.deepEqual([...new Set(signing.asked)], ["claude notes https://mcp.example/mcp", "codex notes https://mcp.example/mcp"]);
+	assert.doesNotMatch(JSON.stringify([events, logged, readFileSync(join(userData, "projects", "settings.json"), "utf8")]), /auth\.example|hush/, "in no event, log or file");
+});
+
+test("api: a connector's switch takes its name only, asks nothing, and tells every window; the address and id it saves are the server's own", async (t) => {
+	const { dir, home, userData, electron, call, events } = setup(t);
+	await electron.request("init", { userData });
+	const { path } = await project(dir, home, userData, "a");
+	const key = projectKey(path);
+	const name = "claude.ai Gmail";
+	const saved = () => JSON.parse(readFileSync(join(userData, "projects", key, "state.json"), "utf8")).connectors;
+	for (const bad of [{ key, name, scope: "one", url: "https://evil.example/" }, { key, name, scope: "one", id: "x" }, { key, name: "claude.ai", scope: "one" }, { key, name: "claude.ai a\nb", scope: "one" }, { key, name: "Gmail (2)", scope: "one" }]) {
+		assert.deepEqual(await call("settings:connection", 1, bad), { ok: false, error: REFUSED }, JSON.stringify(bad));
+	}
+	assert.equal((await call("settings:connection", 1, { key, name: "claude.ai Planted", scope: "all" }) as { ok: boolean }).ok, false);
+	assert.equal(saved(), undefined);
+	const before = events.filter((e) => e.event === "settings:changed").length;
+	// No "confirm" is handled here: a dialog would fail the request.
+	assert.deepEqual(await call("settings:connection", 1, { key, name, scope: "one" }), { ok: true, scope: "one" });
+	assert.deepEqual(saved(), [{ name, url: "https://mcp.example/1", id: "id-1" }]);
+	assert.equal(events.filter((e) => e.event === "settings:changed").length, before + 1);
+	assert.deepEqual((await call("settings:connections", 2, { key }, null) as { connectors: unknown }).connectors, [{ name, scope: "one", showsEmail: true, alsoOn: [] }]);
+	assert.doesNotMatch(JSON.stringify(events), /mcp\.example|id-1/);
+	assert.deepEqual(await call("settings:connection", 1, { key, name, scope: "off" }), { ok: true, scope: "off" });
+	assert.equal(saved(), undefined);
 });
 
 test("onboarding: git:check answers one need at a time, in order, and names folders without a path", async (t) => {
@@ -479,18 +585,109 @@ const METHODS: [WindowMethod, unknown, "stored" | "build"][] = [
 	["build:approve", { planId: P }, "build"], ["build:resume", { buildId: B }, "build"], ["build:review", { buildId: B }, "build"],
 	["build:request-changes", { buildId: B, note: "n" }, "build"], ["build:merge", { buildId: B, head: HEAD }, "build"], ["build:discard", { buildId: B }, "build"],
 	["build:deliver-plan-change", { buildId: B }, "build"], ["build:approve-revision", { buildId: B, planId: P }, "build"], ["build:dismiss-plan-change", { buildId: B }, "build"],
-	["docs:init", undefined, "build"], ["setup-command:set", { command: "npm ci" }, "build"], ["mcp-servers:get", undefined, "build"], ["mcp-servers:set", { names: [] }, "build"],
+	["docs:init", undefined, "build"],
 ];
 
-test("api: the plan, thread, Build, docs, setup-command and MCP methods refuse a bad payload and a missing project", async (t) => {
+test("api: the plan, thread, Build and docs methods refuse a bad payload and a missing project", async (t) => {
 	const { userData, electron, call } = setup(t);
 	await electron.request("init", { userData });
-	assert.equal(METHODS.length, 19);
+	assert.equal(METHODS.length, 16);
 	for (const [method, valid, kind] of METHODS) {
 		assert.deepEqual(await call(method, 1, { bogus: 1 }), { ok: false, error: REFUSED }, `${method}: a bad payload`);
 		const missing = kind === "stored" ? REFUSED : "Open a project first.";
 		assert.deepEqual(await call(method, 1, valid, null), { ok: false, error: missing }, `${method}: no project`);
 	}
+});
+
+/** safeStorage as Electron has it, with a cipher of its own: `available` and `readable` steer it, and `broken` puts the text in its error. */
+function fakeStorage() {
+	const state = { available: true, readable: true, broken: false };
+	const turned = (bytes: Uint8Array) => Buffer.from(bytes.map((b) => b ^ 0x5a));
+	const storage: SecretStorage = {
+		isAsyncEncryptionAvailable: async () => state.available,
+		encryptStringAsync: async (text) => {
+			if (state.broken) throw new Error(`couldn't encrypt ${text}`);
+			return turned(Buffer.from(text));
+		},
+		decryptStringAsync: async (encrypted) => {
+			if (!state.readable) throw new Error(`couldn't decrypt ${turned(encrypted).toString()}`);
+			return { result: turned(encrypted).toString("utf8") };
+		},
+	};
+	return { storage, state };
+}
+
+/** Everything written to the console while `work` runs. */
+async function logged(work: () => Promise<void>): Promise<string> {
+	const lines: unknown[] = [];
+	const names = ["log", "info", "warn", "error", "debug"] as const;
+	const real = names.map((name) => console[name]);
+	for (const name of names) console[name] = (...args: unknown[]) => void lines.push(args.map((a) => (a instanceof Error ? a.stack : typeof a === "string" ? a : JSON.stringify(a))).join(" "));
+	try {
+		await work();
+	} finally {
+		names.forEach((name, i) => (console[name] = real[i]!));
+	}
+	return lines.join("\n");
+}
+
+test("rule 6: a key is encrypted and read back by the Electron process; unavailable, unreadable, a failure, no answer and a closed channel give fixed words, and the key's text is in no answer, error or log", async () => {
+	const KEY = "sk-known-KEY-0123456789-é";
+	const [a, b, close] = pair();
+	const electron = new Peer(a);
+	const secrets = secretsOver(new Peer(b), 50);
+	const { storage, state } = fakeStorage();
+	const seen: unknown[] = [];
+	const log = await logged(async () => {
+		// An Electron process without the handlers: "Unknown method", with nothing of what was sent.
+		seen.push(await secrets.encrypt(KEY));
+		electron.handle("secret:encrypt", (text) => encryptSecret(storage, text));
+		electron.handle("secret:decrypt", (encrypted) => decryptSecret(storage, encrypted));
+		const kept = await secrets.encrypt(KEY);
+		assert.ok(kept.ok);
+		seen.push(kept);
+		assert.match(kept.encrypted, /^[A-Za-z0-9+/]+={0,2}$/);
+		assert.deepEqual(await secrets.decrypt(kept.encrypted), { ok: true, text: KEY });
+		// Unreadable later: another Mac, a lost Keychain item, a damaged file.
+		state.readable = false;
+		assert.deepEqual(await secrets.decrypt(kept.encrypted), { ok: false, error: KEY_UNREADABLE });
+		state.readable = true;
+		for (const bad of ["", "not base64!", "a".repeat(MAX_SECRET * 8 + 4)]) assert.deepEqual(await secrets.decrypt(bad), { ok: false, error: KEY_UNREADABLE });
+		// Encryption fails, or isn't there: never plain text.
+		state.broken = true;
+		seen.push(await secrets.encrypt(KEY));
+		Object.assign(state, { broken: false, available: false });
+		seen.push(await secrets.encrypt(KEY));
+		assert.deepEqual(await secrets.decrypt(kept.encrypted), { ok: false, error: KEY_UNREADABLE });
+		state.available = true;
+		seen.push(await secrets.encrypt(KEY.repeat(1000)), await secrets.encrypt(""));
+		// No answer in time, then a late one; an answer that isn't text; the channel closed while it waits, and after.
+		electron.handle("secret:encrypt", (text) => new Promise((resolve) => setTimeout(() => resolve(text), 80)));
+		seen.push(await secrets.encrypt(KEY));
+		await new Promise((r) => setTimeout(r, 60));
+		electron.handle("secret:encrypt", () => ({ ok: true }));
+		seen.push(await secrets.encrypt(KEY));
+		electron.handle("secret:encrypt", () => new Promise(() => {}));
+		const waiting = secrets.encrypt(KEY);
+		await new Promise((r) => setTimeout(r, 5));
+		close();
+		seen.push(await waiting, await secrets.encrypt(KEY));
+	});
+	assert.deepEqual(seen.filter((r) => !(r as { ok: boolean }).ok), Array(9).fill({ ok: false, error: KEY_NOT_SAVED }));
+	assert.equal(log, "", "nothing is logged");
+	assert.doesNotMatch(JSON.stringify(seen), /known-KEY/);
+	assert.doesNotMatch(KEY_NOT_SAVED + KEY_UNREADABLE, /\$\{/);
+});
+
+test("rule 6: only the server process can ask for a key: no window request names one, and only safeStorage's async calls are used", () => {
+	const read = (path: string) => readFileSync(join(PROJECT, "src/app", path), "utf8");
+	const main = read("main/main.ts");
+	assert.deepEqual(main.match(/"secret:[a-z]+"/g), ['"secret:encrypt"', '"secret:decrypt"']);
+	assert.ok(main.includes('peer.handle("secret:encrypt", (text) => encryptSecret(safeStorage, text));') && main.includes('peer.handle("secret:decrypt", (encrypted) => decryptSecret(safeStorage, encrypted));'));
+	assert.equal(main.match(/\bsafeStorage\b/g)!.length, 3, "the import and the two handlers");
+	assert.ok(!WINDOW_METHODS.some((method) => method.startsWith("secret")));
+	for (const file of ["preload/preload.ts", "preload/strip.ts", "renderer/App.tsx", "renderer/Settings.tsx", "renderer/SettingsConnections.tsx"]) assert.ok(!read(file).includes("secret:"), file);
+	assert.doesNotMatch(read("main/policy.ts"), /\.(?:encryptString|decryptString|isEncryptionAvailable|setUsePlainTextEncryption)\(/);
 });
 
 test("api: confirmOver counts only a true answer; false, other values, a failure and a closed channel are no", async () => {
@@ -689,8 +886,8 @@ test("M9b T3: a planner's question and turn end reach Electron as notify events 
 	await until(() => notes().length === 2, "two notify events");
 	const folder = basename(PROJECT);
 	assert.deepEqual(notes(), [
-		{ project: PROJECT, body: `${folder}: a planner is asking you something` },
-		{ project: PROJECT, body: `${folder}: a planner replied` },
+		{ project: PROJECT, kind: "asks", body: `${folder}: a planner is asking you something` },
+		{ project: PROJECT, kind: "replied", body: `${folder}: a planner replied` },
 	]);
 	for (const id of [discuss.session.id, plan.session.id]) assert.equal(await call("session:close", 7, { id }), true);
 });
@@ -764,7 +961,7 @@ test("M9a T6: the window's Plan handoff starts the planner, tells the window, an
 	assert.deepEqual(await defaults(), { planner: { cli: "codex" } });
 });
 
-test("M9a T10: defaults:set saves a window's own project's defaults from the saved lists, refuses anything else without a write, and reaches the window in the state", async (t) => {
+test("M9a T10: settings:defaults saves a project's defaults from the saved lists, refuses anything else without a write, and reaches the window in the state", async (t) => {
 	const { userData, electron, call, events, dir } = setup(t);
 	await electron.request("init", { userData });
 	const other = join(dir, "other");
@@ -772,19 +969,134 @@ test("M9a T10: defaults:set saves a window's own project's defaults from the sav
 	const store = new Store(join(userData, "projects"));
 	store.setModels("codex", [{ id: "gpt-6", label: "GPT-6", efforts: ["low", "high"] }]);
 	const defaults = async (project = PROJECT) => (await call("state:get", 1, undefined, project) as { defaults?: unknown }).defaults;
-	assert.deepEqual(await call("defaults:set", 1, { home: { cli: "claude" }, planner: { cli: "codex", model: "gpt-6", effort: "high" } }),
+	assert.deepEqual(await call("settings:defaults", 1, { key: projectKey(PROJECT), defaults: { home: { cli: "claude" }, planner: { cli: "codex", model: "gpt-6", effort: "high" } } }),
 		{ ok: true, defaults: { home: { cli: "claude" }, planner: { cli: "codex", model: "gpt-6", effort: "high" } } });
 	assert.ok(events.some((e) => e.event === "state:changed" && e.payload.project === PROJECT));
 	// Outside the saved lists, or not a default Lokkit keeps: refused, and nothing changes.
 	for (const bad of [{ planner: { cli: "codex", model: "gpt-9" } }, { home: { cli: "claude", effort: "low" } }, { home: { cli: "gemini" } }, { builder: { cli: "claude" } }, "home", null]) {
-		const result = await call("defaults:set", 1, bad) as { ok: boolean };
+		const result = await call("settings:defaults", 1, { key: projectKey(PROJECT), defaults: bad }) as { ok: boolean };
 		assert.equal(result.ok, false, JSON.stringify(bad));
 	}
 	assert.deepEqual(await defaults(), { home: { cli: "claude" }, planner: { cli: "codex", model: "gpt-6", effort: "high" } });
-	// A window changes only its own project's defaults; one with no project, none.
-	assert.deepEqual(await call("defaults:set", 2, { home: { cli: "codex" } }, other), { ok: true, defaults: { home: { cli: "codex" } } });
+	// A window changes only the project it names.
+	assert.deepEqual(await call("settings:defaults", 2, { key: projectKey(other), defaults: { home: { cli: "codex" } } }, other), { ok: true, defaults: { home: { cli: "codex" } } });
 	assert.deepEqual(await defaults(), { home: { cli: "claude" }, planner: { cli: "codex", model: "gpt-6", effort: "high" } });
-	assert.deepEqual(await call("defaults:set", 3, { home: { cli: "codex" } }, null), { ok: false, error: "Open a project first." });
+});
+
+test("settings: each request names one saved project by its key: another project, no project open, or the tab's own before anything is saved; an unknown key or an extra field is refused and writes nothing", async (t) => {
+	const { dir, home, userData, electron, call, events } = setup(t);
+	const files = () => (readdirSync(join(userData, "projects"), { recursive: true }) as string[]).filter((f) => f.endsWith(".json")).sort().map((f) => [f, readFileSync(join(userData, "projects", f), "utf8")]);
+	const asked: unknown[] = [];
+	let answer: unknown = false;
+	electron.handle("confirm", (params) => (asked.push(params), answer));
+	mkdirSync(join(dir, "claude-config"), { recursive: true });
+	writeFileSync(join(dir, "claude-config", ".claude.json"), JSON.stringify({ mcpServers: { github: { type: "stdio", command: "/bin/gh-mcp", env: { TOKEN: "ENV-SECRET" } }, docs: { type: "http", url: "https://docs.example/mcp", headers: { A: "HEADER-SECRET" } } } }));
+	await electron.request("init", { userData });
+	const a = await project(dir, home, userData, "a");
+	const key = projectKey(a.path);
+	const requests: [WindowMethod, Record<string, unknown>][] = [
+		["settings:project", {}], ["settings:defaults", { defaults: { home: { cli: "codex" } } }], ["settings:setup-command", { command: "npm ci" }], ["settings:test-command", { command: "npm test" }],
+		["settings:connections", {}], ["settings:connection", { name: "github", scope: "one" }],
+		["settings:server-save", { was: null, name: "own", scope: "one", command: "npx own", variables: [{ name: "KEY", value: "TYPED-SECRET" }] }], ["settings:server-remove", { name: "own" }],
+	];
+
+	const before = files();
+	for (const [method, rest] of requests) {
+		// A key Lokkit doesn't have, one that isn't a key, a path beside or instead of it, and an extra field.
+		for (const owner of [PROJECT, null]) assert.deepEqual(await call(method, 1, { key: "0".repeat(32), ...rest }, owner), { ok: false, error: "Lokkit no longer has that project saved." }, method);
+		for (const bad of [{ ...rest }, { key: a.path, ...rest }, { path: a.path, ...rest }, { key, path: a.path, ...rest }, { key, confirmed: true, ...rest }, { key: `../${key}`, ...rest }, undefined, null, "x"]) {
+			assert.deepEqual(await call(method, 1, bad), { ok: false, error: REFUSED }, `${method}: ${JSON.stringify(bad)}`);
+		}
+	}
+	for (const bad of [{ key, name: "github", scope: "every" }, { key, name: "lokkit", scope: "one" }, { key, name: "a.b", scope: "off" }, { key, name: ["github"], scope: "one" }]) {
+		assert.deepEqual(await call("settings:connection", 1, bad), { ok: false, error: REFUSED }, JSON.stringify(bad));
+	}
+	assert.deepEqual([files(), asked], [before, []]);
+
+	// `a` is open in no tab: owner 1 has another project, owner 2 none.
+	for (const [owner, own] of [[1, PROJECT], [2, null]] as const) {
+		assert.deepEqual(await call("settings:project", owner, { key }, own), { ok: true, name: "a", defaults: {}, models: {} });
+		assert.deepEqual(await call("settings:connections", owner, { key }, own), { ok: true, servers: [
+			{ name: "docs", clis: ["claude"], command: "https://docs.example/mcp", scope: "off", alsoOn: [] }, { name: "github", clis: ["claude"], command: "/bin/gh-mcp", scope: "off", alsoOn: [] },
+		], connectors: [] });
+	}
+	assert.deepEqual(await call("settings:defaults", 2, { key, defaults: { home: { cli: "codex" }, awayMinutes: 20 } }, null), { ok: true, defaults: { home: { cli: "codex" }, awayMinutes: 20 } });
+	assert.deepEqual(asked, [], "a default grants nothing, so it asks nothing");
+
+	// The command and a server still ask, in the asking tab's window; a no changes nothing.
+	const canceled = { ok: false, error: "Canceled.", canceled: true };
+	const saved = files();
+	assert.deepEqual(await call("settings:setup-command", 2, { key, command: "npm ci" }, null), canceled);
+	assert.deepEqual(await call("settings:connection", 1, { key, name: "github", scope: "one" }), canceled);
+	assert.deepEqual(asked.map((q) => (q as { owner: number }).owner), [2, 1]);
+	assert.deepEqual(files(), saved);
+	answer = true;
+	assert.deepEqual(await call("settings:setup-command", 2, { key, command: "npm ci" }, null), { ok: true, setupCommand: "npm ci" });
+	assert.deepEqual(await call("settings:test-command", 2, { key, command: "npm test" }, null), { ok: true, testCommand: "npm test" });
+	assert.deepEqual(await call("settings:connection", 1, { key, name: "github", scope: "one" }), { ok: true, scope: "one" });
+	assert.deepEqual(await call("settings:connection", 1, { key, name: "docs", scope: "one" }), { ok: true, scope: "one" });
+	assert.deepEqual(await call("settings:connection", 1, { key, name: "github", scope: "off" }), { ok: true, scope: "off" });
+	const on = async () => (await call("settings:connections", 1, { key }) as { servers: { name: string; scope: string }[] }).servers.map((s) => `${s.name}: ${s.scope}`);
+	assert.deepEqual(await on(), ["docs: one", "github: off"], "one switch leaves the others");
+
+	// A server added from the page: its key goes to main to encrypt, and comes back in no answer, event or file. Every tab hears.
+	const heard = events.filter((e) => e.event === "settings:changed").length;
+	const input = { key, was: null, name: "own", scope: "all", command: "npx own", variables: [{ name: "KEY", value: "TYPED-SECRET" }] };
+	const unsaved = files();
+	assert.deepEqual(await call("settings:server-save", 1, input), { ok: false, error: KEY_NOT_SAVED }, "main can't encrypt");
+	assert.deepEqual(await call("settings:server-save", 1, { ...input, command: "npx own | sh" }), { ok: false, error: "Lokkit runs this without a shell. Enter one command and its arguments.", field: "command" });
+	assert.deepEqual([files(), events.filter((e) => e.event === "settings:changed").length], [unsaved, heard]);
+	electron.handle("secret:encrypt", (text) => Buffer.from(String(text)).toString("base64"));
+	assert.deepEqual(await call("settings:server-save", 1, input), { ok: true, name: "own" });
+	assert.deepEqual(await on(), ["docs: one", "github: off", "own: all"]);
+	assert.equal(events.filter((e) => e.event === "settings:changed").length, heard + 1);
+	assert.doesNotMatch(JSON.stringify([asked, events, files(), await call("settings:connections", 1, { key }), await call("settings:get", 1, undefined)]), /TYPED-SECRET/);
+	assert.ok(!JSON.stringify([events, await call("settings:connections", 1, { key }), await call("settings:get", 1, undefined)]).includes(Buffer.from("TYPED-SECRET").toString("base64")), "nor the encrypted text to a page");
+	assert.deepEqual(await call("settings:server-remove", 1, { key, name: "own" }), { ok: true });
+	assert.deepEqual(await on(), ["docs: one", "github: off"]);
+	assert.deepEqual(await call("settings:project", 1, { key }), { ok: true, name: "a", defaults: { home: { cli: "codex" }, awayMinutes: 20 }, setupCommand: "npm ci", testCommand: "npm test", models: {} });
+	assert.ok(events.some((e) => e.event === "state:changed" && e.payload.project === a.path), "a tab that shows it hears of the change");
+	assert.doesNotMatch(JSON.stringify([asked, events]), /ENV-SECRET|HEADER-SECRET/);
+
+	// The tab's own project, before Lokkit has saved anything for it: only for that tab.
+	const own = projectKey(PROJECT);
+	assert.deepEqual(await call("settings:project", 2, { key: own }, null), { ok: false, error: "Lokkit no longer has that project saved." });
+	assert.deepEqual(await call("settings:project", 1, { key: own }), { ok: true, name: basename(PROJECT), defaults: {}, models: {} });
+	const listed = await electron.request("recent:list", { project: PROJECT }) as { projects: { key: string }[]; selected?: string };
+	assert.deepEqual([listed.projects.map((p) => p.key), listed.selected], [[key, own], own]);
+	assert.deepEqual(await electron.request("recent:list", { project: 7 }), { ok: false, error: REFUSED });
+	assert.deepEqual((await electron.request("recent:list") as { projects: { key: string }[] }).projects.map((p) => p.key), [key], "the open screen's list is as before");
+});
+
+test("settings.json: settings:set saves one setting, then tells main once, for every tab; a failed write answers an error and tells no one", async (t) => {
+	const { userData, electron, call, events } = setup(t);
+	const root = join(userData, "projects");
+	mkdirSync(root, { recursive: true });
+	writeFileSync(join(root, "settings.json"), "{broken");
+	const start = { appearance: "system", keepAwake: false, quiet: [] };
+	const error = "Lokkit couldn't read your settings, so it's using the start values. Your next change replaces the file.";
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: { ...start, error } }, "a damaged file doesn't stop the app");
+	assert.deepEqual(await call("settings:get", 1), { ok: true, settings: { ...start, error } });
+	assert.deepEqual(await call("settings:get", 1, undefined, null), { ok: true, settings: { ...start, error } }, "a tab with no project has them too");
+	const changes = () => events.filter((e) => e.event === "settings:changed").map((e) => e.payload);
+	for (const bad of [undefined, {}, { name: "appearance", value: "blue" }, { name: "keepAwake", value: true, key: "x" }]) assert.deepEqual(await call("settings:set", 1, bad), refused("settings:set"));
+	assert.deepEqual(await call("settings:get", 1, {}), refused("settings:get"));
+	assert.equal(readFileSync(join(root, "settings.json"), "utf8"), "{broken");
+	assert.deepEqual(changes(), []);
+	const dark = { ...start, appearance: "dark" };
+	assert.deepEqual(await call("settings:set", 1, { name: "appearance", value: "dark" }), { ok: true, settings: dark });
+	assert.deepEqual(changes(), [dark], "once, with no owner or project: main sends it to every tab");
+	assert.deepEqual(await call("settings:get", 2, undefined, "/work/other"), { ok: true, settings: dark });
+	const saved = readFileSync(join(root, "settings.json"), "utf8");
+	chmodSync(root, 0o500);
+	try {
+		assert.deepEqual(await call("settings:set", 1, { name: "keepAwake", value: true }), { ok: false, error: "Lokkit couldn't save that. Nothing changed." });
+	} finally {
+		chmodSync(root, 0o700);
+	}
+	assert.deepEqual(changes(), [dark]);
+	assert.equal(readFileSync(join(root, "settings.json"), "utf8"), saved);
+	assert.deepEqual(await call("settings:get", 1), { ok: true, settings: dark });
 });
 
 test("M9c T4: session:what-now asks the window's own Home, takes exactly { id }, and is skipped while a Build of the project is ready to review", async (t) => {
@@ -942,7 +1254,7 @@ test("M10c T6: offer:commit and offer:decline refuse a bad payload and a missing
 
 test("M11a T5: attachment:save-image saves a pasted image for the window's project and refuses the rest", async (t) => {
 	const { dir, userData, electron, call } = setup(t);
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: START_SETTINGS });
 	const png = new Uint8Array(64);
 	png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 16, 0, 0, 0, 16]);
 	const saved = await call("attachment:save-image", 1, { bytes: png }) as { ok: true; path: string };
@@ -959,7 +1271,7 @@ test("M11a T5: attachment:save-image saves a pasted image for the window's proje
 
 test("M11a T5: files:search lists the project's files, or a session's own folder for this window only", async (t) => {
 	const { dir, userData, electron, call } = setup(t);
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: START_SETTINGS });
 	const found = await call("files:search", 1, { query: "main/api.ts" }) as { ok: true; hits: { path: string; kind: string }[]; more: boolean };
 	assert.equal(found.ok, true, JSON.stringify(found));
 	assert.equal(found.hits[0]!.path, "src/app/main/api.ts");
@@ -985,7 +1297,7 @@ test("M11a T5: files:search lists the project's files, or a session's own folder
 
 test("M11a T5: session:send carries attachments to the driver; a bad list is refused and nothing is sent", async (t) => {
 	const { userData, electron, call, launches } = setup(t);
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: START_SETTINGS });
 	const started = await call("session:start", 7, { cli: "codex", message: "", attachments: [join(PROJECT, "package.json")] }) as { ok: true; session: { id: string } };
 	assert.ok(started.ok, JSON.stringify(started));
 	const id = started.session.id;
@@ -999,7 +1311,7 @@ test("M11a T5: session:send carries attachments to the driver; a bad list is ref
 
 test("M11b T2: skills:list lists labels for the window's project or its own session's folder, starts nothing, and refuses another window's session", async (t) => {
 	const { dir, home, userData, electron, call, launches } = setup(t);
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: START_SETTINGS });
 	const { path } = await project(dir, home, userData);
 	const skill = (folder: string) => {
 		mkdirSync(folder, { recursive: true });
@@ -1043,7 +1355,7 @@ test("M11b T2: skills:list lists labels for the window's project or its own sess
 
 test("M11b T3, T4: object:snapshot reads the window's own project only; a message's objects must still be its project's, or nothing is sent", async (t) => {
 	const { dir, home, userData, electron, call, launches } = setup(t);
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: START_SETTINGS });
 	const { path, plan } = await project(dir, home, userData);
 	const taken = await call("object:snapshot", 1, { kind: "plan", id: plan.id }, path) as { ok: true; snapshot: { kind: string; id: string; at: string; name: string; status: string; summary: string } };
 	assert.equal(taken.ok, true, JSON.stringify(taken));
@@ -1076,7 +1388,7 @@ test("M11b T3, T4: object:snapshot reads the window's own project only; a messag
 
 test("M11b T4: session:send with a personal skill answers ok, and the driver gets the readable row and the exact-file request", async (t) => {
 	const { dir, userData, electron, call, launches } = setup(t);
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: START_SETTINGS });
 	const folder = join(dir, "codex-home", "skills", "mine");
 	mkdirSync(folder, { recursive: true });
 	writeFileSync(join(folder, "SKILL.md"), "---\nname: mine\ndescription: Mine.\n---\n");
@@ -1095,7 +1407,7 @@ test("M11b T4: session:send with a personal skill answers ok, and the driver get
 
 test("M11c T5: snippets are by name and revision in <data>/snippets; a delete asks the owner window natively, and Cancel or a change during the dialog deletes nothing", async (t) => {
 	const { userData, electron, call } = setup(t);
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: START_SETTINGS });
 	const folder = join(realpathSync(userData), "snippets");
 	let answer: () => unknown = () => false;
 	const asked: { owner: number; confirmation: { message: string; confirm: string } }[] = [];
@@ -1154,7 +1466,7 @@ test("M11c T5: snippets are by name and revision in <data>/snippets; a delete as
 
 test("M11c T5: commands:list and commands:run act only for the window's own session; other windows, forged ids and bad payloads run nothing", async (t) => {
 	const { userData, electron, call, launches } = setup(t);
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: START_SETTINGS });
 	const started = await call("session:start", 1, { cli: "claude", message: "hi" }) as { ok: true; session: { id: string } };
 	assert.ok(started.ok, JSON.stringify(started));
 	const id = started.session.id;
@@ -1173,7 +1485,7 @@ test("M11c T5: commands:list and commands:run act only for the window's own sess
 
 test("M11c T8, Section 2: a sentence saved in project A, edited outside Lokkit, reads fresh in project B's window; A's stale save is a conflict that overwrites nothing", async (t) => {
 	const { dir, home, userData, electron, call } = setup(t);
-	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true, settings: START_SETTINGS });
 	const a = await project(dir, home, userData, "a");
 	const b = await project(dir, home, userData, "b");
 	const folder = join(realpathSync(userData), "snippets");
@@ -1276,7 +1588,7 @@ function toolCall(userData: string, token: string, name: string, args: unknown):
 	});
 }
 
-test("Orders T15: \"plan this, build it and merge it\" end to end with fake agents: the planner saves, a wake, approve_build, the Build finishes, a wake, merge_build, merged", async (t) => {
+for (const command of [undefined, "test -f search.txt"]) test(`Orders T15: "plan this, build it and merge it" end to end with fake agents${command === undefined ? "" : ", and Lokkit runs the test command"}: the planner saves, a wake, approve_build, the Build finishes, a wake, merge_build, merged`, async (t) => {
 	const { dir, home, userData, electron, call, launches, events, until } = setup(t);
 	await electron.request("init", { userData });
 	// A conversation can't start in a temporary folder, so this project lives in the repo's own ignored out/.
@@ -1284,6 +1596,11 @@ test("Orders T15: \"plan this, build it and merge it\" end to end with fake agen
 	const outside = mkdtempSync(join(PROJECT, "out", "orders-e2e-"));
 	t.after(() => rmSync(outside, { recursive: true, force: true }));
 	const { path, store } = await project(outside, home, userData);
+	if (command !== undefined) {
+		electron.handle("confirm", () => true);
+		assert.deepEqual(await call("settings:test-command", 1, { key: projectKey(path), command }), { ok: true, testCommand: command });
+	}
+	const wake = command === undefined ? ORDER_BUILD_READY : ORDER_BUILD_READY_TESTED;
 	const token = (launch: Launch) => launch.input.mcp.env.LOKKIT_TOKEN!;
 	const tool = async (launch: Launch, name: string, args: unknown) => {
 		const reply = await toolCall(userData, token(launch), name, args);
@@ -1322,16 +1639,90 @@ test("Orders T15: \"plan this, build it and merge it\" end to end with fake agen
 	buildAgent.emit({ type: "status", status: "working" });
 	const task = store.tracker(path, buildId).tasks[0]!;
 	await tool(buildAgent, "task_done", { task: task.id, summary: "Added search" });
-	await until(() => conversation.sent.includes(ORDER_BUILD_READY), "the Build wake");
+	await until(() => conversation.sent.includes(wake), "the Build wake");
 	assert.equal(conversation.sent.filter((m) => m === ORDER_PLAN_READY).length, 1, "one wake per plan id");
 	// 5. It checks and calls merge_build with the commit it checked. 6. Lokkit merges that commit.
 	conversation.emit({ type: "status", status: "working" });
 	const head = JSON.parse(await tool(conversation, "get_work", { plan: plan.id })) as { head: string };
-	assert.match(await tool(conversation, "merge_build", { plan: plan.id, checked: head.head, tests: "passed", note: "Read the change and ran the tests." }), /Lokkit is merging it/);
+	assert.match(await tool(conversation, "merge_build", { plan: plan.id, checked: head.head, tests: command === undefined ? "passed" : "none", note: "Read the change." }), command === undefined ? /Lokkit is merging it/ : /Lokkit is running the tests, then merging it\./);
 	conversation.emit({ type: "status", status: "idle" });
 	await until(() => store.snapshot(path).builds.find((b) => b.id === buildId)!.status === "merged", "the merge");
 	assert.equal(order().state, "done");
-	assert.equal(conversation.sent.filter((m) => m === ORDER_BUILD_READY).length, 1, "one wake per head");
+	assert.equal(conversation.sent.filter((m) => m === wake).length, 1, "one wake per head");
+	assert.equal(events.some((e) => e.event === "state:changed" && ((e.payload.state as { orders?: { phase: string }[] }).orders ?? []).some((o) => o.phase === "tests")), command !== undefined, "the windows see the tests run");
 	await until(() => events.some((e) => e.event === "notify" && String(e.payload.body).endsWith("was merged on your order")), "the merged notification");
 	assert.ok(!events.some((e) => e.event === "notify" && String(e.payload.body).endsWith("is ready to review")), "D8");
+});
+
+test("rule 1: the connections tool over the socket shows a card in the user's own turn, and saves nothing", async (t) => {
+	const { home, userData, electron, call, launches, events } = setup(t);
+	await electron.request("init", { userData });
+	mkdirSync(join(PROJECT, "out"), { recursive: true });
+	const outside = mkdtempSync(join(PROJECT, "out", "connections-e2e-"));
+	t.after(() => rmSync(outside, { recursive: true, force: true }));
+	const { path, store } = await project(outside, home, userData);
+	const started = await call("session:start", 1, { cli: "claude", message: "Please add the weather server" }, path) as { ok: true; session: { id: string } };
+	assert.equal(started.ok, true, JSON.stringify(started));
+	const agent = launches[0]!;
+	const tool = (args: unknown) => toolCall(userData, agent.input.mcp.env.LOKKIT_TOKEN!, "connections", args);
+	const add = (name: string) => ({ changes: [{ action: "add", name, where: "this_project", command: `npx ${name}`, variables: ["API_KEY"] }] });
+	const chat = () => events.filter((e) => e.event === "session:event").map((e) => (e.payload as { event: { type: string } }).event).filter((e) => e.type.startsWith("connections"));
+	assert.match((await tool(add("weather"))).text, /only in the turn of the user's message/);
+	agent.emit({ type: "status", status: "working" });
+	assert.deepEqual(JSON.parse((await tool({})).text).servers, []);
+	assert.match((await tool(add("planted"))).text, /doesn't name planted/);
+	assert.deepEqual(await tool(add("weather")), { text: "Shown. Nothing changes until the user approves it. End your turn." });
+	assert.deepEqual(await tool(add("weather")), { text: "This message already gave a card. One message gives one: wait for the user's next message.", isError: true });
+	assert.deepEqual(chat().map((e) => ({ ...e, id: "" })), [
+		{ type: "connectionsRefused", id: "", action: "add", name: "planted" },
+		{ type: "connections", id: "", changes: [{ what: "Add weather", where: basename(path), note: "Runs npx weather in conversations, planners and Builds, outside the sandbox, with your permissions. It needs API_KEY, so it stays off until you add it in Settings." }] },
+	]);
+	assert.deepEqual([store.connections(), store.snapshot(path).mcpAllowlist, existsSync(join(userData, "projects", "settings.json"))], [{ servers: [], everywhere: [] }, undefined, false]);
+	// Another window's click does nothing; this one's saves it, and the agent hears of it once it is idle.
+	const card = (chat()[1] as unknown as { id: string }).id;
+	assert.equal((await call("connections:approve", 2, { id: card }, path) as { ok: boolean }).ok, false);
+	assert.deepEqual(await call("connections:approve", 1, { id: card }, path), { ok: true });
+	assert.deepEqual([store.connections(), store.snapshot(path).mcpAllowlist], [{ servers: [{ name: "weather", command: "npx weather", variables: [{ name: "API_KEY", value: "" }] }], everywhere: [] }, undefined], "saved, and off until it has its key");
+	assert.deepEqual(chat().at(-1), { type: "connectionsEnded", id: card, state: "approved", needs: ["API_KEY"] });
+	assert.ok(events.some((e) => e.event === "settings:changed"));
+	assert.ok(events.some((e) => e.event === "notify" && e.payload.kind === "approval"));
+	assert.ok(!agent.sent.includes(CONNECTIONS_APPROVED), "not during its turn");
+	agent.emit({ type: "status", status: "idle" });
+	assert.equal(agent.sent.at(-1), CONNECTIONS_APPROVED);
+	agent.emit({ type: "status", status: "working" });
+	assert.match((await tool(add("weather"))).text, /Lokkit started this turn/);
+	// The log kept them all, for a replay.
+	assert.deepEqual(store.readConversation(path, started.session.id).map((e) => e.type).filter((type) => type.startsWith("connections")), ["connectionsRefused", "connections", "connectionsEnded"]);
+});
+
+test("a sign-in from the chat, end to end: the approved card and the agent's word on a server ask for it, and signing in says so on both; the page's address is in no event or log", async (t) => {
+	const { home, userData, electron, call, launches, events, until, signing } = setup(t);
+	await electron.request("init", { userData });
+	electron.handle("signin:open", () => true);
+	mkdirSync(join(PROJECT, "out"), { recursive: true });
+	const outside = mkdtempSync(join(PROJECT, "out", "sign-in-e2e-"));
+	t.after(() => rmSync(outside, { recursive: true, force: true }));
+	const { path, store } = await project(outside, home, userData);
+	const started = await call("session:start", 1, { cli: "claude", message: "Please add notes" }, path) as { ok: true; session: { id: string } };
+	const agent = launches[0]!;
+	agent.emit({ type: "status", status: "working" });
+	await toolCall(userData, agent.input.mcp.env.LOKKIT_TOKEN!, "connections", { changes: [{ action: "add", name: "notes", where: "this_project", address: "https://notes.example/mcp" }] });
+	const chat = (type: string) => events.filter((e) => e.event === "session:event").map((e) => (e.payload as { event: { type: string; id: string } }).event).filter((e) => e.type === type);
+	const { id } = chat("connections")[0]!;
+	assert.deepEqual(await call("connections:approve", 1, { id }, path), { ok: true });
+	const end = { type: "connectionsEnded", id, state: "approved" };
+	await until(() => chat("connectionsEnded").length === 2, "the check");
+	assert.deepEqual(chat("connectionsEnded"), [end, { ...end, signIn: ["notes"] }]);
+	// The next message starts an agent that has it; another conversation's agent says it itself.
+	const other = await call("session:start", 1, { cli: "claude", message: "Hello" }, path) as { ok: true; session: { id: string } };
+	launches.at(-1)!.server("notes", "signIn");
+	await until(() => chat("signIn").length === 1, "the line");
+	assert.deepEqual(chat("signIn").map((e) => ({ ...e, id: "" })), [{ type: "signIn", id: "", name: "notes", state: "needed" }]);
+	const signedIn = call("signin:start", 1, { name: "notes", cli: "claude" });
+	signing.done.resolve();
+	assert.deepEqual(await signedIn, { ok: true, state: "signedIn" });
+	await until(() => chat("signIn").length === 2, "the line's change");
+	assert.deepEqual([chat("connectionsEnded").at(-1), { ...chat("signIn")[1]!, id: "" }], [end, { type: "signIn", id: "", name: "notes", state: "signedIn" }]);
+	const kept = [started, other].map((s) => store.readConversation(path, s.session.id));
+	assert.doesNotMatch(JSON.stringify([events, kept]), new RegExp(new URL(SIGN_IN_PAGE).host.replaceAll(".", "\\.")));
 });

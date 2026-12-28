@@ -5,7 +5,7 @@ A planner or a Build, opened in a large modal over the window so the user's atte
 ## M10b: the worker modal (2026-12-19)
 
 - **File path:** `src/app/renderer/WorkerModal.tsx`, opened from `src/app/renderer/App.tsx`, rules in `src/app/renderer/app.css`
-- **Base component:** new, on the native `<dialog>` pattern of `DefaultsDialog.tsx` (`showModal()`, `.dialog::backdrop` in `--color-scrim`); reuses `SessionPanel`, `Transcript`, the plan detail and `ApproveBuild` from `PlansPane.tsx`, and `BuildReview` *Superseded by M10d (Clear Glass), below.*
+- **Base component:** new, on the native `<dialog>` pattern (`showModal()`, `.dialog::backdrop` in `--color-scrim`); reuses `SessionPanel`, `Transcript`, the plan detail and `ApproveBuild` from `PlansPane.tsx`, and `BuildReview` *Superseded by M10d (Clear Glass), below.*
 - **Design delta (redesign):** new. A worker used to replace the centre column; it now opens here.
 - **When it opens:** a row's Open (Chat), Open review (Review), Read the plan (Plan), Show changes (Plan & tasks), the library's "Open its Build" (Build, Chat) or a plan row (Plan). One worker at a time: a modal never opens another modal. The native confirmations (Approve Build, Approve revision, Merge, Discard) are the only dialogs above it.
 - **Header:**

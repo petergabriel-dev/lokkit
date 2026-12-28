@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { cleanName, copyName, nameError, snippetSource, textError } from "./snippetForm.ts";
 
-test("M11c T7: the editor's name and text checks, in SnippetsDialog.md's words", () => {
+test("M11c T7: the editor's name and text checks, in Settings.md's words", () => {
 	assert.equal(nameError(""), "Enter a name.");
 	assert.equal(nameError("   "), "Enter a name.");
 	assert.equal(nameError("x".repeat(65)), "A name is at most 64 characters.");

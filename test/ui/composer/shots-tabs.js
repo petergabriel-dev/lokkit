@@ -7,7 +7,7 @@ async page => {
   const index = page.url().split("?")[0];
   const names = [];
   const states = [
-    ...["one", "empty", "three", "states", "twelve", "long", "welcome", "full", "announce"].map((view) => ["strip", view, async () => {}]),
+    ...["one", "empty", "three", "states", "twelve", "long", "welcome", "full", "announce", "settings", "six"].map((view) => ["strip", view, async () => {}]),
     ["strip", "three-hover", async () => { await page.evaluate(() => window.sk.show("three")); await page.waitForTimeout(100); await page.locator(".tab").nth(1).hover(); }],
     ["strip", "three-focus", async () => { await page.evaluate(() => window.sk.show("three")); await page.waitForTimeout(100); await page.locator("[role=tab][aria-selected=true]").focus(); await page.keyboard.press("ArrowRight"); }],
     ...["list", "short", "many", "open", "working", "needs"].map((view) => ["overlay", view, async () => {}]),

@@ -3,17 +3,18 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createElement } from "react";
 import { iconWords, render as draw } from "./render.ts";
-import type { ChatEvent, ChatRow } from "../main/policy.ts";
+import { CONNECTIONS_STALE, type ChatEvent, type ChatRow } from "../main/policy.ts";
 import type { SkillHit } from "../main/skills.ts";
 import type { GitView } from "./SessionPanel.tsx";
 import { textDraft } from "./draft.ts";
 import { atGroups, slashGroups, type ComposerAction } from "./attach.ts";
-import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, endsStopped, MAX_ROWS, savedChat, settleProposals, STOPPED_NOTICE, withHistory } from "./chat.ts";
+import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, endsStopped, isWaitingCard, MAX_ROWS, savedChat, settleProposals, STOPPED_NOTICE, withHistory } from "./chat.ts";
 
 /** Drawn with each icon as its name in brackets. */
 const render: typeof draw = (component, props) => iconWords(draw(component, props));
 
 const { AgentText, AttachmentPills, Composer, MentionList, SentMessage, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, answeredPick, questionAnswers, toolIcon, Transcript } = await import("./Chat.tsx");
+const { EmailCard, emailTitle, RefusedLine } = await import("./ApprovalCards.tsx");
 const { isSuggestion, planAlone, StartConversation, SUGGESTIONS } = await import("./SessionPanel.tsx");
 const noop = () => {};
 
@@ -183,6 +184,16 @@ test("tool lines: an icon stands for a tool Lokkit knows, a wrench stands beside
 	assert.equal(line('<img src=x onerror="boom()">', "failed"), `[wrench]<span class="preview-name">&lt;img src=x onerror=&quot;boom()&quot;&gt;</span><span class="preview-text">src/a.ts</span><span class="preview-meta"><span class="preview-failed">failed</span>${chevron}</span>`);
 });
 
+test("a test command that failed before an ordered merge: a command row with \"failed\", its line the command and its block the output's end, as plain text", async () => {
+	const { ToolPreview } = await import("./Preview.tsx");
+	const { previewOf } = await import("./previewText.ts");
+	// What Sessions.postFailedTests sends.
+	const row = { kind: "tool", id: "order-tests-1", name: "Shell", summary: "npm test", state: "failed", detail: "1 failing\n<b>boom</b>" } as const;
+	const html = iconWords(render(ToolPreview, { row }));
+	assert.match(html, /\[square-terminal\]<span class="visually-hidden">Shell<\/span><span class="preview-text">npm test<\/span><span class="preview-meta"><span class="preview-failed">failed<\/span>/);
+	assert.deepEqual(previewOf(row, "square-terminal").blocks.map((b) => [b.label, "lines" in b && b.lines]), [["Output", ["1 failing", "<b>boom</b>"]]]);
+});
+
 test("chat previews: every tool row starts closed, a failed one too, with Copy named per the Copy table, and none when cut (D1, D9, D12)", () => {
 	const rows: Extract<ChatRow, { kind: "tool" }>[] = [
 		{ kind: "tool", id: "c", name: "Bash", summary: "npm test", state: "failed", command: "cd x &&\nnpm test", detail: "boom" },
@@ -348,7 +359,7 @@ test("row 77: Lokkit's Stopped. notice withdraws the turn's unanswered questions
 });
 
 test("L19: a question that ended without its options says how, by its own id, with nothing picked and no Submit; a saved transcript never claims an end it has no record of", async () => {
-	const { savedChat } = await import("./chat.ts");
+	const { savedChat, isWaitingCard } = await import("./chat.ts");
 	const base = { id: "q", questions: [COLOUR], onAnswer: noop };
 	for (const [ended, line] of [["chat", "Answered in chat"], ["withdrawn", "Not answered"], ["unknown", "How this ended isn&#x27;t on record."]] as const) {
 		const html = render(QuestionCard, { ...base, ended });
@@ -381,6 +392,161 @@ test("L35: a message sent while a question is open says it waits, until that que
 	assert.equal(count([...sent, { type: "settled", id: "q", how: "answered", answers: { "Which colour?": "Blue" } }]), 0);
 	assert.equal(count(sent, "ended"), 0);
 	assert.equal(count(sent, "waiting", true), 0, "saved");
+});
+
+const mail = (id: string, extra: Partial<Extract<ChatEvent, { type: "email" }>> = {}): ChatEvent => ({ type: "email", id, kind: "reply", fields: [{ label: "To", value: "ana@example.com, bo@example.com" }, { label: "Subject", value: "Lunch" }, { label: "replyAll", value: "true" }], body: "Hi Ana,\n\n<b>See</b> you at https://example.com", ...extra });
+
+test("EmailCard: each state and ending, with every field as plain text, and buttons only while it waits", () => {
+	const show = (events: ChatEvent[], onEmail: (() => Promise<unknown>) | null = async () => {}, status: "waiting" | "working" | "ended" = "waiting", extra = {}) =>
+		render(Transcript, { rows: chatFrom(events).rows, mode: "home", status, onAnswer: noop, ...(onEmail ? { onEmail } : {}), ...extra });
+	const waiting = show([mail("e1")]);
+	assert.match(waiting, /<section class="approval-card" aria-label="Email to send" data-waiting="true"><div class="approval-head" tabindex="-1"><span class="approval-badge">Email<\/span><span class="approval-title">Reply to ana@example\.com\?<\/span><span class="approval-end" role="status"><\/span>/);
+	assert.match(waiting, /<dl class="email-fields"><div><dt>To<\/dt><dd>ana@example\.com, bo@example\.com<\/dd><\/div><div><dt>Subject<\/dt><dd>Lunch<\/dd><\/div><div><dt>replyAll<\/dt><dd>true<\/dd><\/div><\/dl>/);
+	assert.match(waiting, /&lt;b&gt;See&lt;\/b&gt; you at https:\/\/example\.com/, "never markup");
+	assert.doesNotMatch(waiting, /<a |<b>/, "never a link");
+	assert.match(waiting, /<button type="button" class="button button-primary">Send<\/button><button type="button" class="button button-quiet">Don&#x27;t send<\/button>/);
+	for (const [state, words] of [["sending", "Sending…"], ["sent", "Sent"], ["notSent", "Not sent"], ["unknown", "Lokkit can&#x27;t tell if it was sent. Check Gmail."]] as const) {
+		const html = show([mail("e1"), { type: "emailed", id: "e1", state }], undefined, "working");
+		assert.ok(html.includes(`<span class="approval-title">Reply to ana@example.com</span><span class="approval-end" role="status">${words}</span>`), state);
+		assert.doesNotMatch(html, /<button|data-waiting/, state);
+	}
+	const refused = show([mail("e1"), { type: "emailed", id: "e1", state: "sending" }, { type: "emailed", id: "e1", state: "notSent", reason: "No <such> address." }]);
+	assert.match(refused, /Not sent<\/span>[^]*<p class="email-body">No &lt;such&gt; address\.<\/p>/);
+	// Two at once, each its own; an end for one Lokkit doesn't show changes nothing.
+	const two = [mail("e1"), mail("e2"), { type: "emailed", id: "e1", state: "sent" }, { type: "emailed", id: "e9", state: "sent" }] as ChatEvent[];
+	assert.deepEqual(chatFrom(two).rows.map((r) => r.kind === "email" && r.state), ["sent", "waiting"]);
+	assert.equal(show(two).split(">Send<").length, 2);
+	const error = show([mail("e1")], undefined, "waiting", { questionErrors: { e1: "Lokkit couldn't send your answer: the agent isn't waiting for it." } });
+	assert.match(error, />Don&#x27;t send<\/button><\/div><p class="approval-error" role="alert">Lokkit couldn&#x27;t send your answer/);
+	// Drawn where nothing can answer it: a record.
+	assert.doesNotMatch(show([mail("e1")], null), /<button/);
+});
+
+test("EmailCard: its titles, no recipient, a forward, and the HTML source as text", () => {
+	const title = (extra: Partial<Extract<ChatEvent, { type: "email" }>>) => {
+		const [row] = chatFrom([mail("e", extra)]).rows;
+		assert.ok(row?.kind === "email");
+		return emailTitle(row.card, true);
+	};
+	const to = (value: string) => [{ label: "To", value }];
+	assert.deepEqual([title({ kind: "send" }), title({ kind: "send", fields: [] })], ["Send this email?", "Send this email?"]);
+	assert.deepEqual([title({ fields: to('"Reis, Ana" <ana@example.com>, bo@example.com') }), title({ fields: [] })], ['Reply to "Reis, Ana" <ana@example.com>?', "Send this reply?"]);
+	assert.deepEqual([title({ kind: "forward", fields: to("ana@example.com") }), title({ kind: "forward", fields: [{ label: '"To"', value: "x@example.com" }] })], ["Forward to ana@example.com?", "Forward this email?"], "only Lokkit's own To counts");
+	const html = render(EmailCard, { row: chatFrom([mail("e", { kind: "forward", fields: [], body: "", html: "<img src=x onerror=y>" })]).rows[0] as never });
+	assert.match(html, /Gmail picks the recipients from the conversation\.<\/p><p class="email-note">The original message and its attachments go with it\.<\/p><p class="email-note">HTML source<\/p><pre class="email-html">&lt;img src=x onerror=y&gt;<\/pre>/);
+	assert.doesNotMatch(render(EmailCard, { row: chatFrom([mail("e")]).rows[0] as never }), /Gmail picks|original message|HTML source/);
+});
+
+test("EmailCard: replayed from the log it has no buttons, and never claims an email went out that Lokkit can't vouch for", () => {
+	const events: ChatEvent[] = [mail("a"), mail("b"), { type: "emailed", id: "b", state: "sending" }, mail("c"), { type: "emailed", id: "c", state: "sending" }, { type: "emailed", id: "c", state: "sent" }, mail("d"), { type: "emailed", id: "d", state: "notSent", reason: "No." }];
+	const states = (rows: readonly ChatRow[]) => rows.map((r) => (r.kind === "email" ? r.state : r.kind));
+	assert.deepEqual(states(savedChat(events).rows), ["notSent", "unknown", "sent", "notSent"]);
+	const live = chatFrom([mail("n")]);
+	assert.deepEqual(states(withHistory(chatFrom(events), live).rows), ["notSent", "unknown", "sent", "notSent", "waiting"], "a resumed conversation's own card still waits");
+	assert.doesNotMatch(render(Transcript, { rows: savedChat(events).rows, mode: "home", status: "ended", onAnswer: noop }), /<button/);
+	// L35, for an email.
+	const behind = render(Transcript, { rows: chatFrom([mail("e"), { type: "user", id: "u", text: "Make it shorter" }]).rows, mode: "home", status: "waiting", onAnswer: noop, onEmail: async () => {} });
+	assert.match(behind, /Make it shorter<p class="chat-muted chat-waits">This message waits for your answer to the email above\./);
+});
+
+const CHANGE = { what: "Turn on Gmail", where: "tidepool", note: "All its tools, in conversations only. You see each email <b>before</b> it's sent." };
+const change = (id: string, count = 1): ChatEvent => ({ type: "connections", id, changes: Array.from({ length: count }, () => CHANGE) });
+const actions = { onApprove: async () => {}, onDecline: async () => {}, onOpenSettings: noop, onSignIn: noop };
+
+test("ConnectionCard: every row as plain text and one button for all, then each ending; without its actions it's a record", () => {
+	const show = (events: ChatEvent[], extra = {}) => render(Transcript, { rows: chatFrom(events).rows, mode: "home", status: "idle", onAnswer: noop, connections: actions, ...extra });
+	const waiting = show([change("c")]);
+	assert.match(waiting, /<section class="approval-card" aria-label="Settings change" data-waiting="true"><div class="approval-head" tabindex="-1"><span class="approval-badge">Settings<\/span><span class="approval-title">Change your connections\?<\/span><span class="approval-end" role="status"><\/span>/);
+	assert.match(waiting, /<p class="connection-what">Turn on Gmail<\/p><p class="connection-note">[^<]*&lt;b&gt;before&lt;\/b&gt;[^<]*<\/p><\/div><span class="connection-where">tidepool<\/span>/);
+	for (const [count, words] of [[1, "Approve"], [2, "Approve both"], [3, "Approve all"], [8, "Approve all"]] as const) {
+		const html = show([change("c", count)]);
+		assert.ok(html.includes(`<button type="button" class="button button-primary">${words}</button><button type="button" class="button button-quiet">Don&#x27;t change</button>`), words);
+		assert.equal(html.split('class="connection-what"').length - 1, count);
+	}
+	const approved = show([change("c"), { type: "connectionsEnded", id: "c", state: "approved" }]);
+	assert.match(approved, /role="status">Approved<\/span>[^]*<button type="button" class="button">Open Settings<\/button>/);
+	assert.doesNotMatch(approved, /data-waiting|Approve</);
+	const needs = (names: string[]) => show([change("c"), { type: "connectionsEnded", id: "c", state: "approved", needs: names }]);
+	assert.match(needs(["API_KEY"]), /<p class="connection-needs">Needs API_KEY\. Add it in Settings\.<\/p>/);
+	assert.match(needs(["API_KEY", "REGION"]), /Needs API_KEY and REGION\. Add them in Settings\./);
+	const declined = show([change("c"), { type: "connectionsEnded", id: "c", state: "notChanged" }]);
+	assert.match(declined, /role="status">Not changed<\/span>/);
+	assert.doesNotMatch(declined, /<button|role="alert"/);
+	const stale = show([change("c"), { type: "connectionsEnded", id: "c", state: "stale" }]);
+	assert.match(stale, /role="status">Not changed<\/span>/);
+	assert.ok(stale.includes(`role="alert">${CONNECTIONS_STALE}</p>`), "the server's own words");
+	assert.doesNotMatch(stale, /<button/);
+	// A refused click's reason shows only while the card can still be answered.
+	const questionErrors = { c: "Lokkit couldn't save it." };
+	assert.match(show([change("c")], { questionErrors }), /role="alert">Lokkit couldn&#x27;t save it\./);
+	assert.doesNotMatch(show([change("c"), { type: "connectionsEnded", id: "c", state: "notChanged" }], { questionErrors }), /role="alert"/);
+	assert.doesNotMatch(show([change("c")], { connections: undefined }), /<button|data-waiting/);
+	// Two cards, each its own; an end for one that isn't there changes nothing.
+	assert.deepEqual(chatFrom([change("a"), change("b"), { type: "connectionsEnded", id: "a", state: "approved" }, { type: "connectionsEnded", id: "z", state: "approved" }]).rows.map((r) => r.kind === "connections" && r.state), ["approved", "waiting"]);
+});
+
+test("ConnectionCard: replayed from the log it has no buttons, and one with no end on record made no change", () => {
+	const events: ChatEvent[] = [change("a"), change("b"), { type: "connectionsEnded", id: "b", state: "approved", needs: ["API_KEY"] }, change("c"), { type: "connectionsEnded", id: "c", state: "stale" }];
+	const states = (rows: readonly ChatRow[]) => rows.map((r) => (r.kind === "connections" ? r.state : r.kind));
+	assert.deepEqual(states(savedChat(events).rows), ["notChanged", "approved", "stale"]);
+	assert.doesNotMatch(render(Transcript, { rows: savedChat(events).rows, mode: "home", status: "ended", onAnswer: noop }), /<button/);
+	const resumed = withHistory(chatFrom(events), chatFrom([change("n")])).rows;
+	assert.deepEqual(states(resumed), ["notChanged", "approved", "stale", "waiting"], "a resumed conversation's own card still waits");
+	const html = render(Transcript, { rows: resumed, mode: "home", status: "idle", onAnswer: noop, connections: actions });
+	assert.doesNotMatch(html, /Open Settings/);
+	assert.equal(html.split(">Approve<").length - 1, 1);
+});
+
+test("ConnectionCard: approved, it asks for each sign-in its servers need, until the user has signed in; from the log it only says so", () => {
+	const end = (...signIn: string[]): ChatEvent => ({ type: "connectionsEnded", id: "c", state: "approved", needs: ["KEY"], ...(signIn.length ? { signIn } : {}) });
+	const show = (rows: readonly ChatRow[]) => render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, connections: actions });
+	const one = show(chatFrom([change("c"), end(), end("notes")]).rows);
+	assert.match(one, /role="status">Approved\. It needs you to sign in\.<\/span>/);
+	assert.match(one, /<button type="button" class="button button-primary" data-sign-in="notes">Sign in to notes…<\/button><button type="button" class="button">Open Settings<\/button>/);
+	assert.match(one, /Needs KEY\. Add it in Settings\./);
+	const two = show(chatFrom([change("c", 2), end("notes", "maps")]).rows);
+	assert.match(two, /Approved\. They need you to sign in\./);
+	assert.match(two, /button-primary" data-sign-in="notes">[^]*<button type="button" class="button" data-sign-in="maps">Sign in to maps…/, "one primary button");
+	const done = show(chatFrom([change("c"), end("notes"), end()]).rows);
+	assert.match(done, /role="status">Approved<\/span>/);
+	assert.doesNotMatch(done, /Sign in to/);
+	const resumed = show(withHistory(chatFrom([change("c"), end("notes")]), chatFrom([])).rows);
+	assert.match(resumed, /It needs you to sign in\./);
+	assert.doesNotMatch(resumed, /<button/);
+});
+
+test("SignInLine: a server that needs the user's sign-in, with one button; signed in later, in place and without it; from the log there is nothing to click", () => {
+	const line = (id: string, state: "needed" | "signedIn"): ChatEvent => ({ type: "signIn", id, name: "tide-gauges", state });
+	const text = (id: string): ChatEvent => ({ type: "text", id, text: "I can't reach it yet." });
+	const show = (rows: readonly ChatRow[], extra = {}) => render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, connections: actions, ...extra });
+	const needed = show(chatFrom([line("s", "needed"), text("a")]).rows);
+	assert.match(needed, /<div class="order-line" role="status" data-attention="true">/);
+	assert.match(needed, /<span class="order-words"><span translate="no">tide-gauges<\/span> needs you to sign in<\/span> <span class="order-beside">It won&#x27;t work here until you do\.<\/span>/);
+	assert.match(needed, /<button type="button" class="button" aria-label="Sign in to tide-gauges…" data-sign-in="tide-gauges">Sign in…<\/button>/);
+	const { rows } = chatFrom([line("s", "needed"), text("a"), line("s", "signedIn"), line("s2", "needed")]);
+	assert.deepEqual(rows.map((r) => (r.kind === "signIn" ? `${r.id} ${r.state}` : r.kind)), ["s signedIn", "agent", "s2 needed"], "the same row, where it was; ran out later, a new one");
+	const signedIn = show(rows.slice(0, 1));
+	assert.match(signedIn, /<div class="order-line" role="status">[^]*Signed in to <span translate="no">tide-gauges<\/span><\/span> <span class="order-beside">It works from your next message\.<\/span>/);
+	assert.doesNotMatch(signedIn, /<button|data-attention/);
+	// A Build's agent isn't started again between messages.
+	assert.match(show(rows.slice(0, 1), { mode: "build" }), /It works when this Build&#x27;s agent next starts\./);
+	// Replayed: a saved transcript, and a resumed conversation's earlier rows; the new launch has its own line.
+	const past = chatFrom([line("s", "needed")]);
+	assert.doesNotMatch(show(past.rows, { connections: undefined }), /<button/);
+	const resumed = show(withHistory(past, chatFrom([line("s3", "needed")])).rows);
+	assert.deepEqual([resumed.split("needs you to sign in").length - 1, resumed.split("Sign in…</button>").length - 1], [2, 1]);
+	// It is no open card, so nothing counts it as Needs you.
+	assert.deepEqual(chatFrom([line("s", "needed")]).rows.filter(isWaitingCard), []);
+});
+
+test("RefusedLine: what the agent tried, by name, as text and with nothing to click", () => {
+	for (const [action, words] of [["add", "add"], ["turn_on", "turn on"], ["turn_off", "turn off"], ["remove", "remove"]] as const) {
+		const [row] = chatFrom([{ type: "connectionsRefused", id: "r", action, name: "harbor-sync" }]).rows;
+		const html = render(RefusedLine, { row: row as never });
+		assert.match(html, /^<div class="order-line" role="status" data-attention="true">/);
+		assert.ok(html.includes(`Settings not changed</span><span class="order-beside">The agent tried to ${words} harbor-sync, but your message didn&#x27;t name it.</span>`), action);
+		assert.doesNotMatch(html, /<button|<a /);
+	}
 });
 
 test("row 77: a withdrawn QuestionCard is greyed with Not answered: stopped and no Submit; the tab announces Agent stopped, not Agent replied", () => {
@@ -1320,8 +1486,8 @@ test("L6, L7: a command's end is said in Lokkit's words, never at the pick; one 
 	assert.deepEqual(withHistory(chatFrom([event, { ...event, id: "b" }]), live).rows.map((r) => r.kind === "command" && [r.id, r.replayed]), [["a", true], ["b", undefined]]);
 });
 
-test("L5: no control of the snippets dialog is ever `disabled`, which would drop the focus", () => {
-	const source = readFileSync(new URL("./SnippetsDialog.tsx", import.meta.url), "utf8");
+test("L5: no control of the Snippets section is ever `disabled`, which would drop the focus", () => {
+	const source = readFileSync(new URL("./Settings.tsx", import.meta.url), "utf8").split("export function SnippetsSection")[1]!.split("export interface SegmentedProps")[0]!;
 	assert.doesNotMatch(source, /[^-]disabled=/);
 	assert.equal(source.match(/readOnly=\{busy\}/g)?.length, 2);
 });

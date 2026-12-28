@@ -7,8 +7,9 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { getSessionMessages, query } from "@anthropic-ai/claude-agent-sdk";
-import { claudeLimits, readClaudeUsage, startClaude, summarize } from "./claude.ts";
-import { SANDBOX_EXEC, sandboxProfile, type AgentInput, type ChatEvent } from "./policy.ts";
+import { CantSignIn } from "./signins.ts";
+import { claudeLimits, claudeSignIn, readClaudeUsage, readConnectors, startClaude, summarize } from "./claude.ts";
+import { claudeOptions, SANDBOX_EXEC, sandboxProfile, type AgentInput, type ChatEvent } from "./policy.ts";
 
 // The Claude driver against a fake `query`: no test starts `claude`.
 const CONVERSATION = "123e4567-e89b-42d3-a456-426614174000";
@@ -38,6 +39,8 @@ function fakeSdk() {
 		/** M11c: each user message whole, to see client_composed. */
 		messages: [] as Record<string, unknown>[],
 		calls: [] as unknown[][],
+		/** What each mcpServerStatus() returns, the last one again and again: a status by name. */
+		servers: [] as Record<string, string>[],
 		push(...messages: Out[]) {
 			this.queue.push(...messages);
 			this.wake?.();
@@ -68,6 +71,17 @@ function fakeSdk() {
 			supportedModels: async () => {
 				if (!fake.models) throw new Error("no list");
 				return fake.models;
+			},
+			mcpServerStatus: async () => {
+				fake.calls.push(["mcpServerStatus"]);
+				await new Promise((resolve) => setImmediate(resolve));
+				const next = fake.servers.length > 1 ? fake.servers.shift() : fake.servers[0];
+				if (!next) throw new Error("no answer");
+				return Object.entries(next).map(([name, status]) => ({ name, status, error: "STDERR-SECRET" }));
+			},
+			reconnectMcpServer: async (name: string) => {
+				fake.calls.push(["reconnectMcpServer", name]);
+				if (name === "gone") throw new Error("no such server");
 			},
 			supportedCommands: async () => {
 				if (!fake.commands) throw new Error("no list");
@@ -121,6 +135,75 @@ test("invariant 2: the driver starts the user's claude itself, under the data-fo
 	fake.push(null);
 	child.emit("exit", 0, null);
 	await session.exited;
+});
+
+test("rule 6: the keys of servers added in Lokkit go to claude over stdin, and are in no argument, environment or event", async () => {
+	const spawned: { command: string; args: string[]; env: object }[] = [];
+	const stdin = new PassThrough();
+	let written = "";
+	stdin.on("data", (chunk: Buffer) => (written += chunk.toString()));
+	const child = Object.assign(new EventEmitter(), { pid: 4242, stdin, stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null as number | null, signalCode: null, killed: false, kill: () => true });
+	const events: ChatEvent[] = [];
+	// The SDK itself builds the command line; no process starts.
+	const session = startClaude({ ...INPUT, addedServers: [{ name: "weather", command: "npx weather", env: { API_KEY: "ADDED-KEY" } }, { name: "docs", url: "https://docs.example/", token: "ADDED-TOKEN" }] }, {
+		onEvent: (e) => events.push(e), launch: "L",
+		spawn: ((command: string, args: string[], { env }: { env: object }) => (spawned.push({ command, args, env }), child)) as never,
+	});
+	for (let i = 0; i < 200 && !written.includes("ADDED-TOKEN"); i++) await new Promise((r) => setTimeout(r, 10));
+	assert.ok(written.includes('"API_KEY":"ADDED-KEY"') && written.includes('"Authorization":"Bearer ADDED-TOKEN"'), "both arrive over stdin");
+	assert.equal(spawned.length, 1);
+	assert.ok(spawned[0]!.args.length > 5);
+	assert.doesNotMatch(JSON.stringify([spawned, events]), /ADDED-KEY|ADDED-TOKEN/);
+	child.exitCode = 0;
+	child.stdout.end();
+	child.emit("exit", 0, null);
+	await session.close();
+});
+
+test("the user's servers: whether each started is told until none is still starting, then after each turn; without any, nothing is asked", async () => {
+	const told: string[] = [];
+	const onServer = (name: string, now: string) => void told.push(`${name} ${now}`);
+	const none = run({ onServer });
+	await tick();
+	assert.deepEqual(none.fake.calls, [], "nothing on: nothing asked");
+	await none.session.close();
+
+	const { fake, events, session } = run({ onServer, serverWaitMs: 1 }, undefined, { ...INPUT, claudeServers: { github: { command: "/x" } }, addedServers: [{ name: "weather", command: "npx weather", env: {} }] });
+	fake.servers.push({ github: "pending", weather: "failed", lokkit: "connected" }, { github: "connected", weather: "needs-auth", lokkit: "failed", other: "failed" });
+	for (let i = 0; i < 100 && told.length < 2; i++) await new Promise((r) => setTimeout(r, 2));
+	assert.deepEqual(told, ["weather failed", "github ready", "weather signIn"], "only the user's own, and only once it is no longer starting");
+	const asked = fake.calls.length;
+	await new Promise((r) => setTimeout(r, 20));
+	assert.equal(fake.calls.length, asked, "none is still starting: no more reads");
+	fake.servers = [{ github: "failed" }];
+	session.send("Hello?");
+	fake.push(result());
+	for (let i = 0; i < 100 && told.length < 4; i++) await new Promise((r) => setTimeout(r, 2));
+	assert.deepEqual(told.slice(3), ["github failed"]);
+	fake.servers = [{ github: "needs-auth" }];
+	session.send("And now?");
+	fake.push(result());
+	for (let i = 0; i < 100 && told.length < 5; i++) await new Promise((r) => setTimeout(r, 2));
+	assert.equal(told.at(-1), "github signIn", "it needs the user's sign-in: not a failure to start");
+	fake.servers = [];
+	session.send("Again?");
+	fake.push(result());
+	await tick();
+	assert.doesNotMatch(JSON.stringify([events, told]), /STDERR-SECRET/, "a server's own error goes nowhere");
+	await session.close();
+});
+
+test("a server that didn't start is asked for again by name, one that can't be included, and then the list is read again", async () => {
+	const told: string[] = [];
+	const { fake, session } = run({ onServer: (name, now) => void told.push(`${name} ${now}`), serverWaitMs: 1 }, undefined, { ...INPUT, claudeServers: { github: { command: "/x" }, gone: { command: "/y" } } });
+	fake.servers.push({ github: "failed", gone: "failed" }, { github: "connected", gone: "failed" });
+	for (let i = 0; i < 100 && told.length < 2; i++) await new Promise((r) => setTimeout(r, 2));
+	session.retryServers(["gone", "github"]);
+	for (let i = 0; i < 100 && told.length < 4; i++) await new Promise((r) => setTimeout(r, 2));
+	assert.deepEqual(fake.calls.filter(([name]) => name === "reconnectMcpServer"), [["reconnectMcpServer", "gone"], ["reconnectMcpServer", "github"]]);
+	assert.ok(told.slice(2).includes("github ready"), told.join());
+	await session.ready;
+	await session.close();
 });
 
 test("two turns: deltas, then the whole text; a message sent mid-turn waits for the turn to end", async () => {
@@ -843,4 +926,370 @@ test("usage: a missing SDK method, a malformed answer, an error, an early exit, 
 	const before = usageRun("hang", { signal: abort.signal });
 	assert.deepEqual(await before.result, failed);
 	assert.equal(before.seen.child, undefined, "an abort that came first starts nothing");
+});
+
+// ── The account's connectors: the same short process, against a fake SDK. No connector is loaded. ──
+
+const ACCOUNT = { email: "someone@example.com", organization: "Org", subscriptionType: "max", apiProvider: "firstParty" };
+const listed = (states: Record<string, string>) => Object.entries(states).map(([name, status]) => ({ name: `claude.ai ${name}`, status, source: "claudeai", scope: "claudeai", config: { type: "claudeai-proxy", url: `https://mcp.example/${name}`, id: `id-${name}` } }));
+const got = (states: Record<string, boolean>) => Object.entries(states).map(([name, needsSignIn]) => ({ name: `claude.ai ${name}`, url: `https://mcp.example/${name}`, id: `id-${name}`, needsSignIn }));
+
+/** `looks` is what each `mcpServerStatus()` gives, the last one again and again; "hang" never answers. */
+function connectorRun(looks: unknown[], { info = ACCOUNT as unknown, program = "exec /bin/sleep 60", limits = {}, signal }: { info?: unknown; program?: string; limits?: Parameters<typeof readConnectors>[1] extends { limits?: infer L } | undefined ? L : never; signal?: AbortSignal } = {}) {
+	const seen = { prompts: 0, looks: 0, closed: 0, options: {} as Options, spawned: [] as string[], child: undefined as ChildProcess | undefined };
+	const give = async (value: unknown) => {
+		if (value instanceof Error) throw value;
+		return value === "hang" ? new Promise(() => {}) : value;
+	};
+	const fakeQuery = ({ prompt, options }: { prompt: AsyncIterable<unknown>; options: Options }) => {
+		seen.options = options;
+		void (async () => {
+			for await (const _ of prompt) seen.prompts++;
+		})();
+		options.spawnClaudeCodeProcess({ command: options.pathToClaudeCodeExecutable, args: ["--print"], cwd: "/", env: options.env });
+		return { close: () => void seen.closed++, accountInfo: () => give(info), mcpServerStatus: () => give(looks[Math.min(seen.looks++, looks.length - 1)]) };
+	};
+	const result = readConnectors(USAGE_INPUT, {
+		limits: { everyMs: 5, noneMs: 60, settleMs: 200, timeoutMs: 5000, ...limits }, ...(signal ? { signal } : {}), query: fakeQuery as unknown as typeof query,
+		spawn: ((command: string, args: string[], options: object) => {
+			seen.spawned = [command, ...args];
+			return (seen.child = spawn("/bin/sh", ["-c", program], options));
+		}) as never,
+	});
+	const gone = () => {
+		assert.throws(() => process.kill(-seen.child!.pid!, 0), /ESRCH|EPERM/, "the read's process group has ended");
+		assert.deepEqual([seen.closed, seen.prompts], [1, 0]);
+	};
+	return { seen, result, gone };
+}
+
+test("connectors: late ones are waited for until none is connecting; no message is sent, nothing of the account comes back and the process ends", async () => {
+	const { seen, result, gone } = connectorRun([[], [], listed({ Gmail: "pending", Notes: "pending" }), listed({ Gmail: "connected", Notes: "pending" }), listed({ Gmail: "connected", Notes: "needs-auth" })]);
+	assert.deepEqual(await result, { ok: true, account: "account", connectors: got({ Gmail: false, Notes: true }) });
+	gone();
+	assert.equal(seen.looks, 5);
+	assert.deepEqual(seen.spawned, [SANDBOX_EXEC, "-p", sandboxProfile([DATA]), "/usr/local/bin/claude", "--print"], "invariant 2");
+	assert.deepEqual([seen.options.tools, seen.options.mcpServers, seen.options.persistSession, seen.options.settingSources, seen.options.strictMcpConfig], [[], {}, false, [], false]);
+});
+
+test("connectors: none after a while is none; one that never settles is listed as it is; an API key or no sign-in isn't asked for any", async () => {
+	const runs = {
+		none: [connectorRun([[]]), { ok: true, account: "account", connectors: [] }],
+		slow: [connectorRun([listed({ Gmail: "connected", Slow: "pending" })]), { ok: true, account: "account", connectors: got({ Gmail: false, Slow: false }) }],
+		key: [connectorRun(["hang"], { info: { tokenSource: "none", apiKeySource: "ANTHROPIC_API_KEY" } }), { ok: true, account: "key", connectors: [] }],
+		out: [connectorRun(["hang"], { info: { tokenSource: "none" } }), { ok: true, account: "none", connectors: [] }],
+	} as const;
+	for (const [name, [{ result, gone }, answer]] of Object.entries(runs)) {
+		assert.deepEqual(await result, answer, name);
+		gone();
+	}
+	assert.ok(runs.none[0].seen.looks > 1);
+	assert.deepEqual([runs.key[0].seen.looks, runs.out[0].seen.looks], [0, 0]);
+});
+
+test("connectors: an error, an early exit, the time limit and an abort each fail in Lokkit's words, and end the process", async () => {
+	const abort = new AbortController();
+	const runs = {
+		error: connectorRun([new Error("someone@example.com can't")]),
+		account: connectorRun([[]], { info: new Error("no") }),
+		exits: connectorRun([listed({ Gmail: "pending" })], { program: "exit 3" }),
+		timeout: connectorRun(["hang"], { program: "/bin/sleep 60 & exec /bin/sleep 60", limits: { timeoutMs: 100 } }),
+		abort: connectorRun([[]], { signal: abort.signal }),
+	};
+	abort.abort();
+	for (const [name, { result, gone }] of Object.entries(runs)) {
+		assert.deepEqual(await result, { ok: false, error: "Lokkit couldn't read your connectors from Claude Code." }, name);
+		gone();
+	}
+});
+
+// ── Browser sign-ins (settings README §9): the same short process, against a fake SDK. No browser opens. ──
+
+const WEB = { ...USAGE_INPUT, name: "notes", url: "https://mcp.example/mcp" };
+/** `looks` as in connectorRun, for the one server; `calls` are the SDK's two untyped calls. */
+function signInRun(looks: string[], calls: Record<string, unknown> = {}, input: Partial<Parameters<typeof claudeSignIn>[0]> = {}, exit = 0) {
+	const seen = { asked: [] as string[], prompts: 0, looks: 0, options: {} as Options, spawned: [] as string[][], children: [] as ChildProcess[] };
+	const fakeQuery = ({ prompt, options }: { prompt: AsyncIterable<unknown>; options: Options }) => {
+		seen.options = options;
+		void (async () => {
+			for await (const _ of prompt) seen.prompts++;
+		})();
+		options.spawnClaudeCodeProcess({ command: options.pathToClaudeCodeExecutable, args: ["--print"], cwd: "/", env: options.env });
+		const recorded = Object.fromEntries(Object.entries(calls).map(([call, answer]) => [call, async (name: string) => {
+			seen.asked.push(`${call} ${name}`);
+			if (answer instanceof Error) throw answer;
+			return answer;
+		}]));
+		return { close: () => {}, mcpServerStatus: async () => [{ name: "notes", status: looks[Math.min(seen.looks++, looks.length - 1)], error: "It said no." }], ...recorded };
+	};
+	const agent = claudeSignIn({ ...WEB, ...input }, {
+		everyMs: 2, query: fakeQuery as unknown as typeof query,
+		spawn: ((command: string, args: string[], options: object) => {
+			seen.spawned.push([command, ...args]);
+			const child = spawn("/bin/sh", ["-c", args.includes("login") ? `exit ${exit}` : "exec /bin/sleep 60"], options);
+			seen.children.push(child);
+			return child;
+		}) as never,
+	});
+	const ended = async () => {
+		await agent.end();
+		for (const child of seen.children) assert.throws(() => process.kill(-child.pid!, 0), /ESRCH|EPERM/, "its process group has ended");
+		assert.equal(seen.prompts, 0, "no message is sent");
+	};
+	return { agent, seen, ended };
+}
+
+test("sign-in, Claude Code: needed, started, finished once it connects, and signed out, with one server under the session's own name and address", async () => {
+	const { agent, seen, ended } = signInRun(["pending", "needs-auth", "needs-auth", "needs-auth", "needs-auth", "connected"], { mcpAuthenticate: { authUrl: "https://auth.example/a", requiresUserAction: true }, mcpClearAuth: {} });
+	assert.equal(await agent.state(), "needed");
+	const { address, done } = await agent.start();
+	assert.equal(address, "https://auth.example/a");
+	await done;
+	assert.equal(await agent.state(), "signedIn");
+	await agent.out();
+	assert.deepEqual(seen.asked, ["mcpAuthenticate notes", "mcpClearAuth notes"]);
+	const session = claudeOptions({ ...INPUT, addedServers: [{ name: "notes", url: WEB.url }] }).options as Options;
+	assert.deepEqual(seen.options.mcpServers, { notes: session.mcpServers!.notes }, "as a session gets it");
+	assert.deepEqual([seen.options.tools, seen.options.persistSession, seen.options.strictMcpConfig], [[], false, true]);
+	assert.deepEqual(seen.spawned, [[SANDBOX_EXEC, "-p", sandboxProfile([DATA]), "/usr/local/bin/claude", "--print"]], "invariant 2, and one process for all of it");
+	await ended();
+});
+
+test("sign-in, Claude Code: one already signed in opens nothing; a server it can't reach, a refusal and a process that stops fail with its words", async () => {
+	const already = signInRun(["connected"], { mcpAuthenticate: {} });
+	assert.equal((await already.agent.start()).address, undefined);
+	assert.deepEqual(already.seen.asked, []);
+	await already.ended();
+	const down = signInRun(["failed"]);
+	await assert.rejects(down.agent.state(), /It said no\./);
+	await down.ended();
+	const refused = signInRun(["needs-auth"], { mcpAuthenticate: new Error("Dynamic Client Registration rejected (HTTP 403)") });
+	await assert.rejects(refused.agent.start(), /rejected \(HTTP 403\)/);
+	await refused.ended();
+	const stopped = signInRun(["pending"]);
+	const state = stopped.agent.state();
+	stopped.seen.children[0]!.kill("SIGKILL");
+	await assert.rejects(state, /Claude Code stopped/);
+	await stopped.ended();
+});
+
+test("sign-in, Claude Code: without the SDK's call, or a CLI that doesn't know it, it can't; a server from the user's own settings uses `claude mcp login`", async () => {
+	for (const calls of [{}, { mcpAuthenticate: new Error("Unsupported control request subtype: mcp_authenticate"), mcpClearAuth: new Error("Unsupported control request subtype: mcp_clear_auth") }]) {
+		const { agent, ended } = signInRun(["needs-auth"], calls);
+		await assert.rejects(agent.start(), CantSignIn);
+		await assert.rejects(agent.out(), CantSignIn);
+		await ended();
+		const found = { type: "http", url: "https://mcp.example/mcp", headers: { "X-Team": "a" } };
+		for (const code of [0, 1]) {
+			const own = signInRun(["needs-auth"], calls, { url: undefined, found }, code);
+			const { address, done } = await own.agent.start();
+			assert.equal(address, undefined, "the CLI opens the browser itself");
+			await (code === 0 ? done : assert.rejects(done, /ended with code 1/));
+			assert.deepEqual(own.seen.options.mcpServers, { notes: found }, "headers included");
+			assert.deepEqual(own.seen.spawned[1], [SANDBOX_EXEC, "-p", sandboxProfile([DATA]), "/usr/local/bin/claude", "mcp", "login", "notes"]);
+			await own.ended();
+		}
+	}
+	assert.equal(readFileSync(new URL("./claude.ts", import.meta.url), "utf8").match(/as unknown as Block\)\[call\]/g)?.length, 1, "one place calls them");
+});
+
+// ── Emails (rule 1): made-up tools named as Gmail's, and a fake query. Nothing is sent. ──
+
+const MAIL: AgentInput = { ...INPUT, addedServers: [{ name: "claude_ai_Gmail", command: "fake-mail", env: {} }] };
+const SEND = "mcp__claude_ai_Gmail__send_message";
+type Decision = { behavior: string; message?: string; updatedInput?: unknown };
+
+function mailbox(input: AgentInput = MAIL) {
+	const made = run({}, undefined, input);
+	let calls = 0;
+	return {
+		...made,
+		/** The agent calls a tool; its answer, once there is one, is in `decided`. */
+		call(tool: string, toolInput: Record<string, unknown>, { signal = new AbortController().signal, agentID }: { signal?: AbortSignal; agentID?: string } = {}) {
+			const toolUseID = `toolu_${++calls}`;
+			const asked = { toolUseID, decided: undefined as Decision | undefined };
+			void (made.fake.options.canUseTool(tool, toolInput, { signal, toolUseID, ...(agentID ? { agentID } : {}) }) as Promise<Decision>).then((d) => (asked.decided = d));
+			return asked;
+		},
+		cards: () => made.events.filter((e) => e.type === "email"),
+		ends: () => made.events.flatMap((e) => (e.type === "emailed" ? [[e.id, e.state, ...(e.reason ? [e.reason] : [])]] : [])),
+		notices: () => made.events.flatMap((e) => (e.type === "notice" ? [e.text] : [])),
+	};
+}
+
+test("invariant 1: an email waits for the user, with every field; Send allows that exact call once, and it is Sending until its tool answers", async () => {
+	const { fake, events, session, call, cards, ends } = mailbox();
+	assert.deepEqual(fake.options.settings.permissions, { ask: [SEND, "mcp__claude_ai_Gmail__reply", "mcp__claude_ai_Gmail__forward"] });
+	session.send("Tell Ana.");
+	await tick();
+	const input = { to: ["ana@example.com"], cc: "cy@example.com", bcc: "di@example.com", subject: "Lunch", body: "Hi", htmlBody: "<p>Hi</p>", attachments: ["a.pdf"], sendAt: { hour: 9 } };
+	const copy = structuredClone(input);
+	const asked = call(SEND, input);
+	await tick();
+	const [card] = cards();
+	assert.deepEqual(card, {
+		type: "email", id: "L-email-2", kind: "send", body: "Hi", html: "<p>Hi</p>",
+		fields: [{ label: "To", value: "ana@example.com" }, { label: "Cc", value: "cy@example.com" }, { label: "Bcc", value: "di@example.com" }, { label: "Subject", value: "Lunch" }, { label: "Attachments", value: "a.pdf" }, { label: "sendAt", value: '{"hour":9}' }],
+	});
+	assert.equal(statuses(events).at(-1), "waiting");
+	assert.equal(asked.decided, undefined, "nothing goes out before the click");
+	session.send("And Bo.");
+	await tick();
+	assert.equal(asked.decided, undefined, "a message is no click");
+	assert.equal(session.answerEmail!("L-email-99", true), false);
+	assert.equal(session.answer("L-email-2", { q: "a" }), false, "an answer to a question is no click");
+	assert.equal(session.answerEmail!("L-email-2", true), true);
+	assert.deepEqual(ends(), [["L-email-2", "sending"]], "said before the tool can run");
+	await tick();
+	assert.deepEqual(asked.decided, { behavior: "allow", updatedInput: copy }, "the input unchanged");
+	assert.equal(statuses(events).at(-1), "working");
+	for (const send of [true, false]) assert.equal(session.answerEmail!("L-email-2", send), false, "a second click is refused");
+	fake.push(toolResult(asked.toolUseID, "Sent."));
+	await tick();
+	assert.deepEqual(ends(), [["L-email-2", "sending"], ["L-email-2", "sent"]]);
+	await session.close();
+	assert.equal(ends().length, 2, "its end is final");
+});
+
+test("invariant 1: Don't send denies the call and says so to the agent; a tool that refuses is Not sent with its reason, and one cut off is unknown", async () => {
+	const { fake, session, call, ends, cards } = mailbox();
+	session.send("Tell Ana.");
+	const no = call("mcp__claude_ai_Gmail__reply", { messageId: "m1", body: "Yes" });
+	await tick();
+	assert.deepEqual(cards()[0], { type: "email", id: "L-email-2", kind: "reply", fields: [{ label: "messageId", value: "m1" }], body: "Yes" }, "no recipient given: no To");
+	assert.equal(session.answerEmail!("L-email-2", false), true);
+	assert.equal(session.answerEmail!("L-email-2", true), false, "answered once");
+	await tick();
+	assert.deepEqual(no.decided, { behavior: "deny", message: "The user chose not to send this email. Ask what to change." });
+	fake.push(toolResult(no.toolUseID, "The user chose not to send this email.", true));
+	const said = async (text: string) => {
+		const one = call("mcp__claude_ai_Gmail__forward", { messageId: "m1", to: "a@b.c" });
+		await tick();
+		const { id } = cards().at(-1) as { id: string };
+		session.answerEmail!(id, true);
+		fake.push(toolResult(one.toolUseID, text, true));
+		await tick();
+		return ends().at(-1)!.slice(1);
+	};
+	assert.deepEqual(await said("No such address."), ["notSent", "No such address."]);
+	for (const lost of ["MCP error -32001: Request timed out", "MCP error -32000: Connection closed"]) assert.deepEqual(await said(lost), ["unknown"], lost);
+	assert.deepEqual(ends()[0], ["L-email-2", "notSent"]);
+	await session.close();
+});
+
+test("invariant 1: a saved draft, an email too long to show, any other tool, and an email in a planner or a Build are declined with a notice and no card", async () => {
+	const { session, call, cards, notices, ends } = mailbox();
+	session.send("Send it.");
+	const draft = call(SEND, { draftId: "d1" });
+	const long = call(SEND, { to: "a@b.c", body: "x".repeat(50_001) });
+	const other = call("mcp__claude_ai_Gmail__delete_label", { id: "x" });
+	await tick();
+	assert.equal(draft.decided?.message, "Lokkit can't show the user this draft, so it wasn't sent. Call the tool again with the whole email instead.");
+	assert.match(long.decided!.message!, /too long for Lokkit to show the user whole, so it wasn't sent/);
+	assert.deepEqual([draft, long, other].map((c) => c.decided?.behavior), ["deny", "deny", "deny"]);
+	assert.deepEqual(notices().slice(0, 2), ["Lokkit didn't send an email: it was a saved draft, and Lokkit can't show you its text.", "Lokkit didn't send an email: it's too long to show you whole."]);
+	assert.match(notices()[2]!, /delete_label; Lokkit doesn't approve tools one by one/);
+	assert.deepEqual([cards(), ends()], [[], []]);
+	await session.close();
+	for (const mode of ["plan", "build"] as const) {
+		const worker = mailbox({ ...MAIL, mode });
+		assert.equal(worker.fake.options.settings.permissions.ask.length, 3, "the rule still stops it");
+		const asked = worker.call(SEND, { to: "a@b.c", body: "Hi" });
+		await tick();
+		assert.equal(asked.decided?.behavior, "deny", mode);
+		assert.deepEqual(worker.cards(), []);
+		await worker.session.close();
+	}
+});
+
+test("invariant 1: Stop, close, a session that ends and a call Claude withdraws send nothing; an email cut off after Send is unknown", async () => {
+	const waiting = async (box = mailbox()) => {
+		box.session.send("Tell Ana.");
+		const asked = box.call(SEND, { to: "a@b.c", body: "Hi" });
+		await tick();
+		return { ...box, asked, id: (box.cards()[0] as { id: string }).id };
+	};
+	// `close` is also what a switch of agent and quitting do to the old session (sessions.ts).
+	for (const [how, end] of [["stop", (b) => b.session.stop()], ["close", (b) => b.session.close()], ["exit", async (b) => (b.fake.push(null), b.session.exited)], ["crash", async (b) => (b.fake.push(new Error("gone")), b.session.exited)]] as [string, (b: Awaited<ReturnType<typeof waiting>>) => Promise<void>][]) {
+		const box = await waiting();
+		await end(box);
+		await tick();
+		assert.equal(box.asked.decided?.behavior, "deny", how);
+		assert.deepEqual(box.ends(), [[box.id, "notSent"]], how);
+		assert.equal(box.session.answerEmail!(box.id, true), false, `${how}: a late click sends nothing`);
+		assert.equal(box.asked.decided?.behavior, "deny");
+
+		const sent = await waiting();
+		sent.session.answerEmail!(sent.id, true);
+		await end(sent);
+		if (how === "stop") sent.fake.push(toolResult(sent.asked.toolUseID, "Interrupted by user", true), result({ subtype: "error_during_execution", is_error: true }));
+		await tick();
+		assert.deepEqual(sent.ends(), [[sent.id, "sending"], [sent.id, "unknown"]], `${how} after Send`);
+		await sent.session.close();
+	}
+	// Stopped after Send, but the tool had answered: sent.
+	const done = await waiting();
+	done.session.answerEmail!(done.id, true);
+	await done.session.stop();
+	done.fake.push(toolResult(done.asked.toolUseID, "Sent."), result({ subtype: "error_during_execution", is_error: true }));
+	await tick();
+	assert.deepEqual(done.ends().at(-1), [done.id, "sent"]);
+	// And one asked for while the turn is being stopped never shows.
+	await done.session.close();
+	const late = await waiting();
+	await late.session.stop();
+	const after = late.call(SEND, { to: "a@b.c" });
+	await tick();
+	assert.deepEqual([after.decided?.behavior, late.cards().length], ["deny", 1]);
+	await late.session.close();
+	const gone = new AbortController();
+	const box = mailbox();
+	box.session.send("Tell Ana.");
+	const asked = box.call(SEND, { to: "a@b.c" }, { signal: gone.signal });
+	await tick();
+	gone.abort();
+	await tick();
+	assert.deepEqual([asked.decided?.behavior, box.ends().at(-1)?.[1], statuses(box.events).at(-1)], ["deny", "notSent", "working"]);
+	const already = box.call(SEND, { to: "a@b.c" }, { signal: gone.signal });
+	await tick();
+	assert.deepEqual([already.decided?.behavior, box.cards().length], ["deny", 1]);
+	await box.session.close();
+});
+
+test("invariant 1: two emails at once are two cards, each with its own click; a subagent's waits too, also after the turn has ended, and its own result ends it", async () => {
+	const { fake, events, session, call, cards, ends } = mailbox();
+	session.send("Tell both.");
+	const one = call(SEND, { to: "one@example.com" });
+	const two = call(SEND, { to: "two@example.com" }, { agentID: "sub-1" });
+	await tick();
+	const [a, b] = cards().map((c) => (c as { id: string }).id);
+	session.answerEmail!(b!, true);
+	await tick();
+	assert.deepEqual([one.decided, two.decided?.behavior, statuses(events).at(-1)], [undefined, "allow", "waiting"], "the other still waits");
+	session.answerEmail!(a!, false);
+	await tick();
+	assert.deepEqual([one.decided?.behavior, statuses(events).at(-1)], ["deny", "working"]);
+	const sub = toolResult(two.toolUseID, [{ type: "text", text: "Sent." }]);
+	sub.parent_tool_use_id = "toolu_task" as never;
+	fake.push(sub);
+	await tick();
+	assert.deepEqual(ends(), [[b, "sending"], [a, "notSent"], [b, "sent"]]);
+	// With a question open too, an email's click leaves the conversation waiting.
+	void fake.options.canUseTool("AskUserQuestion", { questions: [{ question: "Q?", header: "", options: [{ label: "A", description: "" }] }] }, { signal: new AbortController().signal, toolUseID: "q" });
+	call(SEND, { to: "four@example.com" });
+	await tick();
+	session.answerEmail!((cards().at(-1) as { id: string }).id, false);
+	assert.equal(statuses(events).at(-1), "waiting");
+	session.answer((events.findLast((e) => e.type === "question") as { id: string }).id, { "Q?": "A" });
+	assert.equal(statuses(events).at(-1), "working");
+	// A subagent in the background asks as the turn ends: it still reads as waiting, and Stop sends nothing.
+	const back = call(SEND, { to: "three@example.com" }, { agentID: "sub-2" });
+	await tick();
+	fake.push(result());
+	await tick();
+	assert.deepEqual(events.filter((e) => e.type === "status").at(-1), { type: "status", status: "waiting", turnEnded: true });
+	await session.stop();
+	await tick();
+	assert.deepEqual([back.decided?.behavior, statuses(events).at(-1), fake.interrupts], ["deny", "idle", 0]);
+	await session.close();
 });

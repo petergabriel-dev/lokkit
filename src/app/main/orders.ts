@@ -4,7 +4,7 @@
 // them. `take` runs with no await from its first check to the store write, so one message gives at most one order.
 // What is in flight and what each turn took live in memory only.
 import { conversationName } from "../renderer/labels.ts";
-import { ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, type OrderPhase, type OrderView } from "./policy.ts";
+import { ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, type OrderPhase, type OrderView } from "./policy.ts";
 import type { OrderMessage } from "./sessions.ts";
 import { buildViews, conversationOf, lastRecorded, StoreError, type BuildRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store } from "./store.ts";
 
@@ -27,6 +27,8 @@ export interface OrdersOptions {
 	now?: () => Date;
 	/** A notification: an order merged its Build, or an order stopped. Lokkit's words only, never the reason. */
 	notify?(project: string, title: string, kind: "orderMerged" | "orderStopped" | "orderWaits"): void;
+	/** An order's phase changed with nothing saved: the project's windows are sent the state again. */
+	push?(project: string): void;
 }
 
 export type OrderWhat = "build" | "merge" | "build_and_merge";
@@ -87,6 +89,8 @@ export class Orders {
 	readonly #flying = new Set<string>();
 	/** Orders whose approve or merge Lokkit took on (it answered "starting" or "merging"): D7 leaves them be. */
 	readonly #acted = new Set<string>();
+	/** Orders whose Build Lokkit runs the test command on, before the merge: at which commit, and what ends it. */
+	readonly #tests = new Map<string, { buildId: string; head: string; stop: AbortController }>();
 	/** Each conversation's orders taken in its current turn, for D7 when that turn ends. */
 	readonly #taken = new Map<string, Set<string>>();
 	/** Orders seen open, so one the store stops (a Discard, a change request) gets its notice once. */
@@ -249,6 +253,23 @@ export class Orders {
 
 	landed(id: string): void {
 		this.#flying.delete(id);
+		this.#tests.delete(id);
+	}
+
+	/**
+	 * Lokkit runs the project's tests on the order's Build at `head`: its phase is "tests" until `tested` or `landed`.
+	 * The signal aborts once the order ends in any way, or the Build is no longer at that commit (`changed`).
+	 */
+	testing(project: string, id: string, buildId: string, head: string): AbortSignal {
+		const stop = new AbortController();
+		this.#tests.set(id, { buildId, head, stop });
+		this.#o.push?.(project);
+		return stop.signal;
+	}
+
+	/** The tests passed: the merge goes on. */
+	tested(project: string, id: string): void {
+		if (this.#tests.delete(id)) this.#o.push?.(project);
 	}
 
 	flying(id: string): boolean {
@@ -337,7 +358,8 @@ export class Orders {
 			this.#woken.set(conversation, keys);
 			const sent = due.kind === "plan"
 				? this.#o.sessions.orderWake(conversation, ORDER_PLAN_READY, ORDER_PLAN_NOTICE)
-				: this.#o.sessions.orderWake(conversation, ORDER_BUILD_READY, ORDER_BUILD_NOTICE);
+				// Lokkit runs the tests itself for an order given ahead, in a project with a test command.
+				: this.#o.sessions.orderWake(conversation, state.testCommand !== undefined && order.head === undefined ? ORDER_BUILD_READY_TESTED : ORDER_BUILD_READY, ORDER_BUILD_NOTICE);
 			if (!sent) {
 				keys.delete(due.key);
 				continue;
@@ -396,6 +418,10 @@ export class Orders {
 			return;
 		}
 		this.#announceChanges(project, state);
+		for (const order of state.orders ?? []) {
+			const run = this.#tests.get(order.id);
+			if (run && (order.state !== "open" || lastRecorded(state.builds.find((b) => b.id === run.buildId)!) !== run.head)) run.stop.abort();
+		}
 		this.look(project);
 	}
 
@@ -404,15 +430,15 @@ export class Orders {
 			if (order.state === "open") this.#open.add(order.id);
 			else if (!this.#open.delete(order.id)) continue;
 			else if (order.state === "stopped") this.#announce(project, order);
-			// Done while its merge_build was in flight: the ordered merge, not the user's own Merge.
-			else if (order.state === "done" && order.merge && this.#flying.has(order.id)) this.#o.notify?.(project, titleOf(state, order.plan), "orderMerged");
+			// Done while its merge_build was in flight and its tests over: the ordered merge, not the user's own Merge.
+			else if (order.state === "done" && order.merge && this.#flying.has(order.id) && !this.#tests.has(order.id)) this.#o.notify?.(project, titleOf(state, order.plan), "orderMerged");
 		}
 	}
 
 	/**
 	 * The orders a window shows, with their phase (OrderLine.md): stopped ones until the user acts on that plan or
 	 * Build; open ones "checks" while the conversation is on it (in the turn that took it while it's due, in the turn
-	 * Lokkit woke it for it, or with its approve or merge in flight), "waits" when it's due and the conversation
+	 * Lokkit woke it for it, or with its approve or merge in flight), "tests" while Lokkit runs the test command, "waits" when it's due and the conversation
 	 * isn't live (D10), "next" when it's due and the live conversation hasn't been woken for it yet (D11), else
 	 * "open". Ended otherwise, an order isn't sent.
 	 */
@@ -426,6 +452,7 @@ export class Orders {
 			const thread = state.threads.find((t) => t.id === order.conversation);
 			const due = this.#due(state, order, status) !== undefined;
 			const phase: OrderPhase = order.state === "stopped" ? "stopped"
+				: this.#tests.has(order.id) ? "tests"
 				: this.#flying.has(order.id) || (due && (taken.has(order.id) || woken.has(order.id))) ? "checks"
 				: !due ? "open"
 				: status.has(order.conversation) ? "next" : "waits";

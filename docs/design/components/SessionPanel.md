@@ -224,7 +224,7 @@ The panel's error state when the agent's CLI reports it isn't signed in. Frozen 
 
 ## M8b: SessionPicker
 
-*Removed on 2026-12-28 (worker window cleanup, [below](#cleanup-2026-12-28)). The DefaultsDialog keeps its own selects (`.picker-select`, `.picker-label`).*
+*Removed on 2026-12-28 (worker window cleanup, [below](#cleanup-2026-12-28)). [Settings](Settings.md) → Defaults keeps `.picker-select`.*
 
 
 ### SessionPicker
@@ -444,7 +444,7 @@ Frozen in the Lokkit UI plan (`p-2e712184b8fb`), task 3 (2026-12-27), from the h
   - **New conversation:** a choice is what the first message starts with. An agent that isn't ready can be chosen and shows the sign-in panel, as before.
   - **Started, idle:** a model or effort applies from the next turn. Another agent switches only with "Switch to ‹agent›"; if the button is then off, the focus goes to the message field once the switch ends and the field opens again.
   - **Working, waiting or starting:** off, with the reasons it had.
-- **SessionPicker** stays in a planner's own header and in the DefaultsDialog. *A planner's header is superseded by the worker window (2026-12-27), [below](#worker-window-2026-12-27): it has the bare AgentPicker in its message box. The DefaultsDialog keeps SessionPicker.*
+- **SessionPicker** stays in a planner's own header and in the DefaultsDialog. *A planner's header is superseded by the worker window (2026-12-27), [below](#worker-window-2026-12-27): it has the bare AgentPicker in its message box. The DefaultsDialog kept its own selects until [Settings](Settings.md) replaced it (2026-12-28).*
 - **The centred column:** [Chat](Chat.md#lokkit-ui-2026-12-27). An ended conversation's bar lines up with where the composer would be.
 - **States:** default, hover, focus-visible, active, disabled, loading, empty and error stay as above inside the column.
 - **Tokens:** `--size-transcript`, `--size-composer`, `--space-3`, plus Icon's and AgentPicker's.
@@ -475,4 +475,4 @@ Frozen in the worker window plan (`p-e0c76082914d`), task 2 (2026-12-27), for ta
 
 ### Cleanup (2026-12-28)
 
-Worker window plan, task 12. Removed because nothing used them once the window had no panel header: `SessionPicker`, the panel header's choice and progress (`.panel-choice`, `.panel-progress`), its Review, Stop Build and Switch… buttons, the `onStopBuild`, `onReview` and `onSwitchMenu` props, and the page's `showSwitchMenu` (App and the preload). Main's `menu:switch` handler stays, unused by the page. `onSetModel` stays for the planner's bare picker; `.picker-label` and `.picker-select` stay for the DefaultsDialog and Approve Build.
+Worker window plan, task 12. Removed because nothing used them once the window had no panel header: `SessionPicker`, the panel header's choice and progress (`.panel-choice`, `.panel-progress`), its Review, Stop Build and Switch… buttons, the `onStopBuild`, `onReview` and `onSwitchMenu` props, and the page's `showSwitchMenu` (App and the preload). Main's `menu:switch` handler stays, unused by the page. `onSetModel` stays for the planner's bare picker; `.picker-label` and `.picker-select` stayed for the DefaultsDialog and Approve Build; since 2026-12-28 `.picker-select` is Settings'.

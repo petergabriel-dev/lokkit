@@ -14,21 +14,24 @@ import { mergeOrdered, Orders } from "./orders.ts";
 import { Builds } from "./builds.ts";
 import { Channel } from "./channel.ts";
 import { Git, GitError, type Where } from "./git.ts";
-import { notificationBody, plannerBody, type NotifyKind } from "./notify.ts";
+import { notificationBody, plannerBody, type NotifyEvent, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
-	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
+	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseConnectionCard, parseEmailAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
-	parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
-	type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
-	type FileSearchResult, type GitCheckResult, type McpAllowlistResult, type McpServersResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
-	type DefaultsResult, type OfferResult, type OfferView, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
+	KEY_NOT_SAVED, KEY_UNREADABLE, showsEmail, parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseSignIn, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
+	type AppSettingsResult, type AppSettingsView, type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
+	type FileSearchResult, type GitCheckResult, type ConnectionCardResult, type ConnectionResult, type ConnectorsResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
+	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SignInResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
-import { readLoginPath, Sessions, type ReadUsage, type StartDriver, type TokenSession } from "./sessions.ts";
+import { readLoginPath, Sessions, type ReadConnectors, type ReadUsage, type StartDriver, type TokenSession } from "./sessions.ts";
+import { claudeSignIn } from "./claude.ts";
+import { codexSignIn } from "./codex.ts";
+import { SignIns, type SignInsOptions } from "./signins.ts";
 import { findSkills, skillHit } from "./skills.ts";
 import { Snippets } from "./snippets.ts";
-import { buildViews, conversationOf, foreignRef, objectSnapshot, projectKey, Store, StoreError, type ProjectState } from "./store.ts";
+import { buildViews, conversationOf, foreignRef, objectSnapshot, projectKey, shownPath, Store, StoreError, type ProjectState } from "./store.ts";
 import { callTool } from "./tools.ts";
 
 export interface ServeOptions {
@@ -47,6 +50,10 @@ export interface ServeOptions {
 	drivers?: Readonly<Record<"claude" | "codex", StartDriver>>;
 	/** Tests only: fake usage readers. */
 	usage?: Readonly<Record<"claude" | "codex", ReadUsage>>;
+	/** Tests only: a fake connector reader. */
+	connectors?: ReadConnectors;
+	/** Tests only: fake sign-in processes. */
+	signIns?: SignInsOptions["agents"];
 	/** Tests only: where Build worktrees go, and the temp folders allowed there. */
 	worktrees?: { root: string; temps?: readonly string[] };
 	/** Tests only: where pasted images are saved. Otherwise `attachmentsRoot` of the user's home. */
@@ -83,14 +90,18 @@ interface Ready {
 	git: Git;
 	/** M11b: Lokkit's app data folder, real path: no skill is read from it. */
 	dataDir: string;
+	/** Browser sign-ins to servers, one per server while it runs. The window's requests only: no tool reaches it (rule 1). */
+	signIns: SignIns;
 	/** M11c: the user's snippets, in `<dataDir>/snippets`: one library for every project and window. */
 	snippets: Snippets;
 }
 
-export type InitResult = { ok: true } | { ok: false; error: string };
+export type InitResult = { ok: true; settings: AppSettingsView } | { ok: false; error: string };
 
 /** The order tools' refusal for a session that has ended. */
 const NOT_RUNNING = "This conversation isn't running.";
+/** A project's key Lokkit has nothing saved under. */
+const NOT_SAVED = "Lokkit no longer has that project saved.";
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -122,6 +133,43 @@ export function confirmOver(peer: Peer): (owner: number, confirmation: Confirmat
 	};
 }
 
+/** How long a key's request may take. macOS can ask the user for the Mac's password first. */
+const SECRET_TIMEOUT_MS = 2 * 60_000;
+
+/** The server process's half: a key's encrypted text, which it keeps, or a key's text, which the caller uses once and never keeps. */
+export interface Secrets {
+	encrypt(text: string): Promise<{ ok: true; encrypted: string } | { ok: false; error: string }>;
+	decrypt(encrypted: string): Promise<{ ok: true; text: string } | { ok: false; error: string }>;
+}
+
+/**
+ * Encrypting and decrypting, done by the Electron process over the private channel, as `confirmOver` asks. A refusal, a
+ * failure, a closed channel and no answer in time are all the same fixed words: no error's text is passed on or logged.
+ */
+export function secretsOver(peer: Peer, timeoutMs = SECRET_TIMEOUT_MS): Secrets {
+	const ask = async (method: "secret:encrypt" | "secret:decrypt", value: string): Promise<string | undefined> => {
+		let timer: NodeJS.Timeout | undefined;
+		try {
+			const answer = await Promise.race([peer.request(method, value), new Promise((resolve) => void (timer = setTimeout(resolve, timeoutMs)))]);
+			return typeof answer === "string" && answer ? answer : undefined;
+		} catch {
+			return undefined;
+		} finally {
+			clearTimeout(timer);
+		}
+	};
+	return {
+		encrypt: async (text) => {
+			const encrypted = await ask("secret:encrypt", text);
+			return encrypted === undefined ? { ok: false, error: KEY_NOT_SAVED } : { ok: true, encrypted };
+		},
+		decrypt: async (encrypted) => {
+			const text = await ask("secret:decrypt", encrypted);
+			return text === undefined ? { ok: false, error: KEY_UNREADABLE } : { ok: true, text };
+		},
+	};
+}
+
 /** Serves the protocol on `port`. `shutdown` ends every session and closes the socket, once. */
 export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<void> } {
 	const peer = new Peer(options.port);
@@ -135,6 +183,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	let pathNote: string | undefined;
 	let stopping: Promise<void> | undefined;
 	const confirm = confirmOver(peer);
+	const secrets = secretsOver(peer);
 
 	/**
 	 * Reads the login shell's PATH again, for a program installed since the last read. A failure keeps the PATH and
@@ -154,7 +203,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		if (project === undefined || !ready) return EMPTY_PROJECT_STATE;
 		try {
 			const state = ready.store.snapshot(project);
-			const { notes, setupCommand, defaults } = state;
+			const { notes, defaults } = state;
 			const plans = state.plans.map(plan => {
 				const conversation = conversationOf(state, plan.id);
 				return conversation ? { ...plan, conversation } : plan;
@@ -173,13 +222,16 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const offers = offerViews(state);
 			const orders = ready.orders.views(project, state);
 			return {
-				checkout: ready.sessions.checkout(project), threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(setupCommand !== undefined ? { setupCommand } : {}), ...(defaults !== undefined ? { defaults } : {}), ...(docsMissing ? { docsMissing } : {}),
+				checkout: ready.sessions.checkout(project), threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(defaults !== undefined ? { defaults } : {}), ...(docsMissing ? { docsMissing } : {}),
 				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}), ...(orders.length ? { orders } : {}),
 			};
 		} catch (error) {
 			return { ...EMPTY_PROJECT_STATE, error: errorText(error) };
 		}
 	}
+
+	/** Lokkit's own text for one event, and its kind: the Electron process decides whether it shows. */
+	const notify = (project: string, kind: NotifyEvent["kind"], body: string) => peer.emit("notify", { project, kind, body } satisfies NotifyEvent);
 
 	/**
 	 * One Build event, posted after the write or exit that caused it, as Lokkit's own text (ADR-0019). The
@@ -196,7 +248,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				// D8: a Build the user ordered merged isn't "ready" for them: the conversation checks it first.
 				if (kind === "ready" && mergeOrdered(state, buildId)) return;
 				const title = state.plans.find((p) => p.id === build.plan)?.title ?? "Untitled plan";
-				peer.emit("notify", { project, body: notificationBody(basename(project), title, kind) });
+				notify(project, kind, notificationBody(basename(project), title, kind));
 			} catch (error) {
 				console.error(`lokkit: couldn't notify: ${errorText(error)}`);
 			}
@@ -230,6 +282,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			// MCP tools, each acting for the session its token was issued to (invariant 1).
 			// Orders (ADR-0042) is made once Sessions exists; a change reaches it through this binding.
 			let orders: Orders | undefined;
+			let signIns: SignIns | undefined;
 			const store = new Store(join(userData, "projects"), {
 				onChange: (project) => {
 					orders?.changed(project);
@@ -277,7 +330,9 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					// M9a: a planner Home handed off to, for its window's list.
 					opened: (owner, session) => peer.emit("session:opened", { owner, session }),
 					// M9b: a planner asks or replied, as Lokkit's own words (ADR-0019). Electron shows it only for an open project.
-					planner: (_owner, project, kind) => peer.emit("notify", { project, body: plannerBody(basename(project), kind) }),
+					planner: (_owner, project, kind) => notify(project, kind, plannerBody(basename(project), kind)),
+					// A card waits for the user's click: likewise.
+					approval: (_owner, project) => notify(project, "approval", plannerBody(basename(project), "approval")),
 				},
 				// Each conversation's log (ADR-0024): written only here, by the store.
 				log: store,
@@ -296,21 +351,42 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				pluginDir: options.pluginDir,
 				skills: options.skills,
 				worktrees,
-				// Row 43: set only through actions.setMcpAllowlist, after the user confirms.
-				mcpAllowlist: (project) => store.snapshot(project).mcpAllowlist ?? [],
+				// Row 43: set only through actions.ts, after the user confirms a wider choice.
+				mcpAllowlist: (project) => store.serversOn(project),
+				addedServers: () => store.connections().servers,
+				signInTimes: (name, cli) => signIns?.times(name, cli) ?? 0,
+				serverChanged: (name) => signIns?.forget(name),
+				serverHeard: (name, cli, needed) => signIns?.heard(name, cli, needed),
+				signInStatus: async (name, cli) => (await signIns?.status(name, cli)) ?? { ok: false, error: "" },
+				decrypt: secrets.decrypt,
+				connectorsOn: (project) => store.connectorsOn(project),
 				// M9a: what Home's PlanHandoff card offers first; set through the window's requests only.
 				plannerDefault: (project) => store.snapshot(project).defaults?.planner,
 				pathNote: note,
 				...(options.drivers ? { drivers: options.drivers } : {}),
 				...(options.usage ? { usage: options.usage } : {}),
+				...(options.connectors ? { connectors: options.connectors } : {}),
 				// M11b T4: project skills are used only after the owner's yes in a native dialog.
 				confirm,
 			});
+			// Browser sign-ins to servers: only the window's own requests below reach this, never a tool (rule 1).
+			signIns = new SignIns({
+				input: (name, cli) => sessions.signInInput(name, cli),
+				installed: (cli) => sessions.installed(cli),
+				on: (name) => store.serverOn(name),
+				agents: options.signIns ?? { claude: claudeSignIn, codex: codexSignIn },
+				open: async (address) => await peer.request("signin:open", address).catch(() => false) === true,
+				changed: (name, cli, state) => {
+					if (state === "signedIn") sessions.signedIn(name, cli);
+					peer.emit("settings:changed", store.appSettings());
+				},
+			});
+			const leaving = signIns;
 			// Builds: starting, merging and discarding go through `actions`, each behind the user's
 			// confirmation in a native dialog in the Electron process (invariants 1 and 10).
-			orders = new Orders({ store, sessions, notify: (project, title, kind) => peer.emit("notify", { project, body: notificationBody(basename(project), title, kind) }) });
+			orders = new Orders({ store, sessions, notify: (project, title, kind) => notify(project, kind, notificationBody(basename(project), title, kind)), push: pushState });
 			// ADR-0042: the ordered approve and merge mark what's in flight and stop orders through orders.ts.
-			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders });
+			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secrets.encrypt, signOut: (name) => leaving.leave(name), signInNeeded: (name, cli) => leaving.needed(name, cli) });
 			offers = new Offers({ store, git, sessions });
 			const offered = offers;
 			const ordering = orders;
@@ -356,12 +432,17 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					},
 					end: (id, input) => ordering.end(session.project, id, input),
 					list: (id) => ordering.list(session.project, id),
+				}, {
+					// connections' sink (ADR-0046), for the calling session's own project: a read, and one card that saves nothing.
+					read: () => actions.readConnections(session.project, session.cli),
+					propose: (id, changes) => actions.proposeConnections(session.project, id, changes),
 				}),
 			});
 			// Before any window: a session started without the channel would have tools that can't save.
 			await channel.listen(SOCKET);
-			ready = { store, sessions, builds, actions, offers, orders, channel, git, dataDir, snippets: new Snippets(join(dataDir, "snippets")) };
-			return { ok: true };
+			ready = { store, sessions, builds, actions, offers, orders, channel, git, dataDir, snippets: new Snippets(join(dataDir, "snippets")), signIns };
+			// Main needs them before the first window: its theme.
+			return { ok: true, settings: store.appSettings() };
 		} catch (error) {
 			starting = false;
 			return { ok: false, error: errorText(error) };
@@ -371,9 +452,9 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	function shutdown(): Promise<void> {
 		stopping ??= (async () => {
 			if (!ready) return;
-			const { sessions, channel } = ready;
-			// No orphan agents: end every session, then close the socket.
-			await sessions.closeAll().finally(() => channel.close());
+			const { sessions, builds, channel } = ready;
+			// No orphan agents or test commands: end every session and test run, then close the socket.
+			await Promise.all([sessions.closeAll(), builds.closeTests(), ready.signIns.closeAll()]).finally(() => channel.close());
 		})();
 		return stopping;
 	}
@@ -402,7 +483,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	peer.handle("owner:closed", async (value) => {
 		const { owner, final } = (value ?? {}) as { owner?: unknown; final?: unknown };
 		if (!ready || !Number.isSafeInteger(owner) || typeof final !== "boolean") return false;
-		await ready.sessions.closeOwner(owner as number, { final });
+		await Promise.all([ready.sessions.closeOwner(owner as number, { final }), ready.signIns.closeOwner(owner as number)]);
 		return true;
 	});
 
@@ -559,7 +640,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	// never a path. A stale revision is a conflict that changes nothing (snippets.ts).
 	window("snippets:list", ({ snippets }, { payload }) => guard<SnippetListResult>((error) => ({ ok: false, error }), async () => {
 		if (payload !== undefined) return refused("snippets:list") as SnippetListResult;
-		return { ok: true, ...(await snippets.list()) };
+		const listed = await snippets.list();
+		return { ok: true, ...listed, folder: shownPath(listed.folder, homedir()) };
 	}));
 
 	window("snippets:read", ({ snippets }, { payload }) => guard<SnippetRead>((error) => ({ ok: false, error }), () => {
@@ -599,9 +681,26 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		return request ? sessions.answer(owner, request.id, request.questionId, request.answers) : false;
 	}));
 
+	// The one click that sends an email (rules 1 and 10): the card's id and yes or no, for the exact call the driver holds.
+	window("email:answer", ({ sessions }, { owner, payload }) => guard(() => false, () => {
+		const request = parseEmailAnswer(payload);
+		return request ? sessions.answerEmail(owner, request.id, request.emailId, request.send) : false;
+	}));
+
+	// The one click on a connection card (rules 1 and 10): the card's id, for the exact change this process stored.
+	window("connections:approve", async (ready, { owner, payload }): Promise<ConnectionCardResult> => {
+		const id = parseConnectionCard(payload);
+		return id === null ? refused("connections:approve") as ConnectionCardResult : told(ready, ready.actions.approveConnections(owner, id));
+	});
+
+	window("connections:decline", ({ actions }, { owner, payload }): ConnectionCardResult => {
+		const id = parseConnectionCard(payload);
+		return id === null ? refused("connections:decline") as ConnectionCardResult : actions.declineConnections(owner, id);
+	});
+
 	// M9c (ADR-0030): the window asks its Home what's next after the user came back. Skipped while a
 	// Build of the project is ready to review, so Lokkit's own turn never holds up its Merge (invariant 4).
-	window("session:what-now", ({ sessions, store }, { owner, project, payload }) => guard((error): WhatNowResult => ({ ok: false, error }), (): WhatNowResult => {
+	window("session:what-now", ({ sessions, store }, { owner, project, payload }) => guard((error): WhatNowResult => ({ ok: false, error }), (): WhatNowResult | Promise<WhatNowResult> => {
 		const id = parseSessionId(payload);
 		if (!id || project === undefined) return { ok: false, error: REFUSED };
 		if (buildViews(store.snapshot(project)).some((b) => b.status === "active" && b.ready)) return { ok: false, error: "Skipped: a Build is ready to review." };
@@ -732,7 +831,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	}));
 
 	// Builds: always the window's own project, and only its Builds. `actions` asks the user in a native
-	// dialog, through the Electron process, before it starts, merges or discards one, or saves the setup command.
+	// dialog, through the Electron process, before it starts, merges or discards one.
 	const build = async <R extends { ok: boolean }>(owner: number, project: string | undefined, valid: boolean, work: (owner: number, project: string) => Promise<R>): Promise<R | { ok: false; error: string }> => {
 		if (!valid) return { ok: false, error: REFUSED };
 		if (project === undefined) return { ok: false, error: "Open a project first." };
@@ -853,33 +952,99 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		return true;
 	}));
 
-	window("setup-command:set", ({ actions }, { owner, project, payload }): Promise<SetupCommandResult> => {
-		const command = parseSetupCommand(payload);
-		return build(owner, project, command !== null, (owner, project) => actions.setSetupCommand(owner, project, command!));
-	});
-
-	// M9a: the project's Home and planner defaults, from the Defaults dialog. No
-	// confirmation: a default grants nothing, and every start checks it again. The store checks every
-	// choice against the saved lists; a refusal writes nothing. Only this window's own project.
-	window("defaults:set", ({ store }, { project, payload }) => guard((error): DefaultsResult => ({ ok: false, error }), (): DefaultsResult => {
-		if (project === undefined) return { ok: false, error: "Open a project first." };
+	// Settings (ADR-0043): one project's settings, which may not be the tab's own, so each request names the project's
+	// key and never a path. Only a saved project's key answers, or the tab's own, which main names, before Lokkit has
+	// saved anything for it. No tool reaches these (invariant 1).
+	const settings = async <P extends { key: string }, R extends { ok: boolean }>({ store }: Ready, project: string | undefined, request: P | null, work: (path: string, request: P) => Promise<R> | R): Promise<R | { ok: false; error: string }> => {
+		if (request === null) return { ok: false, error: REFUSED };
 		try {
-			return { ok: true, defaults: store.setDefaults(project, payload) };
+			const path = store.savedPath(request.key) ?? (project !== undefined && projectKey(project) === request.key ? project : undefined);
+			return path === undefined ? { ok: false, error: NOT_SAVED } : await work(path, request);
 		} catch (error) {
 			if (error instanceof StoreError) return { ok: false, error: error.message };
-			throw error;
+			console.error(error);
+			return { ok: false, error: `Something went wrong: ${errorText(error)}` };
 		}
+	};
+	const keyOnly = (payload: unknown) => {
+		const key = parseProjectKey(payload);
+		return key === null ? null : { key };
+	};
+
+	window("settings:project", (ready, { project, payload }): Promise<ProjectSettingsResult> => settings(ready, project, keyOnly(payload), (path): ProjectSettingsResult => {
+		const { defaults, setupCommand, testCommand } = ready.store.snapshot(path);
+		const saved = ready.store.models();
+		return {
+			ok: true, name: basename(path), defaults: defaults ?? {}, ...(setupCommand !== undefined ? { setupCommand } : {}), ...(testCommand !== undefined ? { testCommand } : {}),
+			models: { ...(saved.claude ? { claude: saved.claude.list } : {}), ...(saved.codex ? { codex: saved.codex.list } : {}) },
+		};
 	}));
 
-	// Row 43: the user's own MCP servers as names, CLIs and commands only (mcpServerViews), never env, args or headers.
-	window("mcp-servers:get", ({ store, sessions }, { owner, project, payload }): Promise<McpServersResult> => build(owner, project, payload === undefined, async (_owner, project) => {
-		const { claude, codex } = await sessions.userMcpServers();
-		return { ok: true, servers: mcpServerViews(claude, codex), allowed: store.snapshot(project).mcpAllowlist ?? [] };
+	// M9a: the project's conversation and planner defaults, and the away time. No confirmation: a default grants nothing,
+	// and every start checks it again. The store checks every choice against the saved lists; a refusal writes nothing.
+	window("settings:defaults", (ready, { project, payload }): Promise<DefaultsResult> => settings(ready, project, parseSettingsDefaults(payload), (path, { defaults }): DefaultsResult =>
+		({ ok: true, defaults: ready.store.setDefaults(path, defaults) })));
+
+	window("settings:setup-command", (ready, { owner, project, payload }): Promise<SetupCommandResult> => settings(ready, project, parseSetupCommand(payload), (path, { command }) =>
+		ready.actions.setSetupCommand(owner, path, command)));
+
+	window("settings:test-command", (ready, { owner, project, payload }): Promise<TestCommandResult> => settings(ready, project, parseSetupCommand(payload), (path, { command }) =>
+		ready.actions.setTestCommand(owner, path, command)));
+
+	// The MCP servers, seen from one project: names, where they are on, commands, and variables' names. Never a value, env, args or headers.
+	window("settings:connections", (ready, { project, payload }): Promise<McpServersResult> => settings(ready, project, keyOnly(payload), (path) =>
+		ready.actions.connections(path)));
+
+	// The account's connectors, for every project: names and states. Their addresses and ids stay in this process.
+	window("settings:connectors", ({ sessions }, { payload }) => guard<ConnectorsResult>((error) => ({ ok: false, error }), async () => {
+		if (payload !== undefined) return refused("settings:connectors") as ConnectorsResult;
+		const read = await sessions.connectors();
+		return read.ok ? { ...read, connectors: read.connectors.map(({ name, needsSignIn }) => ({ name, needsSignIn, ...(showsEmail(name) ? { showsEmail: true as const } : {}) })) } : read;
 	}));
 
-	window("mcp-servers:set", ({ actions }, { owner, project, payload }): Promise<McpAllowlistResult> => {
-		const names = parseMcpAllowlist(payload);
-		return build(owner, project, names !== null, (owner, project) => actions.setMcpAllowlist(owner, project, names!));
+	// Every tab hears of a change, so one that shows the servers reads them again.
+	const told = async <R extends { ok: boolean }>({ store }: Ready, work: Promise<R>): Promise<R> => {
+		const result = await work;
+		if (result.ok) peer.emit("settings:changed", store.appSettings());
+		return result;
+	};
+
+	window("settings:connection", (ready, { owner, project, payload }): Promise<ConnectionResult> => settings(ready, project, parseConnection(payload), (path, request) =>
+		told(ready, ready.actions.setConnection(owner, path, request))));
+
+	window("settings:server-save", (ready, { owner, project, payload }): Promise<ServerSaveResult> => settings(ready, project, parseServerSave(payload), (path, { server }) =>
+		told(ready, ready.actions.saveServer(owner, path, server))));
+
+	window("settings:server-remove", (ready, { owner, project, payload }): Promise<ServerRemoveResult> => settings(ready, project, parseServerRemove(payload), (_path, { name }) =>
+		told(ready, ready.actions.removeServer(owner, name))));
+
+	// A server's browser sign-in, by one agent's own CLI (settings README §9). The answers hold a state and the CLI's reason, never an address.
+	const signIn = (method: WindowMethod, work: (signIns: SignIns, request: { name: string; cli: Cli }, owner: number) => Promise<SignInResult>) =>
+		window(method, async ({ signIns }, { owner, payload }) => {
+			const request = parseSignIn(payload);
+			return request ? work(signIns, request, owner) : refused(method);
+		});
+	signIn("signin:status", (all, { name, cli }) => all.status(name, cli));
+	signIn("signin:start", (all, { name, cli }, owner) => all.start(owner, name, cli));
+	signIn("signin:open-again", (all, { name, cli }, owner) => all.openAgain(owner, name, cli));
+	signIn("signin:cancel", (all, { name, cli }, owner) => all.cancel(owner, name, cli));
+	signIn("signin:out", (all, { name, cli }) => all.out(name, cli));
+
+	// The whole app's settings. A change is saved first, then told to main, which tells every tab: a failed write tells no one.
+	window("settings:get", ({ store }, { payload }): AppSettingsResult =>
+		payload === undefined ? { ok: true, settings: store.appSettings() } : { ok: false, error: REFUSED });
+
+	window("settings:set", ({ store }, { payload }): AppSettingsResult => {
+		const setting = parseAppSetting(payload);
+		if (setting === null) return { ok: false, error: REFUSED };
+		try {
+			const settings = store.setAppSetting(setting);
+			peer.emit("settings:changed", settings);
+			return { ok: true, settings };
+		} catch (error) {
+			console.error(error);
+			return { ok: false, error: "Lokkit couldn't save that. Nothing changed." };
+		}
 	});
 
 	// File → Re-link Moved Project…: the Electron process shows the list and the confirmation, then names
@@ -923,10 +1088,12 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	});
 
 	// The open screen's list, and the path one of its keys stands for: the page only ever names the key.
-	peer.handle("recent:list", () => {
-		if (!ready) return { ok: false, error: REFUSED };
+	// With `project`, the asking tab's own, that one is listed and selected: the Project select in Settings.
+	peer.handle("recent:list", (value) => {
+		const { project } = (value ?? {}) as { project?: unknown };
+		if (!ready || (project !== undefined && typeof project !== "string")) return { ok: false, error: REFUSED };
 		try {
-			return { ok: true, ...ready.store.recentProjects(homedir()) };
+			return { ok: true, ...ready.store.recentProjects(homedir(), project) };
 		} catch (error) {
 			return { ok: false, error: errorText(error) };
 		}
@@ -936,7 +1103,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		const { key } = (value ?? {}) as { key?: unknown };
 		if (!ready || typeof key !== "string") return { ok: false, error: REFUSED };
 		const path = ready.store.savedPath(key);
-		return path === undefined ? { ok: false, error: "Lokkit no longer has that project saved." } : { ok: true, path };
+		return path === undefined ? { ok: false, error: NOT_SAVED } : { ok: true, path };
 	});
 
 	// The top folder of the repository a project is inside, for the Electron process alone to open.

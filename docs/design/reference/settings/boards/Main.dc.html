@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lokkit · project tabs</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/lokkitglass/tokens.css">
+<link rel="stylesheet" href="ds/lokkitglass/components/bundle.css">
+<link rel="stylesheet" href="lokkit.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div ref="{{setRoot}}" data-theme="{{theme}}" data-transparency="{{transparency}}" class="lk-ambient" style="position: relative; width: {{rootW}}px; height: {{rootH}}px; font-family: var(--font-sans); font-size: 13px; line-height: 20px; color: var(--ink); overflow: hidden">
+<div class="tb-strip">
+<div class="tb-lights" aria-hidden="true"><i></i><i></i><i></i></div>
+<div class="tb-tabs" role="tablist" aria-label="Projects"><sc-for list="{{tabs}}" as="t" hint-placeholder-count="3"><div class="{{t.cls}}" data-sel="{{t.sel}}" data-state="{{t.state}}" style="width: {{t.w}}px" onContextMenu="{{t.menu}}"><button class="tb-main" role="tab" aria-selected="{{t.sel}}" aria-label="{{t.aria}}" title="{{t.tip}}" onClick="{{t.pick}}"><span class="tb-mark" aria-hidden="true"><sc-if value="{{t.works}}" hint-placeholder-val="{{false}}"><i class="ic tb-spin" data-i="loader-circle" aria-hidden="true"></i></sc-if><sc-if value="{{t.rests}}" hint-placeholder-val="{{false}}"><i class="ic" data-i="folder" aria-hidden="true"></i></sc-if></span><span class="cx-cut">{{t.name}}</span><sc-if value="{{t.needsWord}}" hint-placeholder-val="{{false}}"><span class="lk-badge lk-badge--attention tb-badge">Needs you</span></sc-if><sc-if value="{{t.doneWord}}" hint-placeholder-val="{{false}}"><span class="lk-badge lk-badge--build tb-badge">Finished</span></sc-if><sc-if value="{{t.needsOne}}" hint-placeholder-val="{{false}}"><span class="tb-one tb-one--needs">!</span></sc-if><sc-if value="{{t.doneOne}}" hint-placeholder-val="{{false}}"><span class="tb-one tb-one--finished"><i class="ic" data-i="check" aria-hidden="true"></i></span></sc-if></button><button class="tb-x" aria-label="{{t.closeLabel}}" onClick="{{t.close}}"><i class="ic" data-i="x" aria-hidden="true"></i></button></div></sc-for></div>
+<button class="lk-btn lk-btn--quiet ch-ic ch-down" aria-label="Open another project" data-tip="Open another project" onClick="{{add}}"><i class="ic" data-i="plus" aria-hidden="true"></i></button>
+<div class="tb-end"><button class="lk-btn lk-btn--quiet tb-all" aria-haspopup="dialog" aria-expanded="{{listAttr}}" aria-label="{{allName}}" onClick="{{toggleList}}"><sc-if value="{{restNeeds}}" hint-placeholder-val="{{false}}"><span class="lk-badge lk-badge--attention">{{restNeeds}}</span></sc-if><sc-if value="{{allLabel}}" hint-placeholder-val="{{false}}"><span>{{allLabel}}</span></sc-if><i class="ic" data-i="chevron-down" aria-hidden="true"></i></button><button class="lk-btn lk-btn--quiet ch-ic ch-down ch-end" aria-label="Settings" data-tip="Settings ⌘," aria-pressed="{{setAttr}}" onClick="{{toggleSettings}}"><i class="ic" data-i="settings" aria-hidden="true"></i></button></div>
+</div>
+<sc-for list="{{apps}}" as="a" hint-placeholder-count="3"><div style="{{a.box}}"><dc-import name="App" project="{{a.id}}" scene="{{a.scene}}" turn="{{a.turn}}" h="{{bodyH}}" theme="{{theme}}" size="{{size}}" transparency="{{transparency}}" on-tell="{{a.tell}}" on-project="{{a.project}}" on-settings="{{a.settings}}" signed="{{a.signed}}" hint-size="1440px,860px"></dc-import></div></sc-for>
+<sc-if value="{{setOpen}}" hint-placeholder-val="{{false}}"><div style="position: absolute; left: 0; top: 40px"><dc-import name="Settings" section="{{setAt}}" from="{{setFrom}}" projects="{{setProjects}}" show="{{setShow}}" kept="{{setKept}}" h="{{bodyH}}" theme="{{theme}}" size="{{size}}" transparency="{{transparency}}" on-close="{{closeSettings}}" on-look="{{setLook}}" on-signed="{{setSigned}}" hint-size="1440px,860px"></dc-import></div></sc-if>
+<div class="ch-sr" role="status">{{said}}</div>
+<sc-if value="{{shade}}" hint-placeholder-val="{{false}}"><div class="tb-shade" onClick="{{dismiss}}"></div></sc-if><sc-if value="{{listOpen}}" hint-placeholder-val="{{false}}"><section class="lk-glass lk-glass--float tb-pop tb-list" role="dialog" aria-label="Projects">
+<sc-if value="{{hasClosed}}" hint-placeholder-val="{{false}}"><section><h3>Closed, not finished</h3><ul><sc-for list="{{closed}}" as="c" hint-placeholder-count="3"><li><button class="tb-item" onClick="{{c.open}}"><span class="tb-mark" aria-hidden="true"><sc-if value="{{c.works}}" hint-placeholder-val="{{false}}"><i class="ic tb-spin" data-i="loader-circle" aria-hidden="true"></i></sc-if><sc-if value="{{c.rests}}" hint-placeholder-val="{{false}}"><i class="ic" data-i="folder" aria-hidden="true"></i></sc-if></span><span class="tb-item__name"><span class="cx-cut">{{c.name}}</span><span class="lk-caption lk-muted cx-cut">{{c.line}}</span></span><span class="lk-caption ch-needs">{{c.word}}</span></button><button class="lk-btn" aria-label="{{c.stopName}}" onClick="{{c.stop}}">Stop</button></li></sc-for></ul></section></sc-if>
+<section><h3>Open</h3><ul><sc-for list="{{open}}" as="o" hint-placeholder-count="3"><li><button class="tb-item" aria-current="{{o.sel}}" onClick="{{o.pick}}"><span class="tb-mark" aria-hidden="true"><sc-if value="{{o.works}}" hint-placeholder-val="{{false}}"><i class="ic tb-spin" data-i="loader-circle" aria-hidden="true"></i></sc-if><sc-if value="{{o.rests}}" hint-placeholder-val="{{false}}"><i class="ic" data-i="folder" aria-hidden="true"></i></sc-if></span><span class="tb-item__name"><span class="cx-cut">{{o.name}}</span></span><span class="lk-caption {{o.wordCls}}">{{o.word}}</span><sc-if value="{{o.on}}" hint-placeholder-val="{{false}}"><i class="ic" data-i="check" aria-hidden="true"></i></sc-if></button></li></sc-for></ul></section>
+<sc-if value="{{hasRecent}}" hint-placeholder-val="{{false}}"><section><h3>Recent</h3><ul><sc-for list="{{recent}}" as="r" hint-placeholder-count="3"><li><button class="tb-item" onClick="{{r.open}}"><span class="tb-mark" aria-hidden="true"><i class="ic" data-i="folder" aria-hidden="true"></i></span><span class="tb-item__name"><span class="cx-cut">{{r.name}}</span></span><span class="lk-caption lk-muted">{{r.when}}</span></button></li></sc-for></ul></section></sc-if>
+<div class="tb-foot"><button class="tb-item" style="width: 100%" onClick="{{add}}"><span class="tb-mark" aria-hidden="true"><i class="ic" data-i="plus" aria-hidden="true"></i></span><span class="tb-item__name">Open another project</span></button></div>
+</section></sc-if><sc-if value="{{noteOpen}}" hint-placeholder-val="{{false}}"><section class="lk-glass lk-glass--float tb-pop tb-note" role="status"><p><span class="lk-strong">{{note.name}} {{note.is}}</span> {{note.then}}</p><div class="lk-row"><button class="lk-btn" onClick="{{note.stop}}">Stop agents</button><button class="lk-btn lk-btn--quiet" onClick="{{dismiss}}">{{note.keep}}</button></div></section></sc-if><sc-if value="{{menuOpen}}" hint-placeholder-val="{{false}}"><div class="tb-mac" role="menu" aria-label="Tab" style="position: absolute; z-index: 33; top: {{menu.y}}px; left: {{menu.x}}px"><button role="menuitem" onClick="{{menu.close}}">Close Tab<kbd>⇧⌘W</kbd></button><button role="menuitem" onClick="{{menu.stop}}">Stop Agents and Close<kbd>⌥⇧⌘W</kbd></button><hr><button role="menuitem" onClick="{{menu.others}}">Close Other Tabs</button></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme": {"editor": "enum", "options": ["dark", "light"], "default": "dark"}, "tabs": {"editor": "enum", "options": ["none", "one", "three", "back", "finished", "closed", "list", "menu", "new", "many", "many-list", "small", "small-list"]}, "scene": {"editor": null}, "settings": {"editor": null}, "show": {"editor": null}, "size": {"editor": "enum", "options": ["full", "min"], "default": "full"}, "transparency": {"editor": "enum", "options": ["normal", "reduced"], "default": "normal"}, "$preview": {"width": 1440, "height": 900}}'>
+const RECENT = [["recipe-cards", "Yesterday"], ["pocket-notes", "19 Dec"], ["kiln-timer", "12 Dec"]];
+const FIELD = { id: "field-recorder", state: "working", turn: "works" }, INVOICE = { id: "invoice-parser", state: "", turn: "done" }, TIDE = { id: "tidepool", state: "needs" };
+const EXTRA = [["store-site", ""], ["kiln-timer", "working"], ["reading-list", ""], ["pocket-notes", "finished"], ["garden-log", ""], ["harbor-map", "working"], ["type-tester", ""], ["trip-planner", "needs"]].map(([id, state]) => ({ id, state }));
+const WORDS = { needs: "Needs you", working: "Working", finished: "Finished" }, NEW = "Open a project";
+const PLACE = { "field-recorder": "Claude Code · 12 min", tidepool: "Claude Code · Opus" };
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    const before = /^(first|recents|missing)/.test(props.scene || ""), at = props.tabs || (before ? "none" : /start$/.test(props.scene || "") ? "one" : "three"), s = { tabs: [TIDE, FIELD, INVOICE], closed: [], sel: "tidepool", seen: [], list: false, note: null, menu: null, said: "", back: "" };
+    if (at === "none") { s.tabs = [{ id: "new", state: "" }]; s.sel = "new"; } // no project is open yet
+    if (at === "one") s.tabs = [{ ...TIDE, state: "" }];
+    if (at === "back") { s.tabs = [TIDE, INVOICE, { ...FIELD, state: "needs", turn: "asks" }]; s.back = FIELD.id; }
+    if (at === "finished") s.tabs = [TIDE, FIELD, { ...INVOICE, state: "finished" }];
+    if (at === "closed" || at === "list") { s.tabs = [TIDE, INVOICE]; s.closed = [FIELD]; s.note = at === "closed" ? FIELD.id : null; s.list = at === "list"; }
+    if (at === "menu") s.menu = { id: FIELD.id, x: 316, y: 38 };
+    if (at === "new") { s.tabs = [TIDE, FIELD, INVOICE, { id: "new", state: "" }]; s.sel = "new"; }
+    if (at.startsWith("many")) { s.tabs = [TIDE, FIELD, INVOICE, ...EXTRA]; s.list = at === "many-list"; }
+    if (at.startsWith("small")) { s.tabs = [TIDE, FIELD, { ...INVOICE, state: "finished" }, ...EXTRA.slice(0, 1), EXTRA[7], EXTRA[2]]; s.list = at === "small-list"; }
+    s.settings = props.settings ? { at: props.settings, show: props.show || "" } : null; s.seen = [s.sel]; this.state = s; this.kept = {}; this.timers = [];
+  }
+  componentWillUnmount() { this.timers.forEach(clearTimeout); }
+  later(ms, fn) { this.timers.push(setTimeout(fn, ms)); }
+  // Looking at a project clears "Finished". "Needs you" stays until it's answered.
+  show(id, more) { const s = this.state, seen = s.seen.includes(id) ? s.seen : s.seen.concat([id]); this.setState({ sel: id, seen, settings: null, list: false, menu: null, note: null, ...more, tabs: ((more && more.tabs) || s.tabs).map((t) => t.id === id && t.state === "finished" ? { ...t, state: "" } : t) }); }
+  open(id) { const s = this.state; if (s.tabs.some((t) => t.id === id)) return this.show(id, { tabs: s.tabs.filter((t) => t.id !== "new" || id === "new") }); const was = s.closed.find((t) => t.id === id); this.show(id, { tabs: s.tabs.filter((t) => t.id !== "new").concat([was || (id === FIELD.id ? { ...FIELD, state: "", turn: "stopped" } : id === INVOICE.id ? INVOICE : { id, state: "" })]), closed: s.closed.filter((t) => t.id !== id) }); }
+  close(id, stop) {
+    const s = this.state, i = s.tabs.findIndex((t) => t.id === id), t = s.tabs[i], tabs = s.tabs.filter((x) => x.id !== id), runs = (t.state === "working" || t.state === "needs") && !stop, asks = t.state === "needs";
+    if (!tabs.length) tabs.push({ id: "new", state: "" });
+    const closed = runs ? s.closed.concat([t]) : s.closed, more = { tabs, closed, menu: null, note: runs ? id : null, list: false, back: "", said: runs ? id + (asks ? " is closed and still needs you." : " is closed and still working.") : "" };
+    if (s.sel === id) this.show((tabs[i] || tabs[tabs.length - 1]).id, more); else this.setState(more);
+    // In this prototype the agent takes nine seconds, then it needs you or has finished.
+    if (runs && !asks) this.later(9000, () => this.comeBack(id));
+  }
+  comeBack(id) { const s = this.state, t = s.closed.find((x) => x.id === id); if (!t) return; const asks = id !== INVOICE.id; this.setState({ closed: s.closed.filter((x) => x !== t), tabs: s.tabs.concat([{ ...t, state: asks ? "needs" : "finished", turn: asks ? "asks" : "done" }]), back: id, note: s.note === id ? null : s.note, said: id + (asks ? " needs you." : " has finished.") }); }
+  stop(id) { const s = this.state; this.setState({ closed: s.closed.filter((t) => t.id !== id), note: null }); }
+  renderVals() {
+    const s = this.state, min = (this.props.size ?? "full") === "min", W = min ? 900 : 1440, H = min ? 600 : 900, name = (id) => id === "new" ? NEW : id;
+    // Tabs share the strip and never get narrower than 136px. The ones that don't fit are in the list.
+    const room = (text) => W - 76 - 32 - 32 - (text ? 168 : 48), fits = (text) => Math.floor((room(text) + 4) / 140);
+    const tight = s.tabs.length > fits(s.closed.length > 0), text = tight || s.closed.length > 0, n = Math.min(s.tabs.length, fits(text));
+    let shown = s.tabs.slice(0, n); if (!shown.some((t) => t.id === s.sel)) shown = shown.slice(0, -1).concat(s.tabs.filter((t) => t.id === s.sel));
+    const rest = s.tabs.filter((t) => !shown.includes(t)), w = Math.floor(Math.min(212, (room(text) - 4 * (n - 1)) / n)), slim = w < 190, need = rest.concat(s.closed).filter((t) => t.state === "needs").length, busy = s.closed.filter((t) => t.state !== "needs").length;
+    const look = (t) => ({ works: t.state === "working", rests: t.state !== "working" });
+    const label = [rest.length ? rest.length + " more" : "", busy ? busy + " working in background" : ""].filter(Boolean);
+    const note = s.note && !s.list ? { name: s.note, stop: () => this.stop(s.note), ...(s.closed.some((t) => t.id === s.note && t.state === "needs") ? { is: "still needs you.", then: "It waits in the list of projects until you answer.", keep: "Keep waiting" } : { is: "is still working.", then: "Its tab comes back when the agent finishes or needs you.", keep: "Keep working" }) } : null, off = () => this.setState({ list: false, menu: null, note: null });
+    const taken = s.tabs.concat(s.closed).map((t) => t.id);
+    return {
+      setRoot: (el) => { this.root = el; }, theme: s.look && s.look !== "auto" ? s.look : this.props.theme ?? "dark", setLook: (look) => this.setState({ look }), transparency: this.props.transparency ?? "normal", size: min ? "min" : "full", rootW: W, rootH: H, bodyH: H - 40, said: s.said,
+      tabs: shown.map((t) => { const on = t.id === s.sel && !s.settings, mark = on ? "" : t.state; return { ...look(t), name: name(t.id), w, sel: on ? "true" : "false", state: mark, cls: "tb-tab" + (s.back === t.id ? " tb-back" : ""), aria: name(t.id) + (mark ? ", " + WORDS[mark].toLowerCase() : ""), tip: name(t.id) + (mark ? " · " + WORDS[mark] : ""),
+        needsWord: mark === "needs" && !slim, doneWord: mark === "finished" && !slim, needsOne: mark === "needs" && slim, doneOne: mark === "finished" && slim, closeLabel: "Close " + name(t.id), pick: () => this.show(t.id), close: () => this.close(t.id),
+        menu: (e) => { e.preventDefault(); const r = this.root.getBoundingClientRect(), k = W / (r.width || W); this.setState({ menu: { id: t.id, x: Math.round(Math.min((e.clientX - r.left) * k, W - 280)), y: Math.round((e.clientY - r.top) * k) }, list: false, note: null }); } }; }),
+      add: () => { const s = this.state; this.show("new", { tabs: s.tabs.some((t) => t.id === "new") ? s.tabs : s.tabs.concat([{ id: "new", state: "" }]) }); },
+      setSigned: (signed) => this.setState({ signed }), setKept: this.kept, setOpen: !!s.settings, setAttr: s.settings ? "true" : "false", setAt: s.settings ? s.settings.at : "", setShow: s.settings ? s.settings.show : "", setFrom: s.sel === "new" ? "tidepool" : s.sel, setProjects: s.tabs.map((t) => t.id).filter((id) => id !== "new"), closeSettings: () => this.setState({ settings: null }), toggleSettings: () => this.setState({ settings: s.settings ? null : { at: this.kept.section || "general", show: "" }, list: false, menu: null, note: null }),
+      restNeeds: need ? need + (need === 1 ? " needs you" : " need you") : "", allLabel: label.join(" · "), allName: ["Projects", need ? need + (need === 1 ? " needs you" : " need you") : "", ...label].filter(Boolean).join(", "), listAttr: s.list ? "true" : "false", toggleList: () => this.setState({ list: !s.list, note: null, menu: null }), listOpen: s.list, shade: s.list || !!s.menu, dismiss: off, noteOpen: !!note, note: note || {},
+      menuOpen: !!s.menu, menu: s.menu ? { x: s.menu.x, y: s.menu.y, close: () => this.close(s.menu.id), stop: () => this.close(s.menu.id, true), others: () => { const keep = s.menu.id, off = s.tabs.filter((t) => t.id !== keep), runs = off.filter((t) => t.state === "working" || t.state === "needs"); this.show(keep, { tabs: s.tabs.filter((t) => t.id === keep), closed: s.closed.concat(runs) }); runs.filter((t) => t.state === "working").forEach((t) => this.later(9000, () => this.comeBack(t.id))); } } : {},
+      hasClosed: s.closed.length > 0, closed: s.closed.map((t) => ({ ...look(t), name: t.id, word: t.state === "needs" ? WORDS.needs : "", line: PLACE[t.id] || "Codex · just now", open: () => this.open(t.id), stop: () => this.stop(t.id), stopName: "Stop agents in " + t.id })),
+      open: s.tabs.map((t) => ({ ...look(t), name: name(t.id), on: t.id === s.sel, sel: t.id === s.sel ? "true" : "false", word: WORDS[t.state] || "", wordCls: t.state === "needs" ? "ch-needs" : t.state === "finished" ? "lx-done" : "lk-muted", pick: () => this.show(t.id) })),
+      recent: RECENT.filter((r) => !taken.includes(r[0])).slice(0, min ? 1 : 3).map((r) => ({ name: r[0], when: r[1], open: () => this.open(r[0]) })), hasRecent: s.tabs.length < 6,
+      apps: s.seen.map((id) => { const t = s.tabs.concat(s.closed).find((x) => x.id === id) || {}; return { id, scene: id === "new" ? (/^(first|recents|missing)/.test(this.props.scene || "") ? this.props.scene : "recents") : id === "tidepool" ? this.props.scene || "live" : "live", turn: t.turn || "", box: "position: absolute; left: 0; top: 40px;" + (id === s.sel && !s.settings ? "" : " display: none"), signed: s.signed || "", settings: (at, show) => this.setState({ settings: { at, show: show || "" }, list: false, menu: null, note: null }), project: id === "new" ? (p) => this.open(p) : undefined,
+        tell: (now) => this.setState({ tabs: this.state.tabs.map((x) => x.id !== id ? x : { ...x, state: now || (x.state === "working" && this.state.sel !== id ? "finished" : "") }) }) }; })
+    };
+  }
+}
+</script>
+</body>
+</html>

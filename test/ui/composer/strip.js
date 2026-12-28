@@ -43,6 +43,7 @@ async page => {
   check("the inset focus ring", ring, ["solid", "2px", "-2px"]);
 
   // The close button: over the mark on the selected tab and on hover.
+  await page.evaluate(() => document.activeElement.blur()); // the keyboard on a tab shows its close button too
   await page.mouse.move(700, 600); await wait(250);
   check("out of view, no hover: the mark", await closeAndMark("field-recorder"), ["0", "visible"]);
   await tabOf("field-recorder").hover(); await wait(250);
@@ -60,7 +61,7 @@ async page => {
   await page.mouse.move(700, 600);
   await show("states");
   check("each state is in the accessible name", await names(), ["tidepool", "field-recorder, needs you", "invoice-parser, working", "ledger, finished", "atlas, needs you, working"]);
-  check("wide: the pills", await stateLook(), [["inline-flex", "none"], ["inline-flex", "none"], ["inline-flex", "none"]]);
+  check("wide: the pills", await stateLook(), [["flex", "none"], ["flex", "none"], ["flex", "none"]]);
   await page.setViewportSize({ width: 900, height: 600 }); await wait(250);
   check("900 px: four tabs show, the rest counted", (await names()).length, 4);
   check("slim: the marks", await stateLook(), [["none", "grid"], ["none", "grid"]]);
@@ -81,9 +82,34 @@ async page => {
   await show("one");
   check("nothing to say: just the arrow", await summary(), ["Projects", ""]);
 
+  // The gear: at the right end, after the ProjectsButton; its tooltip stays inside the strip, which the project's page doesn't cover.
+  const box = (selector) => page.evaluate((selector) => { const r = document.querySelector(selector).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }, selector);
+  await show("six");
+  for (const width of [900, 1280, 1680]) {
+    await page.setViewportSize({ width, height: 600 }); await wait(250);
+    const edges = await page.evaluate(() => [...document.querySelectorAll(".tab, .strip-add, .strip-projects, .strip-settings")].map((el) => { const r = el.getBoundingClientRect(); return [r.left, r.right]; }));
+    check(`${width} px, six tabs: nothing covers anything`, edges.every(([left], i) => i === 0 || left >= edges[i - 1][1]), true);
+    check(`${width} px: the gear is at the right end`, (await box(".strip-settings"))[2], width - 8);
+  }
+  await page.setViewportSize({ width: 900, height: 600 }); await wait(250);
+  check("900 px, six tabs: four fit", (await names()).length, 4);
+  await page.locator(".strip-projects").focus();
+  await page.keyboard.press("Tab"); await wait(500);
+  check("Tab: the gear follows the ProjectsButton", await page.evaluate(() => { const b = document.activeElement; const s = getComputedStyle(b); return [b.getAttribute("aria-label"), b.getAttribute("aria-pressed"), s.outlineStyle, s.outlineOffset]; }), ["Settings", "false", "solid", "-2px"]);
+  const tip = await page.evaluate(() => { const t = document.querySelector(".strip-settings + .tooltip"); const r = t.getBoundingClientRect(); return [t.matches(":popover-open"), t.textContent, r.top >= 0 && r.bottom <= 40, r.right <= document.querySelector(".strip-settings").getBoundingClientRect().left]; });
+  check("its tooltip has the keys, inside the strip, beside it", tip, [true, "Settings ⌘,", true, true]);
+  await calls();
+  await page.keyboard.press("Enter");
+  check("it asks main for Settings", (await calls()).map(([name]) => name), ["settings"]);
+  await page.evaluate(() => document.activeElement.blur());
+  await page.setViewportSize({ width: 1440, height: 900 }); await page.mouse.move(700, 600);
+  await show("settings"); await wait(200);
+  check("Settings open: the gear is pressed; no tab is drawn selected, but one still is", await page.evaluate(() => [document.querySelector(".strip-settings").getAttribute("aria-pressed"), document.querySelectorAll(".tab[data-selected]").length, document.querySelectorAll("[aria-selected=true]").length]), ["true", 0, 1]);
+  check("the tab's mark and state show", [await closeAndMark("tidepool"), await stateLook()], [["0", "visible"], [["flex", "none"]]]);
+
   // Welcome, full screen and the live region.
   await show("welcome");
-  check("Welcome: only the window buttons' space", await page.evaluate(() => [document.querySelectorAll("[role=tab]").length, document.querySelectorAll(".strip-add, .strip-projects").length, document.querySelector(".strip-buttons").offsetWidth]), [0, 0, 76]);
+  check("Welcome: only the window buttons' space", await page.evaluate(() => [document.querySelectorAll("[role=tab]").length, document.querySelectorAll(".strip-add, .strip-projects, .strip-settings").length, document.querySelector(".strip-buttons").offsetWidth]), [0, 0, 76]);
   await show("full");
   check("full screen: the window buttons' space shrinks", await page.evaluate(() => document.querySelector(".strip-buttons").offsetWidth), 16);
   await show("announce");

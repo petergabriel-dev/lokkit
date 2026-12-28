@@ -19,7 +19,7 @@ const plan = (body = "do it") => `# Plan ${body}\n\n## Section 1 — Non-Functio
 
 // A temp home, a git project with one commit on `main`, fake CLIs, a store with a Codex thread and
 // its saved plan, and Builds whose worktrees root sits in the temp home (so the temp check is off).
-async function fixture(t: TestContext, options: { init?: boolean; setupTimeoutMs?: number; docs?: boolean; firstTask?: string; reviewDiffCap?: number } = {}) {
+async function fixture(t: TestContext, options: { init?: boolean; setupTimeoutMs?: number; testTimeoutMs?: number; docs?: boolean; firstTask?: string; reviewDiffCap?: number } = {}) {
 	const base = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-builds-")));
 	t.after(() => rmSync(base, { recursive: true, force: true }));
 	const home = join(base, "home");
@@ -45,7 +45,7 @@ async function fixture(t: TestContext, options: { init?: boolean; setupTimeoutMs
 	const saved = store.savePlan(project, THREAD, plan(options.firstTask)).plan;
 	const root = worktreesRoot(home);
 	const git = new Git(env);
-	const builds = new Builds({ store, git, env, root, temps: [], ...(options.setupTimeoutMs ? { setupTimeoutMs: options.setupTimeoutMs } : {}), ...(options.reviewDiffCap ? { reviewDiffCap: options.reviewDiffCap } : {}) });
+	const builds = new Builds({ store, git, env, root, temps: [], ...(options.setupTimeoutMs ? { setupTimeoutMs: options.setupTimeoutMs } : {}), ...(options.testTimeoutMs ? { testTimeoutMs: options.testTimeoutMs } : {}), ...(options.reviewDiffCap ? { reviewDiffCap: options.reviewDiffCap } : {}) });
 	const branches = async () => (await raw(project, "branch", "--list", "lokkit/*", "--format=%(refname:short)")).split("\n").filter(Boolean);
 	/** Nothing of a Build exists: no worktree folder, no branch, no record, and the plan is still a draft. */
 	const untouched = async (planId = saved.id) => {
@@ -1498,4 +1498,144 @@ test("Orders T5: a summary that starts with unverified: (any case) adds the Lokk
 	assert.deepEqual(saved.followUps.map((f) => f.unverified), [true, undefined]);
 	assert.deepEqual(saved.ticks.map((tick) => tick.unverified), [true, undefined]);
 	assert.deepEqual((await git.commits(tree, build.baseSha)).slice(2).map((c) => c.trailers["Lokkit-Unverified"]), ["yes", undefined]);
+});
+
+// ── The test command, before a merge ordered ahead (rules 4 and 5) ──
+
+/** Whether a process of the group is left. macOS says EPERM for one that ended and waits to be reaped. */
+const groupLeft = (pid: number) => {
+	try {
+		process.kill(-pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+};
+
+test("the test command runs in a finished Build's worktree at its commit: exit 0 passes; an exit code, the time limit and a command that can't start each fail with their reason and the output's end", async (t) => {
+	const fx = await building(t, { testTimeoutMs: 3000 });
+	const { builds, project, store, git, build, wt, first, second } = fx;
+	const never = new AbortController().signal;
+	const run = (command: string, head: string, by = builds) => by.runTests(project, build.id, head, command, never);
+	writeFileSync(join(wt, "one.txt"), "one\n");
+	const one = await builds.taskDone(project, build.id, first.id);
+	assert.ok(one.ok);
+	const ran = join(fx.base, "ran");
+	const early = await run(`touch '${ran}'`, one.commit);
+	assert.equal(early.how, "failed");
+	assert.match(early.how === "failed" ? early.reason : "", /isn't finished/);
+	const done = await builds.taskDone(project, build.id, second.id);
+	assert.ok(done.ok);
+	const head = done.commit;
+	assert.deepEqual(await run(`touch '${ran}'`, one.commit === head ? "0".repeat(40) : one.commit), { how: "failed", reason: "The Build changed after it was checked.", tail: "" });
+	assert.ok(!existsSync(ran), "neither ran the command");
+
+	assert.deepEqual(await run(`test -f one.txt && printf "%s" "$PWD" > '${ran}'`, head), { how: "passed" });
+	assert.equal(readFileSync(ran, "utf8"), wt);
+	assert.deepEqual(await run("echo out; echo err >&2; exit 3", head), { how: "failed", reason: "The test command failed (exit 3)", tail: "out\nerr\n" });
+	assert.deepEqual(await run("kill -KILL $$", head), { how: "failed", reason: "The test command failed (exit 137)", tail: "" }, "ended by a signal: it ran, so not \"couldn't run\"");
+	const noisy = await run("i=0; while [ $i -lt 300 ]; do echo \"line $i 0123456789abcdef0123456789abcdef\"; i=$((i+1)); done; exit 1", head);
+	assert.ok(noisy.how === "failed" && Buffer.byteLength(noisy.tail) === SETUP_TAIL_BYTES);
+	const pidFile = join(fx.base, "slow.pid");
+	assert.deepEqual(await run(`echo started; echo $$ > '${pidFile}'; sleep 600 & sleep 600`, head), { how: "failed", reason: "The test command took longer than 10 minutes", tail: "started\n" });
+	assert.equal(groupLeft(Number(readFileSync(pidFile, "utf8"))), false);
+	// Too large an environment: the shell itself can't start.
+	const huge = new Builds({ store, git, env: { ...fx.env, HUGE: "x".repeat(3 * 1024 * 1024) }, root: fx.root, temps: [] });
+	const cant = await run("true", head, huge);
+	assert.ok(cant.how === "failed");
+	assert.equal(cant.reason, "Lokkit couldn't run the test command");
+	assert.match(cant.tail, /^Lokkit couldn't run the test command: /);
+	assert.equal(store.snapshot(project).builds[0]!.status, "active");
+});
+
+test("a test run ends with its whole process group before a signal, Request changes, Merge, Discard or quitting goes on, and Review opens meanwhile", async (t) => {
+	const fx = await building(t);
+	const { builds, project, git, build, wt, first, second } = fx;
+	writeFileSync(join(wt, "one.txt"), "one\n");
+	assert.ok((await builds.taskDone(project, build.id, first.id)).ok);
+	const done = await builds.taskDone(project, build.id, second.id);
+	assert.ok(done.ok);
+	let head = done.commit;
+	const pidFile = join(fx.base, "tests.pid");
+	// Two in the group, and one that ignores a polite end.
+	const command = `trap '' TERM HUP INT; echo $$ > '${pidFile}.new'; mv '${pidFile}.new' '${pidFile}'; sleep 600 & sleep 600`;
+	const begin = async (signal = new AbortController().signal, by = builds) => {
+		rmSync(pidFile, { force: true });
+		const run = by.runTests(project, build.id, head, command, signal);
+		for (let i = 0; i < 1000 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 5));
+		const pid = Number(readFileSync(pidFile, "utf8"));
+		assert.ok(pid > 1 && groupLeft(pid), "the tests run");
+		return { run, pid };
+	};
+	/** What git's writes on the worktree found: whether the group was still there. */
+	const found: boolean[] = [];
+	let pid = 0;
+	for (const name of ["merge", "removeWorktree"] as const) {
+		const real = git[name].bind(git) as (...args: unknown[]) => Promise<unknown>;
+		(git as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => {
+			found.push(groupLeft(pid));
+			return real(...args);
+		};
+	}
+
+	const stop = new AbortController();
+	let begun = await begin(stop.signal);
+	assert.ok((await builds.review(project, build.id)).ok, "Review doesn't wait for the tests");
+	assert.ok((await builds.mergePreflight(project, build.id, head)).ok);
+	assert.ok(groupLeft(begun.pid), "and reading ends nothing");
+	stop.abort();
+	assert.deepEqual(await begun.run, { how: "stopped" });
+	assert.equal(groupLeft(begun.pid), false);
+	assert.deepEqual(await builds.runTests(project, build.id, head, `touch '${join(fx.base, "late")}'`, stop.signal), { how: "stopped" });
+	assert.ok(!existsSync(join(fx.base, "late")), "an ended order runs nothing");
+
+	begun = await begin();
+	assert.ok((await builds.requestChanges(project, build.id, "Rename it")).ok);
+	assert.equal(groupLeft(begun.pid), false, "gone before the agent opens again");
+	assert.deepEqual(await begun.run, { how: "stopped" });
+	writeFileSync(join(wt, "two.txt"), "two\n");
+	const changed = await builds.changesDone(project, build.id, "Renamed");
+	assert.ok(changed.ok && changed.committed, JSON.stringify(changed));
+	head = await fx.raw(wt, "rev-parse", "HEAD");
+
+	// Quitting: the runs end, and nothing starts after it.
+	const quits = new Builds({ store: fx.store, git, env: fx.env, root: fx.root, temps: [] });
+	begun = await begin(undefined, quits);
+	await quits.closeTests();
+	assert.equal(groupLeft(begun.pid), false);
+	assert.deepEqual(await begun.run, { how: "quit" });
+	assert.deepEqual(await quits.runTests(project, build.id, head, `touch '${join(fx.base, "late")}'`, new AbortController().signal), { how: "quit" });
+	assert.ok(!existsSync(join(fx.base, "late")));
+	assert.deepEqual(found, []);
+
+	begun = await begin();
+	pid = begun.pid;
+	const merged = await builds.merge(project, build.id, head);
+	assert.ok(merged.ok, JSON.stringify(merged));
+	assert.deepEqual(await begun.run, { how: "stopped" });
+	assert.deepEqual(found, [false, false], "gone before the merge and before the worktree went");
+});
+
+test("Discard ends a test run and its whole process group before it removes the worktree", async (t) => {
+	const fx = await building(t);
+	const { builds, project, git, build, wt, first, second } = fx;
+	writeFileSync(join(wt, "one.txt"), "one\n");
+	assert.ok((await builds.taskDone(project, build.id, first.id)).ok);
+	const done = await builds.taskDone(project, build.id, second.id);
+	assert.ok(done.ok);
+	const pidFile = join(fx.base, "tests.pid");
+	const run = builds.runTests(project, build.id, done.commit, `echo $$ > '${pidFile}.new'; mv '${pidFile}.new' '${pidFile}'; sleep 600 & sleep 600`, new AbortController().signal);
+	for (let i = 0; i < 1000 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 5));
+	const pid = Number(readFileSync(pidFile, "utf8"));
+	assert.ok(groupLeft(pid));
+	const remove = git.removeWorktree.bind(git);
+	let left: boolean | undefined;
+	git.removeWorktree = (...args) => {
+		left = groupLeft(pid);
+		return remove(...args);
+	};
+	assert.ok((await builds.discard(project, build.id)).ok);
+	assert.equal(left, false);
+	assert.deepEqual(await run, { how: "stopped" });
+	assert.ok(!existsSync(wt));
 });

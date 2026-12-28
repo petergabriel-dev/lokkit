@@ -34,7 +34,7 @@ test("icons: copy is the chat previews handoff's shape, under Lucide's licence (
 
 test("icons: ellipsis is the worker window handoff's shape, Feather's more-horizontal, so it joins that licence's list (WorkerModal.md)", () => {
 	assert.deepEqual(shapes(render(Icon, { name: "ellipsis" })), shapes(read("../../../docs/design/reference/worker-window/icons/ellipsis.svg")));
-	assert.ok(read("./Icon.tsx").includes("ellipsis (Feather's more-horizontal), plus, square and x come from the Feather project:"));
+	assert.ok(read("./Icon.tsx").includes("ellipsis (Feather's more-horizontal), external-link, plus, settings, square and x come from the Feather project:"));
 });
 
 test("icons: both licences are in the file", () => {
@@ -52,6 +52,23 @@ test("icons: the Orders handoff's three are its shapes, inline, in the text's co
 		assert.deepEqual(shapes(html), shapes(read(`${ORDERS}${name}.svg`)), name);
 		assert.doesNotMatch(html, /style=|href|<use|<title/, name);
 	}
+});
+
+test("icons: the Settings handoff's two are its shapes, hidden from a screen reader (Settings.md)", () => {
+	const SETTINGS = "../../../docs/design/reference/settings/icons/";
+	assert.deepEqual(readdirSync(new URL(SETTINGS, import.meta.url)).filter((file) => file.endsWith(".svg")).sort(), ["external-link.svg", "settings.svg"]);
+	for (const name of ["external-link", "settings"] as const) {
+		const html = render(Icon, { name });
+		assert.match(html, /^<svg class="icon" data-icon="[a-z-]+" data-size="button" aria-hidden="true"/);
+		assert.deepEqual(shapes(html), shapes(read(`${SETTINGS}${name}.svg`)), name);
+	}
+});
+
+test("icon buttons: a shortcut is in the tooltip after the name, never in the accessible name", () => {
+	const html = render(IconButton, { icon: "settings", name: "Settings", shortcut: "⌘," });
+	assert.match(html, /aria-label="Settings"/);
+	assert.ok(html.endsWith('aria-hidden="true">Settings ⌘,</span>'), html);
+	assert.equal(html.split("⌘").length, 2);
 });
 
 test("icon buttons: a native button with its name, and a tooltip beside it that says the same", () => {

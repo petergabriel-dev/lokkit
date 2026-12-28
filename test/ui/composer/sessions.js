@@ -57,6 +57,19 @@ async page => {
   await wait(250);
   check("resumed: same draft, focus in the field, transcript once", [await centre.getByRole("textbox").textContent(), await focus(), await centre.getByText("The header is fixed.").count(), await centre.getByRole("alert").count()], ["half typed", "field", 1, 0]);
 
+  // The server had to start the agent again for changed servers, and couldn't: why, once, and the message stays. Sent again, it goes.
+  const RESTART = "Your connections changed, so Claude Code has to start again, and it didn't: Not signed in to Claude Code.";
+  await lk((error) => { window.lk.answers.send = () => new Promise((go) => setTimeout(go, 300, { ok: false, error })); }, RESTART);
+  await page.keyboard.press("Enter");
+  await wait();
+  check("while it starts again: the message is still there", await centre.getByRole("textbox").textContent(), "half typed");
+  await wait(400);
+  check("it didn't start: why, once, focus in the field, the message kept", [await centre.getByRole("alert").allTextContents(), await centre.getByRole("textbox").textContent(), await focus()], [[RESTART], "half typed", "field"]);
+  await page.keyboard.press("Enter");
+  await wait();
+  check("sent again: it goes, and the reason is gone", [await centre.getByRole("alert").count(), await centre.getByRole("textbox").textContent(), await focus()], [0, "", "field"]);
+  await page.keyboard.type("half typed");
+
   await page.keyboard.type("!");
   const typed = await input.textContent();
   await page.keyboard.press("Backspace");

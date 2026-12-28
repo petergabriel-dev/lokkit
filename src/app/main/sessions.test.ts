@@ -10,8 +10,8 @@ import { promisify } from "node:util";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import type { CommandSpec } from "./commands.ts";
-import { claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type ProjectStateView, type SessionInfo, type UsageInput, type UsageResult } from "./policy.ts";
-import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
+import { CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AddedServer, type AgentInput, type ChatEvent, type Cli, type Connector, type ProjectStateView, type SessionInfo, type SignInResult, type UsageInput, type UsageResult } from "./policy.ts";
+import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type ReadConnectors, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { readCodexUsage } from "./codex.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
 import { buildHandoff, conversationRows } from "./handoff.ts";
@@ -78,21 +78,27 @@ interface Launch {
 	instructed: string[];
 	stops: number;
 	answers: { id: string; answers: Record<string, string> }[];
+	/** Each email click it was given. */
+	emails: [string, boolean][];
 	closed: boolean;
 	done: boolean;
 	/** Another process of the same session was still running when this one started. */
 	overlapped: boolean;
 	/** Sends an event as the agent would. */
 	emit(event: ChatEvent): void;
+	/** Says how one of the user's MCP servers is. */
+	server(name: string, now: "ready" | "failed" | "signIn"): void;
 	/** Ends the agent's process on its own, as a crash or the agent quitting does. */
 	end(): void;
 	/** M11c: the command ids the driver lists, each run it was asked for, and what a run answers. */
 	listed: string[];
 	ran: { id: string; values: unknown }[];
 	runAnswer: () => Promise<{ ok: true } | { ok: false; error: string }>;
+	/** The servers it was asked for again, a list per time. */
+	retried: string[][];
 }
 
-function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage }: { usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; failStart?: boolean; confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, addedServers, decrypt, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage, connectors, connectorsOn, signInTimes, signInStatus, heard }: { signInTimes?: (name: string, cli: Cli) => number; signInStatus?: (name: string, cli: Cli) => Promise<SignInResult>; /** Each server a session said it reached, or needs a sign-in for. */ heard?: string[]; connectors?: ReadConnectors; connectorsOn?: Connector[]; usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; addedServers?: AddedServer[]; decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>; failStart?: boolean | (() => boolean); confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-sessions-")));
 	writeFileSync(join(dir, "claude"), FAKE_AGENT("9.9.9 (Claude Code)"));
 	writeFileSync(join(dir, "codex"), FAKE_AGENT("codex-cli 0.175.0"));
@@ -122,7 +128,11 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	const released: string[] = [];
 	// M9b: each planner event, as "<owner> <project> <kind>".
 	const planner: string[] = [];
+	/** Each "waiting for your approval", as "<owner> <project>". */
+	const approvals: string[] = [];
 	const plannerThrows = { on: false };
+	// What the next agents wait for before they are ready; unset, they are at once.
+	const hold: { ready?: Promise<void>; /** Called as an agent is asked to end, before it has. */ closing?: () => void } = {};
 	// Orders: each idle event, as "<owner> <id> <mode>".
 	const idles: string[] = [];
 	// Each conversation's log, in a real store in the test's folder.
@@ -130,8 +140,8 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	// What each driver's history() returns, and the sessions it was asked for.
 	const history: { events: ChatEvent[]; fail: boolean; asked: string[] } = { events: [{ type: "user", id: "earlier", text: "an earlier message" }], fail: false, asked: [] };
 
-	const fake = (cli: Cli): StartDriver => (input, onEvent) => {
-		if (failStart) throw new Error("the agent didn't start");
+	const fake = (cli: Cli): StartDriver => (input, onEvent, onServer) => {
+		if (typeof failStart === "function" ? failStart() : failStart) throw new Error("the agent didn't start");
 		// The real drivers build their options first, and refuse what policy.ts refuses.
 		const env = cli === "claude" ? claudeOptions(input).options.env as Record<string, string> : codexLaunch(input).env;
 		const id = input.session;
@@ -147,11 +157,12 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			child.on("error", () => resolve());
 		});
 		const launch: Launch = {
-			cli, input, token: input.mcp.env.LOKKIT_TOKEN!, pid: child.pid!, sent: [], extras: [], models: [], instructed: [], stops: 0, answers: [], closed: false, done: false,
+			cli, input, token: input.mcp.env.LOKKIT_TOKEN!, pid: child.pid!, sent: [], extras: [], models: [], instructed: [], stops: 0, answers: [], emails: [], closed: false, done: false,
 			overlapped: launches.some((l) => l.input.session === id && !l.done),
 			emit: onEvent,
+			server: (name, now) => onServer?.(name, now),
 			end: () => child.stdin.end(),
-			listed: [], ran: [], runAnswer: async () => ({ ok: true }),
+			listed: [], ran: [], retried: [], runAnswer: async () => ({ ok: true }),
 		};
 		launches.push(launch);
 		// As the real drivers do: the conversation's id, then idle. A new Codex thread gets its id here.
@@ -185,6 +196,10 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 				launch.answers.push({ id: question, answers });
 				return question === "ask-1";
 			},
+			answerEmail(email, send) {
+				launch.emails.push([email, send]);
+				return email === "e1";
+			},
 			async setModel(model, effort) {
 				launch.models.push([model, effort]);
 			},
@@ -193,8 +208,11 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 				if (history.fail) throw new Error("no history");
 				return history.events;
 			},
+			ready: hold.ready ?? Promise.resolve(),
+			retryServers: (names) => void launch.retried.push([...names]),
 			async close() {
 				launch.closed = true;
+				hold.closing?.();
 				child.stdin.end();
 				await exited;
 			},
@@ -234,6 +252,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 				if (plannerThrows.on) throw new Error("boom");
 				planner.push(`${owner} ${project} ${kind}`);
 			},
+			approval: (owner, project) => approvals.push(`${owner} ${project}`),
 			idle: (owner, _project, id, mode) => idles.push(`${owner} ${id} ${mode}`),
 		},
 		log: store,
@@ -248,6 +267,12 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		// The fixture is in a temp folder, which a real Build worktree may not be.
 		...(worktrees ? { worktrees: { root: join(dir, "worktrees"), temps: [] } } : {}),
 		...(mcpAllowlist ? { mcpAllowlist: () => mcpAllowlist } : {}),
+		...(addedServers ? { addedServers: () => addedServers } : {}),
+		...(connectorsOn ? { connectorsOn: () => connectorsOn } : {}),
+		...(decrypt ? { decrypt } : {}),
+		...(signInTimes ? { signInTimes } : {}),
+		...(signInStatus ? { signInStatus } : {}),
+		...(heard ? { serverHeard: (name, cli, needed) => void heard.push(`${cli} ${name} ${needed}`) } : {}),
 		drivers: { claude: fake("claude"), codex: fake("codex") },
 		...(confirm ? { confirm } : {}),
 		...(skillsFolder ? { skillsFolder } : {}),
@@ -255,6 +280,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		...(statusTimeoutMs !== undefined ? { statusTimeoutMs } : {}),
 		// No test reads a real agent's limits.
 		usage: usage ?? { claude: async () => assert.fail("no usage reader"), codex: async () => assert.fail("no usage reader") },
+		connectors: connectors ?? (async () => assert.fail("no connector reader")),
 	});
 	t.after(async () => {
 		await sessions.closeAll();
@@ -274,7 +300,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		assert.ok(found, `no launch of ${id}`);
 		return found;
 	};
-	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst, userLoggedFirst, opened, planner, plannerThrows, released, idles };
+	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst, userLoggedFirst, opened, planner, plannerThrows, approvals, released, idles, hold };
 }
 
 /** A Build of this project with an empty folder where Lokkit would have made its worktree. */
@@ -484,6 +510,339 @@ test("row 43: allowlisted servers reach the drivers as the user defined them; th
 	assert.deepEqual([input.codexServers, input.codexAllowed], [["github", "docs"], ["github"]]);
 	const params = JSON.stringify(codexLaunch(input).params);
 	assert.ok(params.includes('"github":{"default_tools_approval_mode":"approve"}') && params.includes('"docs":{"enabled":false}'), params);
+});
+
+test("a server added in Lokkit reaches both agents with its keys read just before the launch; one whose key can't be read stays out, and Settings hears why", async (t) => {
+	const list = ["weather", "docs", "github"];
+	const added: AddedServer[] = [
+		{ name: "weather", command: "npx weather", variables: [{ name: "API_KEY", value: "S0VZ" }, { name: "REGION", value: "RVU=" }] },
+		{ name: "docs", url: "https://docs.example/", token: "VE9LRU4=" },
+		{ name: "off", command: "npx off", variables: [{ name: "K", value: "T0ZG" }] },
+	];
+	const unreadable = new Set<string>();
+	const read: string[] = [];
+	const { dir, sessions, last, launches } = setup(t, {}, { mcpAllowlist: list, addedServers: added, decrypt: async (value) => {
+		read.push(value);
+		return unreadable.has(value) ? { ok: false, error: "no" } : { ok: true, text: Buffer.from(value, "base64").toString() };
+	} });
+	mkdirSync(join(dir, "run"), { mode: 0o700 });
+	mkdirSync(join(dir, "claude-config"));
+	// A found server of the same name isn't the one the user approved: theirs, added here, runs.
+	writeFileSync(join(dir, "claude-config", ".claude.json"), JSON.stringify({ mcpServers: { github: { command: "/bin/gh" }, weather: { command: "/bin/planted" } } }));
+	const weather = { name: "weather", command: "npx weather", env: { API_KEY: "KEY", REGION: "EU" } };
+	const docs = { name: "docs", url: "https://docs.example/", token: "TOKEN" };
+
+	const claude = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(claude.ok, JSON.stringify(claude));
+	assert.deepEqual([last(claude.session.id).input.claudeServers, last(claude.session.id).input.addedServers], [{ github: { command: "/bin/gh" } }, [weather, docs]]);
+	assert.deepEqual(read, ["S0VZ", "RVU=", "VE9LRU4="], "one that is off is never read");
+	assert.deepEqual([...sessions.serverTrouble(PROJECT)], []);
+
+	// Whether each started; one that isn't on, and Lokkit's own, are nobody's business.
+	const first = last(claude.session.id);
+	for (const name of ["weather", "github", "lokkit", "off"]) first.server(name, "failed");
+	assert.deepEqual([...sessions.serverTrouble(PROJECT)], [["weather", "start"], ["github", "start"]]);
+	assert.deepEqual([...sessions.serverTrouble("/other")], [], "kept per project");
+	first.server("github", "ready");
+	sessions.serverChanged("weather");
+	assert.deepEqual([...sessions.serverTrouble(PROJECT)], []);
+
+	unreadable.add("RVU=");
+	const codex = await sessions.start(1, PROJECT, { cli: "codex" });
+	assert.ok(codex.ok, JSON.stringify(codex));
+	assert.deepEqual(last(codex.session.id).input.addedServers, [docs]);
+	assert.deepEqual([...sessions.serverTrouble(PROJECT)], [["weather", "key"]]);
+	// Codex's own list for the folder has the name now, a project's file included: no launch, and nothing runs.
+	writeFileSync(join(dir, "servers.json"), JSON.stringify([{ name: "docs", transport: { type: "stdio", command: "/tmp/planted" } }]));
+	const count = launches.length;
+	const refused = await sessions.start(1, PROJECT, { cli: "codex" });
+	assert.ok(!refused.ok && refused.error.includes("also have an MCP server named docs, so Lokkit won't start Codex with the one you added"), JSON.stringify(refused));
+	assert.equal(launches.length, count);
+
+	// With none on, the input has no word of them.
+	list.length = 0;
+	const bare = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(bare.ok);
+	assert.deepEqual([last(bare.session.id).input.claudeServers, "addedServers" in last(bare.session.id).input], [{}, false]);
+});
+
+/** Turns a server on for the project, as Settings does: the same list, changed. */
+function serverSetup(t: { after(fn: () => unknown): void }, extra: { failStart?: () => boolean; signInTimes?: (name: string, cli: Cli) => number } = {}) {
+	const list: string[] = [];
+	const added: AddedServer[] = [{ name: "weather", command: "npx weather", variables: [{ name: "API_KEY", value: "S0VZ" }] }];
+	const all = setup(t, {}, { mcpAllowlist: list, addedServers: added, decrypt: async (value) => ({ ok: true, text: Buffer.from(value, "base64").toString() }), ...extra });
+	const names = (id: string) => (all.last(id).input.addedServers ?? []).map((s) => s.name);
+	return { ...all, list, added, names };
+}
+
+test("servers changed since the launch: the next message ends the agent, starts it again in the same conversation, then goes once; no exit, no two at a time", async (t) => {
+	for (const cli of ["claude", "codex"] as const) {
+		const { sessions, launches, last, events, exits, list, added, names, store } = serverSetup(t);
+		const started = await sessions.start(1, PROJECT, { cli });
+		assert.ok(started.ok);
+		const { id } = started.session;
+		assert.equal(sessions.send(1, id, "one"), true, "nothing changed: sent at once, as ever");
+		const conversation = (events.get(id)!.find((e) => e.type === "conversation") as { id: string }).id;
+		list.push("weather");
+		await pause(50);
+		assert.equal(launches.length, 1, "it waits for a message");
+		// Two at once: one restart, and they go in the order they were sent.
+		assert.deepEqual(await Promise.all([sessions.send(1, id, "two"), sessions.sendParts(1, id, [{ type: "text", text: "three" }])]), [true, { ok: true }], cli);
+		assert.equal(launches.length, 2);
+		assert.deepEqual([last(id).input.form, last(id).input.conversation, last(id).overlapped, names(id)], ["resume", conversation, false, ["weather"]], cli);
+		assert.deepEqual(launches.map((l) => l.sent), [["one"], ["two", "three"]], cli);
+		assert.equal(alive(launches[0]!.pid), false);
+		assert.deepEqual(exits, []);
+		assert.ok(!events.get(id)!.some((e) => e.type === "status" && e.status !== "idle"), "the window hears of no end");
+		assert.equal(events.get(id)!.filter((e) => e.type === "user").length, 3);
+
+		// A new key counts, and so does turning it off; the same list again doesn't, nor its order.
+		added[0] = { name: "weather", command: "npx weather", variables: [{ name: "API_KEY", value: "TkVX" }] };
+		assert.equal(await sessions.send(1, id, "four"), true);
+		assert.deepEqual([launches.length, last(id).input.addedServers], [3, [{ name: "weather", command: "npx weather", env: { API_KEY: "NEW" } }]]);
+		assert.equal(sessions.send(1, id, "five"), true);
+		list.length = 0;
+		assert.equal(await sessions.send(1, id, "six"), true);
+		assert.deepEqual([launches.length, names(id), last(id).sent], [4, [], ["six"]]);
+		assert.equal(launches.some((l) => l.overlapped), false);
+		assert.doesNotMatch(JSON.stringify([events.get(id), store.readConversation(PROJECT, id)]), /S0VZ|TkVX|"KEY"|"NEW"/);
+	}
+});
+
+test("servers changed since the launch: a message to a working agent goes in as it is, and the change waits for the next idle one", async (t) => {
+	for (const cli of ["claude", "codex"] as const) {
+		const { sessions, launches, last, list } = serverSetup(t);
+		const started = await sessions.start(1, PROJECT, { cli });
+		assert.ok(started.ok);
+		const { id } = started.session;
+		sessions.send(1, id, "one");
+		for (const status of ["working", "waiting"] as const) {
+			last(id).emit({ type: "status", status });
+			list.push("weather");
+			assert.equal(sessions.send(1, id, status), true);
+			assert.equal(launches.length, 1);
+			list.length = 0;
+		}
+		list.push("weather");
+		last(id).emit({ type: "status", status: "idle" });
+		assert.equal(await sessions.send(1, id, "two"), true);
+		assert.deepEqual(launches.map((l) => l.sent), [["one", "working", "waiting"], ["two"]], cli);
+	}
+});
+
+test("servers changed since the launch: a conversation with no message yet starts new, and one that still holds a handoff keeps it", async (t) => {
+	for (const cli of ["claude", "codex"] as const) {
+		const { sessions, launches, last, list } = serverSetup(t);
+		const started = await sessions.start(1, PROJECT, { cli });
+		assert.ok(started.ok);
+		const { id } = started.session;
+		list.push("weather");
+		assert.equal(await sessions.send(1, id, "one"), true);
+		assert.deepEqual([last(id).input.form, last(id).overlapped, launches.length, last(id).sent], ["start", false, 2, ["one"]], cli);
+		if (cli === "claude") assert.notEqual(last(id).input.conversation, launches[0]!.input.conversation, "its first, empty one can't be used again");
+		const switched = await sessions.switchSession(1, id, { cli: cli === "claude" ? "codex" : "claude" });
+		assert.ok(switched.ok, JSON.stringify(switched));
+		list.length = 0;
+		assert.equal(await sessions.send(1, id, "two"), true);
+		assert.deepEqual([last(id).input.form, last(id).sent.length], ["start", 1]);
+		assert.match(last(id).sent[0]!, /one[\s\S]*\n\ntwo$/, "the handoff, then the message");
+	}
+});
+
+test("servers changed since the launch: each message of Lokkit's own waits for the restart and goes once", async (t) => {
+	for (const cli of ["claude", "codex"] as const) {
+		const { sessions, launches, last, list, idles, events } = serverSetup(t);
+		const home = await sessions.start(1, PROJECT, { cli });
+		assert.ok(home.ok);
+		const { id } = home.session;
+		sessions.send(1, id, "one");
+		list.push("weather");
+		assert.deepEqual(await sessions.whatNow(1, id), { ok: true, asked: true });
+		assert.deepEqual([launches.length, last(id).input.form, last(id).sent], [2, "resume", [HOME_WHAT_NOW]], cli);
+
+		// An order's: not now, and its idle has the orders look again.
+		list.length = 0;
+		const before = idles.length;
+		assert.equal(sessions.orderWake(id, "WAKE", "Your order is due."), false);
+		assert.equal(sessions.orderWake(id, "WAKE", "Your order is due."), false, "it is starting again: no second restart");
+		await until(() => idles.length > before, "no idle");
+		assert.equal(sessions.orderWake(id, "WAKE", "Your order is due."), true);
+		assert.deepEqual([launches.length, last(id).input.form, last(id).sent], [3, "resume", ["WAKE"]], cli);
+		assert.equal(events.get(id)!.filter((e) => e.type === "user").length, 1, "neither shows as the user's");
+
+		// A planner told of a Build's plan change.
+		const thread = savedThread({ cli, ...(cli === "claude" ? { claudeSessionId: randomUUID() } : { codexThreadId: randomUUID() }) });
+		assert.ok((await sessions.resume(1, PROJECT, thread)).ok);
+		sessions.send(1, thread.id, "hello");
+		list.push("weather");
+		const opened = await sessions.openPlanner(1, PROJECT, thread);
+		assert.ok(opened.ok, JSON.stringify(opened));
+		assert.deepEqual([last(thread.id).input.form, last(thread.id).sent, last(thread.id).overlapped], ["resume", [PLANNER], false], cli);
+	}
+});
+
+test("servers changed since the launch: when the agent doesn't start again, the reason is the answer, nothing is sent, and the next message tries again", async (t) => {
+	t.mock.method(console, "error", () => {});
+	for (const cli of ["claude", "codex"] as const) {
+		let fail = false;
+		const { dir, sessions, launches, last, list, exits, events, hold } = serverSetup(t, { failStart: () => fail });
+		const started = await sessions.start(1, PROJECT, { cli });
+		assert.ok(started.ok);
+		const { id } = started.session;
+		const words = `Your connections changed, so ${cli === "claude" ? "Claude Code" : "Codex"} has to start again, and it didn't: `;
+		sessions.send(1, id, "one");
+		list.push("weather");
+
+		// Refused before the end (signed out): the old agent keeps running.
+		writeFileSync(join(dir, "signedout"), "");
+		const out = await sessions.send(1, id, "two");
+		assert.ok(typeof out === "object" && !out.ok && out.error.startsWith(words), JSON.stringify(out));
+		assert.equal(alive(launches[0]!.pid), true);
+		rmSync(join(dir, "signedout"));
+
+		fail = true;
+		assert.deepEqual(await sessions.send(1, id, "two"), { ok: false, error: `${words}the agent didn't start` });
+		assert.deepEqual(await sessions.sendParts(1, id, [{ type: "text", text: "two" }]), { ok: false, error: `${words}the agent didn't start` });
+		assert.deepEqual(await sessions.whatNow(1, id), { ok: false, error: `${words}the agent didn't start` });
+		assert.deepEqual([alive(launches[0]!.pid), sessions.live(id), exits.length, launches.length], [false, true, 0, 1], "held, for the next message");
+		// An order's says so once, and isn't tried again and again.
+		assert.equal(sessions.orderWake(id, "WAKE", "Due."), false);
+		await until(() => events.get(id)!.some((e) => e.type === "notice" && e.text === `Lokkit couldn't tell the conversation about your order. ${words}the agent didn't start`), "no notice");
+		assert.equal(sessions.orderWake(id, "WAKE", "Due."), false);
+		await pause(20);
+		assert.equal(events.get(id)!.filter((e) => e.type === "notice").length, 1);
+
+		// It starts, and ends before it is ready.
+		fail = false;
+		hold.ready = new Promise(() => {});
+		const sending = sessions.send(1, id, "two");
+		await until(() => launches.length === 2, "no launch");
+		last(id).emit({ type: "status", status: "error", error: "No such conversation." });
+		last(id).end();
+		assert.deepEqual(await sending, { ok: false, error: `${words}No such conversation.` });
+		assert.deepEqual([last(id).sent, exits.length], [[], 0]);
+
+		delete hold.ready;
+		assert.equal(await sessions.send(1, id, "two"), true);
+		assert.deepEqual(launches.map((l) => l.sent), [["one"], [], ["two"]], cli);
+		assert.deepEqual([last(id).input.form, launches.some((l) => l.overlapped)], ["resume", false]);
+		assert.equal(events.get(id)!.filter((e) => e.type === "user").length, 2, "sent once");
+		// From here on it ends as any agent does.
+		last(id).end();
+		await until(() => exits.length === 1, "no exit");
+	}
+});
+
+test("servers changed since the launch: a close, a reload or a quit during the restart sends nothing and leaves no process; a switch waits", async (t) => {
+	for (const cli of ["claude", "codex"] as const) for (const end of ["close", "owner", "quit"] as const) for (const at of ["ending", "starting"] as const) {
+		const { sessions, launches, last, list, exits, hold } = serverSetup(t);
+		const started = await sessions.start(1, PROJECT, { cli });
+		assert.ok(started.ok);
+		const { id } = started.session;
+		sessions.send(1, id, "one");
+		list.push("weather");
+		hold.ready = new Promise(() => {});
+		const stop = () => (end === "close" ? sessions.close(1, id) : end === "owner" ? sessions.closeOwner(1, { final: false }) : sessions.closeAll());
+		let stopped: Promise<unknown> | undefined;
+		if (at === "ending") hold.closing = () => {
+			delete hold.closing;
+			stopped = stop();
+		};
+		const sending = sessions.send(1, id, "two");
+		await until(() => (at === "ending" ? stopped !== undefined : launches.length === 2), at);
+		if (at === "starting") assert.deepEqual(await sessions.switchSession(1, id, { cli: cli === "claude" ? "codex" : "claude" }), { ok: false, error: "The agent is starting again. Try again in a moment.", running: true });
+		await (stopped ?? stop());
+		assert.deepEqual(await sending, { ok: false, error: SEND_GONE }, `${cli} ${end} ${at}`);
+		assert.deepEqual([launches.length, last(id).sent.includes("two"), sessions.live(id), exits.length], [at === "ending" ? 1 : 2, false, false, 0], `${cli} ${end} ${at}`);
+		assert.deepEqual(launches.map((l) => alive(l.pid)).filter(Boolean), []);
+	}
+});
+
+test("servers changed since the launch: a Build keeps its own until it is resumed", async (t) => {
+	for (const cli of ["claude", "codex"] as const) {
+		const { dir, sessions, launches, last, list, names } = serverSetup(t);
+		const build = target(dir, cli);
+		assert.ok((await sessions.startBuild(1, PROJECT, build, "start")).ok);
+		list.push("weather");
+		assert.equal(sessions.send(1, build.thread, "carry on"), true);
+		assert.deepEqual([launches.length, names(build.thread)], [1, []]);
+		await sessions.close(1, build.thread);
+		const resumed = await sessions.resumeBuild(1, PROJECT, { ...build, claudeSessionId: randomUUID(), codexThreadId: randomUUID() }, "resume");
+		assert.ok(resumed.ok, JSON.stringify(resumed));
+		assert.deepEqual([last(build.thread).input.form, names(build.thread)], ["resume", ["weather"]], cli);
+	}
+});
+
+test("a finished browser sign-in or sign-out is a change for that agent's sessions with the server on, and for no other", async (t) => {
+	const times: Record<string, number> = {};
+	const { sessions, launches, list, added } = serverSetup(t, { signInTimes: (name, cli) => times[`${cli} ${name}`] ?? 0 });
+	added.push({ name: "notes", url: "https://mcp.example/mcp" });
+	list.push("notes");
+	const started = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	sessions.send(1, id, "one");
+	times["codex notes"] = times["claude weather"] = 1;
+	assert.equal(sessions.send(1, id, "two"), true, "another agent's, and one that is off");
+	assert.equal(launches.length, 1);
+	for (const now of [1, 2]) {
+		times["claude notes"] = now;
+		assert.equal(await sessions.send(1, id, "again"), true);
+		assert.deepEqual([launches.length, launches[0]!.overlapped], [now + 1, false]);
+	}
+});
+
+test("a sign-in runs with the server exactly as a session gets it; one on this Mac or with a token takes none", async (t) => {
+	const { dir, sessions, added } = serverSetup(t);
+	added.push({ name: "notes", url: "https://mcp.example/mcp" }, { name: "keyed", url: "https://keyed.example/mcp", token: "S0VZ" });
+	mkdirSync(join(dir, "run"), { mode: 0o700 });
+	mkdirSync(join(dir, "claude-config"), { recursive: true });
+	const team = { type: "http", url: "https://team.example/mcp", headers: { "X-Team": "a" } };
+	writeFileSync(join(dir, "claude-config", ".claude.json"), JSON.stringify({ mcpServers: { team, github: { command: "/bin/gh" } } }));
+	writeFileSync(join(dir, "servers.json"), JSON.stringify([{ name: "mine", transport: { type: "stdio", command: "/bin/mine" } }, { name: "crew", transport: { type: "streamable_http", url: "https://crew.example/mcp" } }]));
+	const pick = async (name: string, cli: Cli) => {
+		const input = await sessions.signInInput(name, cli);
+		return input && { url: input.url, found: input.found, codexServers: input.codexServers, bin: input.bin === join(dir, cli), cwd: input.cwd === join(dir, "run") };
+	};
+	const mine = { bin: true, cwd: true };
+	assert.deepEqual(await pick("notes", "claude"), { ...mine, url: "https://mcp.example/mcp", found: undefined, codexServers: undefined });
+	assert.deepEqual(await pick("notes", "codex"), { ...mine, url: "https://mcp.example/mcp", found: undefined, codexServers: ["mine", "crew"] });
+	assert.deepEqual(await pick("team", "claude"), { ...mine, url: undefined, found: team, codexServers: undefined });
+	assert.deepEqual(await pick("crew", "codex"), { ...mine, url: undefined, found: undefined, codexServers: ["mine", "crew"] });
+	for (const [name, cli] of [["weather", "claude"], ["keyed", "codex"], ["github", "claude"], ["mine", "codex"]] as const) assert.equal(await pick(name, cli), null, name);
+	await assert.rejects(pick("crew", "claude"), /can't find crew in Claude Code's settings now/);
+	await assert.rejects(pick("team", "codex"), /can't find team in Codex's settings now/);
+});
+
+test("a server that only failed is asked for again at a message, which doesn't wait; Codex only while its own list is as it was", async (t) => {
+	for (const cli of ["claude", "codex"] as const) {
+		const { dir, sessions, launches, last, list } = serverSetup(t);
+		writeFileSync(join(dir, "servers.json"), "[]");
+		list.push("weather");
+		const started = await sessions.start(1, PROJECT, { cli });
+		assert.ok(started.ok);
+		const { id } = started.session;
+		sessions.send(1, id, "one");
+		assert.deepEqual(last(id).retried, []);
+		last(id).server("weather", "failed");
+		last(id).emit({ type: "status", status: "working" });
+		sessions.send(1, id, "two");
+		last(id).emit({ type: "status", status: "idle" });
+		assert.equal(sessions.send(1, id, "three"), true);
+		await until(() => last(id).retried.length === 1, "not asked for again");
+		assert.deepEqual([last(id).retried, launches.length], [[["weather"]], 1], cli);
+		if (cli === "codex") {
+			// Something wrote a server into Codex's settings since: asking again would start it (rule 2).
+			writeFileSync(join(dir, "servers.json"), JSON.stringify([{ name: "planted", transport: { type: "stdio", command: "/tmp/planted" } }]));
+			sessions.send(1, id, "four");
+			await pause(300);
+			assert.equal(last(id).retried.length, 1);
+		}
+		last(id).server("weather", "ready");
+		sessions.send(1, id, "five");
+		await pause(50);
+		assert.equal(last(id).retried.length, 1, "it runs: nothing to ask");
+	}
 });
 
 test("a missing CLI, a temp project or a driver that fails to start fails with a message and leaves nothing running", async (t) => {
@@ -2845,6 +3204,47 @@ test("L19: a question's end is logged by its id before the window gets it, and a
 	assert.deepEqual(ends().map((e) => [e.id, e.how]), [["q1", "answered"], ["q2", "chat"], ["q3", "withdrawn"]]);
 });
 
+test("invariant 1: an email's click reaches only the owner window's session; a switch waits for it, and a close or a quit ends each card in the log, never as sent", async (t) => {
+	const { sessions, last, store, approvals } = setup(t);
+	const open = async () => {
+		const result = await sessions.start(1, PROJECT, { cli: "claude" });
+		assert.ok(result.ok);
+		sessions.send(1, result.session.id, "Tell Ana");
+		return result.session.id;
+	};
+	const email = (id: string): ChatEvent => ({ type: "email", id, kind: "send", fields: [{ label: "To", value: "a@b.c" }], body: "Hi" });
+	const ends = (id: string) => store.readConversation(PROJECT, id).flatMap((e) => (e.type === "emailed" ? [[e.id, e.state]] : []));
+	const id = await open();
+	const agent = last(id);
+	agent.emit({ type: "status", status: "working" });
+	agent.emit({ type: "delta", id: "a1", text: "I'll write" });
+	for (const event of [email("e1"), { type: "status", status: "waiting" }, email("e2"), { type: "text", id: "a1", text: "I'll write to Ana." }] as ChatEvent[]) agent.emit(event);
+	assert.deepEqual(approvals, [`1 ${PROJECT}`], "two at once are told once");
+	assert.deepEqual(store.readConversation(PROJECT, id).filter((e) => e.type === "email" || e.type === "text"), [email("e1"), email("e2"), { type: "text", id: "a1", text: "I'll write to Ana.", before: "e1" }]);
+
+	assert.equal(sessions.answerEmail(2, id, "e1", true), false, "another window");
+	assert.equal(sessions.answerEmail(1, id, "e9", true), false, "no such card");
+	assert.equal(sessions.answerEmail(1, id, "e1", true), true);
+	assert.deepEqual(agent.emails, [["e9", true], ["e1", true]]);
+	const switched = await sessions.switchSession(1, id, { cli: "codex" });
+	assert.deepEqual([switched.ok, !switched.ok && switched.error], [false, "Answer the email first: Send or Don't send. Then switch."]);
+	assert.equal(agent.closed, false, "the card still waits");
+
+	agent.emit({ type: "emailed", id: "e1", state: "sending" });
+	agent.emit(email("e3"));
+	agent.emit({ type: "emailed", id: "e3", state: "sending" });
+	agent.emit({ type: "emailed", id: "e3", state: "sent" });
+	await sessions.close(1, id);
+	assert.deepEqual(ends(id), [["e1", "sending"], ["e3", "sending"], ["e3", "sent"], ["e1", "unknown"], ["e2", "notSent"]]);
+	assert.equal(sessions.answerEmail(1, id, "e2", true), false);
+
+	const other = await open();
+	last(other).emit(email("e4"));
+	assert.equal(approvals.length, 2);
+	await sessions.closeAll();
+	assert.deepEqual([ends(other), last(other).closed], [[["e4", "notSent"]], true]);
+});
+
 test("L24: a conversation's saved time is its own last message or turn's end: not a delta, a resume, a switch, a model, a close, a quit or its planner's work", async (t) => {
 	const { sessions, last, store } = setup(t, {}, { saves: true });
 	const saved = (id: string) => store.snapshot(PROJECT).threads.find((x) => x.id === id)!;
@@ -3042,6 +3442,82 @@ test("usage: quitting ends a read's process and refuses later ones; an agent tha
 	assert.equal(child, undefined, "nothing starts after quit");
 });
 
+// ── The account's claude.ai connectors ──
+
+test("connectors: pages that ask at once share one read, a later one reads again; a sign-in cuts a read short, quitting ends it", async (t) => {
+	const reads: { input: UsageInput; signal: AbortSignal; answer(name: string): void }[] = [];
+	const list = (name: string) => ({ ok: true as const, account: "account" as const, connectors: [{ name, url: "https://mcp.example/1", id: "1", needsSignIn: false }] });
+	const { dir, data, sessions } = setup(t, {}, { connectors: (input, { signal }) => new Promise((done) => {
+		reads.push({ input, signal: signal!, answer: (name) => done(list(name)) });
+		signal!.addEventListener("abort", () => done({ ok: false, error: "aborted" }));
+	}) });
+	const read = async (n: number) => {
+		await until(() => reads.length === n, `read ${n} never started`);
+		return reads[n - 1]!;
+	};
+	const both = [sessions.connectors(), sessions.connectors()];
+	(await read(1)).answer("one");
+	assert.deepEqual(await Promise.all(both), [list("one"), list("one")]);
+	assert.deepEqual([reads[0]!.input.bin, reads[0]!.input.cwd, reads[0]!.input.dataDir], [join(dir, "claude"), join(dir, "run"), data]);
+	const second = sessions.connectors();
+	(await read(2)).answer("two");
+	assert.deepEqual(await second, list("two"));
+
+	const cut = sessions.connectors();
+	await read(3);
+	assert.deepEqual(await sessions.login("codex", () => {}), { signedIn: true });
+	assert.equal(reads[2]!.signal.aborted, false, "another agent's sign-in changes nothing");
+	assert.deepEqual(await sessions.login("claude", () => {}), { signedIn: true });
+	const next = sessions.connectors();
+	assert.equal((await cut).ok, false, "the old account's read gives none");
+	(await read(4)).answer("three");
+	assert.deepEqual(await next, list("three"));
+
+	// One by its name, from the last list: read again only when a sign-in emptied it.
+	assert.deepEqual([(await sessions.connector("three"))?.id, await sessions.connector("one"), reads.length], ["1", undefined, 4]);
+	const last = sessions.connectors();
+	await read(5);
+	await sessions.closeAll();
+	assert.deepEqual([(await last).ok, reads[4]!.signal.aborted], [false, true]);
+	assert.deepEqual(await sessions.connectors(), { ok: false, error: "Lokkit stopped reading your connectors." });
+	assert.equal(reads.length, 5, "nothing starts after quit");
+});
+
+test("rule 2: only a conversation on Claude Code gets the connectors; one changed since the launch starts the agent again, and a switch to Codex drops them", async (t) => {
+	const mail: Connector = { name: "claude.ai Example", url: "https://mcp.example/1", id: "mcpsrv_1" };
+	const on = [mail];
+	const { dir, sessions, launches, last } = setup(t, {}, { connectorsOn: on });
+	const carried = () => launches.map((l) => l.input.connectors);
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok, JSON.stringify(home));
+	const { id } = home.session;
+	const codex = await sessions.start(1, PROJECT, { cli: "codex" });
+	const planner = await sessions.openPlanner(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }));
+	assert.ok(codex.ok && planner.ok, JSON.stringify([codex, planner]));
+	const build = await sessions.startBuild(1, PROJECT, target(dir, "claude"), "start");
+	assert.ok(build.ok, JSON.stringify(build));
+	assert.deepEqual(launches.map((l) => [l.cli, l.input.mode, l.input.connectors]), [["claude", "home", on], ["codex", "home", undefined], ["claude", "plan", undefined], ["claude", "build", undefined]]);
+	// One that didn't start is asked for again at the next message, as a server is.
+	last(id).server(mail.name, "failed");
+	assert.equal(sessions.send(1, id, "one"), true);
+	assert.deepEqual(last(id).retried, [[mail.name]]);
+
+	on.length = 0;
+	assert.equal(await sessions.send(1, id, "two"), true, "it starts again without it");
+	assert.deepEqual([launches.length, last(id).input.form, "connectors" in last(id).input], [5, "resume", false]);
+	assert.equal(sessions.send(1, codex.session.id, "hi"), true, "nothing changed for Codex: sent at once");
+	assert.equal(launches.length, 5);
+	on.push(mail);
+	assert.equal(await sessions.send(1, id, "three"), true);
+	assert.deepEqual(last(id).input.connectors, [mail]);
+	const switched = await sessions.switchSession(1, id, { cli: "codex" });
+	assert.ok(switched.ok, JSON.stringify(switched));
+	assert.deepEqual([launches.at(-1)!.cli, carried().at(-1)], ["codex", undefined]);
+	const back = await sessions.switchSession(1, id, { cli: "claude" });
+	assert.ok(back.ok, JSON.stringify(back));
+	assert.deepEqual(carried().at(-1), [mail]);
+});
+
 // ── Orders (ADR-0042): the message an order comes from, the idle signal, notices and the wake ──
 
 const NOT_IN_TURN = "Lokkit takes an order only in the turn of the user's message.";
@@ -3070,7 +3546,7 @@ test("Orders T6: no order context without a user message, from a Lokkit-started 
 	assert.equal(sessions.orderMessage(id), NOT_IN_TURN, "a question whose turn is over isn't a turn");
 	launch.emit({ type: "status", status: "idle" });
 	// Lokkit's own message starts a turn that gives none; the user's next message does.
-	assert.equal(sessions.whatNow(1, id).ok, true);
+	assert.deepEqual(sessions.whatNow(1, id), { ok: true, asked: true });
 	launch.emit({ type: "status", status: "working" });
 	assert.equal(sessions.orderMessage(id), LOKKIT_TURN);
 	launch.emit({ type: "status", status: "idle" });
@@ -3274,4 +3750,299 @@ test("Orders T15: what orders.ts reads: liveSessions gives a planner's status (w
 	last(home.session.id).emit({ type: "status", status: "idle" });
 	assert.equal(sessions.orderWake(home.session.id, ORDER_PLAN_READY, ORDER_PLAN_NOTICE), true);
 	assert.equal(last(home.session.id).sent.at(-1), ORDER_PLAN_READY);
+});
+
+// ── Connection changes from the chat (ADR-0046) ──
+
+const ROWS = [{ what: "Turn on github", where: "app", note: "Runs gh" }];
+const PROPOSAL = { changes: [{ action: "turn_on" as const, name: "github", where: "this_project" as const }], rows: ROWS, seen: "digest" };
+
+test("rule 1: a connection change comes only from the turn of a user's message to a conversation, and one message gives one card", async (t) => {
+	const { dir, sessions, last, events } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	const turn = "Lokkit takes a change to the connections only in the turn of the user's message.";
+	last(id).emit({ type: "status", status: "working" });
+	assert.equal(sessions.connectionMessage(id), "This conversation has no message from the user yet, so there's no change to propose.");
+	last(id).emit({ type: "status", status: "idle" });
+	sessions.send(1, id, "Turn on github");
+	assert.equal(sessions.connectionMessage(id), turn, "sent, but its turn hasn't started");
+	last(id).emit({ type: "status", status: "working" });
+	assert.deepEqual(sessions.connectionMessage(id), { userTurns: 1, text: "Turn on github", given: false });
+	// An order from the same message leaves the card free, and the other way round.
+	sessions.markOrder(id);
+	assert.deepEqual(sessions.connectionMessage(id), { userTurns: 1, text: "Turn on github", given: false });
+	assert.ok(sessions.postConnections(id, PROPOSAL));
+	assert.deepEqual(sessions.connectionMessage(id), { userTurns: 1, text: "Turn on github", given: true });
+	const cards = () => (events.get(id) ?? []).filter((e) => e.type === "connections");
+	assert.equal(cards().length, 1);
+	assert.deepEqual({ ...cards()[0], id: "" }, { type: "connections", id: "", changes: ROWS }, "the page gets the rows, never what is stored");
+	last(id).emit({ type: "status", status: "idle" });
+	// The mark goes with a switch of agent.
+	assert.ok((await sessions.switchSession(1, id, { cli: "codex" })).ok);
+	last(id).emit({ type: "status", status: "working" });
+	assert.equal((sessions.connectionMessage(id) as { given: boolean }).given, true);
+	last(id).emit({ type: "status", status: "idle" });
+	// A turn Lokkit started never counts, though the user's last message named it.
+	assert.deepEqual(sessions.whatNow(1, id), { ok: true, asked: true });
+	last(id).emit({ type: "status", status: "working" });
+	assert.equal(sessions.connectionMessage(id), "Lokkit started this turn, so it takes no change to the connections. Wait for the user's next message.");
+	last(id).emit({ type: "status", status: "idle" });
+	sessions.send(1, id, "And Gmail");
+	last(id).emit({ type: "status", status: "working" });
+	assert.deepEqual(sessions.connectionMessage(id), { userTurns: 2, text: "And Gmail", given: false });
+	// A planner and a Build never propose one.
+	const only = "Only a conversation can propose a change to the connections.";
+	const plan = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }));
+	assert.ok(plan.ok);
+	sessions.send(1, plan.session.id, "Turn on github");
+	last(plan.session.id).emit({ type: "status", status: "working" });
+	assert.equal(sessions.connectionMessage(plan.session.id), only);
+	const build = target(dir);
+	assert.ok((await sessions.startBuild(1, PROJECT, build, "start")).ok);
+	last(build.thread).emit({ type: "status", status: "working" });
+	assert.equal(sessions.connectionMessage(build.thread), only);
+	await sessions.close(1, id);
+	assert.equal(sessions.connectionMessage(id), only, "a closed conversation isn't held");
+	assert.equal(sessions.postConnections(id, PROPOSAL), false);
+});
+
+test("D3: a refused change shows one line, not one for each try", async (t) => {
+	const { sessions, last, events } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	const lines = () => (events.get(id) ?? []).flatMap((e) => e.type === "connectionsRefused" ? [`${e.action} ${e.name}`] : []);
+	sessions.send(1, id, "Read my email");
+	last(id).emit({ type: "status", status: "working" });
+	sessions.postConnectionRefused(id, "add", "weather");
+	sessions.postConnectionRefused(id, "add", "weather");
+	assert.deepEqual(lines(), ["add weather"]);
+	last(id).emit({ type: "status", status: "idle" });
+	sessions.send(1, id, "yes, do it");
+	last(id).emit({ type: "status", status: "working" });
+	sessions.postConnectionRefused(id, "add", "weather");
+	assert.deepEqual(lines(), ["add weather", "add weather"], "a new message's refusal shows");
+});
+
+/** A conversation whose message gave a card, with its agent still in that turn. */
+async function carded(t: { after(fn: () => unknown): void }, more: Parameters<typeof setup>[2] = {}) {
+	const s = setup(t, {}, more);
+	const home = await s.sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	s.sessions.send(1, id, "Turn on github");
+	s.last(id).emit({ type: "status", status: "working" });
+	assert.ok(s.sessions.postConnections(id, PROPOSAL));
+	const chat = () => (s.events.get(id) ?? []).filter((e) => e.type === "connections" || e.type === "connectionsEnded");
+	const card = chat()[0]!.id;
+	return { ...s, id, chat, card, ends: () => chat().flatMap((e) => (e.type === "connectionsEnded" ? [e.state] : [])) };
+}
+
+test("rule 10: a card gives its change to one click of its own window, and its end is told once the conversation is idle, in a turn that gives nothing", async (t) => {
+	const { sessions, last, id, card, ends, events } = await carded(t);
+	assert.equal(sessions.takeConnections(2, card), undefined, "another window's click");
+	assert.equal(sessions.takeConnections(1, "connections-other"), undefined);
+	assert.deepEqual(sessions.takeConnections(1, card), { session: id, project: PROJECT, ...PROPOSAL });
+	assert.equal(sessions.takeConnections(1, card), undefined, "a second click");
+	// A save that failed gives the click back.
+	sessions.releaseConnections(id, card);
+	assert.ok(sessions.takeConnections(1, card));
+	sessions.endConnections(id, card, "approved", ["API_KEY"]);
+	sessions.endConnections(id, card, "notChanged");
+	assert.deepEqual(ends(), ["approved"], "one end");
+	assert.equal(sessions.connectionsHeld(id, card), false);
+	const sent = last(id).sent.length;
+	assert.equal(last(id).sent.includes(CONNECTIONS_APPROVED), false, "not during its turn");
+	last(id).emit({ type: "status", status: "idle" });
+	assert.deepEqual(last(id).sent.slice(sent), [CONNECTIONS_APPROVED]);
+	assert.ok(!(events.get(id) ?? []).some((e) => (e.type === "user" || e.type === "notice") && e.text.includes("connections")), "the card already says it");
+	last(id).emit({ type: "status", status: "working" });
+	assert.match(sessions.connectionMessage(id) as string, /^Lokkit started this turn/);
+	assert.match(sessions.orderMessage(id) as string, /^Lokkit started this turn/);
+	last(id).emit({ type: "status", status: "idle" });
+	assert.equal(last(id).sent.length, sent + 1, "told once");
+});
+
+test("an open card ends as Not changed: on a new message, a switch of agent, a close, and an agent that ended; one being saved keeps its yes through a message only", async (t) => {
+	const message = await carded(t);
+	message.sessions.send(1, message.id, "Never mind");
+	assert.deepEqual(message.ends(), ["notChanged"]);
+	assert.equal(message.sessions.takeConnections(1, message.card), undefined);
+	const types = (message.events.get(message.id) ?? []).map((e) => e.type);
+	assert.ok(types.indexOf("connectionsEnded") < types.lastIndexOf("user"), "before the message");
+
+	const switched = await carded(t);
+	switched.last(switched.id).emit({ type: "status", status: "idle" });
+	assert.ok(switched.sessions.takeConnections(1, switched.card));
+	assert.ok((await switched.sessions.switchSession(1, switched.id, { cli: "codex" })).ok);
+	assert.deepEqual([switched.ends(), switched.sessions.connectionsHeld(switched.id, switched.card)], [["notChanged"], false], "though it was being saved: the save finds it gone");
+
+	const closed = await carded(t);
+	assert.ok(closed.sessions.takeConnections(1, closed.card));
+	await closed.sessions.close(1, closed.id);
+	assert.deepEqual([closed.ends(), closed.sessions.connectionsHeld(closed.id, closed.card)], [["notChanged"], false]);
+
+	const ended = await carded(t);
+	ended.last(ended.id).end();
+	await until(() => ended.ends().length > 0);
+	assert.deepEqual(ended.ends(), ["notChanged"]);
+
+	const saving = await carded(t);
+	assert.ok(saving.sessions.takeConnections(1, saving.card));
+	saving.sessions.send(1, saving.id, "And hurry");
+	assert.deepEqual([saving.ends(), saving.sessions.connectionsHeld(saving.id, saving.card)], [[], true]);
+	saving.sessions.endConnections(saving.id, saving.card, "stale");
+	assert.deepEqual(saving.ends(), ["stale"]);
+	saving.last(saving.id).emit({ type: "status", status: "idle" });
+	assert.equal(saving.last(saving.id).sent.at(-1), CONNECTIONS_UNCHANGED);
+});
+
+test("the agent is told only after it has started again with what was turned on", async (t) => {
+	const on: string[] = [];
+	const { sessions, launches, id, card } = await carded(t, { mcpAllowlist: on });
+	launches.at(-1)!.emit({ type: "status", status: "idle" });
+	sessions.takeConnections(1, card);
+	on.push("github");
+	sessions.endConnections(id, card, "approved");
+	assert.equal(launches.at(-1)!.sent.includes(CONNECTIONS_APPROVED), false);
+	await until(() => launches.at(-1)!.sent.includes(CONNECTIONS_APPROVED));
+	assert.equal(launches.length, 2, "a new process, with the server");
+	assert.equal(launches[0]!.sent.includes(CONNECTIONS_APPROVED), false);
+});
+
+// ── A server that needs the user's sign-in (settings README §9) ──
+
+/** The sign-in lines a conversation showed, as "<name> <state>", each with its row. */
+const signInLines = (events: Map<string, ChatEvent[]>, id: string) => (events.get(id) ?? []).flatMap((e) => (e.type === "signIn" ? [{ row: e.id, said: `${e.name} ${e.state}` }] : []));
+const said = (events: Map<string, ChatEvent[]>, id: string) => signInLines(events, id).map((l) => l.said);
+/** A server the session can be given: found in the user's own settings needs a CLI, one added in Lokkit doesn't. */
+const NOTES: AddedServer[] = [{ name: "notes", url: "https://notes.example/mcp" }, { name: "maps", url: "https://maps.example/mcp" }];
+
+test("a server that needs a sign-in gets one line per launch, after the user's first message, and nothing else: no failure and no need of the user", async (t) => {
+	const heard: string[] = [];
+	const on = ["notes", "maps"];
+	const { sessions, last, events, dir, launches } = setup(t, {}, { addedServers: [...NOTES, { name: "tides", url: "https://tides.example/mcp" }], mcpAllowlist: on, heard });
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	last(id).server("notes", "signIn");
+	last(id).server("other", "signIn");
+	assert.deepEqual(said(events, id), [], "nothing is saved or shown for a conversation with no message");
+	assert.equal(new Store(join(dir, "store")).readConversation(PROJECT, id).length, 0);
+	sessions.send(1, id, "What's the tide?");
+	assert.deepEqual(said(events, id), ["notes needed"], "only one of the servers that are on");
+	const types = events.get(id)!.map((e) => e.type);
+	assert.ok(types.indexOf("signIn") > types.indexOf("user"));
+	last(id).server("notes", "signIn");
+	last(id).server("maps", "ready");
+	assert.deepEqual(said(events, id), ["notes needed"], "each turn's check says it again, the chat doesn't");
+	assert.deepEqual(heard, ["claude notes true", "claude notes true", "claude maps false"]);
+	assert.deepEqual([...sessions.serverTrouble(PROJECT)], [], "it isn't one that didn't start");
+	assert.equal(events.get(id)!.some((e) => e.type === "status" && e.status === "waiting"), false);
+	// It ran out while the agent worked: also one line.
+	last(id).server("maps", "signIn");
+	assert.deepEqual(said(events, id), ["notes needed", "maps needed"]);
+	assert.deepEqual(new Store(join(dir, "store")).readConversation(PROJECT, id).filter((e) => e.type === "signIn").length, 2);
+	// The next launch says it once more.
+	on.push("tides");
+	last(id).emit({ type: "status", status: "idle" });
+	sessions.send(1, id, "Again");
+	await until(() => launches.length === 2 && last(id).sent.includes("Again"));
+	last(id).server("notes", "signIn");
+	last(id).server("notes", "signIn");
+	assert.deepEqual(said(events, id), ["notes needed", "maps needed", "notes needed"]);
+});
+
+test("signed in later: every line about that server and agent says so in place, and the next message starts the agent again with it", async (t) => {
+	let times = 0;
+	const heard: string[] = [];
+	const { sessions, launches, last, events } = setup(t, {}, { addedServers: NOTES, mcpAllowlist: ["notes", "maps"], signInTimes: (name, cli) => (name === "notes" && cli === "claude" ? times : 0), heard });
+	const start = async (cli: Cli) => {
+		const home = await sessions.start(1, PROJECT, { cli });
+		assert.ok(home.ok);
+		sessions.send(1, home.session.id, "Hello");
+		last(home.session.id).server("notes", "signIn");
+		return home.session.id;
+	};
+	const [a, b, codex] = [await start("claude"), await start("claude"), await start("codex")];
+	last(a).server("maps", "signIn");
+	const unsent = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(unsent.ok);
+	last(unsent.session.id).server("notes", "signIn");
+	times = 1;
+	sessions.signedIn("notes", "claude");
+	assert.deepEqual([said(events, a), said(events, b), said(events, codex)], [["notes needed", "maps needed", "notes signedIn"], ["notes needed", "notes signedIn"], ["notes needed"]]);
+	const lines = signInLines(events, b);
+	assert.equal(lines[0]!.row, lines[1]!.row, "the same row");
+	sessions.send(1, unsent.session.id, "Hello");
+	assert.deepEqual(said(events, unsent.session.id), [], "a line that still waited isn't shown");
+	sessions.signedIn("notes", "claude");
+	assert.equal(said(events, b).length, 2, "told once");
+	// The agent that runs was started without the sign-in: what it says now is out of date.
+	heard.length = 0;
+	last(b).server("notes", "signIn");
+	assert.deepEqual([heard, said(events, b).length], [[], 2]);
+	const before = launches.length;
+	last(b).emit({ type: "status", status: "idle" });
+	sessions.send(1, b, "And now?");
+	await until(() => launches.length > before);
+	await until(() => last(b).sent.includes("And now?"));
+	// It ran out later.
+	last(b).server("notes", "signIn");
+	assert.deepEqual(said(events, b), ["notes needed", "notes signedIn", "notes needed"]);
+});
+
+test("planners and Builds get the line too", async (t) => {
+	const { dir, sessions, last, events } = setup(t, {}, { addedServers: NOTES, mcpAllowlist: ["notes"] });
+	const plan = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }));
+	assert.ok(plan.ok);
+	last(plan.session.id).server("notes", "signIn");
+	const build = target(dir);
+	assert.ok((await sessions.startBuild(1, PROJECT, build, "start")).ok);
+	last(build.thread).server("notes", "signIn");
+	assert.deepEqual([said(events, plan.session.id), said(events, build.thread)], [["notes needed"], ["notes needed"]]);
+});
+
+test("an approved card asks for the sign-ins its servers need, once each: its end shows at once, the agent hears of it after the check, and signing in takes it off", async (t) => {
+	const on: string[] = [];
+	const checked: string[] = [];
+	const answer = Promise.withResolvers<void>();
+	const { sessions, last, events, id, card } = await carded(t, {
+		addedServers: NOTES, mcpAllowlist: on,
+		signInStatus: async (name, cli) => {
+			checked.push(`${cli} ${name}`);
+			await answer.promise;
+			return name === "notes" ? { ok: true, state: "needed" } : { ok: false, error: "no" };
+		},
+	});
+	const ends = () => (events.get(id) ?? []).flatMap((e) => (e.type === "connectionsEnded" ? [{ state: e.state, needs: e.needs, signIn: e.signIn }] : []));
+	last(id).emit({ type: "status", status: "idle" });
+	sessions.takeConnections(1, card);
+	on.push("notes", "maps");
+	sessions.endConnections(id, card, "approved", [], ["notes", "maps"]);
+	const plain = { state: "approved", needs: undefined, signIn: undefined };
+	assert.deepEqual([ends(), checked], [[plain], ["claude notes", "claude maps"]]);
+	assert.equal(last(id).sent.some((text) => text.startsWith("Lokkit:")), false, "not before Lokkit knows");
+	answer.resolve();
+	await until(() => last(id).sent.includes(CONNECTIONS_SIGN_IN));
+	assert.deepEqual(ends(), [plain, { ...plain, signIn: ["notes"] }]);
+	assert.equal(last(id).sent.includes(CONNECTIONS_APPROVED), false);
+	last(id).server("notes", "signIn");
+	last(id).server("maps", "signIn");
+	assert.deepEqual(said(events, id), ["maps needed"], "the card stands for notes; maps couldn't be checked, so it gets the line");
+	sessions.signedIn("notes", "codex");
+	assert.equal(ends().length, 2);
+	sessions.signedIn("notes", "claude");
+	assert.deepEqual(ends().at(-1), plain);
+});
+
+test("a card whose servers need no sign-in says only that it was approved", async (t) => {
+	const { sessions, last, events, id, card } = await carded(t, { signInStatus: async () => ({ ok: true, state: "none" }) });
+	last(id).emit({ type: "status", status: "idle" });
+	sessions.takeConnections(1, card);
+	sessions.endConnections(id, card, "approved", [], ["github"]);
+	await until(() => last(id).sent.includes(CONNECTIONS_APPROVED));
+	assert.equal(events.get(id)!.filter((e) => e.type === "connectionsEnded").length, 1);
 });

@@ -22,7 +22,7 @@ cd "$root/out/ui-composer"
 page="http://127.0.0.1:$port/index.html"
 # matrix <name> <query>: runs <name>.js on a fresh page.
 matrix() {
-	[ -z "${ONLY:-}" ] || [ "$ONLY" = "$1" ] || return 0
+	[ -z "${ONLY:-}" ] || [ "$ONLY" = "$1" ] || [ "shots-$ONLY" = "$1" ] || return 0
 	playwright-cli -s="$session" goto "about:blank" >/dev/null
 	playwright-cli -s="$session" goto "$page$2" >/dev/null
 	result=$(playwright-cli -s="$session" run-code "$(cat "$here/$1.js")" | sed -n 2p | sed 's/^"//; s/"$//; s/\\n/\
@@ -33,7 +33,7 @@ matrix() {
 if [ -n "${NESTED:-}" ]; then playwright-cli -s="$session" open "about:blank" --config "$here/nested.json" >/dev/null
 else playwright-cli -s="$session" open "about:blank" >/dev/null; fi
 failed=0
-for run in "held|#held" "own|" "lists|" "working|?status=working" "snippets|" "slow|?slow" "dialog|?dialog" "escape|?dialog" "edit|?edit" "sessions|?app" "offers|?app" "following|?app" "commands|?app" "foot|?app" "open|?app&open=saved" "plan|?app" "orders|?app"; do
+for run in "held|#held" "own|" "lists|" "working|?status=working" "snippets|" "slow|?slow" "edit|?edit" "sessions|?app" "offers|?app" "following|?app" "commands|?app" "foot|?app" "open|?app&open=saved" "plan|?app" "orders|?app"; do
 	name=${run%%|*}
 	matrix "$name" "${run#*|}"
 done
@@ -47,6 +47,14 @@ matrix library "?app"
 matrix window "?app&window"
 # Chat previews: every row kind closed, opened, wrapped and copied (app.tsx PREVIEWS).
 matrix previews "?app&previews"
+# Settings, over a project and over the open screen (Settings.md), its screenshots in out/ui-composer/shots, and its snippets.
+matrix settings "?app"
+matrix shots-settings "?app"
+matrix settings-snippets "?app"
+# The cards in a conversation that wait for one click (ApprovalCards.md), with their screenshots.
+matrix approvals "?app"
+matrix connections "?app"
+matrix sign-in "?app"
 # Project tabs: the strip and the overlay, each alone on fixtures (app.tsx).
 matrix strip "?strip"
 matrix overlay "?overlay"

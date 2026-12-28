@@ -5,10 +5,11 @@
 //
 // <root>/<first 32 hex of sha256(project path)>/
 //   project.json   { version, path }
-//   state.json     { version, threads, plans, notes, builds, setupCommand?, mcpAllowlist?, defaults?, offers?, orders? }, replaced atomically
+//   state.json     { version, threads, plans, notes, builds, setupCommand?, testCommand?, mcpAllowlist?, connectors?, defaults?, offers?, orders? }, replaced atomically
 //   plans/<id>.md  each plan body, written once and never changed (invariant 9)
 //   conversations/<thread>.jsonl   each conversation's log, one chat event per line, appended (M8b)
 // <root>/models.json   { version, claude?, codex? }: each agent's last reported model list (M8b)
+// <root>/settings.json { version, appearance?, keepAwake?, quiet? }: the whole app's settings (ADR-0043)
 // <root>/last.json     { version, path }: the project Lokkit reopens at launch
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -16,7 +17,7 @@ import { basename, isAbsolute, join } from "node:path";
 import { applyEdits, carryOver, checkPlan, type PlanEdit, type PlanTask } from "./plans.ts";
 import type { NotifyKind } from "./notify.ts";
 import { AWAY_MINUTES, conversationName, isAwayMinutes } from "../renderer/labels.ts";
-import { chatEvent, EFFORT, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOWLIST, MODEL_ID, ORDER_ID, PART_LIMITS, type BuildView, type ChatEvent, type LoggedEvent, type MessagePart, type ModelOption, type ObjectKind, type ObjectSnapshot } from "./policy.ts";
+import { chatEvent, EFFORT, isAppSetting, isServerList, isConnectorList, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOWLIST, MODEL_ID, ORDER_ID, PART_LIMITS, START_SETTINGS, type AddedServer, type AppSetting, type AppSettings, type AppSettingsView, type BuildView, type ChatEvent, type Connector, type LoggedEvent, type MessagePart, type ModelOption, type ObjectKind, type ObjectSnapshot } from "./policy.ts";
 
 /**
  * state.json's version. Version 1 (M3) had no Builds; version 2 had no Code threads and no
@@ -24,11 +25,15 @@ import { chatEvent, EFFORT, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOW
  * and written back as 4. An app before M9a refuses version 4 whole, so it never drops what it can't read.
  * Version 5 (M10a) added a planner's conversation (startedBy). Version 6 (M10c) added the commit offers.
  * Version 7 (Orders, ADR-0042) adds the orders; an older file is read as 7 with none, and an app before
- * Orders refuses version 7 whole.
+ * Orders refuses version 7 whole. Version 8 (Settings) adds the test command and the connectors; an older
+ * file is read as 8 with neither.
  */
-export const STATE_VERSION = 7;
+export const STATE_VERSION = 8;
 /** models.json's version. */
 const MODELS_VERSION = 1;
+/** settings.json's version. */
+const SETTINGS_VERSION = 1;
+const SETTINGS_UNREAD = "Lokkit couldn't read your settings, so it's using the start values. Your next change replaces the file.";
 /** last.json's version. */
 const LAST_VERSION = 1;
 /** The open screen's list: this many projects, each with this many conversations. */
@@ -42,6 +47,7 @@ export const LOG_FULL = "This conversation's log is full, so Lokkit no longer sa
 const PROJECT_VERSION = 1;
 export const MAX_PLANS = 2000;
 export const MAX_BUILDS = 2000;
+/** The setup command's and the test command's limit. */
 export const MAX_SETUP_COMMAND = 2000;
 export const MAX_CHANGE_NOTE = 2000;
 export const MAX_NEEDS_USER = 200;
@@ -168,6 +174,10 @@ export interface ProjectState {
 	builds: BuildRecord[];
 	/** Run in each new Build worktree. Set by the user in Lokkit only, and kept only here. */
 	setupCommand?: string;
+	/** Run in a Build's worktree before a merge ordered ahead. Set by the user in Lokkit only, and kept only here. */
+	testCommand?: string;
+	/** The claude.ai connectors this project's conversations may use. Set by the user in Lokkit only. */
+	connectors?: Connector[];
 	/**
 	 * The user-level MCP servers this project's sessions may run, outside the sandbox, in every mode
 	 * (row 43). Set by the user in Lokkit only, through actions.ts after a confirmation; sorted.
@@ -326,6 +336,13 @@ interface SavedProject {
 }
 
 /** A refusal or failure, with a message for the user or agent. Nothing has been written. */
+/** Why a setup or a test command can't be saved, or undefined. Checked before the dialog that shows it, and again by the store. */
+export function commandError(which: "setupCommand" | "testCommand", command: unknown): string | undefined {
+	const clean = typeof command === "string" ? command.trim() : null;
+	return clean === null || clean.length > MAX_SETUP_COMMAND || /[\u0000-\u001F\u007F]/.test(clean) || !clean.isWellFormed()
+		? `A ${which === "testCommand" ? "test" : "setup"} command is one line of at most ${MAX_SETUP_COMMAND} characters.` : undefined;
+}
+
 export class StoreError extends Error {
 	readonly details: string[];
 	constructor(message: string, details: string[] = []) {
@@ -370,6 +387,11 @@ export function projectKey(path: string): string {
 }
 
 const refusedKey = (project: string, thread: string) => `${project}\u0000${thread}`;
+
+/** What settings.json holds of the MCP servers: those added in Lokkit, and the names on for all projects. */
+export interface Connections { servers: AddedServer[]; everywhere: string[] }
+/** All settings.json holds of what is on: the connectors on for all projects too. */
+interface Everywhere extends Connections { connectors: Connector[] }
 
 export class Store {
 	readonly #root: string;
@@ -757,21 +779,29 @@ export class Store {
 
 	/** The project's setup command: one line, run in each new Build worktree. Empty removes it. */
 	setSetupCommand(project: string, command: string): string | undefined {
-		const clean = typeof command === "string" ? command.trim() : null;
-		if (clean === null || clean.length > MAX_SETUP_COMMAND || /[\u0000-\u001F\u007F]/.test(clean) || !clean.isWellFormed()) {
-			throw new StoreError(`A setup command is one line of at most ${MAX_SETUP_COMMAND} characters.`);
-		}
+		return this.#setCommand(project, "setupCommand", command);
+	}
+
+	/** The project's test command: one line, run in a Build's worktree before a merge ordered ahead. Empty removes it. */
+	setTestCommand(project: string, command: string): string | undefined {
+		return this.#setCommand(project, "testCommand", command);
+	}
+
+	#setCommand(project: string, which: "setupCommand" | "testCommand", command: string): string | undefined {
+		const error = commandError(which, command);
+		if (error !== undefined) throw new StoreError(error);
+		const clean = command.trim();
 		const state = this.#read(project);
-		if ((state.setupCommand ?? "") === clean) return state.setupCommand;
-		if (clean) state.setupCommand = clean;
-		else delete state.setupCommand;
+		if ((state[which] ?? "") === clean) return state[which];
+		if (clean) state[which] = clean;
+		else delete state[which];
 		this.#write(project, state);
-		return state.setupCommand;
+		return state[which];
 	}
 
 	/**
-	 * The project's MCP allowlist (row 43). Only actions.setMcpAllowlist calls this, after the user
-	 * confirms (a test checks). An empty list removes it.
+	 * The project's own MCP servers (row 43). Only actions.ts calls this, after the user confirms a wider
+	 * choice (a test checks). An empty list removes it.
 	 */
 	setMcpAllowlist(project: string, names: readonly string[]): string[] {
 		if (!isMcpAllowlist(names)) {
@@ -1037,6 +1067,99 @@ export class Store {
 		return saved;
 	}
 
+	/**
+	 * The whole app's settings. With no settings.json, the start values. A file that is damaged, of another version, or
+	 * holds anything Lokkit doesn't know gives the start values with an error, and stays as it is until the user's next change.
+	 */
+	appSettings(): AppSettingsView {
+		const { settings, error } = this.#settings();
+		return { ...settings, ...(error !== undefined ? { error } : {}) };
+	}
+
+	/** The servers added in Lokkit, their keys encrypted, and the names on for all projects. Never for a page: actions.ts makes its view. */
+	connections(): Connections {
+		const { servers, everywhere } = this.#settings();
+		return { servers, everywhere };
+	}
+
+	/** Saves both, in one write. Only actions.ts calls this, after the user confirms a wider choice (a test checks). */
+	setConnections({ servers, everywhere }: Connections): void {
+		if (!isServerList(servers) || !isMcpAllowlist(everywhere)) throw new StoreError("Lokkit can't save those servers.");
+		const saved = this.#settings();
+		this.#writeSettings(saved.settings, { ...saved, servers, everywhere: [...everywhere].sort() });
+	}
+
+	/** The servers that run in a project: its own list, then those on for all projects. */
+	serversOn(project: string): string[] {
+		return [...new Set([...this.snapshot(project).mcpAllowlist ?? [], ...this.#settings().everywhere])];
+	}
+
+	/** Whether a server is on anywhere: for all projects, or in one saved project. */
+	serverOn(name: string): boolean {
+		return this.#settings().everywhere.includes(name) || this.allowlists().some((l) => l.names.includes(name));
+	}
+
+	/** Every saved project's own list of servers that are on, for "Also on in". One whose state can't be read has none here. */
+	allowlists(): { path: string; names: string[] }[] {
+		return this.#saved().flatMap(({ path, state }) => state?.mcpAllowlist ? [{ path, names: state.mcpAllowlist }] : []);
+	}
+
+	/** The connectors a project's conversations get: its own, then those on for all projects, each name once. */
+	connectorsOn(project: string): Connector[] {
+		const own = this.snapshot(project).connectors ?? [];
+		return [...own, ...this.#settings().connectors.filter((c) => !own.some((o) => o.name === c.name))];
+	}
+
+	/** Where each connector is on: for all projects, and each saved project's own list. Never for a page: actions.ts makes its view. */
+	connectorLists(): { everywhere: Connector[]; lists: { path: string; connectors: Connector[] }[] } {
+		return { everywhere: this.#settings().connectors, lists: this.#saved().flatMap(({ path, state }) => state?.connectors ? [{ path, connectors: state.connectors }] : []) };
+	}
+
+	/** Saves a project's connectors, or (with null) those on for all projects. The same list again writes nothing. Only actions.ts calls this. */
+	setConnectors(project: string | null, connectors: readonly Connector[]): void {
+		if (!isConnectorList(connectors)) throw new StoreError("Lokkit can't save those connectors.");
+		const sorted = [...connectors].sort((a, b) => (a.name < b.name ? -1 : 1));
+		if (project === null) {
+			const saved = this.#settings();
+			if (JSON.stringify(saved.connectors) !== JSON.stringify(sorted)) this.#writeSettings(saved.settings, { ...saved, connectors: sorted });
+			return;
+		}
+		const state = this.#read(project);
+		if (JSON.stringify(state.connectors ?? []) === JSON.stringify(sorted)) return;
+		if (sorted.length) state.connectors = sorted;
+		else delete state.connectors;
+		this.#write(project, state);
+	}
+
+	// settings.json, whole. Anything in it that Lokkit doesn't know makes all of it the start values: nothing is on for all projects.
+	#settings(): Everywhere & { settings: AppSettings; error?: string } {
+		const settings = { ...START_SETTINGS, quiet: [...START_SETTINGS.quiet] };
+		try {
+			const parsed: unknown = JSON.parse(readFileSync(join(this.#root, "settings.json"), "utf8"));
+			if (!isObject(parsed)) throw new Error("not an object");
+			const { version, servers = [], everywhere = [], connectors = [], ...saved } = parsed;
+			if (version !== SETTINGS_VERSION || !Object.entries(saved).every(([name, value]) => isAppSetting(name, value)) || !isServerList(servers) || !isMcpAllowlist(everywhere) || !isConnectorList(connectors)) throw new Error("not known");
+			return { settings: { ...settings, ...saved }, servers, everywhere, connectors };
+		} catch (error) {
+			return { settings, servers: [], everywhere: [], connectors: [], ...(code(error) === "ENOENT" ? {} : { error: SETTINGS_UNREAD }) };
+		}
+	}
+
+	#writeSettings(settings: AppSettings, { servers, everywhere, connectors }: Everywhere): void {
+		this.#writeRoot("settings.json", {
+			version: SETTINGS_VERSION, ...settings, ...(servers.length ? { servers } : {}), ...(everywhere.length ? { everywhere } : {}), ...(connectors.length ? { connectors } : {}),
+		}, "your settings");
+	}
+
+	/** Saves one of the whole app's settings, and answers them all. A failed write leaves the file as it was. */
+	setAppSetting({ name, value }: AppSetting): AppSettingsView {
+		if (!isAppSetting(name, value)) throw new StoreError("That isn't a setting Lokkit has.");
+		const saved = this.#settings();
+		const settings = { ...saved.settings, [name]: value };
+		this.#writeSettings(settings, saved);
+		return settings;
+	}
+
 	/** Remembers the project to reopen at launch. The same path again writes nothing. */
 	setLastProject(path: string): void {
 		if (!isProjectPath(path)) throw new StoreError("That isn't a project's path.");
@@ -1055,11 +1178,12 @@ export class Store {
 	/**
 	 * The open screen's list: the most recently active projects, then those with no threads, by name.
 	 * The last project always has a place, the last one if it's older than the rest; `selected` is its key. `home`
-	 * is the user's home folder, shown as "~".
+	 * is the user's home folder, shown as "~". `own`, an open project, takes the last one's place, saved or not.
 	 */
-	recentProjects(home: string): { projects: RecentProject[]; selected?: string } {
+	recentProjects(home: string, own?: string): { projects: RecentProject[]; selected?: string } {
 		const saved = this.#saved();
-		const last = this.lastProject();
+		if (own !== undefined && !saved.some((p) => p.path === own)) saved.push({ key: projectKey(own), path: own });
+		const last = own ?? this.lastProject();
 		const selected = saved.find((p) => p.path === last);
 		const listed = saved.slice(0, MAX_RECENT_PROJECTS);
 		if (selected && !listed.includes(selected)) listed[MAX_RECENT_PROJECTS - 1] = selected;
@@ -1129,12 +1253,14 @@ export class Store {
 		}
 		const merge = <T extends { id: string }>(a: T[], b: T[]) => [...a, ...b.filter((x) => !a.some((y) => y.id === x.id))];
 		const setupCommand = state.setupCommand ?? old.setupCommand;
+		const testCommand = state.testCommand ?? old.testCommand;
+		const connectors = state.connectors ?? old.connectors;
 		const mcpAllowlist = state.mcpAllowlist ?? old.mcpAllowlist;
 		const defaults = state.defaults ?? old.defaults;
 		const merged: ProjectState = {
 			version: STATE_VERSION, threads: merge(state.threads, old.threads), plans: merge(state.plans, old.plans), notes: merge(state.notes, old.notes),
 			builds: merge(state.builds, old.builds), ...(setupCommand !== undefined ? { setupCommand } : {}), ...(mcpAllowlist !== undefined ? { mcpAllowlist } : {}),
-			...(defaults !== undefined ? { defaults } : {}),
+			...(defaults !== undefined ? { defaults } : {}), ...(testCommand !== undefined ? { testCommand } : {}), ...(connectors !== undefined ? { connectors } : {}),
 		};
 		const offers = merge(state.offers ?? [], old.offers ?? []);
 		if (offers.length) merged.offers = offers;
@@ -1492,12 +1618,15 @@ export class Store {
 
 const isProjectPath = (value: unknown): value is string => typeof value === "string" && isAbsolute(value) && !value.includes("\0");
 
+/** A path as people write it: "~" for the home folder. */
+export const shownPath = (path: string, home: string) => (path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path);
+
 function recentProject({ key, path, state, lastActiveAt }: SavedProject, home: string): RecentProject {
 	const conversations = (state?.threads ?? []).filter((t) => t.mode === "home")
 		.sort((a, b) => a.lastActiveAt < b.lastActiveAt ? 1 : a.lastActiveAt > b.lastActiveAt ? -1 : 0)
 		.slice(0, MAX_RECENT_CONVERSATIONS).map((t) => ({ id: t.id, name: conversationName(t), lastActiveAt: t.lastActiveAt }));
 	return {
-		key, name: basename(path) || path, path: path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path, missing: !existsSync(path),
+		key, name: basename(path) || path, path: shownPath(path, home), missing: !existsSync(path),
 		...(lastActiveAt !== undefined ? { lastActiveAt } : {}), ready: state ? buildViews(state).filter((b) => b.ready).length : 0, conversations,
 	};
 }
@@ -1517,24 +1646,27 @@ function parseState(text: string): ProjectState {
 	const data = JSON.parse(text) as (Omit<Partial<ProjectState>, "version"> & { version?: unknown }) | null;
 	// Version 1 (M3) had no Builds and no setup command, and carries neither.
 	const old = data?.version === 1 && data.builds === undefined && data.setupCommand === undefined && data.mcpAllowlist === undefined;
-	if (!data || !(old || data.version === 2 || data.version === 3 || data.version === 4 || data.version === 5 || data.version === 6 || data.version === STATE_VERSION) || !Array.isArray(data.threads) || !Array.isArray(data.plans) || !Array.isArray(data.notes)) {
+	const version = Number.isInteger(data?.version) ? data!.version as number : 0;
+	if (!data || !(old || (version >= 2 && version <= STATE_VERSION)) || !Array.isArray(data.threads) || !Array.isArray(data.plans) || !Array.isArray(data.notes)) {
 		throw new Error("unknown state.json");
 	}
 	// Home threads and defaults came with version 4 (M9a): an older file holding them isn't one Lokkit wrote.
-	if (data.version !== 4 && data.version !== 5 && data.version !== 6 && data.version !== STATE_VERSION && (data.defaults !== undefined || data.threads.some((t) => isObject(t) && t.mode === "home"))) throw new Error("unknown state.json");
+	if (version < 4 && (data.defaults !== undefined || data.threads.some((t) => isObject(t) && t.mode === "home"))) throw new Error("unknown state.json");
+	// The test command and the connectors came with version 8.
+	if (version < 8 && (data.testCommand !== undefined || data.connectors !== undefined)) throw new Error("unknown state.json");
 	const builds = old ? [] : data.builds;
 	if (!Array.isArray(builds) || !data.threads.every(isThread) || !data.plans.every(isPlan) || !data.notes.every(isNote) || !builds.every(isBuild)
-		|| !optional(data.setupCommand, isSetupCommand) || !optional(data.mcpAllowlist, isMcpAllowlist) || !optional(data.defaults, isDefaults)) throw new Error("bad record in state.json");
+		|| !optional(data.setupCommand, isSetupCommand) || !optional(data.testCommand, isSetupCommand) || !optional(data.connectors, isConnectorList) || !optional(data.mcpAllowlist, isMcpAllowlist) || !optional(data.defaults, isDefaults)) throw new Error("bad record in state.json");
 	// Offers came with version 6 (M10c): each names a conversation of this file, and ids are unique.
 	if (data.offers !== undefined) {
 		const homes = new Set(data.threads.filter((t) => isObject(t) && t.mode === "home").map((t) => t.id));
-		if ((data.version !== 6 && data.version !== STATE_VERSION) || !Array.isArray(data.offers) || data.offers.length > MAX_OFFERS || !data.offers.every((o) => isOffer(o) && homes.has(o.conversation))
+		if (version < 6 || !Array.isArray(data.offers) || data.offers.length > MAX_OFFERS || !data.offers.every((o) => isOffer(o) && homes.has(o.conversation))
 			|| new Set(data.offers.map((o) => o.id)).size !== data.offers.length) throw new Error("bad offer in state.json");
 	}
 	// Orders came with version 7 (ADR-0042): each whole, naming a conversation of this file, and ids are unique.
 	if (data.orders !== undefined) {
 		const homes = new Set(data.threads.filter((t) => isObject(t) && t.mode === "home").map((t) => t.id));
-		if (data.version !== STATE_VERSION || !Array.isArray(data.orders) || data.orders.length > MAX_ORDERS || !data.orders.every((o) => isOrder(o) && homes.has(o.conversation))
+		if (version < 7 || !Array.isArray(data.orders) || data.orders.length > MAX_ORDERS || !data.orders.every((o) => isOrder(o) && homes.has(o.conversation))
 			|| new Set(data.orders.map((o) => o.id)).size !== data.orders.length) throw new Error("bad order in state.json");
 	}
 	// A Build thread names a Build that names it back, and no two Builds share an id.
@@ -1546,10 +1678,10 @@ function parseState(text: string): ProjectState {
 	const homes = state.threads.filter(t => t.mode === "home");
 	const owners = new Set(homes.map(t => t.id));
 	for (const t of state.threads) {
-		if (t.startedBy !== undefined && ((data.version !== 5 && data.version !== 6 && data.version !== STATE_VERSION) || t.mode !== "plan" || !owners.has(t.startedBy))) throw new Error("bad planner owner in state.json");
+		if (t.startedBy !== undefined && (version < 5 || t.mode !== "plan" || !owners.has(t.startedBy))) throw new Error("bad planner owner in state.json");
 	}
 	// Version 5 (M10a) adopted the open work; a version 5 file already did.
-	if (data.version !== 5 && data.version !== 6 && data.version !== STATE_VERSION && homes.length) {
+	if (version < 5 && homes.length) {
 		adoptOpenWork(state, homes.reduce((a, b) => a.lastActiveAt >= b.lastActiveAt ? a : b).id);
 	}
 	return state;

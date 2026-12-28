@@ -21,7 +21,9 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { access, mkdir, realpath } from "node:fs/promises";
+import { constants } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { check as checkDocs, DocsWriteError, rebuildIndex, update as updateDocs, type Finding } from "../../docs/docs.ts";
 import { DECISIONS_DIR, DECISIONS_INDEX, DOCS_DIR } from "../../docs/format.ts";
 import { GitError, type BuildTree, type Git } from "./git.ts";
@@ -31,7 +33,9 @@ import type { PlanTask } from "./plans.ts";
 import { lastRecorded, MAX_SUMMARY, PLAN_CHANGE_WAITING, projectKey, type BuildRecord, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
 export const SETUP_TIMEOUT_MS = 10 * 60_000;
-/** How much of the setup command's output is kept: its last 4 KiB. */
+/** How long a project's test command may run before a merge ordered ahead: the stop reason names it. */
+export const TEST_TIMEOUT_MS = 10 * 60_000;
+/** How much of the setup or test command's output is kept: its last 4 KiB. */
 export const SETUP_TAIL_BYTES = 4096;
 
 export interface BuildsOptions {
@@ -45,6 +49,8 @@ export interface BuildsOptions {
 	temps?: readonly string[];
 	/** For tests only. */
 	setupTimeoutMs?: number;
+	/** For tests only. */
+	testTimeoutMs?: number;
 	/** For tests only: REVIEW_DIFF_CAP. */
 	reviewDiffCap?: number;
 	/**
@@ -84,6 +90,12 @@ export interface BuildChoice {
 }
 
 export type SetupResult = NonNullable<BuildRecord["setup"]>;
+
+/**
+ * How a run of the project's test command ended. `failed`: anything but exit code 0, with the order's stop reason and
+ * the end of the output. `stopped`: the order ended, or the Build was merged, discarded or sent back. `quit`: Lokkit quits.
+ */
+export type TestRun = { how: "passed" | "stopped" | "quit" } | { how: "failed"; reason: string; tail: string };
 
 export const ALL_DONE = "Every task is committed. Tell the user the Build is ready for review in Lokkit.";
 export const SUBJECT_CHARS = 72;
@@ -197,6 +209,9 @@ export class Builds {
 	readonly #o: BuildsOptions;
 	/** The last signal queued for each Build, so the next one waits for it (invariant 5). */
 	readonly #chains = new Map<string, Promise<unknown>>();
+	/** Test runs under way, by Build, as #chains is keyed: what ends one, and when its processes are gone. */
+	readonly #tests = new Map<string, { stop: AbortController; done: Promise<unknown> }>();
+	#closing = false;
 	/** Starts past their last cap check and not yet recorded or failed, by project: they count as open. */
 	readonly #starting = new Map<string, number>();
 
@@ -276,6 +291,7 @@ export class Builds {
 
 	async #discard(project: string, buildId: string): Promise<StoreResult<{ build: BuildRecord }>> {
 		const { store, git } = this.#o;
+		await this.#endTests(project, buildId);
 		try {
 			const build = store.snapshot(project).builds.find((b) => b.id === buildId);
 			if (!build || !BUILD_ID.test(build.id)) throw new Error(`There's no Build ${JSON.stringify(buildId)} in this project.`);
@@ -341,6 +357,7 @@ export class Builds {
 	/** The user asks for changes at review. The Build isn't ready again until its agent signals them done. */
 	requestChanges(project: string, buildId: string, note: string): Promise<StoreResult<{ build: BuildRecord }>> {
 		return this.#serial(project, buildId, async () => {
+			await this.#endTests(project, buildId);
 			try {
 				const tracker = this.#o.store.tracker(project, buildId);
 				if (!tracker.ready) throw new Error(notReady(tracker));
@@ -378,6 +395,7 @@ export class Builds {
 	merge(project: string, buildId: string, reviewedHead: string): Promise<StoreResult<{ build: BuildRecord; kind: "ff" | "merge"; commit: string; warnings: string[] }> & { files?: string[]; uncommitted?: true }> {
 		return this.#serial(project, buildId, async () => {
 			const { store, git } = this.#o;
+			await this.#endTests(project, buildId);
 			try {
 				const { tracker, tree, state } = await this.#mergeable(project, buildId, reviewedHead);
 				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}), ...(state.uncommitted ? { uncommitted: true as const } : {}) };
@@ -414,6 +432,54 @@ export class Builds {
 				return refusal(error);
 			}
 		});
+	}
+
+	/**
+	 * Runs the project's test command in a finished Build's worktree, before a merge the user ordered ahead (actions.ts).
+	 * Only at `head`, its last commit. `signal` ends it, as merge, discard, requestChanges and closeTests do, and it
+	 * answers once its process group is gone. Its start is in the Build's queue and the run is not, so Review still
+	 * opens while the tests run. The caller has ended the Build's session.
+	 */
+	async runTests(project: string, buildId: string, head: string, command: string, signal: AbortSignal): Promise<TestRun> {
+		const { store, git, env } = this.#o;
+		const key = `${project}\0${buildId}`;
+		const limit = this.#o.testTimeoutMs ?? TEST_TIMEOUT_MS;
+		const stop = new AbortController();
+		const begun = await this.#serial(project, buildId, async (): Promise<{ run: Promise<SetupResult> } | { failed: string }> => {
+			try {
+				const tracker = store.tracker(project, buildId);
+				if (!tracker.ready) throw new Error(notReady(tracker));
+				const tree = await this.#tree(project, tracker.build);
+				if (lastRecorded(tracker.build) !== head || await git.head(tree) !== head) throw new Error("The Build changed after it was checked.");
+				if (this.#closing) stop.abort();
+				const run = runSetup(command, project, tree.worktree, env, limit, { what: "test command", signal: AbortSignal.any([signal, stop.signal]) });
+				this.#tests.set(key, { stop, done: run });
+				return { run };
+			} catch (error) {
+				return { failed: error instanceof Error ? error.message : String(error) };
+			}
+		});
+		if ("failed" in begun) return { how: "failed", reason: begun.failed, tail: "" };
+		const { exit, timedOut, tail } = await begun.run;
+		this.#tests.delete(key);
+		if (this.#closing) return { how: "quit" };
+		if (signal.aborted || stop.signal.aborted) {
+			// The merge, discard or change request that ended it finishes first, so the caller reads what it left.
+			await this.#serial(project, buildId, async () => {});
+			return { how: "stopped" };
+		}
+		if (exit === 0) return { how: "passed" };
+		const reason = timedOut ? "The test command took longer than 10 minutes" : exit === null ? "Lokkit couldn't run the test command" : `The test command failed (exit ${exit})`;
+		return { how: "failed", reason, tail };
+	}
+
+	/** Quit: ends every test run, waits until their processes are gone, and starts no more. */
+	async closeTests(): Promise<void> {
+		this.#closing = true;
+		await Promise.all([...this.#tests.values()].map(({ stop, done }) => {
+			stop.abort();
+			return done;
+		}));
 	}
 
 	async #mergeable(project: string, buildId: string, reviewedHead: string): Promise<{ tracker: Tracker; tree: BuildTree & { branch: string }; state: MergeState }> {
@@ -649,6 +715,13 @@ export class Builds {
 		}
 	}
 
+	/** Ends the Build's test run, if there is one, and waits until its processes are gone. Inside `#serial`, so none starts after it. */
+	async #endTests(project: string, buildId: string): Promise<void> {
+		const run = this.#tests.get(`${project}\0${buildId}`);
+		run?.stop.abort();
+		await run?.done;
+	}
+
 	#serial<T>(project: string, buildId: string, work: () => Promise<T>): Promise<T> {
 		const key = `${project}\0${buildId}`;
 		const run = (this.#chains.get(key) ?? Promise.resolve()).then(work, work);
@@ -750,12 +823,15 @@ export class Builds {
 }
 
 /**
- * Runs the project's setup command in a new worktree: `/bin/sh -c <command>`, stdin closed, in its
- * own process group, ended with that group after `timeoutMs`. It never throws: a command that
- * fails, can't start or runs too long gives a result the Build records, and the Build goes on.
+ * Runs one of the project's commands in a Build's worktree: `/bin/sh -c <command>`, stdin closed, in its
+ * own process group, ended with that group after `timeoutMs` or once `signal` aborts. It answers when nothing of the
+ * group is left, and it never throws: a command that fails, can't start (`exit` null) or runs too long gives a result.
+ * The setup command runs in a new worktree and the Build goes on whatever it gives; `what` names it in its own words.
  */
-export function runSetup(command: string, project: string, worktree: string, env: Readonly<Record<string, string | undefined>>, timeoutMs: number): Promise<SetupResult> {
-	return new Promise((resolve) => {
+export function runSetup(command: string, project: string, worktree: string, env: Readonly<Record<string, string | undefined>>, timeoutMs: number, { what = "setup command", signal }: { what?: string; signal?: AbortSignal } = {}): Promise<SetupResult> {
+	if (signal?.aborted) return Promise.resolve({ exit: null, timedOut: false, tail: "" });
+	const note = (error: unknown) => `Lokkit couldn't run the ${what}: ${error instanceof Error ? error.message : String(error)}`;
+	return new Promise<SetupResult>((resolve) => {
 		let tail: Buffer = Buffer.alloc(0);
 		let exit: number | null = null;
 		let exited = false;
@@ -771,29 +847,48 @@ export function runSetup(command: string, project: string, worktree: string, env
 				// the group is gone
 			}
 		};
-		const finish = (timedOut: boolean, note = "") => {
+		const finish = (timedOut: boolean, end = "") => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
+			signal?.removeEventListener("abort", stop);
 			// After the shell has ended its group was already ended, and its id may belong to another by now.
 			if (!exited) endGroup();
 			child.stdout?.destroy();
 			child.stderr?.destroy();
-			resolve({ exit, timedOut, tail: (tail.toString("utf8") + note).slice(-SETUP_TAIL_BYTES) });
+			const result = { exit, timedOut, tail: (tail.toString("utf8") + end).slice(-SETUP_TAIL_BYTES) };
+			void groupGone(child.pid).then(() => resolve(result));
 		};
+		const stop = () => finish(false);
+		signal?.addEventListener("abort", stop);
 		const timer = setTimeout(() => finish(!exited), timeoutMs);
 		const keep = (chunk: Buffer) => void (tail = Buffer.concat([tail, chunk]).subarray(-SETUP_TAIL_BYTES));
 		child.stdout?.on("data", keep);
 		child.stderr?.on("data", keep);
-		child.on("error", (error) => finish(false, `Lokkit couldn't run the setup command: ${error.message}`));
+		child.on("error", (error) => finish(false, note(error)));
 		// When the shell ends, anything it left running in its group ends too, which closes the output.
-		child.on("exit", (code) => {
-			exit = code;
+		child.on("exit", (code, killed) => {
+			// Ended by a signal: the number a shell gives it, so null always means it never started.
+			exit = code ?? (killed ? 128 + constants.signals[killed] : null);
 			exited = true;
 			endGroup();
 		});
 		child.on("close", () => finish(false));
-	});
+		// Some failures to start throw at once: an environment too large, or a line with a NUL.
+	}).catch((error: unknown) => ({ exit: null, timedOut: false, tail: note(error) }));
+}
+
+/** Resolves once no process of the ended group is left, so its folder can be removed or merged; after 2 seconds at most. */
+async function groupGone(pid: number | undefined): Promise<void> {
+	if (pid === undefined || pid <= 1) return;
+	for (let i = 0; i < 200; i++) {
+		try {
+			process.kill(-pid, 0);
+		} catch {
+			return;
+		}
+		await sleep(10);
+	}
 }
 
 function notReady(tracker: Tracker): string {

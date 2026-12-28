@@ -433,11 +433,23 @@
 - **What to do:** merge nothing in each, and decide the order elsewhere. Cancel on the wait cancels the order (`checkout:cancel-wait` calls `Orders.waitCanceled`); the user's own Merge goes on, and its merge ends the order as done; a closed window leaves the order open. Don't stop or cancel the order in `#mergeOrdered` when the release is missing.
 - **Source:** `actions.ts` `#mergeOrdered`; `api.ts` `checkout:cancel-wait`; `actions.test.ts` "Orders T8: Cancel during the checkout wait merges nothing and cancels the order; a closed window leaves it open".
 
-### `parseState` names each `state.json` version inline
+### A `state.json` field belongs to the version that added it
 
-- **What goes wrong:** `store.ts` `parseState` names the versions it reads in four checks: the versions it accepts (`data.version === 2 || … || data.version === 6 || data.version === STATE_VERSION`), Home threads and defaults (4 and up), offers (6 and up) and orders (`data.version !== STATE_VERSION`). Only `STATE_VERSION` moves by itself. When it goes to 8, a version 7 file would be refused whole as "unknown state.json", and its offers and orders as "bad offer" and "bad order", unless 7 is added to each check.
-- **What to do:** at the next version, add the old number to every inline check, and add a test that reads a file of the old version with offers and orders.
-- **Source:** `store.ts` `parseState`; `store.test.ts` "Orders T4: a version 6 file with offers and planners reads as 7 with no orders; orders come only with version 7".
+- **What goes wrong:** `store.ts` `parseState` accepts versions 2 to `STATE_VERSION` and refuses a field in a file older than the version that added it (`version < 6` for offers, `< 7` for orders, `< 8` for `testCommand` and `connectors`). A new field without such a check is accepted from a file no Lokkit wrote.
+- **What to do:** at the next version, raise `STATE_VERSION`, add one `version < N` check for the new field, carry it in `relink`, and add a test that reads a file of the old version. Until version 8 (2026-12-28) each check named the versions inline and had to be edited one by one.
+- **Source:** `store.ts` `parseState`; `store.test.ts` "Orders T4: a version 6 file with offers and planners reads as this version with no orders; orders come only with version 7"; "version 8: a version 7 file reads as 8 with nothing added and nothing lost; a newer version, and a test command or connectors in an older one, are refused and kept".
+
+### Files the tests write can stop the merge they passed for
+
+- **What goes wrong:** the test command runs in the Build's worktree. If it leaves a file git doesn't ignore (a coverage folder, a snapshot, a changed lockfile), it passes and then the merge check refuses: "The Build's worktree has changes that aren't committed." The order stops with that reason.
+- **What to do:** ignore what the tests write, in the project's `.gitignore`. Don't have Lokkit clean the worktree or merge past the check: it can't tell a test's leftovers from work.
+- **Source:** `actions.test.ts` "tests that fail or run past the limit, and a Build they changed, stop the order; the first two show the output's end".
+
+### `spawn` can throw instead of sending `error`
+
+- **What goes wrong:** when a program can't start, Node usually emits `error` on the child. For some causes, such as an environment that is too large (`E2BIG`) or a NUL in an argument, `spawn` throws at once, so a promise that only listens for `error` rejects.
+- **What to do:** handle both, as `runSetup` does: its answer is a result either way, with `exit` null.
+- **Source:** `builds.ts` `runSetup`; `builds.test.ts` "the test command runs in a finished Build's worktree at its commit: exit 0 passes; an exit code, the time limit and a command that can't start each fail with their reason and the output's end".
 
 ### A long app-data path stops Lokkit from starting
 
@@ -1046,9 +1058,9 @@
 
 ### Chromium closes a dialog on a repeated Escape, whatever `onCancel` says
 
-- **What goes wrong:** a page can refuse a `<dialog>`'s Escape only so many times without a new click or key press, and Escape itself doesn't count. On a fresh page the third Escape in a row still sent `cancel`, but `preventDefault()` did nothing: the dialog closed while React still had it open. The SnippetsDialog then stayed hidden with unsaved edits in it, and no menu item could show it again.
+- **What goes wrong:** a page can refuse a `<dialog>`'s Escape only so many times without a new click or key press, and Escape itself doesn't count. On a fresh page the third Escape in a row still sent `cancel`, but `preventDefault()` did nothing: the dialog closed while React still had it open. The snippets dialog (until 2026-12-28) then stayed hidden with unsaved edits in it, and no menu item could show it again.
 - **What to do:** a dialog that can refuse to close handles `onClose` too, and calls `showModal()` again while it should be open, then restores focus. A dialog whose `onCancel` always closes it in the parent doesn't need this. Test with several Escapes in a row on a fresh page: after many clicks more of them can be refused, and the bug hides.
-- **Source:** `src/app/renderer/SnippetsDialog.tsx`, `src/app/renderer/Chat.tsx` (`CommandPrompt`); `test/ui/composer/escape.js`, `snippets.js` ("running prompt outlasts Escape").
+- **Source:** `src/app/renderer/Chat.tsx` (`CommandPrompt`); `test/ui/composer/snippets.js` ("running prompt outlasts Escape").
 
 ### VoiceOver is read from its caption panel, and stays switched on after it quits
 
@@ -1078,9 +1090,9 @@
 
 ### A modal dialog inside a hidden element freezes the page
 
-- **What goes wrong:** `showModal()` works inside an element with `hidden`. The dialog is open but has no size, and everything outside it is inert, so nothing on the page can be clicked or focused. Welcome and agents over a project hides the app, where the menu's dialogs live.
-- **What to do:** show the app before anything opens a dialog in it. `onCommand` in `App.tsx` closes that screen first, with `flushSync`, for every menu command but Undo and Redo.
-- **Source:** checked in WebKit on 2026-12-26; `src/app/renderer/App.tsx` (`onCommand`); `test/ui/composer/setup.js` ("Defaults… leaves it, for its dialog").
+- **What goes wrong:** `showModal()` works inside an element with `hidden`. The dialog is open but has no size, and everything outside it is inert, so nothing on the page can be clicked or focused. Welcome and agents over a project hides the app, where its dialogs live, and so does Settings.
+- **What to do:** show the app before anything opens a dialog in it. `onCommand` in `App.tsx` closes either screen first, with `flushSync`, for every menu command but Undo and Redo.
+- **Source:** checked in WebKit on 2026-12-26; `src/app/renderer/App.tsx` (`onCommand`); `test/ui/composer/setup.js` ("Save as Snippet… leaves it, for Settings"), `settings.js` ("another command shows the project first").
 
 ### Packager also picks up an icon file with the same name
 
@@ -1196,3 +1208,80 @@
 - **What goes wrong:** macOS's disk is case-insensitive by default, so two files whose names differ only by case, such as `preview.ts` and `Preview.tsx`, overwrite each other.
 - **What to do:** give a pure module a different name from its component (`previewText.ts` beside `Preview.tsx`).
 - **Source:** the project tabs Build; plan risk R8.
+
+### A crashed page never says its agents ended
+
+- **What goes wrong:** a tab's state is its page's last report. When the page crashes, the server ends its sessions, but no page is left to report it, so the tab would read "working" for good, and Keep the Mac awake would never let go.
+- **What to do:** `render-process-gone` in `src/app/main/main.ts` calls `Tabs.crashed`. Anything new that main decides from `TabReport` needs the same case.
+- **Source:** `src/app/main/tabs.test.ts` ("Keep the Mac awake: one blocker at most, …").
+
+### A setting saved whole loses the click before it
+
+- **What goes wrong:** `quiet` is saved as one list. A second switch clicked before the first is saved sends a list made from the old value, and undoes the first.
+- **What to do:** queue the saves, and build each from the last answer, as `NotificationsSection` and `DefaultsSection` in `src/app/renderer/Settings.tsx` do.
+- **Source:** `test/ui/composer/settings.js` ("two switched before the first saved: both are kept").
+
+### `safeStorage` ties keys to the app's signature
+
+- **What goes wrong** (expected, not seen yet): Electron's `safeStorage` keeps its encryption key in the login keychain, and macOS ties access to the app's signature. Lokkit's builds are ad-hoc signed, and an ad-hoc signature changes with every build, so after an update macOS may ask for the password, or Lokkit may not be able to read what it encrypted before. `npm start` runs as Electron, not as Lokkit, so its keys are apart.
+- **What was checked:** Lokkit's side, with a fake `safeStorage`: not available, unreadable and working (2026-12-28). **Not checked:** the keychain prompt, `npm start` and the packaged app before and after an update. They are in checklist §37.
+- **What to do:** never treat a key that can't be read as a crash or as empty: the server stays out, and its row asks for the key again (`KEY_UNREADABLE`). Use only the async calls; the older ones block the main process, and Electron plans to remove them in 46.
+- **Source:** `src/app/main/policy.ts` (`encryptSecret`, `decryptSecret`); `src/app/main/api.test.ts` ("rule 6: …"); `scripts/package.ts`; [ADR-0045](decisions/ADR-0045-servers-are-on-per-project-or-for-all-and-their-keys-are-encrypted.md).
+
+### Codex's reload starts servers written into its settings since the launch
+
+- **What goes wrong:** `config/mcpServer/reload` reads Codex's settings again. It keeps what the thread turned off and restarts only what isn't running, but it also starts a server added to `config.toml` after the thread started. Something other than the user could have written it, and rule 2 allows no server without the user's click.
+- **What to do:** before a reload, list Codex's servers for the session's folder again (`listCodexServers`), and reload only if the list is the one from the launch (`#retryServers` in `sessions.ts`). Otherwise skip the retry; the next launch turns the new one off by name.
+- **Source:** probed offline on Codex 0.179.0 (2026-12-28), not on 0.175.0; `src/app/main/sessions.test.ts` ("a server that only failed is asked for again at a message, which doesn't wait; Codex only while its own list is as it was").
+
+### A session can hold an agent that has already ended
+
+- **What goes wrong:** while an agent is started again for changed servers, and after that failed, a session has a `driver` whose process is gone. Its pid may belong to something else by then, and `driver` being set no longer means an agent runs.
+- **What to do:** `#terminate` does nothing for a session that is `gone`. Anything new that sends to an agent goes through `#queue` and `#freshen` first, and anything that calls the driver while `restarting` refuses (`RESTARTING`).
+- **Source:** `src/app/main/sessions.test.ts` ("servers changed since the launch: when the agent doesn't start again, …", "…: a close, a reload or a quit during the restart …").
+
+### A field focused a frame late takes what is typed
+
+- **What goes wrong:** a new row's field focused in `requestAnimationFrame` gets the focus after the user, or a test, has moved on, and a key meant for "Value" lands in "Variable name", in plain sight.
+- **What to do:** focus as the field mounts (`autoFocus`), or in the same event for one that is there already.
+- **Source:** `test/ui/composer/shots-settings.js` (`server-add-key`); `ServerForm` in `src/app/renderer/SettingsConnections.tsx`.
+
+### claude.ai connectors appear late, and "none pending" is true before the first one
+
+- **What goes wrong:** right after Claude Code starts, `mcpServerStatus()` lists no connector and nothing pending. Connectors appear at 0.6 to 0.9 s, all pending, and settle by 2.4 s (20 connectors, 2026-12-28). A read that stops at "none pending" finds none.
+- **What to do:** wait until one is listed and none is pending, and take none for an answer only after 5 s (`readConnectors`, `CONNECTOR_READ`). An API key in the environment also lists none, so read the kind of sign-in first (`claudeAccount`).
+- **Source:** live reads with Claude Code 2.1.358; `src/app/main/claude.test.ts` ("connectors: late ones are waited for until none is connecting; …").
+
+### A connector passed to a session says `source: "dynamic"`
+
+- **What goes wrong:** listed from the account, a connector's `source` is `claudeai`. The same one passed in `mcpServers` reports `dynamic`, so a check for `claudeai` finds none of a session's connectors.
+- **What to do:** in a session, match a status by the name Lokkit passed (`checkServers` in `claude.ts`). Only the listing reads `source`.
+- **Source:** probed on 2026-12-28 with Claude Code 2.1.358, no message sent ([ADR-0045](decisions/ADR-0045-servers-are-on-per-project-or-for-all-and-their-keys-are-encrypted.md)).
+
+### An email call with a `draftId` doesn't hold the email
+
+- **What goes wrong:** Gmail's `send_message` can send a saved draft by its id. The call then has no text, or other text than the draft's, so a card built from it would show the user something else than what goes out.
+- **What to do:** decline it with no card, and ask the agent for the whole email in the call (`emailCard`, `DRAFT_EMAIL`). Treat any new field that points at content elsewhere the same way.
+- **Source:** the tool's definition, read on 2026-12-28 and never called; `src/app/main/claude.test.ts` ("invariant 1: a saved draft, an email too long to show, …").
+
+### Claude Code's sign-in calls for MCP servers aren't documented
+
+- **What goes wrong:** `mcpAuthenticate` and `mcpClearAuth` are in the Agent SDK's code, but not in its types or docs. An update of the SDK, or of the user's Claude Code, can drop or change them. `claude mcp login` is no way round for a server added in Lokkit: it only knows those in Claude Code's own settings.
+- **What to do:** keep both calls in the one place that has them (`auth` in `claudeSignIn`), where a missing one reads as `CantSignIn` and never as a crash. **At each update of the SDK or Claude Code,** check that:
+  - a server that needs a sign-in has the status `needs-auth`;
+  - `mcpAuthenticate(name)` answers with `authUrl`, and the status becomes `connected` after the browser is done;
+  - `mcpClearAuth(name)` brings `needs-auth` back;
+  - a Claude Code without them says "unsupported control request".
+- **Source:** live on Claude Code 2.1.358 with the fake server (`test/fakes/mcp-server.ts`), 2026-12-28; `src/app/main/claude.test.ts` ("sign-in, Claude Code: …"); [ADR-0045](decisions/ADR-0045-servers-are-on-per-project-or-for-all-and-their-keys-are-encrypted.md).
+
+### Codex says a server needs a sign-in in words only
+
+- **What goes wrong:** in a session, a server the user never signed in to is `failed` in `mcpServer/startupStatus/updated`, with `failureReason: null`. Only its error says why: "The ‹name› MCP server is not logged in. Run `codex mcp login ‹name›`." One whose sign-in ran out has `failureReason: "reauthenticationRequired"`. Read as plain failures, both would show "Didn't start". In `mcpServerStatus/list`, one that ran out still has `authStatus: "oAuth"`; only `runtimeStatus: "authenticationRequired"` tells.
+- **What to do:** read all of them (the `startupStatus` handler and `codexSignIn` in `codex.ts`). **At each Codex update,** check those words, that reason, both states and `mcpServer/oauthLogin/completed`. Also check that `codex mcp logout` still takes the server's address through `-c` (`codexLogoutCommand`), which Codex's help calls deprecated: no other way was found to sign out of a server that isn't in Codex's own settings. If the words change, the chat's line is missing and the row says "Didn't start"; Settings still finds the need by its own check.
+- **Source:** probed on Codex 0.179.0 with the fake server, no message sent, 2026-12-28; not on 0.175.0; `src/app/main/codex.test.ts` ("the user's servers: …", "sign-in, Codex: …").
+
+### Claude Code can't say whether a server it reached wanted a sign-in
+
+- **What goes wrong:** a server that is open to all and one the user is signed in to are both `connected`, so an open server looks signed in to.
+- **What to do:** when either agent finds a server added in Lokkit open, show no sign-in for it: both reach the same address, and Codex can tell (`agentSignIns` in `SettingsConnections.tsx`). With Claude Code alone, an open server shows as signed in. A session that reaches a server only forgets a "needed" (`SignIns.heard`).
+- **Source:** `src/app/main/signins.test.ts` ("status: …"); `src/app/renderer/SettingsConnections.test.ts`.

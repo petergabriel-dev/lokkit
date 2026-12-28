@@ -4,17 +4,20 @@
 // credentials: an auth-token refresh, like any request it doesn't know, gets an error (invariant 6).
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { sentText, userEvent } from "./attachments.ts";
-import type { DriverSession } from "./claude.ts";
+import type { DriverSession, OnServer } from "./claude.ts";
+import type { AgentSignIn } from "./signins.ts";
 import { checkArgs, codexCommands, COMMAND_REFUSALS, COMMAND_TIMEOUT_MS, commandSpec, type RunningCommand } from "./commands.ts";
 import {
-	CHAT_LIMITS, chatEvent, codexLaunch, codexUsageLaunch, sessionPath, summaryLine, usageLimit, usageLimits, USAGE_LIMITS,
-	type AgentInput, type ChatEvent, type ModelOption, type QuestionEnd, type UsageInput, type UsageLimit, type UsageResult,
+	CHAT_LIMITS, chatEvent, childEnv, codexLaunch, codexLogoutCommand, codexSignInLaunch, codexUsageLaunch, sessionPath, summaryLine, usageLimit, usageLimits, USAGE_LIMITS,
+	type AgentInput, type ChatEvent, type ModelOption, type QuestionEnd, type SignInInput, type UsageInput, type UsageLimit, type UsageResult,
 } from "./policy.ts";
 
 export interface CodexDeps {
 	/** Every event, already checked by chatEvent. */
 	onEvent(event: ChatEvent): void;
+	onServer?: OnServer;
 	/** Tests start a fake app-server; Lokkit uses node's spawn. */
 	spawn?: (command: string, args: string[], options: { cwd: string; env: Record<string, string>; stdio: ["pipe", "pipe", "pipe"]; detached: true }) => ChildProcessWithoutNullStreams;
 	/** Lokkit's version, sent as clientInfo. */
@@ -108,7 +111,7 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	const write = (message: Json) => {
 		if (!ended && child.stdin.writable) child.stdin.write(`${JSON.stringify(message)}\n`);
 	};
-	const request = (method: string, params: Json) =>
+	const request = (method: string, params?: Json) =>
 		new Promise<Json>((resolve, reject) => {
 			const id = nextId++;
 			calls.set(id, { resolve, reject });
@@ -192,6 +195,14 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	};
 
 	const onNotification = (method: string, params: Json) => {
+		// Before the thread's own id is known: its servers start while it opens.
+		if (method === "mcpServer/startupStatus/updated") {
+			// A server that wants a sign-in reads as failed. An expired one has a reason of its own; one that never had any
+			// says so only in words (probed 2026-12-28 on 0.179.0). Other words would read as a server that didn't start.
+			const signIn = params.failureReason === "reauthenticationRequired" || / MCP server is not logged in\. /.test(str(params.error));
+			if (params.status === "ready" || params.status === "failed") deps.onServer?.(str(params.name), params.status === "failed" && signIn ? "signIn" : params.status);
+			return;
+		}
 		if (params.threadId !== undefined && params.threadId !== threadId) return;
 		switch (method) {
 			case "turn/started": {
@@ -387,6 +398,11 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		get exitCode() {
 			return child.exitCode;
 		},
+		ready: opened,
+		retryServers() {
+			// Codex reads its settings again and starts what isn't running; the running ones stay (probed 2026-12-28).
+			void request("config/mcpServer/reload").catch(() => {});
+		},
 		async commands() {
 			await opened;
 			return ended ? [] : available;
@@ -565,15 +581,20 @@ export interface UsageDeps {
 	timeoutMs?: number;
 }
 
+/** Runs one usage read of the agent called `name`. */
+export function readUsage(name: string, read: () => Promise<UsageLimit[]>, end: () => ChildProcess | undefined, { signal, timeoutMs = USAGE_LIMITS.timeoutMs }: UsageDeps): Promise<UsageResult> {
+	return shortRead(`Lokkit couldn't read ${name}'s limits.`, async () => ({ ok: true as const, limits: await read(), at: new Date().toISOString() }), end, { signal, timeoutMs });
+}
+
 /**
- * Runs one usage read: its limits, or a failure when it throws, takes over 10 s or is aborted. It never
- * rejects, and the read's process group has ended when it answers. The error is Lokkit's own words: a
+ * Runs one short read of an agent: its answer, or `error` when it throws, takes over `timeoutMs` or is aborted. It
+ * never rejects, and the read's process group has ended when it answers. The error is Lokkit's own words: a
  * provider's can name the account (invariant 6). `end` lets go of the read and gives its process, if one started.
  */
-export async function readUsage(name: string, read: () => Promise<UsageLimit[]>, end: () => ChildProcess | undefined, { signal, timeoutMs = USAGE_LIMITS.timeoutMs }: UsageDeps): Promise<UsageResult> {
+export async function shortRead<T>(error: string, read: () => Promise<T>, end: () => ChildProcess | undefined, { signal, timeoutMs }: { signal?: AbortSignal; timeoutMs: number }): Promise<T | { ok: false; error: string }> {
 	let timer: NodeJS.Timeout | undefined;
 	let stop: (() => void) | undefined;
-	let result: UsageResult;
+	let result: T | { ok: false; error: string };
 	try {
 		signal?.throwIfAborted();
 		const cut = new Promise<never>((_, reject) => {
@@ -581,9 +602,9 @@ export async function readUsage(name: string, read: () => Promise<UsageLimit[]>,
 			timer = setTimeout(stop, timeoutMs);
 			signal?.addEventListener("abort", stop, { once: true });
 		});
-		result = { ok: true, limits: await Promise.race([read(), cut]), at: new Date().toISOString() };
+		result = await Promise.race([read(), cut]);
 	} catch {
-		result = { ok: false, error: `Lokkit couldn't read ${name}'s limits.` };
+		result = { ok: false, error };
 	}
 	clearTimeout(timer);
 	if (stop) signal?.removeEventListener("abort", stop);
@@ -592,7 +613,7 @@ export async function readUsage(name: string, read: () => Promise<UsageLimit[]>,
 }
 
 /** Ends a process and its group: SIGTERM, then SIGKILL after 3 s, and for whatever it left. Resolves once they have ended. */
-async function endGroup(child: ChildProcess | undefined): Promise<void> {
+export async function endGroup(child: ChildProcess | undefined): Promise<void> {
 	const group = child?.pid;
 	// Never 0 or 1: Lokkit's own group, and every process the user owns.
 	if (!child || group === undefined || group <= 1) return;
@@ -656,6 +677,99 @@ export function readCodexUsage(input: UsageInput, deps: UsageDeps & Pick<CodexDe
 		write({ id: 1, method: "initialize", params: { clientInfo: { name: "lokkit", version: deps.version ?? "0.0.0" } } });
 	});
 	return readUsage("Codex", read, () => child, deps);
+}
+
+/**
+ * One sign-in to a web server through `codex app-server` (settings README §9): a thread that is never saved, with that
+ * server only. Codex listens on this Mac for the browser's answer and keeps the result itself, so the process must live
+ * until `done` settles.
+ */
+export function codexSignIn(input: SignInInput, deps: Pick<CodexDeps, "spawn" | "version"> & { everyMs?: number } = {}): AgentSignIn {
+	const children: ChildProcess[] = [];
+	const heard: { completed?: (params: Json) => void } = {};
+	const run = (command: string, args: string[]) => {
+		const child = (deps.spawn ?? spawn)(command, args, { cwd: input.cwd, env: childEnv(input.env), stdio: ["pipe", "pipe", "pipe"], detached: true }) as ChildProcessWithoutNullStreams;
+		children.push(child);
+		// Either can carry an address or an account; what isn't read is dropped.
+		child.stderr.resume();
+		return child;
+	};
+	let opened: Promise<{ ask(method: string, params: Json): Promise<Json>; threadId: string; failed: Promise<never> }> | undefined;
+	const open = () => opened ??= (async () => {
+		const { command, args, params } = codexSignInLaunch(input);
+		const server = run(command, args);
+		const failed = Promise.withResolvers<never>();
+		failed.promise.catch(() => {});
+		server.once("error", failed.reject);
+		server.once("exit", () => failed.reject(new Error("Codex stopped")));
+		server.stdin.on("error", failed.reject);
+		const write = (message: Json) => server.stdin.write(`${JSON.stringify(message)}\n`);
+		const waiting = new Map<number, PromiseWithResolvers<Json>>();
+		readLines(server.stdout, (line) => {
+			let message: Json;
+			try {
+				message = obj(JSON.parse(line));
+			} catch {
+				return;
+			}
+			if (typeof message.method === "string") {
+				if (message.id !== undefined) write({ id: message.id, error: { code: -32601, message: `Lokkit doesn't handle ${message.method}` } });
+				else if (message.method === "mcpServer/oauthLogin/completed" && obj(message.params).name === input.name) heard.completed?.(obj(message.params));
+				return;
+			}
+			const answer = waiting.get(message.id as number);
+			waiting.delete(message.id as number);
+			if (message.error === undefined) answer?.resolve(obj(message.result));
+			else answer?.reject(new Error(str(obj(message.error).message)));
+		});
+		let next = 0;
+		const ask = (method: string, asked: Json) => {
+			const answer = Promise.withResolvers<Json>();
+			waiting.set(++next, answer);
+			write({ id: next, method, params: asked });
+			return Promise.race([answer.promise, failed.promise]);
+		};
+		await ask("initialize", { clientInfo: { name: "lokkit", version: deps.version ?? "0.0.0" } });
+		write({ method: "initialized" });
+		return { ask, threadId: str(obj((await ask("thread/start", params)).thread).id), failed: failed.promise };
+	})();
+	const state = async (): Promise<"none" | "needed" | "signedIn"> => {
+		const { ask, threadId } = await open();
+		for (;;) {
+			const { data } = await ask("mcpServerStatus/list", { threadId, serverName: input.name, detail: "toolsAndAuthOnly" });
+			const { authStatus, runtimeStatus } = obj((Array.isArray(data) ? data : []).find((s) => obj(s).name === input.name));
+			if (runtimeStatus === "starting" || runtimeStatus === "notStarted") await delay(deps.everyMs ?? 200);
+			// A sign-in that ran out is still kept, and still reads as one.
+			else if (authStatus === "notLoggedIn" || runtimeStatus === "authenticationRequired") return "needed";
+			else if (authStatus === "oAuth") return "signedIn";
+			else if (authStatus === "unsupported" || authStatus === "bearerToken") return "none";
+			else throw new Error("Codex couldn't check this server.");
+		}
+	};
+	return {
+		state,
+		async start() {
+			const { ask, threadId, failed } = await open();
+			if (await state() === "signedIn") return { done: Promise.resolve() };
+			const completed = Promise.withResolvers<void>();
+			heard.completed = ({ success, error }) => (success === true ? completed.resolve() : completed.reject(new Error(str(error))));
+			const { authorizationUrl } = await ask("mcpServer/oauth/login", { name: input.name, threadId });
+			return { address: str(authorizationUrl), done: Promise.race([completed.promise, failed]) };
+		},
+		async out() {
+			const { command, args } = codexLogoutCommand(input);
+			const child = run(command, args);
+			child.stdout.resume();
+			const code = await new Promise((resolve, reject) => {
+				child.once("error", reject);
+				child.once("exit", resolve);
+			});
+			if (code !== 0) throw new Error(`Codex's sign-out ended with code ${String(code)}.`);
+		},
+		async end() {
+			await Promise.all(children.map(endGroup));
+		},
+	};
 }
 
 /** Codex's answer as limits: the `codex` bucket's first, then the others' under their names. Null when it isn't one. */

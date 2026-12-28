@@ -362,6 +362,13 @@ interface Props extends PlanChangeActions {
 	/** Stops the agent's current turn. */
 	onStop(id: string): void;
 	onAnswer(id: string, questionId: string, answers: Record<string, string>): void;
+	/** Send or Don't send, for the email on the card `emailId`. */
+	onEmail?(id: string, emailId: string, send: boolean): Promise<unknown>;
+	/** Approve or Don't change, for the connection card `cardId`; and Settings, once it's approved. */
+	onConnections?(id: string, cardId: string, approve: boolean): Promise<unknown>;
+	onOpenConnections?(): void;
+	/** Opens the sign-in to `server` in Settings, and comes back to the session `key` once it is closed. */
+	onSignInServer?(key: string, server: string): void;
 	/** Changes the session's model and effort from its next turn (M8b). */
 	onSetModel?(key: string, model: string, effort: string | undefined): void;
 	/** M8c: both agents' saved model lists, for proposal cards' labels. */
@@ -412,7 +419,7 @@ export function headerName(name: string): string {
 }
 
 export function SessionPanel({ checking,
-	session, label: name, active, rows, hidden, questionErrors, sendError, onEdited, onSend, onStop, onAnswer, onSetModel, build,
+	session, label: name, active, rows, hidden, questionErrors, sendError, onEdited, onSend, onStop, onAnswer, onEmail, onConnections, onOpenConnections, onSignInServer, onSetModel, build,
 	savedModels, connected, missing, resume, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers, plans,
 	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, objects, actions, snippets, commands, onSaveSnippet, onField, drop, inWindow = false, ...planActions
 }: Props) {
@@ -506,7 +513,8 @@ export function SessionPanel({ checking,
 			{session.status !== "error" && (
 				<>
 					<Transcript rows={rows} hidden={hidden} mode={session.mode} status={chatStatus} questionErrors={questionErrors} sent={sent} {...(attachments?.thumbs ? { thumbs: attachments.thumbs } : {})}
-						onAnswer={(questionId, answers) => id && onAnswer(id, questionId, answers)}
+						onAnswer={(questionId, answers) => id && onAnswer(id, questionId, answers)} {...(id && onEmail ? { onEmail: (emailId, send) => onEmail(id, emailId, send) } : {})}
+						{...(id && onConnections && onOpenConnections && onSignInServer ? { connections: { onApprove: (card) => onConnections(id, card, true), onDecline: (card) => onConnections(id, card, false), onOpenSettings: onOpenConnections, onSignIn: (server) => onSignInServer(session.key, server) } } : {})}
 						cards={!build && onProposal && onDismissProposal ? {
 							cli: session.cli, lists: { ...savedModels, ...(session.models ? { [session.cli]: session.models } : {}) },
 							...(connected ? { connected } : {}), ...(plannerDefault ? { plannerDefault } : {}),

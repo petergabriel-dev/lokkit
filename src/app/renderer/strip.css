@@ -54,6 +54,7 @@ html[data-page="overlay"] body {
 
 .strip-add,
 .strip-projects,
+.strip-settings,
 .tab {
 	-webkit-app-region: no-drag;
 	app-region: no-drag;
@@ -68,6 +69,8 @@ html[data-page="overlay"] body {
 	position: relative;
 	flex: 1 1 var(--size-tab-max);
 	box-sizing: border-box;
+	/* The row's own width counts this, not the flex-basis: a size container has no width of its own. */
+	width: var(--size-tab-max);
 	min-width: var(--size-tab-min);
 	max-width: var(--size-tab-max);
 	height: var(--size-tab);
@@ -221,6 +224,14 @@ html[data-page="overlay"] body {
 	height: var(--tab-state-size);
 	padding: 0 var(--space-2);
 	border-radius: var(--radius-pill);
+}
+
+/* --- The gear --- */
+
+/* Beside the gear, inside the strip: the project's view covers everything below it. */
+.strip-settings + .tooltip {
+	position-area: left;
+	white-space: nowrap;
 }
 
 /* @container can't read a custom property: 190px is written here and in ProjectTabs.md. */

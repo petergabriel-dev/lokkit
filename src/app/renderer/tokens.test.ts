@@ -315,3 +315,40 @@ test("chat previews: a diff's lines, their marks and the sticky top line meet WC
 		t.diagnostic(`| \`${fg}\` on the sticky top line | ${cells.join(" | ")} |`);
 	}
 });
+
+test("settings: a segmented control and the section list meet WCAG 2.2 AA, light and dark, Reduce transparency included", (t) => {
+	// A list on the page has no fill of its own, so its text is on the column the first test covers. New here is
+	// --float-selected and --float-hover on a column: the current section, a quiet choice and a hovered row.
+	const under = (tokens: Record<string, string>) => {
+		const g = (name: string) => rgba(tokens, name);
+		const out: Record<string, Rgba> = { "--surface-solid": g("--surface-solid"), "--surface-solid-raised": g("--surface-solid-raised") };
+		for (const field of ["--ambient-base", "--ambient-pool-cool", "--ambient-pool-glow"]) {
+			const column = over(g("--glass-fill"), g(field));
+			out[`a column on ${field.replace("--ambient-", "")}`] = column;
+			out[`its sheen on ${field.replace("--ambient-", "")}`] = over(g("--glass-sheen"), column);
+		}
+		return out;
+	};
+	for (const fill of ["--float-selected", "--float-hover"]) {
+		for (const [fg, min] of [["--ink", 4.5], ["--ink-muted", 4.5], ["--focus", 3]] as const) {
+			const cells = ([["light", light], ["dark", dark]] as const).map(([theme, tokens]) => {
+				const [ratio, ground] = Object.entries(under(tokens))
+					.map(([name, on]) => [contrast(rgba(tokens, fg), over(rgba(tokens, fill), on)), name] as const)
+					.sort((a, b) => a[0] - b[0])[0]!;
+				assert.ok(ratio >= min, `${theme}: ${fg} on ${fill} over ${ground} is ${ratio.toFixed(2)}, needs ${min}`);
+				return `${ratio.toFixed(2)} (${ground})`;
+			});
+			// The README's settings table is copied from these lines.
+			t.diagnostic(`| \`${fg}\` on \`${fill}\`${min === 3 ? " (3:1)" : ""} | ${cells.join(" | ")} |`);
+		}
+	}
+});
+
+test("settings: the page's sizes and type are tokens, with the boards' values", () => {
+	const want = {
+		"--size-setting-row": "52px", "--size-select-min": "148px", "--size-row-menu": "160px", "--size-row-menu-wide": "240px",
+		"--size-server-form": "520px", "--size-mail-label": "56px", "--size-away": "88px", "--size-setting-copy": "60ch",
+		"--size-setting-note": "64ch", "--radius-segment": "7px", "--space-segment": "10px", "--type-detail": "400 12px/16px var(--font-sans)",
+	};
+	assert.deepEqual(Object.fromEntries(Object.keys(want).map((name) => [name, light[name]])), want);
+});

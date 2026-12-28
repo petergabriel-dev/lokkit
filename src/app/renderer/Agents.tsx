@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { COMMANDS, type CommandName } from "../main/copy.ts";
 import type { AuthStatus, Cli } from "../main/policy.ts";
 import { CLI_LABELS, CLIS } from "./labels.ts";
@@ -7,7 +7,7 @@ import type { LoginView } from "./SessionPanel.tsx";
 /** Each agent's last status; none yet: it's still being checked for the first time. */
 export type AgentStatuses = Readonly<Partial<Record<Cli, AuthStatus>>>;
 
-export interface AgentsProps {
+export interface AgentListProps {
 	agents: AgentStatuses;
 	logins: Readonly<Partial<Record<Cli, LoginView>>>;
 	onSignIn(cli: Cli): void;
@@ -16,6 +16,11 @@ export interface AgentsProps {
 	onCheckAgain(cli: Cli): void;
 	/** Copies a shown command, by its name; false when nothing was copied. */
 	onCopy(command: CommandName): Promise<boolean>;
+	/** What takes the focus when the focused row has no button left. */
+	rest: RefObject<HTMLButtonElement | null>;
+}
+
+export interface AgentsProps extends Omit<AgentListProps, "rest"> {
 	onContinue(): void;
 	/** Over an open project, from "Set up an agent": the title takes the focus, so the screen is announced. */
 	overProject?: boolean;
@@ -30,30 +35,16 @@ const COPIED_MS = 1600;
  * Welcome and agents (OpenProject.md): what Lokkit does, each agent's state, and the access agents get. Lokkit
  * only shows an install command, never runs it, and an agent's own login does the signing in (invariant 6).
  */
-export function Agents({ agents, logins, onSignIn, onCancel, onCheckAgain, onCopy, onContinue, overProject }: AgentsProps) {
-	// The one agent whose install help is open. It shows only while that agent isn't found.
-	const [open, setOpen] = useState<Cli>();
-	const list = useRef<HTMLUListElement>(null);
+export function Agents({ onContinue, overProject, ...list }: AgentsProps) {
+	const { agents } = list;
 	const next = useRef<HTMLButtonElement>(null);
 	const title = useRef<HTMLHeadingElement>(null);
-	// The row that has the focus. When its focused button goes away, the focus moves to the row's next one, or to Continue.
-	const held = useRef<Cli>(undefined);
-	const row = (cli: Cli) => list.current?.querySelector<HTMLElement>(`[data-agent="${cli}"]`);
-
 	useEffect(() => {
 		if (overProject) title.current?.focus();
 	}, [overProject]);
-	useEffect(() => {
-		if (open) row(open)?.scrollIntoView({ block: "nearest" });
-	}, [open]);
-	useEffect(() => {
-		if (held.current && (document.activeElement ?? document.body) === document.body) (row(held.current)?.querySelector("button") ?? next.current)?.focus();
-	});
 
 	const ready = CLIS.some((cli) => agents[cli]?.signedIn);
 	const checked = CLIS.every((cli) => agents[cli]);
-	const signingIn = CLIS.some((cli) => logins[cli]?.busy && !logins[cli].checking);
-	const lead = ready || signingIn ? undefined : CLIS.find((cli) => agents[cli] && !agents[cli].missing && !logins[cli]?.terminal);
 	return (
 		<main className="setup">
 			<div className="setup-intro">
@@ -71,16 +62,7 @@ export function Agents({ agents, logins, onSignIn, onCancel, onCheckAgain, onCop
 					<h2 id="setup-agents">Your agents</h2>
 					<p className="muted">One is enough. You can add more later.</p>
 				</div>
-				<ul className="setup-agents" ref={list}>
-					{CLIS.map((cli) => (
-						<li key={cli} data-agent={cli} onFocus={() => { held.current = cli; }}
-							// Not when the window itself loses the focus, as it does to the browser during a sign-in.
-							onBlur={(event) => { if (document.activeElement !== event.target) held.current = undefined; }}>
-							<AgentRow cli={cli} status={agents[cli]} login={logins[cli]} ready={ready} lead={lead === cli} open={open === cli}
-								onToggle={() => setOpen(open === cli ? undefined : cli)} onSignIn={onSignIn} onCancel={onCancel} onCheckAgain={onCheckAgain} onCopy={onCopy} />
-						</li>
-					))}
-				</ul>
+				<AgentList {...list} rest={next} />
 				<div>
 					<p className="setup-step">Agents have full access to your Mac</p>
 					<p>They run as you, and can change any file or run any command without asking first. Only Lokkit's own data is protected.</p>
@@ -96,7 +78,40 @@ export function Agents({ agents, logins, onSignIn, onCancel, onCheckAgain, onCop
 	);
 }
 
-interface RowProps extends Omit<AgentsProps, "agents" | "logins" | "onContinue" | "overProject"> {
+/** Each agent's row: on Welcome and agents, and on Settings' Agents section. */
+export function AgentList({ agents, logins, onSignIn, onCancel, onCheckAgain, onCopy, rest }: AgentListProps) {
+	// The one agent whose install help is open. It shows only while that agent isn't found.
+	const [open, setOpen] = useState<Cli>();
+	const list = useRef<HTMLUListElement>(null);
+	// The row that has the focus. When its focused button goes away, the focus moves to the row's next one, or to `rest`.
+	const held = useRef<Cli>(undefined);
+	const row = (cli: Cli) => list.current?.querySelector<HTMLElement>(`[data-agent="${cli}"]`);
+
+	useEffect(() => {
+		if (open) row(open)?.scrollIntoView({ block: "nearest" });
+	}, [open]);
+	useEffect(() => {
+		if (held.current && (document.activeElement ?? document.body) === document.body) (row(held.current)?.querySelector("button") ?? rest.current)?.focus();
+	});
+
+	const ready = CLIS.some((cli) => agents[cli]?.signedIn);
+	const signingIn = CLIS.some((cli) => logins[cli]?.busy && !logins[cli].checking);
+	const lead = ready || signingIn ? undefined : CLIS.find((cli) => agents[cli] && !agents[cli].missing && !logins[cli]?.terminal);
+	return (
+		<ul className="setup-agents" ref={list}>
+			{CLIS.map((cli) => (
+				<li key={cli} data-agent={cli} onFocus={() => { held.current = cli; }}
+					// Not when the window itself loses the focus, as it does to the browser during a sign-in.
+					onBlur={(event) => { if (document.activeElement !== event.target) held.current = undefined; }}>
+					<AgentRow cli={cli} status={agents[cli]} login={logins[cli]} ready={ready} lead={lead === cli} open={open === cli}
+						onToggle={() => setOpen(open === cli ? undefined : cli)} onSignIn={onSignIn} onCancel={onCancel} onCheckAgain={onCheckAgain} onCopy={onCopy} />
+				</li>
+			))}
+		</ul>
+	);
+}
+
+interface RowProps extends Omit<AgentListProps, "agents" | "logins" | "rest"> {
 	cli: Cli;
 	status: AuthStatus | undefined;
 	login: LoginView | undefined;

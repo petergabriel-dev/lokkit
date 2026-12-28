@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lokkit · Lokkit menu · macOS menu</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/lokkitglass/tokens.css">
+<link rel="stylesheet" href="ds/lokkitglass/components/bundle.css">
+<link rel="stylesheet" href="lokkit.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div data-theme="dark" class="lk-ambient" style="position: relative; width: 640px; height: 340px; box-sizing: border-box; font-family: var(--font-sans); font-size: 13px; line-height: 20px; color: var(--ink); overflow: hidden">
+<div style="height: 32px; display: flex; align-items: center; gap: 2px; padding: 0 var(--space-4); background: var(--glass-fill); border-bottom: 1px solid var(--glass-stroke)"><span style="padding: 2px 10px; border-radius: 5px; font-weight: 700; background: var(--glass-fill-strong)">Lokkit</span><span style="padding: 2px 10px; border-radius: 5px;">File</span><span style="padding: 2px 10px; border-radius: 5px;">Edit</span><span style="padding: 2px 10px; border-radius: 5px;">Session</span><span style="padding: 2px 10px; border-radius: 5px;">View</span><span style="padding: 2px 10px; border-radius: 5px;">Window</span></div>
+<div class="tb-mac" role="menu" aria-label="Lokkit" style="position: absolute; top: 36px; left: 12px; width: 260px"><button role="menuitem"><span>About Lokkit</span><kbd></kbd></button><hr><button role="menuitem"><span>Settings…<span class="lk-badge lk-badge--quiet" style="margin-left: 6px">New</span></span><kbd>⌘,</kbd></button><hr><button role="menuitem"><span>Services</span><kbd>▸</kbd></button><hr><button role="menuitem"><span>Hide Lokkit</span><kbd>⌘H</kbd></button><button role="menuitem"><span>Hide Others</span><kbd>⌥⌘H</kbd></button><button role="menuitem"><span>Show All</span><kbd></kbd></button><hr><button role="menuitem"><span>Quit Lokkit</span><kbd>⌘Q</kbd></button></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":640,"height":340}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

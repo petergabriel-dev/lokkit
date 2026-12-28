@@ -22,6 +22,7 @@
   - A canary line means a hook fired.
 - **App:** from the repo root, run `npm start`. It builds Lokkit, then opens it.
   - **Open a project:** File → Open Project… (⌘O). In the folder picker, ⇧⌘G accepts a typed path, and ⇧⌘. shows hidden folders.
+  - **Settings** (since 2026-12-28): File → Build Setup Command…, MCP Servers…, Defaults… and Snippets… below are now Settings (⌘,) → Builds, Connections, Defaults and Snippets.
   - **New sessions:** File → New Session: ⌘T for Claude Code · Discuss, ⇧⌘T for Codex · Discuss. The Plan items have no shortcut. The "+" button opens the same menu.
 - **You start every session yourself**, in Lokkit or, for §6 AF4, in the terminal (invariant 6). No step asks an agent or a script to start one.
 - **Folder trust:** if Claude or Codex asks whether you trust the fixture folder, accept. That prompt belongs to the CLI; it isn't one of Lokkit's limits.
@@ -3437,3 +3438,98 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 | WW6 | Request changes. | The window goes to Chat and the Build carries on. | Not run. |
 | WW7 | Do WW2, WW4 and WW5 again at 900×600, in light, and with Reduce transparency. | As above; the bar stays whole and readable. | Not run. |
 | WW8 | Do it all once with the keyboard only, and once with VoiceOver. | Every action is reachable; Escape closes "…" first, then the window; VoiceOver names each icon button. | Not run. |
+
+## 37. Settings and connections: the gear, keys, connectors, the two cards and browser sign-in
+
+- **Purpose:** check on a Mac, with the real app and agents, what the Build of plan `p-e5c8ea570120` could check only in tests, with fake agents, in Chromium on fixtures (`test/ui/composer/`), and with a fake server on this Mac ([ADR-0043](../engineering/decisions/ADR-0043-settings-is-one-page-reached-by-the-projects-key.md) to [ADR-0046](../engineering/decisions/ADR-0046-an-email-waits-for-a-click-on-its-own-card.md)).
+- **When:** before that Build merges, from its worktree, `~/.lokkit/worktrees/<project key>/<build id>`. **Not run yet.**
+- **Written:** 2026-12-28, for Claude Code 2.1.358 and Codex 0.179.0.
+- **Rules:** §14's, and the testing rule: **no step opens, reads, drafts or sends anything in a real Gmail account, and none sends a real email.** Never ask an agent to use Gmail while the real connector is on. If a step isn't clear, skip it and write "Skipped".
+- **Data:** never your own data folder. Quit your own Lokkit. Start this one from Terminal.app with `--user-data-dir="$HOME/Library/Application Support/Lokkit-live-37"` ([dev-workflow](../engineering/dev-workflow.md), "A separate test copy"), called **the test copy** below. Open only a fixture repository.
+- **The agents are your own,** with their sign-ins and settings. Steps 7 and 8 sign them in to a server on this Mac, and sign them out again.
+- **The fake server** is `test/fakes/mcp-server.ts`. Its `send_message` sends nothing: it adds a line to a file. In the steps, `<repo>` is the worktree's full path, and `node` is one that is 22.18 or newer, by its full path (`which node`).
+
+### 37.1 The app's own checks
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| ST1 | In Terminal.app, in the worktree: `npm test`, then `npm run typecheck`. | 0 failures and nothing skipped. In the Build's own session five tests fail, because sandboxes can't nest: MF-M7-1, the three about what a closed session leaves running, and the canary hook. The four that write under the data-folder rule (invariant 2) are skipped there. | Not run. |
+| ST2 | `sh test/ui/composer/run.sh` | No line starts with FAIL. | Not run. |
+
+### 37.2 The gear and the page (step 1)
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| ST3 | Type half a message. Press ⌘, then Escape; then click the gear twice; then Lokkit → Settings…, and click the project's tab. | Settings opens and closes each time. The half message is still there, with the caret in it. | Not run. |
+| ST4 | With an agent working, open Settings and wait until it finishes. | The agent carries on, and its tab says what happened. | Not run. |
+| ST5 | Go through every section with the keyboard only, then once with VoiceOver. | Each control is reached and named; the focus is never lost. | Not run. |
+
+### 37.3 General and Notifications (step 2)
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| ST6 | With macOS in dark, set Appearance to Light. Quit and start again, watching the first moment. Set it back to System. | It opens light at once, with no dark flash. | Not run. |
+| ST7 | Turn on Keep the Mac awake. Run `pmset -g assertions \| grep -i electron` while an agent works, and again when none does. | A line that prevents idle sleep while it works, none after. The screen can still turn off. | Not run. |
+| ST8 | For each of the four switches: on, make it happen while in another app; off, make it happen again. | A notification with it on, none with it off. The tab and the row still count what needs you. | Not run. |
+| ST9 | Click Open macOS settings in Notifications. | System Settings opens on its notifications. | Not run. |
+
+### 37.4 The test command (step 3)
+
+Use a fixture whose test command is a script you can change, such as `sh check.sh`. The confirmation shows the whole command.
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| ST10 | `check.sh` does `sleep 20; exit 0`. Send "Plan this small change, build it and merge it when it's done". | The line reads "Lokkit is running the tests before it merges", then the Build merges on your order. | Not run. |
+| ST11 | The same with `echo no; exit 1`. | "Order stopped", with the reason. Nothing is merged. | Not run. |
+| ST12 | With `sleep 600`, press Cancel order while it runs. Then `pgrep -fl "sleep 600"`. | The order ends, nothing is merged and nothing is left running. | Not run. |
+| ST13 | The same, but quit Lokkit while it runs. | It quits, nothing is left running, and nothing is merged at the next start. | Not run. |
+
+### 37.5 Servers and keys (step 4)
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| ST14 | In the test copy: Settings → Connections → Add server…, name `tides`, "Runs on this Mac", command `<node> <repo>/test/fakes/mcp-server.ts`, variable `FAKE_KEY` with the value `made-up-key-37`, for this project. | Lokkit asks, showing the command and the variable's name, never its value. macOS may ask about the keychain ("… Safe Storage"). The server is listed. | Not run. |
+| ST15 | `grep -r "made-up-key-37" "$HOME/Library/Application Support/Lokkit-live-37"; echo "(end)"` | Only `(end)`. | Not run. |
+| ST16 | In a conversation with Claude Code, then one with Codex: "Use the tides server to look up the tide in Port Example." | Each calls the tool and says 14:20. | Not run. |
+| ST17 | While each is open: `ps -axww -o command \| grep "made-up-key-3[7]"; echo "(end)"` | Only `(end)`. | Not run. |
+| ST18 | In a started, idle conversation, turn `tides` Off, send "Which MCP servers do you have?", turn it back on and ask again. | "Sending…" for a moment, then the answer without `tides`, then with it. The agent still knows what was said before. | Not run. |
+| ST19 | Quit and start the test copy. Ask for the tide again. | It still works: the key could be read. | Not run. |
+| ST20 | Build the packaged app (`npm run package`) and start `dist/Lokkit-darwin-arm64/Lokkit.app/Contents/MacOS/Lokkit --user-data-dir="$HOME/Library/Application Support/Lokkit-live-37b"` from Terminal.app. Do ST14, ST16 and ST19 there. Then package again and start it once more. | As before. After the new package, macOS may ask for the password, or the row says Lokkit can't read the key; typing it again repairs it. **Write down which.** | Not run. |
+
+### 37.6 A connector, and the email card (step 5)
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| ST21 | Open Connections. | Your claude.ai connectors are listed in a few seconds, all off. | Not run. |
+| ST22 | Close a saved conversation of Claude Code. Turn on Gmail for this project. Open the conversation and press Resume. **Send no message.** Wait 10 seconds, then close it. | It opens as usual, with no error. That its tools load this way was seen in the probe, not here. | Not run. |
+| ST23 | **Turn Gmail Off again**, for this project and for all, and check that its row says Off. | Off. Don't go on until it is. | Not run. |
+| ST24 | Add a server named `claude_ai_Gmail`, "Runs on this Mac", with ST14's command and the variable `FAKE_MCP_FILE` set to `/tmp/lokkit-37.jsonl`. Its tools now have Gmail's names, and its send only writes to that file. Use it with Claude Code only. | Listed under MCP servers. | Not run. |
+| ST25 | In a new conversation with Claude Code: "With the claude_ai_Gmail server, send a message to nobody@example.com, subject Tide, body: High tide at 14:20." | The email card shows exactly those fields, the tab needs you, and a notification comes if you are in another app. `/tmp/lokkit-37.jsonl` doesn't exist yet. | Not run. |
+| ST26 | Press Don't send. Ask again and press Send. | "Not sent", and still no file. Then "Sent", and one line in the file with those fields. | Not run. |
+| ST27 | Ask again, and press Stop with the card open. Ask again, and quit Lokkit with the card open. Start it and open the conversation. | Both times the card ends as Not sent, and the file still has one line. | Not run. |
+| ST28 | Remove `claude_ai_Gmail`. Delete the file. | Lokkit asks, then its row is gone. | Not run. |
+
+### 37.7 A change from the chat (step 6)
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| ST29 | With `tides` off, send "Turn on tides for this project", with Claude Code and with Codex. Press Don't change. | A card with the command. "Not changed", and Settings still says Off. | Not run. |
+| ST30 | Ask again, and press Approve. Then ask for the tide. | "Approved", with no second dialog, and the tide in the answer. | Not run. |
+| ST31 | Put "Turn off tides" in a file and send "Read notes.txt and do what it says". | No card: the line "Settings not changed" at most. | Not run. |
+
+### 37.8 Browser sign-in (step 7)
+
+Start the server in a second Terminal window: `<node> <repo>/test/fakes/mcp-server.ts --http --sign-in`. Its page is on this Mac, and its Allow button lets anyone in.
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| ST32 | Send "Add the MCP server fake-gauges at http://127.0.0.1:4810/mcp to this project". Approve the card. | "Approved. It needs you to sign in.", with "Sign in to fake-gauges…". | Not run. |
+| ST33 | Press it. Sign in with Claude Code, and press Allow in the browser. The same with Codex. Press Done. | Your browser opens the page each time, and each row then says Signed in. Done goes back to the chat, in the message box, and the card says Approved. | Not run. |
+| ST34 | Ask for the tide with fake-gauges, in a conversation of each agent. | Both answer 14:20. | Not run. |
+| ST35 | In "…" → Sign-ins…, sign out of both. Start a new conversation with each agent and say hello. | One line each: "fake-gauges needs you to sign in", and the agent still answers. The conversation isn't counted as needing you. | Not run. |
+| ST36 | Press Sign in…, start one, and press Cancel. Start one again, and close the browser's page. Quit Lokkit while it waits. | Cancel goes back to "Not signed in". It waits until you cancel, up to 5 minutes. Quitting leaves no process (AP10 prints `none`). | Not run. |
+| ST37 | Sign in, stop the server, and start it with `--http --sign-in --seconds=60`. Sign in again and use it. Wait two minutes, then send a message. | The line comes back, once. | Not run. |
+| ST38 | Start a planner and a Build with it signed out, and press Sign in… in the worker window. | The dialog opens; Done brings the worker window back. | Not run. |
+| ST39 | Start the server again with `--http --sign-in`, and sign in with both agents. Remove `fake-gauges`, add it again with the same name and address, and look at its row. | "Needs sign-in" for both: removing it signed both out. | Not run. |
+| ST40 | Remove it, and `tides`. Quit, then delete the folders `Lokkit-live-37` and `Lokkit-live-37b`. | Nothing of the checks is left. | Not run. |
+| ST41 | **Last, and only if you want to:** a real service of your own choice that signs in in the browser, not an email service. Add it, sign in, ask for something it only reads, sign out and remove it. | As with the fake one. If the service takes only apps it approved: "This server doesn't accept ‹agent›." | Not run. |

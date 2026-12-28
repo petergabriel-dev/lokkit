@@ -3,6 +3,7 @@
 // focused. The text is Lokkit's own: the project's folder name, the plan title cut to 80
 // characters, and fixed words; never an agent's reason (invariant 10). No Electron here: main.ts
 // passes the calls in, so this runs under plain Node.
+import type { NotifySwitch } from "./policy.ts";
 import { plain } from "../renderer/labels.ts";
 
 /** What happened to a Build. Discuss and Plan never notify. ADR-0042: an order merged it, or an order stopped. */
@@ -32,9 +33,24 @@ export const PLANNER_WORDS: Readonly<Record<PlannerKind, string>> = {
 	replied: "a planner replied",
 };
 
+/** A conversation has a card that waits for the user's click. The words never quote the card. */
+export type ConversationKind = "approval";
+export const CONVERSATION_WORDS: Readonly<Record<ConversationKind, string>> = { approval: "a conversation is waiting for your approval" };
+
+/** The switch in Settings → Notifications that covers each event. */
+export const SWITCH_OF: Readonly<Record<NotifyEvent["kind"], NotifySwitch>> = {
+	approval: "needs", needsUser: "needs", stopped: "needs", planChange: "needs", revision: "needs", orderStopped: "needs", orderWaits: "needs", asks: "needs",
+	ready: "ready",
+	replied: "plan",
+	orderMerged: "merged",
+};
+
+/** What the server's `notify` event carries: main decides whether it shows. */
+export interface NotifyEvent { project: string; kind: NotifyKind | PlannerKind | ConversationKind; body: string }
+
 /** `<project folder name>: <words>`: only Lokkit's words, never the question, the reply or the thread's title (invariant 10). */
-export function plannerBody(folder: string, kind: PlannerKind): string {
-	return `${plain(folder)}: ${PLANNER_WORDS[kind]}`;
+export function plannerBody(folder: string, kind: PlannerKind | ConversationKind): string {
+	return `${plain(folder)}: ${{ ...PLANNER_WORDS, ...CONVERSATION_WORDS }[kind]}`;
 }
 
 /** `<project folder name>: “<plan title>” <words>`, as one plain line. */
@@ -84,17 +100,18 @@ export class Notifier {
 
 	/**
 	 * One Build or planner event. Nothing while a Lokkit window is focused: the user can see it there.
-	 * M9c: otherwise `project` is marked as changed while the user was away.
+	 * M9c: otherwise `project` is marked as changed while the user was away. `quiet`, its switch is off: that mark only.
 	 */
-	post(body: string, onClick: () => void, project?: string): void {
+	post(body: string, onClick: () => void, project?: string, quiet = false): void {
 		let focused = true;
 		attempt("check for a focused window", () => (focused = this.#calls.focused()));
 		if (focused) return;
-		this.#unseen += 1;
 		if (project !== undefined) {
 			this.#awaySince ??= this.#now();
 			this.#changed.add(project);
 		}
+		if (quiet) return;
+		this.#unseen += 1;
 		attempt("show a notification", () => this.#calls.show(NOTIFY_TITLE, body, onClick));
 		attempt("bounce the Dock icon", () => this.#calls.bounce());
 		attempt("set the Dock badge", () => this.#calls.badge(this.#unseen));

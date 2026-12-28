@@ -10,8 +10,10 @@ async page => {
   await field.click();
   await page.keyboard.type("Hello there");
   for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowLeft");
+  // The browser reports a moved caret a moment later.
+  await wait();
   for (const close of ["Escape", "Cancel"]) {
-    await page.evaluate(() => window.openSetup());
+    await page.evaluate(() => window.openDialog());
     await wait(100);
     await page.keyboard.type("npm ci");
     if (close === "Escape") await page.keyboard.press("Escape");

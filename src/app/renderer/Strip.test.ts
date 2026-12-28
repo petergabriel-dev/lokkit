@@ -8,9 +8,10 @@ const { Strip } = await import("./Strip.tsx");
 
 const nothing = () => {};
 const tab = (id: number, name: string, extra: Partial<TabView> = {}): TabView => ({ id, name, project: true, selected: false, mark: "folder", state: "", back: false, ...extra });
-const view = (tabs: TabView[], extra: Partial<TabsView> = {}): TabsView => ({ tabs, closed: { needs: 0, working: 0 }, fullScreen: false, welcome: false, ...extra });
-const draw = (v: TabsView, width = 1440, listOpen = false) => render(Strip, { view: v, width, listOpen, onSelect: nothing, onClose: nothing, onAdd: nothing, onMenu: nothing, onToggleList: nothing });
+const view = (tabs: TabView[], extra: Partial<TabsView> = {}): TabsView => ({ tabs, closed: { needs: 0, working: 0 }, fullScreen: false, welcome: false, settings: false, ...extra });
+const draw = (v: TabsView, width = 1440, listOpen = false) => render(Strip, { view: v, width, listOpen, onSelect: nothing, onClose: nothing, onAdd: nothing, onMenu: nothing, onToggleList: nothing, onSettings: nothing });
 const ARROW = '<button type="button" class="button button-quiet strip-projects" aria-haspopup="dialog" aria-expanded="false" aria-label="Projects">[chevron-down]</button>';
+const GEAR = '<button type="button" aria-pressed="false" class="button button-quiet button-icon strip-settings">[settings] Settings</button>';
 const tabs = (html: string) => [...html.matchAll(/<button type="button" role="tab"[^>]*>/g)].map((m) => m[0]);
 
 test("strip: one tab, selected: the window buttons' space, a tablist named Projects, the tab with its close button, and +", () => {
@@ -24,6 +25,7 @@ test("strip: one tab, selected: the window buttons' space, a tablist named Proje
 		'<button type="button" class="tab-close" aria-label="Close tidepool" tabindex="0">[x]</button></div></div>',
 		'<button type="button" class="button button-quiet button-icon strip-add">[plus] Open another project</button>',
 		ARROW,
+		GEAR,
 		'<div class="visually-hidden" aria-live="polite"></div></div>',
 	].join(""));
 });
@@ -62,7 +64,7 @@ test("strip: the ProjectsButton: just the arrow, closed tabs' words, and expande
 	const solid = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"), css.indexOf("@media (prefers-reduced-motion"));
 	assert.ok(solid.includes('.strip-projects[aria-expanded="true"]') && solid.includes(".strip-projects-needs"));
 	assert.ok(css.slice(css.indexOf("@media (prefers-reduced-motion")).includes(".strip-projects"));
-	assert.match(css, /\.strip-add,\s*\.strip-projects,\s*\.tab \{[^}]*app-region: no-drag;/);
+	assert.match(css, /\.strip-add,\s*\.strip-projects,\s*\.strip-settings,\s*\.tab \{[^}]*app-region: no-drag;/);
 	// The page fits again on each resize.
 	const page = readFileSync(new URL("./stripPage.tsx", import.meta.url), "utf8");
 	assert.ok(page.includes('window.addEventListener("resize", resized);') && page.includes('return () => window.removeEventListener("resize", resized);'));
@@ -162,5 +164,20 @@ test("strip: its styles use tokens only, keep the inset ring, and list every tra
 	assert.ok(solid.includes("linear-gradient(var(--attention-tint), var(--attention-tint)), var(--surface-solid-raised)"));
 	assert.ok(solid.includes("linear-gradient(var(--build-tint), var(--build-tint)), var(--surface-solid-raised)"));
 	assert.match(css, /\.strip \{[^}]*app-region: drag;/);
-	assert.match(css, /\.strip-add,\s*\.strip-projects,\s*\.tab \{[^}]*app-region: no-drag;/);
+	assert.match(css, /\.strip-add,\s*\.strip-projects,\s*\.strip-settings,\s*\.tab \{[^}]*app-region: no-drag;/);
+});
+
+test("strip: the gear: pressed while Settings is open, when no tab is drawn selected; its keys only in the tooltip; hidden on Welcome", () => {
+	const one = [tab(1, "tidepool", { selected: true, state: "needs" })];
+	const open = draw(view(one, { settings: true }));
+	assert.match(open, /<button type="button" aria-pressed="true" interestfor="[^"]+" aria-label="Settings" class="button button-quiet button-icon strip-settings">/);
+	assert.match(open, /class="tooltip" aria-hidden="true">Settings ⌘,<\/span>/);
+	assert.doesNotMatch(open, /data-selected/);
+	assert.match(open, /<div class="tab" data-state="needs"><button type="button" role="tab" class="tab-main" aria-selected="true" tabindex="0"/);
+	assert.match(draw(view(one)), /<div class="tab" data-selected="true" data-state="needs">/);
+	assert.ok(iconWords(draw(view([tab(1, "Open a project", { project: false, selected: true })]))).includes(GEAR), "Open a project has it too");
+	assert.doesNotMatch(draw(view(one, { welcome: true })), /strip-settings/);
+	const css = readFileSync(new URL("./strip.css", import.meta.url), "utf8");
+	assert.match(css, /\.strip-settings \+ \.tooltip \{\s*position-area: left;/, "inside the strip: the project's view covers what is below it");
+	assert.ok(readFileSync(new URL("./stripPage.tsx", import.meta.url), "utf8").includes("onSettings={window.strip.settings}"));
 });

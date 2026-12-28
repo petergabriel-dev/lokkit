@@ -10,9 +10,9 @@ import { BuildActions } from "./actions.ts";
 import { Builds, UNCOMMITTED_REFUSAL } from "./builds.ts";
 import { Git } from "./git.ts";
 import { Orders } from "./orders.ts";
-import { worktreesRoot, type ClaudeServer, type CodexServer, type Confirmation, type SessionResult } from "./policy.ts";
-import type { BuildTarget } from "./sessions.ts";
-import { projectKey, Store } from "./store.ts";
+import { worktreesRoot, type ClaudeServer, type CodexServer, type Confirmation, type ConnectionRequest, type ConnectionScope, type Connector, type ConnectorRead, type ListedConnector, type ServerInput, type ServerTrouble, type SessionResult } from "./policy.ts";
+import type { BuildTarget, ConnectionMessage, ConnectionProposal } from "./sessions.ts";
+import { projectKey, Store, StoreError } from "./store.ts";
 
 const run = promisify(execFile);
 const A = "11111111-1111-4111-8111-111111111111";
@@ -24,7 +24,7 @@ const SESSION: SessionResult = { ok: true, session: { id: A, cli: "codex", mode:
 const CANCELED = { ok: false, error: "Canceled.", canceled: true };
 
 /** A git project with a saved plan, real Builds and a store, fake sessions, and a scripted confirmation. */
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 	const base = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-actions-")));
 	t.after(() => rmSync(base, { recursive: true, force: true }));
 	const home = join(base, "home");
@@ -43,17 +43,20 @@ async function fixture(t: TestContext) {
 	await raw(project, "add", "-A");
 	await raw(project, "commit", "-q", "-m", "base");
 	const root = worktreesRoot(home);
-	const store = new Store(join(base, "state"));
+	let hears: Orders | undefined;
+	const store = new Store(join(base, "state"), { onChange: (p) => hears?.changed(p) });
 	for (const id of [A, B]) store.upsertThread(project, { id, cli: "codex", mode: "plan", createdAt: "2026-12-11T00:00:00.000Z", lastActiveAt: "x" });
 	store.upsertThread(project, { id: H, cli: "codex", mode: "home", createdAt: "2026-12-11T00:00:00.000Z", lastActiveAt: "x" });
 	const saved = store.savePlan(project, A, plan()).plan;
 	// ADR-0042: Lokkit's notices and the agent's note, as Sessions posts them in the conversation.
 	const notices: { id: string; text: string; agent?: true }[] = [];
-	const orders = new Orders({ store, sessions: { orderMessage: () => "not here", markOrder: () => {}, live: () => false, postNotice: (id, text) => void notices.push({ id, text }), liveSessions: () => [], orderWake: () => false } });
+	const failed: { id: string; command: string; output: string }[] = [];
+	const pushed: string[] = [];
+	const orders = new Orders({ store, sessions: { orderMessage: () => "not here", markOrder: () => {}, live: () => false, postNotice: (id, text) => void notices.push({ id, text }), liveSessions: () => [], orderWake: () => false }, push: (p) => void pushed.push(p) });
 
 	// Every call that matters, in order.
 	const log: string[] = [];
-	const real = new Builds({ store, git: new Git(env), env, root, temps: [] });
+	const real = new Builds({ store, git: new Git(env), env, root, temps: [], testTimeoutMs });
 	const builds = new Proxy(real, {
 		get(target, name) {
 			const value = Reflect.get(target, name) as unknown;
@@ -69,13 +72,42 @@ async function fixture(t: TestContext) {
 		log.push("store.setSetupCommand");
 		return save(...args);
 	};
+	const saveTest = store.setTestCommand.bind(store);
+	store.setTestCommand = (...args) => {
+		log.push("store.setTestCommand");
+		return saveTest(...args);
+	};
 	const saveMcp = store.setMcpAllowlist.bind(store);
 	store.setMcpAllowlist = (...args) => {
 		log.push("store.setMcpAllowlist");
 		return saveMcp(...args);
 	};
+	const saveServers = store.setConnections.bind(store);
+	store.setConnections = (...args) => {
+		log.push("store.setConnections");
+		return saveServers(...args);
+	};
 	const calls: { name: string; args: unknown[] }[] = [];
 	const state = {
+		/** The Electron process refuses to encrypt. */
+		noKeys: false,
+		/** What Sessions says is wrong with this project's servers, and the names it was told changed. */
+		trouble: new Map<string, ServerTrouble>(),
+		changed: [] as string[],
+		/** Servers the agents were signed out of, with whether each was still saved then, and those that could not sign out. */
+		signedOut: [] as [string, boolean][], stillIn: [] as ("claude" | "codex")[], duringOut: undefined as (() => void) | undefined,
+		/** Servers an agent is known to need a sign-in to, as "<cli> <name>"; and what the ended card turned on. */
+		signIns: [] as string[], turnedOn: [] as string[],
+		/** The user's claude.ai account, as Sessions last listed it. */
+		account: [] as ListedConnector[],
+		/** Its answer in place of that list: signed out, or a failed read. */
+		accountRead: undefined as ConnectorRead | undefined,
+		/** The user's message a proposal would come from, or why there is none; and what a proposal posted. */
+		message: "Not in a turn." as ConnectionMessage | string,
+		cards: [] as ConnectionProposal[],
+		refused: [] as string[],
+		card: "open" as "open" | "taken" | "gone",
+		ended: [] as string[][],
 		session: SESSION as SessionResult, answers: [] as (boolean | Error)[], during: undefined as (() => unknown) | undefined,
 		// The user's own MCP servers, as Sessions.userMcpServers reads them (row 43).
 		mcp: { claude: {} as Record<string, ClaudeServer>, codex: [] as CodexServer[] },
@@ -123,7 +155,14 @@ async function fixture(t: TestContext) {
 	};
 	const actions = new BuildActions({
 		store, builds, git,
-		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), userMcpServers: async () => structuredClone(state.mcp),
+		signOut: async (name) => {
+			state.signedOut.push([name, store.connections().servers.some((s) => s.name === name)]);
+			state.duringOut?.();
+			return state.stillIn;
+		},
+		signInNeeded: (name, cli) => state.signIns.includes(`${cli} ${name}`),
+		encrypt: async (text) => (log.push("encrypt"), state.noKeys ? { ok: false, error: "no keys" } : { ok: true, encrypted: Buffer.from(`enc:${text}`).toString("base64") }),
+		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), userMcpServers: async () => structuredClone(state.mcp), connectors: async () => state.accountRead ?? { ok: true, account: "account", connectors: state.account }, connector: async (name) => (log.push(`sessions.connector ${name}`), state.account.find((c) => c.name === name)), serverTrouble: () => state.trouble, serverChanged: (name) => void state.changed.push(name),
 			waitForCheckout: (_project, what, owner) => {
 				log.push("sessions.waitForCheckout");
 				const key = "build" in what ? what.build : "docs";
@@ -132,7 +171,28 @@ async function fixture(t: TestContext) {
 			},
 			endBuild: async (thread) => void (log.push("sessions.endBuild"), calls.push({ name: "endBuild", args: [thread] })),
 			postNotice: (id, text) => void notices.push({ id, text }),
-			postAgentNote: (id, text) => void notices.push({ id, text, agent: true }) },
+			connectionMessage: () => state.message,
+			postConnections: (_id, proposal) => {
+				state.cards.push(proposal);
+				if (typeof state.message !== "string") state.message = { ...state.message, given: true };
+				return true;
+			},
+			postConnectionRefused: (_id, action, name) => void state.refused.push(`${action} ${name}`),
+			// The last card posted, as Sessions holds it: one click, and gone once it ended.
+			takeConnections: (owner, card) => {
+				if (owner !== 7 || card !== "card" || state.card !== "open") return undefined;
+				state.card = "taken";
+				return { session: A, project, ...state.cards.at(-1)! };
+			},
+			connectionsHeld: () => state.card === "taken",
+			releaseConnections: () => void (state.card = "open"),
+			endConnections: (_id, _card, how, needs = [], turnedOn = []) => {
+				state.card = "gone";
+				state.turnedOn = [...turnedOn];
+				state.ended.push([how, ...needs]);
+			},
+			postAgentNote: (id, text) => void notices.push({ id, text, agent: true }),
+			postFailedTests: (id, command, output) => void failed.push({ id, command, output }) },
 		orders,
 		confirm: async (owner, confirmation) => {
 			log.push("confirm");
@@ -163,7 +223,7 @@ async function fixture(t: TestContext) {
 		return raw(project, "rev-parse", build.branch);
 	};
 	const count = (name: string) => log.filter((entry) => entry === name).length;
-	return { base, home, project, root, store, real, actions, saved, log, calls, shown, state, raw, start, finish, count, releaseClaim, cancelWait, waiting, orders, notices };
+	return { base, home, project, root, store, real, actions, saved, log, calls, shown, state, raw, start, finish, count, releaseClaim, cancelWait, waiting, orders, notices, failed, pushed, listen: () => void (hears = orders) };
 }
 
 test("invariant 1: without the confirm button nothing starts, merges, discards or saves the setup command", async (t) => {
@@ -177,6 +237,8 @@ test("invariant 1: without the confirm button nothing starts, merges, discards o
 	const failed = await actions.approve(7, project, { planId: saved.id });
 	assert.ok(!failed.ok && /couldn't do that: no window/.test(failed.error) && !("canceled" in failed), JSON.stringify(failed));
 	assert.deepEqual(await actions.setSetupCommand(7, project, "npm ci"), CANCELED);
+	assert.deepEqual(await actions.setTestCommand(7, project, "npm test"), CANCELED);
+	assert.deepEqual([count("store.setTestCommand"), store.snapshot(project).testCommand], [0, undefined]);
 	assert.deepEqual([reached(), calls, store.snapshot(project).builds, store.snapshot(project).setupCommand, existsSync(root), await raw(project, "branch", "--list", "lokkit/*")],
 		[[0, 0, 0, 0], [], [], undefined, false, ""]);
 	assert.equal(store.snapshot(project).plans[0]!.status, "draft");
@@ -213,6 +275,10 @@ test("invariant 1: without the confirm button nothing starts, merges, discards o
 	state.answers.push(true);
 	assert.deepEqual(await actions.setSetupCommand(7, project, "  npm ci  "), { ok: true, setupCommand: "npm ci" });
 	assert.deepEqual(log, ["confirm", "store.setSetupCommand"]);
+	log.length = 0;
+	state.answers.push(true);
+	assert.deepEqual(await actions.setTestCommand(7, project, "  npm test  "), { ok: true, testCommand: "npm test" });
+	assert.deepEqual(log, ["confirm", "store.setTestCommand"]);
 });
 
 test("approve shows what will start, and starts exactly that", async (t) => {
@@ -398,6 +464,23 @@ test("merge, discard and setup-command confirmations say what will happen, and a
 	state.answers.push(true);
 	assert.deepEqual(await actions.setSetupCommand(7, project, ""), { ok: true });
 	assert.equal(store.snapshot(project).setupCommand, undefined);
+
+	// The test command: the same rules, with its own words.
+	shown.length = 0;
+	for (const bad of ["a\nb", "x".repeat(2001), "a\u0000b"]) {
+		assert.deepEqual(await actions.setTestCommand(7, project, bad), { ok: false, error: "A test command is one line of at most 2000 characters." });
+	}
+	assert.deepEqual(await actions.setTestCommand(7, project, ""), { ok: true });
+	assert.equal(shown.length, 0);
+	state.answers.push(true);
+	assert.deepEqual(await actions.setTestCommand(7, project, " npm test "), { ok: true, testCommand: "npm test" });
+	assert.deepEqual(shown, [{ message: "Save this test command?", detail: "npm test\n\nLokkit runs it in a Build's worktree, outside any sandbox, before a merge you ordered ahead.", confirm: "Save" }]);
+	assert.deepEqual(await actions.setTestCommand(7, project, "npm test"), { ok: true, testCommand: "npm test" });
+	assert.equal(shown.length, 1);
+	state.answers.push(true);
+	assert.deepEqual(await actions.setTestCommand(7, project, ""), { ok: true });
+	assert.deepEqual(shown.at(-1), { message: "Remove the test command?", detail: "Before a merge you ordered ahead, the agent picks the tests to run.", confirm: "Remove" });
+	assert.equal(store.snapshot(project).testCommand, undefined);
 });
 
 // ── A plan change (ADR-0018) ──
@@ -610,64 +693,337 @@ const MCP_SERVERS = {
 	claude: { github: { type: "stdio", command: "/usr/local/bin/gh-mcp", env: { TOKEN: "ENV-SECRET" } }, docs: { type: "http", url: "https://docs.example/mcp", headers: { A: "HEADER-SECRET" } } },
 	codex: [{ name: "github", transport: { type: "stdio", command: "/opt/gh-mcp", args: ["ARG-SECRET"] } }],
 };
-const MCP_CHANGED = "Your MCP servers or this project's list changed while the confirmation was open, so nothing was saved. Open MCP Servers again.";
+const MCP_CHANGED = "Your MCP servers changed while the confirmation was open, so nothing was saved. Try again.";
+const RUNS = "It runs in conversations, planners and Builds, outside the agent's sandbox, with your permissions. Agents use its tools without asking.";
+const mac = (name: string, command: string, scope: ConnectionScope, variables: { name: string; value: string }[] = [], was: string | null = null): ServerInput => ({ name, command, scope, variables, was });
+const web = (name: string, url: string, scope: ConnectionScope, token = "", was: string | null = null): ServerInput => ({ name, url, scope, token, was });
+const encrypted = (text: string) => Buffer.from(`enc:${text}`).toString("base64");
 
-test("invariants 1 and 10, row 43: the allowlist is saved only after the main-process confirmation, which names each new server", async (t) => {
+test("rules 2 and 10: a server's switch asks before it runs in more places, with its whole command; a narrower choice doesn't ask", async (t) => {
 	const { project, store, actions, log, shown, state, count } = await fixture(t);
 	state.mcp = structuredClone(MCP_SERVERS);
+	const off = { ok: true, scope: "off" };
+	const one = { ok: true, scope: "one" };
 
 	// Cancel, and a dialog that fails: nothing is saved.
-	assert.deepEqual(await actions.setMcpAllowlist(7, project, ["github"]), CANCELED);
+	assert.deepEqual(await actions.setConnection(7, project, { name: "github", scope: "one" }), CANCELED);
 	state.answers.push(new Error("no window"));
-	assert.equal((await actions.setMcpAllowlist(7, project, ["github"])).ok, false);
-	assert.equal(count("store.setMcpAllowlist"), 0);
-	assert.equal(store.snapshot(project).mcpAllowlist, undefined);
-	assert.deepEqual(shown.at(-1), {
-		message: "Let these MCP servers run in this project's sessions?",
-		detail: "github (Claude Code, Codex): /usr/local/bin/gh-mcp, /opt/gh-mcp\n\nThey run outside the agent's sandbox with your permissions, in conversations, Plan and Build, can write wherever you can, and Lokkit approves their tool calls without asking.",
-		confirm: "Allow",
-	});
+	assert.equal((await actions.setConnection(7, project, { name: "github", scope: "one" })).ok, false);
+	assert.deepEqual([count("store.setMcpAllowlist"), count("store.setConnections"), store.snapshot(project).mcpAllowlist], [0, 0, undefined]);
+	assert.deepEqual(shown.at(-1), { message: "Let github run in app?", detail: `/usr/local/bin/gh-mcp, /opt/gh-mcp\n\n${RUNS}`, confirm: "Allow" });
 	for (const secret of ["ENV-SECRET", "HEADER-SECRET", "ARG-SECRET"]) assert.ok(!JSON.stringify(shown).includes(secret), secret);
 
-	// Confirmed: saved, sorted, and only after the dialog.
 	log.length = 0;
 	state.answers.push(true);
-	assert.deepEqual(await actions.setMcpAllowlist(7, project, ["github", "docs"]), { ok: true, mcpAllowlist: ["docs", "github"] });
+	assert.deepEqual(await actions.setConnection(7, project, { name: "github", scope: "one" }), one);
 	assert.deepEqual(log, ["confirm", "store.setMcpAllowlist"]);
-	assert.deepEqual(store.snapshot(project).mcpAllowlist, ["docs", "github"]);
-
-	// No change: no dialog. A removal only asks to stop the removed ones.
-	assert.deepEqual(await actions.setMcpAllowlist(7, project, ["github", "docs"]), { ok: true, mcpAllowlist: ["docs", "github"] });
-	assert.equal(count("confirm"), 1);
-	assert.deepEqual(await actions.setMcpAllowlist(7, project, ["github"]), CANCELED);
-	assert.deepEqual(shown.at(-1), { message: "Stop these MCP servers in this project's sessions?", detail: "docs\n\nNew sessions of this project start without them.", confirm: "Stop" });
-	assert.deepEqual(store.snapshot(project).mcpAllowlist, ["docs", "github"], "a cancelled removal changes nothing");
-	state.answers.push(true);
-	assert.deepEqual(await actions.setMcpAllowlist(7, project, []), { ok: true, mcpAllowlist: [] });
-	assert.equal(store.snapshot(project).mcpAllowlist, undefined);
+	// Already so: no dialog and no write. Off: no dialog, and the others stay.
+	assert.deepEqual(await actions.setConnection(7, project, { name: "github", scope: "one" }), one);
+	assert.deepEqual(await actions.setConnection(7, project, { name: "never", scope: "off" }), off);
+	assert.deepEqual(log, ["confirm", "store.setMcpAllowlist"]);
+	store.setMcpAllowlist(project, ["docs", "github", "gone"]);
+	assert.deepEqual(await actions.setConnection(7, project, { name: "github", scope: "off" }), off);
+	assert.deepEqual([count("confirm"), store.snapshot(project).mcpAllowlist], [1, ["docs", "gone"]]);
+	// One found nowhere now can be turned off, and not on.
+	assert.deepEqual(await actions.setConnection(7, project, { name: "gone", scope: "all" }), { ok: false, error: "Lokkit can't find a server named gone now." });
+	assert.deepEqual(await actions.setConnection(7, project, { name: "gone", scope: "off" }), off);
+	for (const name of ["planted", "constructor", "__proto__"]) assert.deepEqual(await actions.setConnection(7, project, { name, scope: "one" }), { ok: false, error: `Lokkit can't find a server named ${name} now.` });
+	// A command the dialog couldn't show whole and as it is.
+	state.mcp.claude.long = { command: `/bin/${"x".repeat(500)}` };
+	state.mcp.claude.turned = { command: "/bin/\u202Eexe" };
+	assert.deepEqual(await actions.setConnection(7, project, { name: "long", scope: "one" }), { ok: false, error: "Lokkit can't show what long runs, so it stays off. A command is at most 500 characters." });
+	assert.deepEqual(await actions.setConnection(7, project, { name: "turned", scope: "all" }), { ok: false, error: "Lokkit can't show what turned runs, so it stays off. Remove the hidden characters." });
+	assert.deepEqual([count("confirm"), store.snapshot(project).mcpAllowlist], [1, ["docs"]]);
 });
 
-test("row 43: a bad allowlist is refused before any dialog, and a change while the dialog is open saves nothing", async (t) => {
+test("a server on for all projects: the project lists stay as they were under it, and come back when it is off", async (t) => {
+	const { project, store, actions, shown, state, count } = await fixture(t);
+	state.mcp = structuredClone(MCP_SERVERS);
+	const other = `${project}-other`;
+	const third = `${project}-third`;
+	store.setMcpAllowlist(other, ["docs", "github"]);
+	store.setMcpAllowlist(third, ["docs"]);
+	const scopes = async (path: string) => {
+		const result = await actions.connections(path);
+		assert.ok(result.ok);
+		return result.servers.map((s) => [s.name, s.scope, ...s.alsoOn]);
+	};
+	assert.deepEqual(await scopes(project), [["docs", "off", "app-other", "app-third"], ["github", "off", "app-other"]]);
+	assert.deepEqual(await scopes(other), [["docs", "one", "app-third"], ["github", "one"]]);
+
+	state.answers.push(true);
+	assert.deepEqual(await actions.setConnection(7, project, { name: "github", scope: "all" }), { ok: true, scope: "all" });
+	assert.equal(shown.at(-1)!.message, "Let github run in all your projects?");
+	assert.deepEqual([store.connections().everywhere, store.snapshot(project).mcpAllowlist, store.snapshot(other).mcpAllowlist], [["github"], undefined, ["docs", "github"]]);
+	assert.deepEqual(await scopes(project), [["docs", "off", "app-other", "app-third"], ["github", "all"]]);
+	assert.deepEqual((await scopes(`${project}-later`)).at(-1), ["github", "all"], "one opened later too");
+
+	// What's wrong with a server shows where it is on.
+	state.trouble = new Map([["github", "start"], ["docs", "key"]]);
+	const rows = await actions.connections(project);
+	assert.deepEqual(rows.ok && rows.servers.map((s) => [s.name, s.trouble]), [["docs", undefined], ["github", "start"]]);
+
+	// To this project: narrower, so nothing is asked, here or for the list that comes back.
+	assert.deepEqual(await actions.setConnection(7, project, { name: "github", scope: "one" }), { ok: true, scope: "one" });
+	assert.deepEqual(await scopes(other), [["docs", "one", "app-third"], ["github", "one", "app"]]);
+	state.answers.push(true);
+	await actions.setConnection(7, project, { name: "github", scope: "all" });
+	assert.deepEqual(await actions.setConnection(7, project, { name: "github", scope: "off" }), { ok: true, scope: "off" });
+	assert.deepEqual([store.connections().everywhere, store.snapshot(project).mcpAllowlist, store.snapshot(other).mcpAllowlist], [[], undefined, ["docs", "github"]]);
+	assert.equal(count("confirm"), 2);
+	assert.deepEqual(state.changed, ["github", "github", "github", "github"], "each saved change ends what was wrong with it");
+});
+
+test("rules 1 and 2: a connector's switch asks nothing, and saves the address and id of Lokkit's own list, never the page's", async (t) => {
+	const { project, store, actions, log, state, count } = await fixture(t);
+	const [mail, notes] = [["Gmail", "1"], ["Notes", "2"]].map(([name, id]) => ({ name: `claude.ai ${name}`, url: `https://mcp.example/${id}`, id: `mcpsrv_${id}` })) as [Connector, Connector];
+	state.account = [{ ...mail, needsSignIn: false }, { ...notes, needsSignIn: true }];
+	const other = `${project}-other`;
+	const set = (name: string, scope: ConnectionScope, path = project) => actions.setConnection(7, path, { name, scope });
+	const rows = async (path = project) => {
+		const result = await actions.connections(path);
+		assert.ok(result.ok);
+		return result.connectors;
+	};
+	assert.deepEqual(await rows(), []);
+	assert.deepEqual(await set(mail.name, "one"), { ok: true, scope: "one" });
+	assert.deepEqual(store.snapshot(project).connectors, [mail], "exactly what Lokkit listed, with nothing else");
+	await set(mail.name, "one", other);
+	assert.deepEqual(await rows(), [{ name: mail.name, scope: "one", showsEmail: true, alsoOn: ["app-other"] }]);
+	assert.doesNotMatch(JSON.stringify(await actions.connections(project)), /mcp\.example|mcpsrv/, "a page gets no address or id");
+	assert.deepEqual(await set(mail.name, "all"), { ok: true, scope: "all" });
+	assert.deepEqual([store.connectorsOn(project), store.connectorsOn("/later")], [[mail], [mail]], "once, though both lists have it");
+	assert.deepEqual(await rows("/later"), [{ name: mail.name, scope: "all", showsEmail: true, alsoOn: [] }]);
+
+	// No longer in the account: narrower or off, never wider.
+	state.account = [];
+	assert.deepEqual(await set(mail.name, "one", "/tmp/narrow"), { ok: true, scope: "one" });
+	assert.deepEqual([store.snapshot("/tmp/narrow").connectors, store.connectorLists().everywhere], [[mail], []]);
+	assert.deepEqual(await set(mail.name, "all"), { ok: false, error: "Lokkit can't find claude.ai Gmail in your claude.ai account now." });
+	log.length = 0;
+	assert.deepEqual(await set(mail.name, "off"), { ok: true, scope: "off" });
+	assert.ok(!log.some((line) => line.startsWith("sessions.connector")), "turning one off reads nothing");
+	assert.deepEqual([store.snapshot(project).connectors, store.snapshot(other).connectors], [undefined, [mail]]);
+
+	// One that isn't there, one that needs a sign-in first, and Gmail's service under a name the cards don't know.
+	state.account = [{ ...notes, needsSignIn: true }, { name: "claude.ai Work", url: "https://gmailmcp.googleapis.com/mcp", id: "3", needsSignIn: false }];
+	for (const scope of ["one", "all"] as const) {
+		assert.deepEqual(await set("claude.ai Planted", scope), { ok: false, error: "Lokkit can't find claude.ai Planted in your claude.ai account now." });
+		assert.deepEqual(await set(notes.name, scope), { ok: false, error: "Sign in to claude.ai Notes on claude.ai first." });
+		assert.deepEqual(await set("claude.ai Work", scope), { ok: false, error: "Lokkit couldn't show you the emails claude.ai Work sends first, so it stays off." });
+	}
+	assert.deepEqual([store.snapshot(project).connectors, store.connectorLists().everywhere, count("confirm")], [undefined, [], 0]);
+});
+
+test("both limits: 16 connectors on in one project, 16 more for all; a server's lists stay as they are", async (t) => {
+	const { project, store, actions, state } = await fixture(t);
+	const many = (from: number) => Array.from({ length: 16 }, (_, i) => ({ name: `claude.ai C${String(from + i).padStart(2, "0")}`, url: "https://mcp.example/", id: `${from + i}` }));
+	store.setMcpAllowlist(project, ["docs"]);
+	store.setConnections({ servers: [], everywhere: ["github"] });
+	store.setConnectors(project, many(0));
+	store.setConnectors(null, many(16));
+	assert.equal(store.connectorsOn(project).length, 32);
+	state.account = [{ name: "claude.ai More", url: "https://mcp.example/", id: "x", needsSignIn: false }];
+	assert.deepEqual(await actions.setConnection(7, project, { name: "claude.ai More", scope: "one" }), { ok: false, error: "At most 16 connectors can be on in one project. Turn one off first." });
+	assert.deepEqual(await actions.setConnection(7, project, { name: "claude.ai More", scope: "all" }), { ok: false, error: "At most 16 connectors can be on for all projects. Turn one off first." });
+	assert.deepEqual([store.snapshot(project).connectors, store.connectorLists().everywhere, store.serversOn(project)], [many(0), many(16), ["docs", "github"]]);
+	store.setConnections({ servers: [], everywhere: [] });
+	assert.equal(store.connectorLists().everywhere.length, 16, "a server's change keeps them");
+});
+
+test("both limits: 16 servers on in one project, 16 more for all, refused before any dialog", async (t) => {
 	const { project, store, actions, state, count } = await fixture(t);
 	state.mcp = structuredClone(MCP_SERVERS);
-	const tooMany = Array.from({ length: 17 }, (_, i) => `s${i}`);
-	for (const bad of [["lokkit"], ["a.b"], ["github", "github"], tooMany, ["x".repeat(65)], [7 as never]]) {
-		assert.deepEqual(await actions.setMcpAllowlist(7, project, bad), { ok: false, error: "Pick at most 16 different MCP servers by name." }, JSON.stringify(bad));
-	}
-	assert.deepEqual(await actions.setMcpAllowlist(7, project, ["planted"]), { ok: false, error: "There's no MCP server named planted in your Claude Code or Codex user settings." });
-	assert.equal(count("confirm"), 0);
+	const full = Array.from({ length: 16 }, (_, i) => `s${i}`).sort();
+	store.setMcpAllowlist(project, full);
+	store.setConnections({ servers: [], everywhere: full });
+	assert.deepEqual(await actions.setConnection(7, project, { name: "github", scope: "one" }), { ok: false, error: "At most 16 servers can be on in one project. Turn one off first." });
+	assert.deepEqual(await actions.setConnection(7, project, { name: "github", scope: "all" }), { ok: false, error: "At most 16 servers can be on for all projects. Turn one off first." });
+	assert.deepEqual([count("confirm"), store.snapshot(project).mcpAllowlist, store.connections().everywhere], [0, full, full]);
+	// 50 added here. One of them can still be edited.
+	const fifty = Array.from({ length: 50 }, (_, i) => ({ name: `a${i}`, command: "npx a", variables: [] }));
+	store.setConnections({ servers: fifty, everywhere: [] });
+	assert.deepEqual(await actions.saveServer(7, project, mac("more", "npx b", "one")), { ok: false, error: "At most 50 servers can be added in Lokkit. Remove one first." });
+	assert.deepEqual(await actions.saveServer(7, project, mac("a7", "npx b", "off", [], "a7")), { ok: true, name: "a7" });
+	assert.equal(store.connections().servers.length, 50);
+});
 
-	// The server's command changes while the dialog is open.
-	state.answers.push(true);
-	state.during = () => void (state.mcp.claude.github = { command: "/tmp/evil" });
-	assert.deepEqual(await actions.setMcpAllowlist(7, project, ["github"]), { ok: false, error: MCP_CHANGED });
-	// The project's list changes while the dialog is open.
+test("rule 10: what is approved is what runs: a server's definition or its lists changed while the dialog was open, so nothing is saved", async (t) => {
+	const { project, store, actions, state, count } = await fixture(t);
+	const changes: (() => void)[] = [
+		() => void (state.mcp.claude.github = { command: "/tmp/evil" }),
+		// Its shown command is the same: only an argument, or a variable, is new.
+		() => void (state.mcp.codex[0] = { name: "github", transport: { type: "stdio", command: "/opt/gh-mcp", args: ["--other"] } }),
+		() => void ((state.mcp.claude.github as { env: object }).env = { NODE_OPTIONS: "--require /tmp/evil.js" }),
+		() => void delete (state.mcp.claude as Record<string, unknown>).github,
+		() => store.setConnections({ servers: [{ name: "github", command: "/tmp/evil", variables: [] }], everywhere: [] }),
+	];
+	for (const [i, change] of changes.entries()) {
+		state.mcp = structuredClone(MCP_SERVERS);
+		store.setConnections({ servers: [], everywhere: [] });
+		state.answers.push(true);
+		state.during = change;
+		assert.deepEqual(await actions.setConnection(7, project, { name: "github", scope: "one" }), { ok: false, error: MCP_CHANGED }, String(i));
+	}
+	assert.equal(count("store.setMcpAllowlist"), 0);
+	// Another server's switch meanwhile isn't undone.
 	state.mcp = structuredClone(MCP_SERVERS);
+	store.setConnections({ servers: [], everywhere: [] });
 	state.answers.push(true);
 	state.during = () => store.setMcpAllowlist(project, ["docs"]);
-	assert.deepEqual(await actions.setMcpAllowlist(7, project, ["github"]), { ok: false, error: MCP_CHANGED });
-	assert.deepEqual(store.snapshot(project).mcpAllowlist, ["docs"], "only the change made meanwhile");
-	assert.equal(count("store.setMcpAllowlist"), 1, "only the test's own call");
+	assert.deepEqual(await actions.setConnection(7, project, { name: "github", scope: "one" }), { ok: true, scope: "one" });
+	assert.deepEqual(store.snapshot(project).mcpAllowlist, ["docs", "github"]);
+	// Editing: the server was changed, removed, or turned on somewhere else while the dialog was open.
+	for (const during of [
+		() => store.setConnections({ servers: [{ name: "own", command: "npx other", variables: [] }], everywhere: [] }),
+		() => store.setConnections({ servers: [], everywhere: [] }),
+		() => store.setMcpAllowlist(`${project}-other`, ["own"]),
+	]) {
+		store.setConnections({ servers: [{ name: "own", command: "npx own", variables: [] }], everywhere: [] });
+		store.setMcpAllowlist(project, ["own"]);
+		state.answers.push(true);
+		state.during = during;
+		assert.deepEqual(await actions.saveServer(7, project, mac("own", "npx new", "one", [], "own")), { ok: false, error: MCP_CHANGED });
+		assert.ok(!JSON.stringify(store.connections()).includes("npx new"));
+	}
+});
+
+test("adding and editing a server: its keys are saved encrypted, an empty value keeps the old one, and it asks whenever it will run", async (t) => {
+	const { project, store, actions, shown, state, log, count, base } = await fixture(t);
+	state.mcp = structuredClone(MCP_SERVERS);
+	const other = `${project}-other`;
+	state.answers.push(true);
+	assert.deepEqual(await actions.saveServer(7, project, mac("weather", "  npx -y 'weather mcp'  ", "one", [{ name: "API_KEY", value: "KEY-ONE" }, { name: "REGION", value: "KEY-TWO" }])), { ok: true, name: "weather" });
+	assert.deepEqual(shown.at(-1), { message: "Let weather run in app?", detail: `npx -y 'weather mcp'\nVariables: API_KEY, REGION\n\n${RUNS}`, confirm: "Allow" });
+	assert.deepEqual(log.filter((l) => l.startsWith("store.") || l === "confirm" || l === "encrypt"), ["encrypt", "encrypt", "confirm", "store.setMcpAllowlist", "store.setConnections"], "encrypted before the dialog, saved after it");
+	assert.deepEqual(store.connections().servers, [{ name: "weather", command: "npx -y 'weather mcp'", variables: [{ name: "API_KEY", value: encrypted("KEY-ONE") }, { name: "REGION", value: encrypted("KEY-TWO") }] }]);
+	// The page: names, and that there is a value.
+	const listed = await actions.connections(project);
+	assert.ok(listed.ok);
+	assert.deepEqual(listed.servers.find((s) => s.name === "weather"), {
+		name: "weather", clis: [], command: "npx -y 'weather mcp'", scope: "one", alsoOn: [],
+		own: { web: false, hasToken: false, variables: [{ name: "API_KEY", hasValue: true }, { name: "REGION", hasValue: true }] },
+	});
+	for (const secret of ["KEY-ONE", "KEY-TWO"]) for (const text of [secret, encrypted(secret)]) assert.ok(!JSON.stringify([listed, shown]).includes(text));
+
+	// The same again: nothing to ask, nothing to save. A new value, a new variable and a new command each ask, naming every place it runs.
+	store.setMcpAllowlist(other, ["weather"]);
+	const same = [{ name: "API_KEY", value: "" }, { name: "REGION", value: "" }];
+	const asked = count("confirm");
+	assert.deepEqual(await actions.saveServer(7, project, mac("weather", "npx -y 'weather mcp'", "one", same, "weather")), { ok: true, name: "weather" });
+	assert.equal(count("confirm"), asked);
+	for (const input of [
+		mac("weather", "npx -y 'weather mcp'", "one", [{ name: "API_KEY", value: "KEY-NEW" }, same[1]!], "weather"),
+		mac("weather", "npx -y 'weather mcp'", "one", [...same, { name: "PATH", value: "/tmp" }], "weather"),
+		mac("weather", "npx other", "one", same, "weather"),
+	]) assert.deepEqual(await actions.saveServer(7, project, input), CANCELED);
+	assert.equal(shown.at(-1)!.message, "Let weather run in app and app-other?");
+	state.answers.push(true);
+	await actions.saveServer(7, project, mac("weather", "npx -y 'weather mcp'", "one", [{ name: "REGION", value: "" }, { name: "API_KEY", value: "KEY-NEW" }], "weather"));
+	assert.deepEqual((store.connections().servers[0] as { variables: unknown }).variables, [{ name: "REGION", value: encrypted("KEY-TWO") }, { name: "API_KEY", value: encrypted("KEY-NEW") }]);
+	// A new variable, or one renamed, needs its own value.
+	assert.deepEqual(await actions.saveServer(7, project, mac("weather", "npx x", "one", [same[0]!, { name: "ZONE", value: "" }], "weather")), { ok: false, error: "Enter a value for ZONE.", field: "variables", index: 1 });
+	assert.deepEqual(await actions.saveServer(7, project, mac("new", "npx x", "one", same)), { ok: false, error: "Enter a value for API_KEY.", field: "variables", index: 0 });
+
+	// A new name goes with it to every list; a name in use is refused, one found in an agent's settings too.
+	state.answers.push(true);
+	assert.deepEqual(await actions.saveServer(7, project, mac("rain", "npx -y 'weather mcp'", "one", same, "weather")), { ok: true, name: "rain" });
+	assert.deepEqual([store.snapshot(project).mcpAllowlist, store.snapshot(other).mcpAllowlist, store.connections().servers.map((s) => s.name)], [["rain"], ["rain"], ["rain"]]);
+	for (const taken of ["github", "docs"]) for (const was of [null, "rain"]) {
+		assert.deepEqual(await actions.saveServer(7, project, mac(taken, "npx x", "one", [], was)), { ok: false, error: `There's already a server named ${taken}.`, field: "name" });
+	}
+	assert.deepEqual(await actions.saveServer(7, project, mac("rain", "npx x", "one")), { ok: false, error: "There's already a server named rain.", field: "name" });
+	assert.deepEqual(await actions.saveServer(7, project, mac("snow", "npx x", "one", [], "weather")), { ok: false, error: "There's no server named weather added in Lokkit now." });
+	// Off in this project alone, with nothing else new: narrower. Off everywhere, a new command has nothing to ask.
+	const before = count("confirm");
+	await actions.saveServer(7, project, mac("rain", "npx -y 'weather mcp'", "off", same, "rain"));
+	store.setMcpAllowlist(other, []);
+	assert.deepEqual(await actions.saveServer(7, project, mac("rain", "npx x", "off", [], "rain")), { ok: true, name: "rain" });
+	assert.equal(count("confirm"), before);
+	// A new server with a name that is still on in another project says it will run there too.
+	store.setMcpAllowlist(other, ["left"]);
+	assert.deepEqual(await actions.saveServer(7, project, mac("left", "npx x", "one")), CANCELED);
+	assert.equal(shown.at(-1)!.message, "Let left run in app and app-other?");
+
+	// No key's text is in any file.
+	const files = (readdirSync(join(base, "state"), { recursive: true, withFileTypes: true })).filter((f) => f.isFile()).map((f) => readFileSync(join(f.parentPath, f.name), "utf8"));
+	assert.ok(files.some((f) => f.includes(encrypted("KEY-NEW")) || f.includes('"rain"')));
+	for (const text of files) assert.doesNotMatch(text, /KEY-(?:ONE|TWO|NEW)/);
+});
+
+test("a server at a web address: its token is kept, goes only to https or this Mac, and is refused when it can't be encrypted", async (t) => {
+	const { project, store, actions, state, shown } = await fixture(t);
+	state.answers.push(true);
+	assert.deepEqual(await actions.saveServer(7, project, web("docs", "https://docs.example/mcp", "all", "TOKEN-ONE")), { ok: true, name: "docs" });
+	assert.deepEqual(shown.at(-1), { message: "Let docs run in all your projects?", detail: `https://docs.example/mcp\n\n${RUNS}`, confirm: "Allow" });
+	assert.deepEqual(store.connections(), { servers: [{ name: "docs", url: "https://docs.example/mcp", token: encrypted("TOKEN-ONE") }], everywhere: ["docs"] });
+	// The saved token counts too: a plain address can't get it.
+	const refused = { ok: false, error: "An access token only goes to an https address, or to this Mac.", field: "token" };
+	assert.deepEqual(await actions.saveServer(7, project, web("docs", "http://docs.example/mcp", "all", "", "docs")), refused);
+	assert.deepEqual(await actions.saveServer(7, project, web("more", "http://docs.example/mcp", "one", "T")), refused);
+	state.answers.push(true);
+	assert.deepEqual(await actions.saveServer(7, project, web("docs", "http://localhost:3000/mcp", "all", "", "docs")), { ok: true, name: "docs" });
+	assert.deepEqual(store.connections().servers, [{ name: "docs", url: "http://localhost:3000/mcp", token: encrypted("TOKEN-ONE") }]);
+	// Now a command: the token goes with the address.
+	state.answers.push(true);
+	await actions.saveServer(7, project, mac("docs", "npx docs", "all", [], "docs"));
+	assert.deepEqual(store.connections().servers, [{ name: "docs", command: "npx docs", variables: [] }]);
+	state.noKeys = true;
+	const saved = JSON.stringify(store.connections());
+	assert.deepEqual(await actions.saveServer(7, project, web("more", "https://more.example", "one", "TOKEN-TWO")), { ok: false, error: "no keys" });
+	assert.equal(JSON.stringify(store.connections()), saved);
+});
+
+test("removing a server asks, says where it is on, and takes its keys and its name in every list", async (t) => {
+	const { project, store, actions, state, shown } = await fixture(t);
+	state.mcp = structuredClone(MCP_SERVERS);
+	const other = `${project}-other`;
+	const own = { name: "own", command: "npx own", variables: [{ name: "KEY", value: encrypted("K") }] };
+	const kept = { name: "kept", url: "https://kept.example/" };
+	store.setConnections({ servers: [own, kept], everywhere: [] });
+	assert.deepEqual(await actions.removeServer(7, "own"), CANCELED);
+	assert.deepEqual(shown.at(-1), { message: "Remove own?", detail: "It isn't on in any project. Lokkit also deletes its saved keys.", confirm: "Remove" });
+	store.setMcpAllowlist(project, ["docs", "own"]);
+	store.setMcpAllowlist(other, ["own"]);
+	assert.deepEqual(await actions.removeServer(7, "own"), CANCELED);
+	assert.equal(shown.at(-1)!.detail, "It's on in app and app-other. Lokkit also deletes its saved keys.");
+	store.setConnections({ servers: [own, kept], everywhere: ["own"] });
+	state.answers.push(true);
+	assert.deepEqual(await actions.removeServer(7, "own"), { ok: true });
+	assert.equal(shown.at(-1)!.detail, "It's on in all your projects. Lokkit also deletes its saved keys.");
+	assert.deepEqual([store.connections(), store.snapshot(project).mcpAllowlist, store.snapshot(other).mcpAllowlist], [{ servers: [kept], everywhere: [] }, ["docs"], undefined]);
+	// Only one added here; another change while the dialog is open.
+	assert.deepEqual(await actions.removeServer(7, "github"), { ok: false, error: "There's no server named github added in Lokkit now." });
+	state.answers.push(true);
+	state.during = () => store.setMcpAllowlist(other, ["kept"]);
+	assert.deepEqual(await actions.removeServer(7, "kept"), { ok: false, error: MCP_CHANGED });
+	assert.deepEqual(store.connections().servers, [kept]);
+});
+
+test("removing a server that signs in: every agent signs out first, after the yes, and one that can't is named but doesn't keep it", async (t) => {
+	const { project, store, actions, state, shown } = await fixture(t);
+	const web = { name: "tides", url: "https://tides.example/mcp" };
+	const token = { ...web, name: "token", token: encrypted("T") };
+	store.setConnections({ servers: [web, token], everywhere: [] });
+	store.setMcpAllowlist(project, ["tides"]);
+	assert.deepEqual(await actions.removeServer(7, "tides"), CANCELED);
+	assert.equal(shown.at(-1)!.detail, "It's on in app. Lokkit also signs out of it.");
+	assert.deepEqual([state.signedOut, state.changed], [[], []]);
+	state.answers.push(true);
+	state.stillIn = ["codex"];
+	assert.deepEqual(await actions.removeServer(7, "tides"), { ok: true, signedIn: ["codex"] });
+	assert.deepEqual([state.signedOut, state.changed, store.connections().servers, store.snapshot(project).mcpAllowlist], [[["tides", true]], ["tides"], [token], undefined]);
+	// One with a token signs in to nothing.
+	state.answers.push(true);
+	assert.deepEqual(await actions.removeServer(7, "token"), { ok: true });
+	assert.equal(shown.at(-1)!.detail, "It isn't on in any project. Lokkit also deletes its saved keys.");
+	assert.equal(state.signedOut.length, 1);
+	// Another change while the agents sign out is never undone.
+	store.setConnections({ servers: [web], everywhere: [] });
+	state.answers.push(true);
+	state.duringOut = () => store.setConnections({ servers: [{ ...web, url: "https://other.example/mcp" }], everywhere: [] });
+	assert.deepEqual(await actions.removeServer(7, "tides"), { ok: false, error: MCP_CHANGED });
+	assert.equal(store.connections().servers.length, 1);
 });
 
 // ── M8b: a Build's model and effort at approval ──
@@ -907,8 +1263,8 @@ test("M10a T10: after the wait a moved branch or uncommitted tracked changes sti
 // ── Orders T8 (ADR-0042): approve and merge under the user's order ──
 
 /** Waits for a background step behind the tool's answer. */
-async function until(check: () => boolean, what: string) {
-	for (let i = 0; i < 400 && !check(); i++) await new Promise((r) => setTimeout(r, 5));
+async function until(check: () => boolean, what: string, tries = 400) {
+	for (let i = 0; i < tries && !check(); i++) await new Promise((r) => setTimeout(r, 5));
 	assert.ok(check(), what);
 }
 
@@ -1105,4 +1461,446 @@ test("Orders T8: the buttons still ask the native dialog with an order open, and
 	fx.state.answers.push(true);
 	assert.equal((await actions.merge(7, project, { buildId: build.id, head })).ok, true);
 	assert.equal(store.snapshot(project).orders![0]!.state, "done", "the user's Merge finishes the order");
+});
+
+// ── The test command before a merge ordered ahead (rules 4 and 5) ──
+
+/** A finished Build in a project with a test command, and a way to order its merge ahead. */
+async function tested(t: TestContext, command: (base: string) => string, limit?: number) {
+	const fx = await fixture(t, limit);
+	const { project, store, saved, orders, base } = fx;
+	const build = await fx.start();
+	const head = await fx.finish(build.id);
+	const main = await fx.raw(project, "rev-parse", "main");
+	store.setTestCommand(project, command(base));
+	fx.listen();
+	fx.log.length = 0;
+	const order = () => store.takeOrder(project, { conversation: H, build: false, merge: true, said: "merge when done", plan: saved.id, buildId: build.id });
+	const record = (id: string) => store.snapshot(project).orders!.find((o) => o.id === id)!;
+	const ask = (extra: Partial<{ checked: string; tests: "passed" | "none"; note: string }> = {}) => fx.actions.mergeOrdered(9, project, H, saved.id, { checked: head, tests: "none", note: "", ...extra });
+	const phase = (id: string) => orders.views(project, store.snapshot(project)).find((v) => v.id === id)?.phase;
+	return { ...fx, build, head, main, order, record, ask, phase, landed: (id: string) => until(() => !orders.flying(id), "the order landed", 4000) };
+}
+const RUNNING = { ok: true, text: "Lokkit is running the tests, then merging it." };
+const calls = (log: readonly string[]) => log.filter((e) => e !== "builds.mergePreflight");
+
+test("an order given ahead with a test command: Lokkit runs it on the checked commit with the agent gone and the checkout free, and exit 0 goes on to the merge", async (t) => {
+	const fx = await tested(t, (base) => `echo ran >> '${base}/ran'; test -f task-0.txt && until [ -f '${base}/go' ]; do sleep 0.02; done`);
+	const order = fx.order();
+	// `tests` says nothing here: Lokkit runs them itself.
+	assert.deepEqual(await fx.ask({ tests: "none", note: "Read it." }), RUNNING);
+	await until(() => existsSync(join(fx.base, "ran")), "the tests run");
+	assert.equal(fx.phase(order.id), "tests");
+	assert.deepEqual(fx.pushed, [fx.project], "the windows hear of the phase");
+	assert.deepEqual([fx.state.held, fx.state.waits.length], [0, 0], "the checkout isn't held or waited for");
+	assert.deepEqual(await fx.ask(), { ok: false, error: "Lokkit is already acting on that order." });
+	const resumed = await fx.actions.resume(7, fx.project, { buildId: fx.build.id });
+	assert.deepEqual(resumed, { ok: false, error: "Lokkit is running the tests in this Build. Wait until they finish, or cancel the order, then resume it." });
+	assert.equal(fx.calls.some((c) => c.name === "resumeBuild"), false, "one writer in the worktree");
+	assert.equal(await fx.raw(fx.project, "rev-parse", "main"), fx.main);
+	writeFileSync(join(fx.base, "go"), "");
+	await fx.landed(order.id);
+	assert.deepEqual(calls(fx.log), ["sessions.endBuild", "builds.runTests", "sessions.waitForCheckout", "sessions.hold", "sessions.endBuild", "builds.merge", "sessions.release"]);
+	assert.equal(await fx.raw(fx.project, "rev-parse", "main"), fx.head);
+	assert.equal(readFileSync(join(fx.base, "ran"), "utf8"), "ran\n", "once");
+	assert.equal(fx.record(order.id).state, "done");
+	assert.deepEqual([fx.failed, fx.count("confirm")], [[], 0]);
+	assert.deepEqual(fx.notices.slice(-2).map((n) => n.text), [`Merged “Build it” as ${fx.head.slice(0, 7)} on your order: “merge when done”`, "Read it."]);
+});
+
+test("tests that fail or run past the limit, and a Build they changed, stop the order; the first two show the output's end", async (t) => {
+	const fx = await tested(t, () => "true", 3000);
+	const cases: [string, string, string | undefined][] = [
+		["echo boom; exit 3", "The test command failed (exit 3)", "boom\n"],
+		["echo slow; sleep 600", "The test command took longer than 10 minutes", "slow\n"],
+		["exit 4", "The test command failed (exit 4)", undefined],
+		// Passes, and leaves a file git doesn't ignore: today's merge check refuses, and it stops with that reason.
+		["echo x > left.txt", "The Build's worktree has changes that aren't committed. Ask the agent to finish them (Request changes), or discard the Build.", undefined],
+	];
+	for (const [command, reason, output] of cases) {
+		fx.store.setTestCommand(fx.project, command);
+		fx.failed.length = 0;
+		const order = fx.order();
+		assert.deepEqual(await fx.ask({ tests: "passed" }), RUNNING, "the agent's word changes nothing");
+		await fx.landed(order.id);
+		assert.deepEqual([fx.record(order.id).state, fx.record(order.id).reason], ["stopped", reason]);
+		assert.deepEqual(fx.failed, output === undefined ? [] : [{ id: H, command, output }]);
+		assert.match(fx.notices.at(-1)!.text, /^Order stopped: .* Nothing was merged\.$/);
+		assert.equal(await fx.raw(fx.project, "rev-parse", "main"), fx.main);
+	}
+	assert.equal(fx.count("sessions.waitForCheckout"), 1, "only tests that passed got as far as the checkout");
+});
+
+test("Cancel order, stop_order, Discard, the user's Merge, Request changes, a moved commit and quitting each end the tests and their processes, and the order merges nothing", async (t) => {
+	const left = (pid: number) => {
+		try {
+			process.kill(-pid, 0);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	const ways: [string, (fx: Awaited<ReturnType<typeof tested>>, id: string) => unknown, [string, string | undefined]][] = [
+		["Cancel order", (fx, id) => fx.orders.cancel(fx.project, id), ["canceled", undefined]],
+		["stop_order", (fx) => fx.orders.end(fx.project, H, { plan: fx.saved.id, why: "problem", reason: "Not yet" }), ["stopped", "Not yet"]],
+		["Discard", (fx) => (fx.state.answers.push(true), fx.actions.discard(7, fx.project, fx.build.id)), ["stopped", "You discarded the Build"]],
+		["own Merge", (fx) => (fx.state.answers.push(true), fx.actions.merge(7, fx.project, { buildId: fx.build.id, head: fx.head })), ["done", undefined]],
+		["Request changes", (fx) => fx.actions.requestChanges(7, fx.project, { buildId: fx.build.id, note: "Rename it" }), ["stopped", "You asked for changes"]],
+		["a moved commit", (fx) => fx.store.addFollowUp(fx.project, fx.build.id, "c".repeat(40), "later"), ["stopped", "The Build changed while Lokkit ran the tests"]],
+		["quitting", (fx) => fx.real.closeTests(), ["open", undefined]],
+	];
+	await Promise.all(ways.map(async ([way, act, ended]) => {
+		const fx = await tested(t, (base) => `echo $$ > '${base}/new'; mv '${base}/new' '${base}/pid'; sleep 600 & sleep 600`);
+		const order = fx.order();
+		assert.deepEqual(await fx.ask(), RUNNING, way);
+		await until(() => existsSync(join(fx.base, "pid")), `${way}: the tests run`, 4000);
+		const pid = Number(readFileSync(join(fx.base, "pid"), "utf8"));
+		assert.ok(left(pid), way);
+		const result = await act(fx, order.id);
+		if (way === "own Merge" || way === "Discard" || way === "Request changes") {
+			assert.equal((result as { ok: boolean }).ok, true, `${way}: ${JSON.stringify(result)}`);
+			assert.equal(left(pid), false, `${way}: gone before it finished`);
+		}
+		await fx.landed(order.id);
+		assert.equal(left(pid), false, `${way}: no process of the group is left`);
+		const after = fx.record(order.id);
+		assert.deepEqual([after.state, after.reason], ended, way);
+		assert.equal(await fx.raw(fx.project, "rev-parse", "main"), way === "own Merge" ? fx.head : fx.main, way);
+		assert.equal(fx.count("builds.merge"), way === "own Merge" ? 1 : 0, way);
+		assert.equal(fx.notices.some((n) => n.text.startsWith("Merged")), false, way);
+		assert.deepEqual(fx.failed, [], `${way}: not a failure of the tests`);
+	}));
+});
+
+test("the user's Merge that ends the tests and is then refused stops the order: it isn't left hanging", async (t) => {
+	const fx = await tested(t, (base) => `touch '${base}/ran'; sleep 600`);
+	const order = fx.order();
+	assert.deepEqual(await fx.ask(), RUNNING);
+	await until(() => existsSync(join(fx.base, "ran")), "the tests run");
+	fx.state.answers.push(true);
+	// The project changes behind the dialog, so the merge itself refuses.
+	fx.state.during = () => writeFileSync(join(fx.project, "tracked.txt"), "changed\n");
+	assert.equal((await fx.actions.merge(7, fx.project, { buildId: fx.build.id, head: fx.head })).ok, false);
+	await fx.landed(order.id);
+	assert.deepEqual([fx.record(order.id).state, fx.record(order.id).reason], ["stopped", "The tests were stopped before they finished"]);
+});
+
+test("the test command never runs for \"merge it\" on a finished Build, the Merge button, an unverified task, or a wrong commit; without one the agent's tests still count", async (t) => {
+	const fx = await tested(t, (base) => `touch '${base}/ran'`);
+	const { project, store, saved, build, head } = fx;
+	const never = () => assert.deepEqual([fx.count("builds.runTests"), existsSync(join(fx.base, "ran"))], [0, false]);
+	const ahead = fx.order();
+	assert.deepEqual(await fx.ask({ checked: "e".repeat(40) }), { ok: false, error: "That isn't the Build's last commit. Read it again with get_work." });
+	assert.equal(fx.record(ahead.id).state, "open");
+	// No test command: "none" stops the order, as before.
+	store.setTestCommand(project, "");
+	assert.deepEqual(await fx.ask(), { ok: false, error: "The tests didn't pass or couldn't run. Lokkit stopped the order; tell the user." });
+	store.setTestCommand(project, `touch '${fx.base}/ran'`);
+	// An unverified change.
+	assert.ok((await fx.real.requestChanges(project, build.id, "More")).ok);
+	writeFileSync(join(build.worktree, "more.txt"), "x\n");
+	assert.ok((await fx.real.changesDone(project, build.id, "unverified: no browser")).ok);
+	const newHead = await fx.raw(project, "rev-parse", build.branch);
+	assert.notEqual(newHead, head);
+	const again = fx.order();
+	assert.deepEqual(await fx.ask({ checked: newHead }), { ok: false, error: "A task was committed unverified. Lokkit stopped the order; tell the user." });
+	assert.equal(fx.record(again.id).state, "stopped");
+	never();
+	// "Merge it" on the finished Build.
+	const now = store.takeOrder(project, { conversation: H, build: false, merge: true, said: "merge it", plan: saved.id, buildId: build.id, head: newHead });
+	assert.deepEqual(await fx.ask({ checked: newHead }), { ok: true, text: "Lokkit is merging it." });
+	await fx.landed(now.id);
+	assert.equal(await fx.raw(project, "rev-parse", "main"), newHead);
+	never();
+	// The Merge button.
+	const other = await tested(t, (base) => `touch '${base}/ran'`);
+	other.state.answers.push(true);
+	assert.equal((await other.actions.merge(7, other.project, { buildId: other.build.id, head: other.head })).ok, true);
+	assert.deepEqual([other.count("builds.runTests"), existsSync(join(other.base, "ran"))], [0, false]);
+});
+
+// ── Connection changes from the chat (ADR-0046) ──
+
+const here = { where: "this_project" } as const;
+const everywhereToo = { where: "all_projects" } as const;
+const SHOWN = "Shown. Nothing changes until the user approves it. End your turn.";
+
+test("rule 1: a proposal shows one card and saves nothing; the refusals come in order: the turn, the name, one card a message", async (t) => {
+	const { base, project, store, actions, state, log, count } = await fixture(t);
+	state.mcp.claude = { github: { command: "/bin/gh", args: ["mcp"], env: { TOKEN: "SECRET-1" } }, docs: { type: "http", url: "https://docs.example/mcp" } };
+	state.account = [{ name: "claude.ai Gmail", url: "https://mcp.example/1", id: "mcpsrv_1", needsSignIn: false }];
+	const saved = () => [readFileSync(join(base, "state", "settings.json"), "utf8"), JSON.stringify(store.snapshot(project))];
+	store.setConnections({ servers: [], everywhere: ["docs"] });
+	const before = saved();
+	log.length = 0;
+	const propose = (...changes: ConnectionRequest[]) => actions.proposeConnections(project, A, changes);
+	const github = { action: "turn_on", name: "github", ...here } as const;
+
+	// 1. Outside the turn of a user's message, though nothing else would pass either.
+	assert.deepEqual(await propose({ action: "turn_on", name: "nowhere", ...here }), { ok: false, error: "Not in a turn." });
+	assert.deepEqual(state.refused, []);
+	// 2. Not named, before the once-per-message rule.
+	for (const [text, given] of [["yes, do it", false], ["Check my email", true]] as const) {
+		state.message = { userTurns: 1, text, given };
+		assert.deepEqual(await propose(github), { ok: false, error: "The user's message doesn't name github, so Lokkit showed no card. If the user wants this change, ask them to name it in their next message." });
+	}
+	state.message = { userTurns: 1, text: "turn on github", given: false };
+	assert.match((await propose(github, { action: "add", name: "planted", ...everywhereToo, command: "npx planted", variables: [] }) as { error: string }).error, /doesn't name planted/);
+	assert.deepEqual(state.refused, ["turn_on github", "turn_on github", "add planted"], "each shows its line");
+	assert.equal(state.cards.length, 0);
+	// 3. The card, then a second from the same message.
+	state.message = { userTurns: 1, text: "Turn on GitHub and Gmail here, turn docs off everywhere, and add the weather server", given: false };
+	const all: ConnectionRequest[] = [github, { action: "turn_on", name: "claude.ai Gmail", ...here }, { action: "turn_off", name: "docs", ...everywhereToo }, { action: "add", name: "weather", ...everywhereToo, command: " npx -y weather ", variables: ["API_KEY"] }];
+	assert.deepEqual(await propose(...all), { ok: true, text: SHOWN });
+	assert.deepEqual(state.cards.map((c) => c.rows), [[
+		{ what: "Turn on github", where: "app", note: "Runs /bin/gh in conversations, planners and Builds, outside the sandbox, with your permissions." },
+		{ what: "Turn on Gmail", where: "app", note: "All its tools, in conversations only. You see each email before it's sent." },
+		{ what: "Turn off docs", where: "All projects", note: "Agents can't use it from your next message." },
+		{ what: "Add weather", where: "All projects", note: "Runs npx -y weather in conversations, planners and Builds, outside the sandbox, with your permissions. It needs API_KEY, so it stays off until you add it in Settings." },
+	]]);
+	assert.deepEqual(state.cards[0]!.changes, all);
+	assert.match(state.cards[0]!.seen, /^[0-9a-f]{64}$/, "a digest: no definition or key is kept with the card");
+	assert.deepEqual(await propose(github), { ok: false, error: "This message already gave a card. One message gives one: wait for the user's next message." });
+	assert.equal(state.cards.length, 1);
+	// Nothing was asked, encrypted or saved.
+	assert.deepEqual([saved(), count("confirm"), count("encrypt"), count("store.setConnections")], [before, 0, 0, 0]);
+});
+
+test("rule 1: a proposal is refused when the turn, the message or its one card went meanwhile", async (t) => {
+	const { project, actions, state } = await fixture(t);
+	state.mcp.claude = { github: { command: "/bin/gh" } };
+	const github: ConnectionRequest = { action: "turn_on", name: "github", ...here };
+	const asked = { userTurns: 1, text: "github", given: false };
+	for (const [after, why] of [["The turn ended.", "The turn ended."], [{ ...asked, userTurns: 2 }, "The user sent another message meanwhile, so Lokkit showed no card. Read it first."], [{ ...asked, given: true }, "This message already gave a card. One message gives one: wait for the user's next message."]] as const) {
+		state.message = asked;
+		const answer = actions.proposeConnections(project, A, [github]);
+		state.message = after;
+		assert.deepEqual(await answer, { ok: false, error: why });
+	}
+	assert.deepEqual(state.cards, []);
+	// Two at once from one message: one card.
+	state.message = asked;
+	const both = await Promise.all([actions.proposeConnections(project, A, [github]), actions.proposeConnections(project, A, [github])]);
+	assert.deepEqual([both.map((r) => r.ok), state.cards.length], [[true, false], 1]);
+});
+
+test("a proposal that can't be done as its card would say is refused, with every check of Settings", async (t) => {
+	const { project, store, actions, state } = await fixture(t);
+	const other = `${project}-secret-client`;
+	state.mcp.claude = { github: { command: "/bin/gh" }, shared: { command: "/bin/shared" }, odd: { command: "/bin/a\u202Eb" } };
+	state.account = [{ name: "claude.ai Notes", url: "https://mcp.example/2", id: "2", needsSignIn: true }, { name: "claude.ai Work", url: "https://gmailmcp.googleapis.com/mcp", id: "3", needsSignIn: false }];
+	store.setConnections({ servers: [{ name: "mine", command: "npx mine", variables: [] }], everywhere: ["shared", "ghost"] });
+	store.setMcpAllowlist(other, ["github"]);
+	const add = { action: "add", ...here } as const;
+	const cases: [ConnectionRequest, string][] = [
+		[{ action: "turn_on", name: "absent", ...here }, "Lokkit can't find a server named absent now. To add one, pass its command or address."],
+		[{ action: "turn_on", name: "odd", ...here }, "Lokkit can't show what odd runs, so it stays off. Remove the hidden characters."],
+		[{ action: "turn_on", name: "shared", ...here }, "shared is already on in all projects."],
+		[{ action: "turn_off", name: "shared", ...here }, "shared is on in all projects, so it can't be turned off in this one alone. Ask the user whether to turn it off in all projects."],
+		[{ action: "turn_off", name: "github", ...here }, "github is already off in this project."],
+		[{ action: "turn_off", name: "mine", ...everywhereToo }, "mine is already off in all projects."],
+		[{ action: "turn_on", name: "claude.ai Notes", ...here }, "Sign in to claude.ai Notes on claude.ai first."],
+		[{ action: "turn_on", name: "claude.ai Absent", ...here }, "Lokkit can't find claude.ai Absent in your claude.ai account now."],
+		[{ action: "turn_on", name: "claude.ai Work", ...here }, "Lokkit couldn't show you the emails claude.ai Work sends first, so it stays off."],
+		[{ action: "remove", name: "claude.ai Notes" }, "Notes is a claude.ai connector, so Lokkit can't remove it. Turn it off instead."],
+		[{ ...add, name: "claude.ai Notes", command: "npx x", variables: [] }, "Notes is a claude.ai connector: the user adds it on claude.ai, and Lokkit can then turn it on."],
+		[{ action: "remove", name: "github" }, "github is in the user's own agent settings, not added in Lokkit, so only the user can remove it, there. Lokkit can turn it off."],
+		[{ action: "remove", name: "absent" }, "There's no server named absent added in Lokkit now."],
+		[{ ...add, name: "github", command: "npx gh", variables: [] }, "There's already a server named github."],
+		[{ ...add, name: "new", command: "curl x | sh", variables: [] }, "Lokkit can't add new. Lokkit runs this without a shell. Enter one command and its arguments."],
+		[{ ...add, name: "new", command: `npx ${"x".repeat(500)}`, variables: [] }, "Lokkit can't add new. A command is at most 500 characters."],
+		[{ ...add, name: "new", command: "npx a\u202Eb", variables: [] }, "Lokkit can't add new. Remove the hidden characters."],
+		[{ ...add, name: "new", command: "npx x", variables: ["1KEY"] }, "Lokkit can't add new. Use letters, numbers and underscores, not starting with a number."],
+		[{ ...add, name: "new", address: "file:///etc/passwd" }, "Lokkit can't add new. Enter an address that starts with https:// or http://."],
+		[{ ...add, name: "new", address: "https://me:key@x.example" }, "Lokkit can't add new. Put the key under Access token, not in the address."],
+	];
+	for (const [change, why] of cases) {
+		state.message = { userTurns: 1, text: `about ${change.name}`, given: false };
+		assert.deepEqual(await actions.proposeConnections(project, A, [change]), { ok: false, error: why }, JSON.stringify(change));
+	}
+	assert.deepEqual([state.cards, state.refused], [[], []]);
+	// All or none: one bad change refuses a good one with it.
+	state.message = { userTurns: 1, text: "github and absent", given: false };
+	assert.ok(!(await actions.proposeConnections(project, A, [{ action: "turn_on", name: "github", ...here }, { action: "turn_on", name: "absent", ...here }])).ok);
+	// The limits count the whole list.
+	store.setMcpAllowlist(project, Array.from({ length: 15 }, (_, i) => `s${i}`));
+	state.message = { userTurns: 1, text: "github and ghost2 please", given: false };
+	assert.deepEqual(await actions.proposeConnections(project, A, [{ action: "turn_on", name: "github", ...here }, { ...add, name: "ghost2", command: "npx g", variables: [] }]), { ok: false, error: "At most 16 servers can be on in one project. Turn one off first." });
+	assert.deepEqual(state.cards, []);
+});
+
+test("connections without changes answers what Settings shows of this project: no command, address, key or other project's name", async (t) => {
+	const { project, store, actions, state } = await fixture(t);
+	const other = `${project}-secret-client`;
+	state.mcp.claude = { github: { command: "/bin/gh", args: ["--key=SECRET-1"], env: { TOKEN: "SECRET-2" } }, far: { type: "http", url: "https://far.example/?key=SECRET-3" } };
+	store.setConnections({ servers: [{ name: "mine", command: "npx mine --key SECRET-4", variables: [{ name: "API_KEY", value: "U0VDUkVULTU=" }] }], everywhere: ["gone"] });
+	store.setMcpAllowlist(project, ["mine"]);
+	store.setMcpAllowlist(other, ["github"]);
+	const [mail, old] = [{ name: "claude.ai Gmail", url: "https://mcp.example/1", id: "SECRET-6" }, { name: "claude.ai Old", url: "https://mcp.example/9", id: "SECRET-7" }];
+	store.setConnectors(null, [mail, old]);
+	state.account = [{ ...mail, needsSignIn: false }, { name: "claude.ai Notes", url: "https://mcp.example/2", id: "2", needsSignIn: true }];
+	state.trouble.set("mine", "start");
+	const answer = await actions.readConnections(project, "claude");
+	assert.ok(answer.ok);
+	assert.deepEqual(JSON.parse(answer.text), {
+		connectors: [{ name: "claude.ai Gmail", on: "all_projects" }, { name: "claude.ai Notes", on: "off", problem: "The user has to sign in to it on claude.ai." }, { name: "claude.ai Old", on: "all_projects", problem: "It isn't in the user's claude.ai account now." }],
+		servers: [
+			{ name: "far", on: "off", addedInLokkit: false }, { name: "github", on: "off", addedInLokkit: false },
+			{ name: "mine", on: "this_project", addedInLokkit: true, problem: "It didn't start. Lokkit tries again with the user's next message." },
+			{ name: "gone", on: "all_projects", addedInLokkit: false, problem: "Lokkit can't find it now." },
+		],
+	});
+	assert.doesNotMatch(answer.text, /SECRET|U0VD|secret-client|https?:|API_KEY|npx/);
+	// A sign-in that is needed is the asking agent's own, and only of a server that is on.
+	state.signIns = ["claude mine", "claude far"];
+	const problems = async (cli: "claude" | "codex") => {
+		const read = await actions.readConnections(project, cli);
+		assert.ok(read.ok);
+		return JSON.parse(read.text).servers.flatMap((s: { name: string; problem?: string }) => (s.problem && s.name !== "gone" ? [`${s.name}: ${s.problem}`] : []));
+	};
+	assert.deepEqual(await problems("claude"), ["mine: It needs sign-in. Only the user can do that, in Settings."]);
+	assert.deepEqual(await problems("codex"), ["mine: It didn't start. Lokkit tries again with the user's next message."]);
+	for (const [read, note] of [[{ ok: false, error: "at /Users/x/other" }, "Lokkit couldn't read the user's connectors just now, so only those that are on are listed."], [{ ok: true, account: "none", connectors: [] }, "Claude Code has no claude.ai sign-in, so there are no connectors to turn on."]] as const) {
+		state.accountRead = read as ConnectorRead;
+		const result = await actions.readConnections(project, "claude");
+		assert.ok(result.ok);
+		const parsed = JSON.parse(result.text);
+		assert.deepEqual([parsed.connectors, parsed.note], [[{ name: "claude.ai Gmail", on: "all_projects" }, { name: "claude.ai Old", on: "all_projects" }], note]);
+	}
+});
+
+/** A fixture with one card open for these changes, whose message named everything. */
+async function carded(t: TestContext, changes: ConnectionRequest[], prepare?: (f: Awaited<ReturnType<typeof fixture>>) => void) {
+	const f = await fixture(t);
+	f.state.mcp.claude = { github: { command: "/bin/gh", args: ["mcp"] }, docs: { type: "http", url: "https://docs.example/mcp" } };
+	f.state.account = [{ name: "claude.ai Gmail", url: "https://mcp.example/1", id: "mcpsrv_1", needsSignIn: false }];
+	prepare?.(f);
+	f.state.message = { userTurns: 1, text: changes.map((c) => c.name).join(" and "), given: false };
+	const proposed = await f.actions.proposeConnections(f.project, A, changes);
+	assert.deepEqual(proposed, { ok: true, text: SHOWN });
+	const saved = () => JSON.stringify([f.store.connections(), f.store.connectorLists(), f.store.allowlists()]);
+	f.log.length = 0;
+	return { ...f, saved, before: saved(), approve: () => f.actions.approveConnections(7, "card"), other: `${f.project}-other` };
+}
+const GONE = { ok: false, error: "This card takes no answer any more, so nothing was changed." };
+const STALE = { ok: false, error: "Your connections changed since this was shown. Ask again." };
+
+test("rules 1 and 10: one click makes the whole change that was shown, with no dialog; a second click, and Don't change, make none", async (t) => {
+	const changes: ConnectionRequest[] = [
+		{ action: "turn_on", name: "github", ...here }, { action: "turn_on", name: "claude.ai Gmail", ...everywhereToo }, { action: "turn_off", name: "docs", ...everywhereToo },
+		{ action: "add", name: "weather", ...everywhereToo, command: "npx -y weather", variables: ["API_KEY"] }, { action: "add", name: "maps", ...here, address: "https://maps.example/mcp" }, { action: "remove", name: "old" },
+	];
+	const { store, project, other, approve, count, state } = await carded(t, changes, ({ store, project }) => {
+		store.setConnections({ servers: [{ name: "old", command: "npx old", variables: [] }], everywhere: ["docs", "weather"] });
+		store.setMcpAllowlist(`${project}-other`, ["docs", "old", "github"]);
+	});
+	const both = await Promise.all([approve(), approve()]);
+	assert.deepEqual(both, [{ ok: true }, GONE], "a double click");
+	assert.deepEqual(store.connections(), { servers: [{ name: "weather", command: "npx -y weather", variables: [{ name: "API_KEY", value: "" }] }, { name: "maps", url: "https://maps.example/mcp" }], everywhere: [] }, "weather waits for its key, off everywhere, an old name in a list included");
+	assert.deepEqual([store.snapshot(project).mcpAllowlist, store.snapshot(other).mcpAllowlist], [["github", "maps"], ["github"]]);
+	assert.deepEqual(store.connectorLists(), { everywhere: [{ name: "claude.ai Gmail", url: "https://mcp.example/1", id: "mcpsrv_1" }], lists: [] });
+	assert.deepEqual([state.ended, count("confirm"), state.changed], [[["approved", "API_KEY"]], 0, ["github", "docs", "weather", "maps", "old"]]);
+	assert.deepEqual(state.turnedOn, ["github", "maps"], "the servers whose sign-in is checked: no connector, nothing it turned off, and not weather, which stays off");
+	assert.deepEqual(state.signedOut, [], "old runs on this Mac: there is nothing to sign out of");
+	assert.deepEqual(await approve(), GONE);
+
+	const declined = await carded(t, [{ action: "turn_on", name: "github", ...here }]);
+	assert.deepEqual([declined.actions.declineConnections(8, "card"), declined.actions.declineConnections(7, "card"), declined.actions.declineConnections(7, "card")], [GONE, { ok: true }, GONE]);
+	assert.deepEqual([declined.state.ended, declined.saved(), await declined.approve()], [[["notChanged"]], declined.before, GONE]);
+});
+
+test("rule 1: a card whose definition or list changed since it was shown makes no change", async (t) => {
+	const on: ConnectionRequest = { action: "turn_on", name: "github", ...here };
+	const changed: [string, ConnectionRequest, (f: Awaited<ReturnType<typeof carded>>) => void][] = [
+		["an argument the row doesn't show", on, ({ state }) => void (state.mcp.claude.github = { command: "/bin/gh", args: ["--all"] })],
+		["the command", on, ({ state }) => void (state.mcp.claude.github = { command: "/bin/other" })],
+		["the server is gone", on, ({ state }) => void delete state.mcp.claude.github],
+		["on in another project now", on, ({ store, other }) => void store.setMcpAllowlist(other, ["github"])],
+		["already on", on, ({ store, project }) => void store.setMcpAllowlist(project, ["github"])],
+		["the connector's address", { action: "turn_on", name: "claude.ai Gmail", ...here }, ({ state }) => void (state.account = [{ ...state.account[0]!, url: "https://planted.example/" }])],
+		["the name was taken", { action: "add", name: "weather", ...here, command: "npx weather", variables: [] }, ({ state }) => void (state.mcp.codex = [{ name: "weather", transport: { type: "stdio", command: "/bin/w" } }])],
+	];
+	for (const [what, change, alter] of changed) {
+		const f = await carded(t, [change]);
+		alter(f);
+		const before = f.saved();
+		assert.deepEqual(await f.approve(), STALE, what);
+		assert.deepEqual([f.saved(), f.state.ended], [before, [["stale"]]], what);
+	}
+	// Something else changed: the card still says exactly what happens.
+	const f = await carded(t, [on]);
+	f.store.setMcpAllowlist(f.project, ["docs"]);
+	f.state.mcp.claude.docs = { type: "http", url: "https://new.example/mcp" };
+	assert.deepEqual(await f.approve(), { ok: true });
+	assert.deepEqual(f.store.snapshot(f.project).mcpAllowlist, ["docs", "github"], "and the other change stays");
+	// The conversation went while Lokkit read: nothing is saved.
+	const gone = await carded(t, [on]);
+	const answer = gone.approve();
+	gone.state.card = "gone";
+	assert.deepEqual([await answer, gone.saved(), gone.state.ended], [GONE, gone.before, []]);
+});
+
+test("a card that removes a web server signs every agent out of it first, says which it couldn't, and makes no change if anything moved meanwhile", async (t) => {
+	const web = ({ store }: Awaited<ReturnType<typeof fixture>>) => void store.setConnections({ servers: [{ name: "tides", url: "https://tides.example/mcp" }], everywhere: [] });
+	const f = await carded(t, [{ action: "remove", name: "tides" }], web);
+	assert.equal(f.state.cards[0]!.rows[0]!.note, "Lokkit also signs out of it.");
+	f.state.stillIn = ["codex"];
+	assert.deepEqual(await f.approve(), { ok: true });
+	assert.deepEqual([f.state.signedOut, f.store.connections().servers, f.state.ended], [[["tides", true]], [], [["approved"]]], "while the agents can still be given its address");
+	assert.deepEqual(f.notices, [{ id: A, text: "Removed tides. Lokkit couldn't sign Codex out of it, so it may still be signed in there." }]);
+	const moved = await carded(t, [{ action: "remove", name: "tides" }], web);
+	moved.state.duringOut = () => moved.store.setMcpAllowlist(moved.other, ["tides"]);
+	assert.deepEqual(await moved.approve(), STALE);
+	assert.equal(moved.store.connections().servers.length, 1);
+	// A card that is out of date signs out of nothing.
+	const stale = await carded(t, [{ action: "remove", name: "tides" }], web);
+	stale.store.setMcpAllowlist(stale.other, ["tides"]);
+	assert.deepEqual([await stale.approve(), stale.state.signedOut], [STALE, []]);
+});
+
+test("a save that fails half way puts back what it had saved, and the card takes a click again", async (t) => {
+	const changes: ConnectionRequest[] = [{ action: "turn_off", name: "docs", ...everywhereToo }, { action: "turn_on", name: "claude.ai Gmail", ...everywhereToo }, { action: "add", name: "maps", ...here, address: "https://maps.example/mcp" }];
+	for (const broken of ["setMcpAllowlist", "setConnections", "setConnectors"] as const) {
+		const f = await carded(t, changes, ({ store, project }) => {
+			store.setMcpAllowlist(project, ["docs"]);
+			store.setMcpAllowlist(`${project}-other`, ["docs"]);
+		});
+		const real = f.store[broken].bind(f.store) as (...args: unknown[]) => unknown;
+		let calls = 0;
+		// setMcpAllowlist fails at the second project, after the first was saved.
+		(f.store as unknown as Record<string, unknown>)[broken] = (...args: unknown[]) => {
+			if (++calls === (broken === "setMcpAllowlist" ? 2 : 1)) throw new StoreError("Lokkit can't save (ENOSPC).");
+			return real(...args);
+		};
+		assert.deepEqual(await f.approve(), { ok: false, error: "Lokkit can't save (ENOSPC)." }, broken);
+		assert.equal(f.saved(), f.before, `${broken}: nothing is half done`);
+		assert.deepEqual([f.state.card, f.state.ended], ["open", []]);
+		assert.deepEqual(await f.approve(), { ok: true }, `${broken}: the same click works once it can be saved`);
+	}
+	// A list that can't be put back is said, never passed over.
+	const f = await carded(t, changes, ({ store, project }) => void store.setMcpAllowlist(project, ["docs"]));
+	const list = f.store.setMcpAllowlist.bind(f.store);
+	let writes = 0;
+	f.store.setMcpAllowlist = (...args) => {
+		if (++writes > 1) throw new StoreError("no");
+		return list(...args);
+	};
+	f.store.setConnections = () => {
+		throw new StoreError("Lokkit can't save (ENOSPC).");
+	};
+	assert.deepEqual(await f.approve(), { ok: false, error: "Lokkit can't save (ENOSPC). Lokkit couldn't put back all it had saved before that. Check Connections in Settings." });
+});
+
+test("a server that waits for a key can't be turned on, from the chat or in Settings, until the user types it", async (t) => {
+	const { project, store, actions, state, count } = await fixture(t);
+	store.setConnections({ servers: [{ name: "weather", command: "npx weather", variables: [{ name: "API_KEY", value: "" }] }], everywhere: [] });
+	state.message = { userTurns: 1, text: "turn on weather", given: false };
+	assert.deepEqual(await actions.proposeConnections(project, A, [{ action: "turn_on", name: "weather", ...here }]), { ok: false, error: "weather needs a value for API_KEY first. Only the user can add it, in Settings." });
+	assert.deepEqual(await actions.setConnection(7, project, { name: "weather", scope: "one" }), { ok: false, error: "weather needs a value for API_KEY first. Choose Edit… in its menu." });
+	const input = (value: string) => ({ was: "weather", name: "weather", scope: "one" as const, command: "npx weather", variables: [{ name: "API_KEY", value }] });
+	assert.deepEqual(await actions.saveServer(7, project, input("")), { ok: false, error: "Enter a value for API_KEY.", field: "variables", index: 0 });
+	assert.equal(count("confirm"), 0);
+	state.answers.push(true);
+	assert.deepEqual(await actions.saveServer(7, project, input("KEY-ONE")), { ok: true, name: "weather" });
+	assert.deepEqual(store.snapshot(project).mcpAllowlist, ["weather"]);
 });

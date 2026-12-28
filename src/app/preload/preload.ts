@@ -4,9 +4,9 @@
 // available here).
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 import type {
-	ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
+	AppSetting, AppSettingsResult, AppSettingsView, ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	CommandListResult, CommandRunResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved,
-	FileSearchResult, GitCheckResult, McpAllowlistResult, McpServersResult, OfferResult, OrderCancelResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
+	FileSearchResult, GitCheckResult, ConnectionCardResult, ConnectionResult, ConnectorsResult, McpServersResult, ServerInput, ServerRemoveResult, ServerSaveResult, SignInResult, OfferResult, OrderCancelResult, OutsideLink, ConnectionScope, ProjectSettingsResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, TestCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { CommandName } from "../main/copy.ts";
 import type { RecentProjects } from "../main/opening.ts";
@@ -32,7 +32,7 @@ function pathFor(file: File): string {
 const api = {
 	/** Shows the folder dialog in main. Resolves "elsewhere" when the project opened in another tab. */
 	openProject: (): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open"),
-	/** The saved projects for the open screen, newest first, and the last one's key. */
+	/** The saved projects, newest first, and one's key: this tab's own project, else the last one. For the open screen and Settings. */
 	recentProjects: (): Promise<RecentProjects> => ipcRenderer.invoke("project:recent"),
 	/** Opens a saved project by its key: the page never names a path. */
 	openRecent: (key: string): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open-recent", { key }),
@@ -69,7 +69,7 @@ const api = {
 	startParts: (cli: Cli, parts: MessagePart[], from?: { model?: string; effort?: string }, attachments?: readonly string[]): Promise<SessionResult> =>
 		ipcRenderer.invoke("session:start", { cli, parts, ...(from?.model !== undefined ? { model: from.model, ...(from.effort !== undefined ? { effort: from.effort } : {}) } : {}), ...(attachments?.length ? { attachments: [...attachments] } : {}) }),
 	/** The user's message: at most 64 KiB, not only white space. False when main refused it or the session isn't running. */
-	send: (id: string, text: string, attachments?: readonly string[]): Promise<boolean> =>
+	send: (id: string, text: string, attachments?: readonly string[]): Promise<boolean | SendResult> =>
 		ipcRenderer.invoke("session:send", attachments?.length ? { id, text, attachments: [...attachments] } : { id, text }),
 	/** M11a: a dropped or pasted file's path on this Mac, or "" when it has none (a browser image, say). */
 	pathFor,
@@ -81,6 +81,11 @@ const api = {
 	stop: (id: string): void => ipcRenderer.send("session:stop", { id }),
 	/** Answers the agent's question `questionId`, keyed by question text. False when it was refused. */
 	answer: (id: string, questionId: string, answers: Record<string, string>): Promise<boolean> => ipcRenderer.invoke("session:answer", { id, questionId, answers }),
+	/** Send or Don't send, for the email on the card `emailId`: only yes or no, never the email. False when none is waiting by that id. */
+	/** A connection card's two buttons: the card's id alone. */
+	approveConnections: (id: string): Promise<ConnectionCardResult> => ipcRenderer.invoke("connections:approve", { id }),
+	declineConnections: (id: string): Promise<ConnectionCardResult> => ipcRenderer.invoke("connections:decline", { id }),
+	answerEmail: (id: string, emailId: string, send: boolean): Promise<boolean> => ipcRenderer.invoke("email:answer", { id, emailId, send }),
 	/** M9c: asks this tab's Home what's next, after the user came back. A skip is a refusal saying why. */
 	whatNow: (id: string): Promise<WhatNowResult> => ipcRenderer.invoke("session:what-now", { id }),
 	/** A running session's earlier messages, as chat events; null when it isn't running here. */
@@ -146,14 +151,37 @@ const api = {
 	dismissPlanChange: (buildId: string): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId }),
 	/** Sets up the project's engineering docs, after main's native confirmation lists the files. Sends nothing: main reads the project. */
 	initDocs: (): Promise<DocsInitResult> => ipcRenderer.invoke("docs:init"),
+	/** The whole app's settings (settings.json); with `error`, the start values, because the file couldn't be read. */
+	getSettings: (): Promise<AppSettingsResult> => ipcRenderer.invoke("settings:get"),
+	/** Changes one of them; every tab hears of it through onSettings. */
+	setSetting: ({ name, value }: AppSetting): Promise<AppSettingsResult> => ipcRenderer.invoke("settings:set", { name, value }),
+	onSettings: (callback: (settings: AppSettingsView) => void): (() => void) => subscribe("settings:changed", callback),
+	/** Opens one of Lokkit's fixed links outside it, by its name. Main answers it and has the address. */
+	openLink: (name: OutsideLink): Promise<{ ok: true } | { ok: false; error: string }> => ipcRenderer.invoke("settings:link", { name }),
+	// Settings (ADR-0043): each names one saved project by its key, never a path. It need not be this tab's.
+	/** A project's defaults, away time, setup command, and each agent's saved models. */
+	projectSettings: (key: string): Promise<ProjectSettingsResult> => ipcRenderer.invoke("settings:project", { key }),
+	/** M9a: saves the project's conversation and planner defaults; a role left out is removed. The server checks each against the saved lists. */
+	setDefaults: (key: string, defaults: Defaults): Promise<DefaultsResult> => ipcRenderer.invoke("settings:defaults", { key, defaults }),
 	/** Saves the command run in every new Build worktree, or removes it when empty, after main's native confirmation. */
-	setSetupCommand: (command: string): Promise<SetupCommandResult> => ipcRenderer.invoke("setup-command:set", { command }),
-	/** The user's MCP servers (names, CLIs and commands only) and this project's allowlist. Sends nothing: main reads the project. */
-	getMcpServers: (): Promise<McpServersResult> => ipcRenderer.invoke("mcp-servers:get"),
-	/** Saves the servers this project's sessions may run, after main's native confirmation. */
-	setMcpAllowlist: (names: string[]): Promise<McpAllowlistResult> => ipcRenderer.invoke("mcp-servers:set", { names }),
-	/** M9a: saves the project's Home and planner defaults; a role left out is removed. The server checks each against the saved lists. */
-	setDefaults: (defaults: Defaults): Promise<DefaultsResult> => ipcRenderer.invoke("defaults:set", defaults),
+	setSetupCommand: (key: string, command: string): Promise<SetupCommandResult> => ipcRenderer.invoke("settings:setup-command", { key, command }),
+	/** Saves the command run in a Build's worktree before a merge ordered ahead, or removes it when empty, after main's native confirmation. */
+	setTestCommand: (key: string, command: string): Promise<TestCommandResult> => ipcRenderer.invoke("settings:test-command", { key, command }),
+	/** The user's MCP servers (names, CLIs and commands only) and which are on in the project. */
+	getConnections: (key: string): Promise<McpServersResult> => ipcRenderer.invoke("settings:connections", { key }),
+	/** The user's claude.ai connectors, for every project: names and states. */
+	getConnectors: (): Promise<ConnectorsResult> => ipcRenderer.invoke("settings:connectors"),
+	/** Turns one server on in the project, or off, after main's native confirmation. */
+	setConnection: (key: string, name: string, scope: ConnectionScope): Promise<ConnectionResult> => ipcRenderer.invoke("settings:connection", { key, name, scope }),
+	// The form as typed, keys included: the one definition a page sends. Lokkit checks it, and never sends a value back.
+	/** A web server's browser sign-in, by one agent's own CLI: each sends the server's name and the agent. `serverSignIn` answers once the sign-in has ended. */
+	serverSignInStatus: (name: string, cli: Cli): Promise<SignInResult> => ipcRenderer.invoke("signin:status", { name, cli }),
+	serverSignIn: (name: string, cli: Cli): Promise<SignInResult> => ipcRenderer.invoke("signin:start", { name, cli }),
+	serverSignInOpen: (name: string, cli: Cli): Promise<SignInResult> => ipcRenderer.invoke("signin:open-again", { name, cli }),
+	serverSignInCancel: (name: string, cli: Cli): Promise<SignInResult> => ipcRenderer.invoke("signin:cancel", { name, cli }),
+	serverSignOut: (name: string, cli: Cli): Promise<SignInResult> => ipcRenderer.invoke("signin:out", { name, cli }),
+	saveServer: (key: string, server: ServerInput): Promise<ServerSaveResult> => ipcRenderer.invoke("settings:server-save", { key, ...server }),
+	removeServer: (key: string, name: string): Promise<ServerRemoveResult> => ipcRenderer.invoke("settings:server-remove", { key, name }),
 	/** M10a: stops a confirmed merge, or the docs setup, from waiting for the checkout. Nothing has changed yet; true if a wait was canceled. */
 	cancelMergeWait: (buildId: string): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { build: buildId }),
 	cancelDocsWait: (): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { docs: true }),
@@ -179,7 +207,7 @@ const api = {
 	listCommands: (id: string): Promise<CommandListResult> => ipcRenderer.invoke("commands:list", { id }),
 	/** M11c: runs one of them natively, once; the server checks the session, its state and the arguments again. */
 	runCommand: (id: string, command: string, args: Record<string, string>): Promise<CommandRunResult> => ipcRenderer.invoke("commands:run", { id, command, args: { ...args } }),
-	/** M11c: the user's snippets: names, revisions and sizes, and the files not loaded. */
+	/** M11c: the user's snippets: names, revisions, sizes and how each starts, and the files not loaded. */
 	listSnippets: (): Promise<SnippetListResult> => ipcRenderer.invoke("snippets:list"),
 	/** M11c: one snippet's text, read fresh, with its revision. */
 	readSnippet: (name: string): Promise<SnippetRead> => ipcRenderer.invoke("snippets:read", { name }),

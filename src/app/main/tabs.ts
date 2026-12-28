@@ -10,7 +10,7 @@ export type TabState = "" | "needs" | "working" | "finished";
 export type NoteKind = "working" | "needs";
 
 /** A tab's page before it reports: nothing running, waiting or unseen. */
-export const QUIET: TabReport = { needs: 0, failed: 0, working: false, agents: [], welcome: false };
+export const QUIET: TabReport = { needs: 0, failed: 0, working: false, agents: [], welcome: false, settings: false };
 
 /** A saved project from the server, its path in full (main expands "~"). */
 export interface Recent {
@@ -74,8 +74,28 @@ export interface TabCalls<V> {
 	ownerClosed(id: number, final: boolean): void;
 	/** The notifier forgets the project's return. */
 	forget(path: string): void;
+	/** The tab's page closes its Settings, unless it holds unsaved edits: then it asks. */
+	closeSettings(id: number): void;
 	/** Takes the view out of the window and closes its page, which outlives the view otherwise. */
 	closeView(view: V): void;
+}
+
+/** Keep the Mac awake: one blocker at most, held only while it's wanted. main.ts passes Electron's in. */
+export class KeepAwake {
+	readonly #calls: { start(): number; stop(id: number): void };
+	#held: number | undefined;
+
+	constructor(calls: { start(): number; stop(id: number): void }) {
+		this.#calls = calls;
+	}
+
+	update(wanted: boolean): void {
+		if (wanted) this.#held ??= this.#calls.start();
+		else if (this.#held !== undefined) {
+			this.#calls.stop(this.#held);
+			this.#held = undefined;
+		}
+	}
 }
 
 export class Tabs<V> {
@@ -94,6 +114,17 @@ export class Tabs<V> {
 	/** Every tab, open or closed. */
 	all(): readonly Tab<V>[] {
 		return this.#tabs;
+	}
+
+	/** Whether an agent works in any tab, open or closed. */
+	working(): boolean {
+		return this.#tabs.some((t) => t.report.working);
+	}
+
+	/** Its page crashed, which ended its sessions: nothing works there now, and no page is left to say so. */
+	crashed(id: number): void {
+		const tab = this.get(id);
+		if (tab) tab.report = { ...tab.report, working: false, agents: [] };
 	}
 
 	/** The open tabs, in strip order. */
@@ -131,26 +162,33 @@ export class Tabs<V> {
 		return tab;
 	}
 
-	/** Selects the tab; a closed one comes back, at the end of the strip. */
+	/** Selects the tab; a closed one comes back, at the end of the strip. Settings closes in the tab being left. */
 	select(id: number): Tab<V> | undefined {
 		const tab = this.get(id);
 		if (!tab) return undefined;
+		const left = this.selected();
+		if (left && left !== tab) this.closeSettings(left);
 		this.#show(tab);
 		this.#selected = id;
-		if (this.#shown) this.#look(tab);
+		if (this.inView(tab)) this.#look(tab);
 		return tab;
+	}
+
+	/** Closes the tab's Settings, if it is open. For a pick of the selected tab; `select` covers the one being left. */
+	closeSettings(tab: Tab<V>): void {
+		if (tab.report.settings) this.#calls.closeSettings(tab.id);
 	}
 
 	/** The window was shown or hidden; showing it is looking at the selected tab. */
 	setShown(shown: boolean): void {
 		this.#shown = shown;
 		const tab = this.selected();
-		if (shown && tab) this.#look(tab);
+		if (tab && this.inView(tab)) this.#look(tab);
 	}
 
-	/** In view: selected, in a shown window. */
+	/** In view: selected, in a shown window, with no Settings over it. */
 	inView(tab: Tab<V>): boolean {
-		return this.#shown && tab.open && tab.id === this.#selected;
+		return this.#shown && tab.open && tab.id === this.#selected && !tab.report.settings;
 	}
 
 	/** What the tab shows: nothing in view; else "Needs you", working, "Finished", in that order. */
@@ -184,7 +222,7 @@ export class Tabs<V> {
 		if (!this.inView(tab)) {
 			if (ended && report.needs === 0) tab.finished = true;
 			if (failed) tab.unseenError = true;
-		}
+		} else if (prev.settings) this.#look(tab);
 		if (tab.open || !(ended || failed || report.needs > prev.needs)) return undefined;
 		this.#show(tab);
 		tab.back = true;
@@ -276,7 +314,6 @@ export class Tabs<V> {
 
 	/** After the tab at `at` in `strip` leaves: the one to its right, or else its left; none left, an "Open a project" tab. */
 	#selectNext(strip: Tab<V>[], at: number): void {
-		this.#selected = undefined;
 		const next = at < 0 ? this.strip()[0] : strip[at + 1] ?? strip[at - 1];
 		if (next) this.select(next.id);
 		else if (!this.strip().length) this.select(this.add(null).id);

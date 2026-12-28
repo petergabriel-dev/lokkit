@@ -464,7 +464,7 @@ Skills, Lokkit objects (plans, conversations, Builds) and Lokkit's own actions, 
 
 - Kinds: "skill", "plan", "conversation", "Build". Sources: "Lokkit", "personal", "project". State: "unavailable".
 - `@` groups: "Files", "Folders", "Plans", "Conversations", "Builds". `/` groups: "Skills", "Actions".
-- Actions, in this order, each only where it is available: "Attach Files…", "Show Plans and Notes", "Defaults…", "Build Setup Command…", "MCP Servers…". The labels are the menu's own (`main.ts`), so a pick and the menu item read the same.
+- Actions, in this order, each only where it is available: "Attach Files…", "Show Plans and Notes", "Defaults…", "Build Setup Command…", "Connections…" (called "MCP Servers…" until 2026-12-28). The last three open their [Settings](Settings.md) sections.
 - "Nothing matches." (`@`); "No skills or actions match." (`/`); "More match. Keep typing."; the M11a not-a-repository line, under Files only, with the other groups still listed.
 - Announced: "<n> matches" (one: "1 match"); "<n> skills and actions".
 - "<name> isn't available to <agent>. Remove it or pick it again to send."
@@ -498,7 +498,7 @@ The Composer's field becomes a multiline textbox that holds text and pills, in t
 An object pill's button opens its snapshot, exactly as the agent will get it.
 
 - **File path:** `src/app/renderer/Chat.tsx` (new `SnapshotPreview`), `app.css`.
-- **Base component:** the dialogs' native `<dialog>` with `showModal()` (DefaultsDialog's pattern): the modal pane over `--scrim`, Close a Button.
+- **Base component:** the dialogs' native `<dialog>` with `showModal()` ([the dialog shell](../README.md#direction-clear-glass)): the modal pane over `--scrim`, Close a Button.
 - **Design delta:** new.
 - **Props/types:** `SnapshotPreview { snapshot: { kind; name; summary; at; shortened }; onClose() }`.
 - **Variants:** whole; shortened ("Shortened to fit." under the summary).
@@ -544,13 +544,13 @@ The active agent's own commands and the user's snippets, picked from `/` in the 
 - **A shared name never picks itself:** when the option that would be active first shares its name with another option (a snippet "review" and a skill "review"), the list opens with no active option and Enter neither picks nor sends: the user moves with ↑ or ↓, or clicks. An answer that arrives later and makes the active option's name shared clears it the same way, unless the user moved to it.
 - **Commands only where they can run:** the Commands group is listed only for a live session that is idle, with the commands task 2 found eligible for its agent and mode. While the agent works, the group shows one line, "Commands run when <agent> is idle.", and no options. The bare composer has no session, so no Commands group.
 - **Lokkit's words, not the agent's:** a command's label is "/<name>" and its detail is Lokkit's own one-line description from the inventory; an agent's listing text is never shown as a command's description.
-- **Save as Snippet takes text only:** the selection in the field, or the whole draft when nothing is selected, minus pills (an object's or a skill's pill is left out) and attachments. It opens the SnippetsDialog's editor with that text and leaves the draft as it was.
+- **Save as Snippet takes text only:** the selection in the field, or the whole draft when nothing is selected, minus pills (an object's or a skill's pill is left out) and attachments. It opens a new snippet in [Settings](Settings.md#snippets) with that text and leaves the draft as it was.
 - **Motion:** none, including under `prefers-reduced-motion`.
 
 **Copy:**
 
 - Groups: "Snippets", "Claude Code commands" or "Codex commands", "Skills", "Actions". Details: a snippet "snippet"; a command its description; skills and actions as M11b.
-- A new action, last in Actions where the SnippetsDialog can open: "Save as Snippet…". File menu: "Snippets…" and "Save as Snippet…" (⌥⌘S), after "Attach Files…".
+- A new action, last in Actions where [Settings](Settings.md#snippets) can open: "Save as Snippet…". File menu: "Save as Snippet…" (⌥⌘S), after "Attach Files…".
 - Per group, under its heading, not an option: "Loading…"; "Couldn't list snippets."; "Couldn't list <agent>'s commands."; "Commands run when <agent> is idle." While a group is loading and there is nothing to pick, Enter does nothing; once every group has answered, Enter sends text that matches nothing, as before.
 - "No snippets, commands, skills or actions match."; "More match. Keep typing." as M11b.
 - Shared name, announced and shown as the list's last line: "<n> items are named <name>. Choose one with ↑ or ↓."
@@ -598,7 +598,7 @@ The active agent's own commands and the user's snippets, picked from `/` in the 
 A command that takes arguments asks for them before it runs.
 
 - **File path:** `src/app/renderer/Chat.tsx` (new `CommandPrompt`), `app.css`.
-- **Base component:** the dialogs' native `<dialog>` with `showModal()` (DefaultsDialog's pattern and its M10d look); its fields the strong field (`.dialog-input`); Run the primary Button, Cancel a Button.
+- **Base component:** the dialogs' native `<dialog>` with `showModal()` ([the dialog shell](../README.md#direction-clear-glass)); its fields the strong field (`.dialog-input`); Run the primary Button, Cancel a Button.
 - **Design delta:** new.
 - **Props/types:** `CommandPrompt { command: { name; agent; description; args: { key; label; help?; kind: "text" | "choice"; choices?: { value; label }[]; required: boolean; max: number }[] }; onRun(values): Promise<string | undefined>; onCancel() }`; `onRun` resolves to the server's refusal, if any.
 - **Variants:** text arguments; a choice (a native select, the Composer's picker look); both.
@@ -1005,3 +1005,14 @@ Frozen in the chat previews plan (`p-8585ba6d6720`), task 2 (2026-12-27), for ta
 - **Motion:** none, and no scroll jump; nothing to reduce under `prefers-reduced-motion`.
 - **Accessibility:** the view never moves away from the row the user just opened. The "needs you ↓" marker is unchanged.
 - **Verification viewports:** 900×600 and 1280×800.
+
+## Settings and connections (2026-12-28)
+
+Frozen in the Settings plan (`p-e5c8ea570120`), task 2 (2026-12-28). Everything not named here stays as above.
+
+- **Three new rows,** specified in [ApprovalCards](ApprovalCards.md): the EmailCard (step 5), the ConnectionCard (step 6) and the SignInLine (step 7), plus the "Settings not changed" line (step 6). Each is a chat event of its own, with every label Lokkit's.
+- **They sit** in the order they arrived, as wide as the transcript's column. A saved transcript draws them without buttons.
+- **Needs you:** a waiting card makes the conversation's status `waiting`, as an open question does. The status region says once "An email is waiting for you" or "A settings change is waiting for you". The two lines don't count and say themselves once as a `status`.
+- **A failed test command** (step 3): a command row with "failed", whose line is the project's test command and whose block is the end of its output: plain text, at most 4 KB, opened as any command's output ([Chat previews](#chat-previews-2026-12-27)).
+- **The `/` list's actions:** "MCP Servers…" becomes "Connections…". Defaults…, Connections… and Build Setup Command… open their [Settings](Settings.md) sections, and Save as Snippet… opens a new snippet there.
+- **A refused restart** (step 4): when Lokkit can't restart the agent to apply a change, the message stays in the Composer and the reason shows as the Composer's error does.

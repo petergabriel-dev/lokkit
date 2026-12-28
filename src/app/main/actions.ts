@@ -1,42 +1,51 @@
 // The user's Build actions: approve, resume, review, request changes, merge, discard, a plan change's
-// delivery, approval and dismissal, saving the setup command and the MCP allowlist, and setting up the engineering docs. `main.ts` calls them from its IPC handlers, always for the sender window's own
+// delivery, approval and dismissal, saving the setup command and the MCP servers, and setting up the engineering docs. `main.ts` calls them from its IPC handlers, always for the sender window's own
 // project. No Electron here, so tests drive every path with a fake confirmation.
 //
 // Invariants 1 and 10: starting, merging and discarding a Build, switching it to a revised plan, and
-// saving the setup command or the MCP allowlist each happen only after `confirm` resolves true, and so does docs setup,
+// saving the setup command, the test command or a wider choice of MCP servers each happen only after `confirm` resolves true, and so does docs setup,
 // which is invariant 4's second exception: the one commit Lokkit makes on the user's branch outside a merge. `main.ts` answers it from a
 // native dialog whose text is built in policy.ts from this process's own data. Nothing else in the app
-// calls Builds.start, merge, discard or switchPlan, or Store.setSetupCommand or setMcpAllowlist (a test checks). Every
+// calls Builds.start, merge, discard or switchPlan, or Store.setSetupCommand, setTestCommand, setMcpAllowlist,
+// setConnections or setConnectors (a test checks). Every
 // answer is a result: nothing throws.
 //
 // ADR-0042: the one other way to start or merge a Build is the user's order. `approveOrdered` and `mergeOrdered` run
 // only for an open order the user's own message gave (orders.ts), with no dialog: the order is the user's yes. Each
 // checks the order is still open just before `builds.start` or `builds.merge`, which re-run every check of their own.
+import { createHash } from "node:crypto";
+import { basename } from "node:path";
 import { applyInit, planInit, type InitPlan } from "../../docs/docs.ts";
 import { SPOKE_FILES } from "../../docs/format.ts";
 import type { Builds } from "./builds.ts";
 import type { Git } from "./git.ts";
 import { mergedNotice, startedNotice, type Orders } from "./orders.ts";
 import {
-	approveConfirmation, discardConfirmation, docsInitConfirmation, isMcpAllowlist, MAX_MCP_ALLOWLIST, mcpConfirmation, mcpServerViews, mergeConfirmation, revisionConfirmation, setupConfirmation,
-	type Cli, type McpAllowlistResult, type McpServerView,
+	approveConfirmation, CLI_NAMES, connectionChange, connectorError, discardConfirmation, docsInitConfirmation, CONNECTIONS_STALE, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, missingValues, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, seen as visible, serverViews, setupConfirmation, shownError, shownName, showsEmail, testConfirmation, unnamedChange,
+	type AddedServer, type Cli, type ConnectionCardResult, type ConnectionChange, type ConnectionRequest, type ConnectionResult, type ConnectionScope, type Connector, type ConnectorRow, type ListedConnector, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult,
 	type ActionResult, type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DocsInitResult, type DiscardResult, type DismissResult, type MergeResult, type ReviewResult,
-	type RevisionResult, type SessionResult, type SetupCommandResult,
+	type RevisionResult, type SessionResult, type SetupCommandResult, type TestCommandResult,
 } from "./policy.ts";
 import type { BuildTarget, Sessions } from "./sessions.ts";
-import { lastRecorded, MAX_SETUP_COMMAND, StoreError, type BuildRecord, type OrderRecord, type Store } from "./store.ts";
+import { commandError, lastRecorded, StoreError, type BuildRecord, type Connections, type OrderRecord, type Store } from "./store.ts";
 
 export interface ActionsOptions {
 	store: Store;
-	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "merge" | "discard"
+	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard"
 		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
-	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "waitForCheckout" | "postNotice" | "postAgentNote">;
+	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests">;
 	/** ADR-0042: what's in flight, and stopping an order with its notice. */
-	orders: Pick<Orders, "fly" | "landed" | "acted" | "stop">;
+	orders: Pick<Orders, "fly" | "landed" | "acted" | "stop" | "testing" | "tested">;
 	/** Docs setup's reads, and its one commit. */
 	git: Pick<Git, "repoState" | "untracked" | "commitPaths">;
 	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
 	confirm(owner: number, confirmation: Confirmation): Promise<boolean>;
+	/** A typed key's encrypted text, from the Electron process. The key itself is never kept. */
+	encrypt(text: string): Promise<{ ok: true; encrypted: string } | { ok: false; error: string }>;
+	/** Signs every agent out of a server that is being removed. Answers those it couldn't sign out. */
+	signOut(name: string): Promise<Cli[]>;
+	/** Whether this agent is known to need the user's sign-in to it. Starts nothing. */
+	signInNeeded(name: string, cli: Cli): boolean;
 }
 
 const CANCELED = { ok: false, error: "Canceled.", canceled: true } as const;
@@ -45,10 +54,166 @@ const DOCS_CHANGED = "The project's files changed while the confirmation was ope
 const REVISION_CHANGED = "The revision or the Build changed while the confirmation was open, so nothing was switched. Read the revision again.";
 const NO_ORDER = "There's no open order from the user for that. Ask the user, and take their order with take_order first.";
 const IN_FLIGHT = "Lokkit is already acting on that order.";
-const MCP_CHANGED = "Your MCP servers or this project's list changed while the confirmation was open, so nothing was saved. Open MCP Servers again.";
+const TESTING = "Lokkit is running the tests in this Build. Wait until they finish, or cancel the order, then resume it.";
+const MCP_CHANGED = "Your MCP servers changed while the confirmation was open, so nothing was saved. Try again.";
+
+/** What the user's own agents' settings hold now. */
+type Found = Awaited<ReturnType<Sessions["userMcpServers"]>>;
+/** Which servers are on where: each saved project's own list, and the one for all projects. */
+interface Lists { lists: readonly { path: string; names: readonly string[] }[]; everywhere: string[] }
+interface Now extends Connections, Lists { found: Found; views: McpServerView[] }
+/** Every list a change can touch, saved together. */
+interface Saved { servers: Connections & Lists; connectors: ConnectorLists }
+interface Refusal { error: string; field?: ServerField; index?: number }
+/** What a change would save, what the user must agree to first, the definition it was worked out from, and what to do once they agreed, before the save. */
+type Change = Refusal | { next: Connections & Lists; confirm?: Confirmation; seen: unknown; first?: () => Promise<void> };
+/** An agent signs in to it in the browser, if it asks: at a web address, with no token. */
+const signsInTo = (server: AddedServer): boolean => "url" in server && server.token === undefined;
+
+const listOf = ({ lists }: Lists, project: string): readonly string[] => lists.find((l) => l.path === project)?.names ?? [];
+/** Where a server runs: everywhere, or in these projects. */
+const places = ({ lists, everywhere }: Lists, name: string): "all" | string[] => everywhere.includes(name) ? "all" : lists.filter((l) => l.names.includes(name)).map((l) => l.path);
+const shownPlaces = (where: "all" | string[]): "all" | string[] => where === "all" ? where : where.map((path) => basename(path));
+/** Where it runs after a change and didn't before. */
+const wider = (before: "all" | string[], after: "all" | string[]): "all" | string[] =>
+	before === "all" ? [] : after === "all" ? "all" : after.filter((path) => !before.includes(path));
+
+/** The lists with one server off, on in one project, or on in all of them. "All" leaves the project lists alone, so turning it off brings them back. */
+function placed<T extends Lists>(now: T, project: string, name: string, scope: ConnectionScope): T {
+	const everywhere = now.everywhere.filter((n) => n !== name);
+	if (scope === "all") return { ...now, everywhere: [...everywhere, name] };
+	const names = listOf(now, project).filter((n) => n !== name);
+	return { ...now, everywhere, lists: [{ path: project, names: scope === "one" ? [...names, name].sort() : names }, ...now.lists.filter((l) => l.path !== project)] };
+}
+
+/** The lists with a server's name changed wherever it is on, or taken out of all of them. */
+function renamedIn<T extends Lists>(now: T, name: string, to?: string): T {
+	const swap = (names: readonly string[]) => names.includes(name) ? [...new Set([...names.filter((n) => n !== name), ...(to !== undefined ? [to] : [])])].sort() : [...names];
+	return { ...now, everywhere: swap(now.everywhere), lists: now.lists.map(({ path, names }) => ({ path, names: swap(names) })) };
+}
+
+function tooMany({ lists, everywhere }: Lists): Refusal | undefined {
+	const error = (where: string) => ({ error: `At most ${MAX_MCP_ALLOWLIST} servers can be on ${where}. Turn one off first.` });
+	return everywhere.length > MAX_MCP_ALLOWLIST ? error("for all projects") : lists.some((l) => l.names.length > MAX_MCP_ALLOWLIST) ? error("in one project") : undefined;
+}
+
+/** A server's whole definition as Lokkit reads it, arguments and all: compared around the dialog, and never shown, logged or sent on. */
+const definition = ({ servers, found }: Now, name: string): unknown =>
+	servers.find((s) => s.name === name) ?? [Object.hasOwn(found.claude, name) ? found.claude[name] : null, found.codex.filter((s) => s.name === name)];
+
+type ConnectorLists = ReturnType<Store["connectorLists"]>;
+const connectorsOf = ({ lists }: ConnectorLists, project: string): readonly Connector[] => lists.find((l) => l.path === project)?.connectors ?? [];
+/** The same lists as names, for places. */
+const connectorNames = ({ everywhere, lists }: ConnectorLists): Lists => ({ everywhere: everywhere.map((c) => c.name), lists: lists.map((l) => ({ path: l.path, names: l.connectors.map((c) => c.name) })) });
+
+/**
+ * The connectors' lists with one off, on in one project, or on in all; or why not. Its address and id are the server's own,
+ * from its last list of the account (`listed`); one already on here keeps those it has, so it can be narrowed when the
+ * account no longer lists it.
+ */
+function placedConnector({ everywhere, lists }: ConnectorLists, project: string, name: string, scope: ConnectionScope, listed: ListedConnector | undefined): Refusal | ConnectorLists {
+	const own = connectorsOf({ everywhere, lists }, project);
+	const forAll = everywhere.find((c) => c.name === name);
+	const here = scope === "all" ? forAll : forAll ?? own.find((c) => c.name === name);
+	if (scope !== "off" && !here && listed?.needsSignIn !== false) {
+		return { error: listed ? `Sign in to ${name} on claude.ai first.` : `Lokkit can't find ${name} in your claude.ai account now.` };
+	}
+	const connector = here ?? (listed && { name, url: listed.url, id: listed.id });
+	const error = connector && scope !== "off" ? connectorError(connector) : undefined;
+	if (error !== undefined) return { error };
+	const without = (list: readonly Connector[]) => list.filter((c) => c.name !== name);
+	const mine = scope === "one" ? [...without(own), connector!] : scope === "off" ? without(own) : [...own];
+	const all = scope === "all" ? [...without(everywhere), connector!] : without(everywhere);
+	const full = mine.length > MAX_CONNECTORS ? "in one project" : all.length > MAX_CONNECTORS ? "for all projects" : undefined;
+	if (full) return { error: `At most ${MAX_CONNECTORS} connectors can be on ${full}. Turn one off first.` };
+	return { everywhere: all, lists: [{ path: project, connectors: mine }, ...lists.filter((l) => l.path !== project)] };
+}
+
+/** What a proposed change would save, and its card's rows. */
+interface Planned { rows: ConnectionChange[]; servers: Now; connectors: ConnectorLists; seen: string }
+
+/**
+ * A proposed list of changes worked out, one after the other, from what is saved now: all of it, or why one can't be done.
+ * Pure. Each row says all that its change does: one that would do more, less or nothing is refused.
+ */
+function planned(project: string, changes: readonly ConnectionRequest[], now: Now, connectorsNow: ConnectorLists, listed: ReadonlyMap<string, ListedConnector | undefined>): Refusal | Planned {
+	let servers = now;
+	let connectors = connectorsNow;
+	const rows: ConnectionChange[] = [];
+	const seen: unknown[] = [];
+	for (const change of changes) {
+		const { action, name } = change;
+		const shown = shownName(name);
+		const isConnector = isConnectorName(name);
+		const all = action === "remove" || change.where === "all_projects";
+		const scope = all ? "all" : "one";
+		const on = places(isConnector ? connectorNames(connectorsNow) : now, name);
+		let view: McpServerView | undefined;
+		if (action === "turn_on") {
+			if (on === "all" || (!all && on.includes(project))) return { error: `${shown} is already on ${on === "all" ? "in all projects" : "in this project"}.` };
+			if (isConnector) {
+				const next = placedConnector(connectors, project, name, scope, listed.get(name));
+				if ("error" in next) return next;
+				connectors = next;
+			} else {
+				view = now.views.find((v) => v.name === name);
+				if (!view) return { error: `Lokkit can't find a server named ${name} now. To add one, pass its command or address.` };
+				const hidden = shownError(view.command, "A command");
+				if (hidden) return { error: `Lokkit can't show what ${name} runs, so it stays off. ${hidden}` };
+				const missing = missingValues(view);
+				if (missing.length) return { error: `${name} needs a value for ${missing.join(", ")} first. Only the user can add it, in Settings.` };
+				servers = placed(servers, project, name, scope);
+			}
+		} else if (action === "turn_off") {
+			if (!all && on === "all") return { error: `${shown} is on in all projects, so it can't be turned off in this one alone. Ask the user whether to turn it off in all projects.` };
+			if (all ? on.length === 0 : !on.includes(project)) return { error: `${shown} is already off ${all ? "in all projects" : "in this project"}.` };
+			// In all projects means each project's own list too: the switch in Settings would leave those on.
+			if (isConnector) {
+				const without = (list: readonly Connector[]) => list.filter((c) => c.name !== name);
+				connectors = all ? { everywhere: without(connectors.everywhere), lists: connectors.lists.map((l) => ({ ...l, connectors: without(l.connectors) })) } : placedConnector(connectors, project, name, "off", undefined) as ConnectorLists;
+			} else servers = all ? renamedIn(servers, name) : placed(servers, project, name, "off");
+		} else if (isConnector) {
+			return { error: action === "add" ? `${shown} is a claude.ai connector: the user adds it on claude.ai, and Lokkit can then turn it on.` : `${shown} is a claude.ai connector, so Lokkit can't remove it. Turn it off instead.` };
+		} else if (action === "add") {
+			const input = { name, was: null, scope, ..."address" in change ? { url: change.address, token: "" } : { command: change.command, variables: change.variables.map((v) => ({ name: v, value: "" })) } } as const;
+			const bad = serverInputError(input);
+			if (bad) return { error: `Lokkit can't add ${name}. ${bad.error}` };
+			if (now.views.some((v) => v.name === name)) return { error: `There's already a server named ${name}.` };
+			if (servers.servers.length >= MAX_ADDED_SERVERS) return { error: `At most ${MAX_ADDED_SERVERS} servers can be added in Lokkit. Remove one first.` };
+			const address = "url" in input ? serverAddress(input.url, false) : undefined;
+			if (address && "error" in address) return { error: address.error };
+			const server: AddedServer = address ? { name, url: address.url } : { name, command: (input as { command: string }).command.trim(), variables: [...(input as { variables: { name: string; value: string }[] }).variables] };
+			view = serverViews({}, [], [server])[0]!;
+			// Nowhere first: a list may still name a server that is gone, and the row says only where this one is turned on.
+			servers = { ...renamedIn(servers, name), servers: [...servers.servers, server] };
+			// One that needs a key is added and stays off: the user types its value in Settings (D4).
+			if ("url" in server || !server.variables.length) servers = placed(servers, project, name, scope);
+		} else {
+			if (!now.servers.some((s) => s.name === name)) {
+				return { error: now.views.some((v) => v.name === name) ? `${name} is in the user's own agent settings, not added in Lokkit, so only the user can remove it, there. Lokkit can turn it off.` : `There's no server named ${name} added in Lokkit now.` };
+			}
+			servers = renamedIn({ ...servers, servers: servers.servers.filter((s) => s.name !== name) }, name);
+		}
+		const full = tooMany(servers);
+		if (full) return full;
+		rows.push(connectionChange(change, all ? "All projects" : visible(basename(project)), action === "remove" ? now.views.find((v) => v.name === name) : view));
+		const account = listed.get(name);
+		seen.push([on, isConnector ? [account && [account.url, account.id], connectorsNow.everywhere.filter((c) => c.name === name), connectorsNow.lists.flatMap((l) => l.connectors.filter((c) => c.name === name))] : definition(now, name)]);
+	}
+	return { rows, servers, connectors, seen: createHash("sha256").update(JSON.stringify([rows, seen])).digest("hex") };
+}
+
+/** Settings' words for where something is on, and what is wrong with it, as the connections tool answers them. */
+const ON = { off: "off", one: "this_project", all: "all_projects" } as const;
+const SERVER_PROBLEM = { start: "It didn't start. Lokkit tries again with the user's next message.", key: "Lokkit can't read its key. The user can enter it again in Settings." } as const;
+const SIGN_IN_PROBLEM = "It needs sign-in. Only the user can do that, in Settings.";
+const CARD_CLOSED = "This card takes no answer any more, so nothing was changed.";
+const ONE_CARD = "This message already gave a card. One message gives one: wait for the user's next message.";
 
 export class BuildActions {
 	readonly #o: ActionsOptions;
+	/** Builds whose worktree the test command has: no session opens there (invariant 5). */
+	readonly #testing = new Set<string>();
 
 	constructor(options: ActionsOptions) {
 		this.#o = options;
@@ -91,6 +256,7 @@ export class BuildActions {
 	resume(owner: number, project: string, { buildId, message }: { buildId: string; message?: string }): Promise<SessionResult> {
 		return answer<SessionResult>(() => {
 			const { build, target } = this.#target(project, buildId);
+			if (this.#testing.has(buildId)) return { ok: false, error: TESTING };
 			const kick = build.pendingChange ? "changes" : "resume";
 			return message === undefined ? this.#o.sessions.resumeBuild(owner, project, target, kick) : this.#o.sessions.resumeBuild(owner, project, target, kick, message);
 		});
@@ -189,7 +355,8 @@ export class BuildActions {
 
 	/**
 	 * merge_build: merges the plan's Build at `checked` on the user's order, with no dialog. An order that holds
-	 * the Build's commit merges only that commit; one given ahead needs passed tests and no unverified task.
+	 * the Build's commit merges only that commit; one given ahead needs passed tests and no unverified task. With a
+	 * test command, Lokkit runs those tests itself, behind the answer, and `tests` says nothing.
 	 * Answers once the preflight passes; the merge waits for the checkout behind the answer, as a Merge does.
 	 */
 	mergeOrdered(owner: number, project: string, sessionId: string, planId: string, { checked, tests, note }: { checked: string; tests: "passed" | "none"; note: string }): Promise<OrderedResult> {
@@ -200,6 +367,7 @@ export class BuildActions {
 			const order = build && (state.orders ?? []).find((o) => o.conversation === sessionId && o.state === "open" && o.merge && o.buildId === build.id);
 			if (!build || !order) return { ok: false, error: NO_ORDER };
 			if (!orders.fly(order.id)) return { ok: false, error: IN_FLIGHT };
+			const command = order.head === undefined ? state.testCommand : undefined;
 			let handed = false;
 			try {
 				if (order.head !== undefined && checked !== order.head) {
@@ -207,7 +375,7 @@ export class BuildActions {
 				}
 				if (order.head === undefined) {
 					// D2 and D3: an order given ahead merges only code whose tests passed and whose every task was checked.
-					if (tests !== "passed") return this.#stopped(project, order, "The tests didn't pass or couldn't run");
+					if (command === undefined && tests !== "passed") return this.#stopped(project, order, "The tests didn't pass or couldn't run");
 					if ([...build.ticks, ...build.followUps].some((c) => c.unverified)) return this.#stopped(project, order, "A task was committed unverified");
 				}
 				// A wrong commit, or a Build not finished yet, only refuses the call: the order stays open.
@@ -219,16 +387,18 @@ export class BuildActions {
 				if (!shown.ok) return this.#stopped(project, order, shown.error);
 				handed = true;
 				orders.acted(order.id);
-				void this.#mergeOrdered(owner, project, order, build, checked, note).finally(() => orders.landed(order.id));
-				return { ok: true, text: "Lokkit is merging it." };
+				void this.#mergeOrdered(owner, project, order, build, checked, note, command).finally(() => orders.landed(order.id));
+				return { ok: true, text: command === undefined ? "Lokkit is merging it." : "Lokkit is running the tests, then merging it." };
 			} finally {
 				if (!handed) orders.landed(order.id);
 			}
 		});
 	}
 
-	async #mergeOrdered(owner: number, project: string, order: OrderRecord, build: BuildRecord, checked: string, note: string): Promise<void> {
+	async #mergeOrdered(owner: number, project: string, order: OrderRecord, build: BuildRecord, checked: string, note: string, command: string | undefined): Promise<void> {
 		const { store, builds, sessions, orders } = this.#o;
+		// Before the wait, so the checkout stays free while the tests run.
+		if (command !== undefined && !await this.#testsPass(project, order, build, checked, command)) return;
 		// Nothing back: the user canceled the wait (api.ts cancels the order), the user's own Merge of this Build is
 		// already waiting (it goes on), or the window closed (the order stays open). Each merges nothing here.
 		const release = await sessions.waitForCheckout(project, { build: build.id }, owner);
@@ -250,6 +420,43 @@ export class BuildActions {
 			orders.stop(project, order.id, reasonLine(error instanceof Error ? error.message : String(error)));
 		} finally {
 			release();
+		}
+	}
+
+	/**
+	 * Runs the test command on the commit the conversation checked. True only for exit code 0 on an order that is still
+	 * open and a Build still at that commit; anything else ends here, and stops an order that is still open. Lokkit
+	 * quitting leaves it open: the conversation is asked again once it's opened.
+	 */
+	async #testsPass(project: string, order: OrderRecord, build: BuildRecord, checked: string, command: string): Promise<boolean> {
+		const { store, builds, sessions, orders } = this.#o;
+		this.#testing.add(build.id);
+		try {
+			const signal = orders.testing(project, order.id, build.id, checked);
+			// One writer per worktree (invariant 5): the agent is gone before Lokkit's command runs there.
+			await sessions.endBuild(build.thread);
+			const run = await builds.runTests(project, build.id, checked, command, signal);
+			if (run.how === "quit" || !this.#stillOpen(project, order.id)) return false;
+			if (run.how === "failed") {
+				if (run.tail) sessions.postFailedTests(order.conversation, command, run.tail);
+				orders.stop(project, order.id, reasonLine(run.reason));
+				return false;
+			}
+			if (lastRecorded(store.tracker(project, build.id).build) !== checked) {
+				orders.stop(project, order.id, "The Build changed while Lokkit ran the tests");
+				return false;
+			}
+			if (run.how === "stopped") {
+				orders.stop(project, order.id, "The tests were stopped before they finished");
+				return false;
+			}
+			orders.tested(project, order.id);
+			return true;
+		} catch (error) {
+			orders.stop(project, order.id, reasonLine(error instanceof Error ? error.message : String(error)));
+			return false;
+		} finally {
+			this.#testing.delete(build.id);
 		}
 	}
 
@@ -390,9 +597,8 @@ export class BuildActions {
 			const { store, confirm } = this.#o;
 			const clean = command.trim();
 			// The store's rule, checked before the dialog: its text must be the one line that would be saved.
-			if (clean.length > MAX_SETUP_COMMAND || /[\u0000-\u001F\u007F]/.test(clean) || !clean.isWellFormed()) {
-				return { ok: false, error: `A setup command is one line of at most ${MAX_SETUP_COMMAND} characters.` };
-			}
+			const error = commandError("setupCommand", clean);
+			if (error !== undefined) return { ok: false, error };
 			const current = store.snapshot(project).setupCommand;
 			if ((current ?? "") === clean) return { ok: true, ...(current !== undefined ? { setupCommand: current } : {}) };
 			if (!await confirm(owner, setupConfirmation(clean))) return CANCELED;
@@ -401,37 +607,323 @@ export class BuildActions {
 		});
 	}
 
-	/**
-	 * Saves the project's MCP allowlist (row 43): the user-level servers its sessions may run outside
-	 * the sandbox, in every mode. Read, confirm, read again: the user's servers and the project's list
-	 * are read before the dialog and again after it, and nothing is saved if either changed.
-	 */
-	setMcpAllowlist(owner: number, project: string, names: readonly string[]): Promise<McpAllowlistResult> {
-		return answer<McpAllowlistResult>(async () => {
-			const { store, sessions, confirm } = this.#o;
-			if (!isMcpAllowlist(names)) return { ok: false, error: `Pick at most ${MAX_MCP_ALLOWLIST} different MCP servers by name.` };
-			const wanted = [...names].sort();
-			const read = async () => {
-				const { claude, codex } = await sessions.userMcpServers();
-				return { views: mcpServerViews(claude, codex), current: store.snapshot(project).mcpAllowlist ?? [] };
-			};
-			const before = await read();
-			const added = wanted.filter((name) => !before.current.includes(name));
-			const removed = before.current.filter((name) => !wanted.includes(name));
-			if (added.length === 0 && removed.length === 0) return { ok: true, mcpAllowlist: before.current };
-			const shown: McpServerView[] = [];
-			for (const name of added) {
-				const view = before.views.find((v) => v.name === name);
-				if (!view) return { ok: false, error: `There's no MCP server named ${name} in your Claude Code or Codex user settings.` };
-				shown.push(view);
-			}
-			if (!await confirm(owner, mcpConfirmation(shown, removed))) return CANCELED;
-			const after = await read();
-			const same = JSON.stringify(after.current) === JSON.stringify(before.current)
-				&& JSON.stringify(added.map((name) => after.views.find((v) => v.name === name))) === JSON.stringify(shown);
-			if (!same) return { ok: false, error: MCP_CHANGED };
-			return { ok: true, mcpAllowlist: store.setMcpAllowlist(project, wanted) };
+	/** Saves the project's test command, or removes it when `command` is empty. As the setup command: the user confirms the exact text. */
+	setTestCommand(owner: number, project: string, command: string): Promise<TestCommandResult> {
+		return answer<TestCommandResult>(async () => {
+			const { store, confirm } = this.#o;
+			const clean = command.trim();
+			const error = commandError("testCommand", clean);
+			if (error !== undefined) return { ok: false, error };
+			const current = store.snapshot(project).testCommand;
+			if ((current ?? "") === clean) return { ok: true, ...(current !== undefined ? { testCommand: current } : {}) };
+			if (!await confirm(owner, testConfirmation(clean))) return CANCELED;
+			const saved = store.setTestCommand(project, clean);
+			return { ok: true, ...(saved !== undefined ? { testCommand: saved } : {}) };
 		});
+	}
+
+	/** What Settings shows of the MCP servers, seen from one project: the user's own, those added here, and any on but found nowhere. */
+	connections(project: string): Promise<McpServersResult> {
+		return answer<McpServersResult>(async () => {
+			const found = await this.#o.sessions.userMcpServers();
+			const now = this.#now(found);
+			const views = serverViews(found.claude, found.codex, now.servers);
+			const gone = [...new Set([...now.everywhere, ...listOf(now, project)])].filter((name) => !views.some((v) => v.name === name)).sort();
+			const troubles = this.#o.sessions.serverTrouble(project);
+			const row = (view: McpServerView) => {
+				const on = places(now, view.name);
+				const trouble = on === "all" || on.includes(project) ? troubles.get(view.name) : undefined;
+				return on === "all" ? { ...view, scope: "all" as const, alsoOn: [], ...(trouble ? { trouble } : {}) }
+					: { ...view, ...(trouble ? { trouble } : {}), scope: on.includes(project) ? "one" as const : "off" as const, alsoOn: on.filter((path) => path !== project).map((path) => basename(path)) };
+			};
+			return { ok: true, servers: [...views.map(row), ...gone.map((name) => ({ ...row({ name, clis: [], command: "" }), gone: true as const }))], connectors: this.#connectorRows(project) };
+		});
+	}
+
+	/** Each connector that is on somewhere, seen from one project: its name and where, never its address or id. */
+	#connectorRows(project: string): ConnectorRow[] {
+		const now = connectorNames(this.#o.store.connectorLists());
+		return [...new Set([...now.everywhere, ...now.lists.flatMap((l) => l.names)])].sort().map((name) => {
+			const on = places(now, name);
+			return {
+				name, scope: on === "all" ? "all" : on.includes(project) ? "one" : "off", ...(showsEmail(name) ? { showsEmail: true as const } : {}),
+				alsoOn: on === "all" ? [] : on.filter((path) => path !== project).map((path) => basename(path)),
+			};
+		});
+	}
+
+	/** One connector's switch. No choice asks (settings README §5): it runs in conversations only. */
+	async #setConnector(project: string, name: string, scope: ConnectionScope): Promise<ConnectionResult> {
+		const { store, sessions } = this.#o;
+		const listed = scope === "off" ? undefined : await sessions.connector(name);
+		const connectors = store.connectorLists();
+		const next = placedConnector(connectors, project, name, scope, listed);
+		if ("error" in next) return { ok: false, ...next };
+		const servers = { ...store.connections(), lists: store.allowlists() };
+		this.#save({ servers, connectors }, { servers, connectors: next });
+		return { ok: true, scope };
+	}
+
+	/**
+	 * What the connections tool answers without arguments (ADR-0046): what Settings shows of this project, in the words
+	 * the tool takes, and which servers need the user's sign-in for the agent that asks. Never a command or an address,
+	 * which can hold a key, and never another project's name.
+	 */
+	async readConnections(project: string, cli: Cli): Promise<OrderedResult> {
+		const [account, read] = await Promise.all([this.#o.sessions.connectors(), this.connections(project)]);
+		if (!read.ok) return read;
+		const listed = account.ok ? account.connectors : [];
+		const names = [...new Set([...listed, ...read.connectors].map((c) => c.name))].sort();
+		const connectors = names.map((name) => {
+			const mine = listed.find((c) => c.name === name);
+			const problem = mine ? mine.needsSignIn && "The user has to sign in to it on claude.ai." : account.ok && account.account === "account" && "It isn't in the user's claude.ai account now.";
+			return { name, on: ON[read.connectors.find((c) => c.name === name)?.scope ?? "off"], ...(problem ? { problem } : {}) };
+		});
+		const servers = read.servers.map(({ name, scope, own, gone, trouble }) => {
+			const problem = gone ? "Lokkit can't find it now." : scope !== "off" && this.#o.signInNeeded(name, cli) ? SIGN_IN_PROBLEM : trouble && SERVER_PROBLEM[trouble];
+			return { name, on: ON[scope], addedInLokkit: own !== undefined, ...(problem ? { problem } : {}) };
+		});
+		const note = !account.ok ? "Lokkit couldn't read the user's connectors just now, so only those that are on are listed." : account.account !== "account" ? "Claude Code has no claude.ai sign-in, so there are no connectors to turn on." : undefined;
+		return { ok: true, text: JSON.stringify({ connectors, servers, ...(note ? { note } : {}) }, null, 2) };
+	}
+
+	/**
+	 * The connections tool's proposal (rule 1): checked, then shown as one card for the user's click. It saves nothing. The
+	 * turn and the message are checked again after the reads, with nothing between that check and the mark.
+	 */
+	proposeConnections(project: string, id: string, changes: ConnectionRequest[]): Promise<OrderedResult> {
+		return answer<OrderedResult>(async () => {
+			const { sessions } = this.#o;
+			const asked = sessions.connectionMessage(id);
+			if (typeof asked === "string") return { ok: false, error: asked };
+			const missing = unnamedChange(asked.text, changes);
+			if (missing) {
+				sessions.postConnectionRefused(id, missing.action, shownName(missing.name));
+				return { ok: false, error: `The user's message doesn't name ${shownName(missing.name)}, so Lokkit showed no card. If the user wants this change, ask them to name it in their next message.` };
+			}
+			if (asked.given) return { ok: false, error: ONE_CARD };
+			const { plan } = await this.#planned(project, changes);
+			if ("error" in plan) return { ok: false, error: plan.error };
+			const still = sessions.connectionMessage(id);
+			if (typeof still === "string") return { ok: false, error: still };
+			if (still.userTurns !== asked.userTurns) return { ok: false, error: "The user sent another message meanwhile, so Lokkit showed no card. Read it first." };
+			if (still.given) return { ok: false, error: ONE_CARD };
+			if (!sessions.postConnections(id, { changes, rows: plan.rows, seen: plan.seen })) return { ok: false, error: "Lokkit couldn't show that card." };
+			return { ok: true, text: "Shown. Nothing changes until the user approves it. End your turn." };
+		});
+	}
+
+	/** A proposed list of changes, worked out from what is there now, with what it was worked out from. */
+	async #planned(project: string, changes: readonly ConnectionRequest[]): Promise<{ plan: Refusal | Planned; from: Saved }> {
+		const { store, sessions } = this.#o;
+		const listed = new Map<string, ListedConnector | undefined>();
+		for (const { action, name } of changes) if (action === "turn_on" && isConnectorName(name)) listed.set(name, await sessions.connector(name));
+		const servers = this.#now(await sessions.userMcpServers());
+		const connectors = store.connectorLists();
+		return { plan: planned(project, changes, servers, connectors, listed), from: { servers, connectors } };
+	}
+
+	/**
+	 * The user's click on a connection card (rules 1 and 10): one yes, with no second dialog. It makes the change Lokkit
+	 * stored, whole, and only while it is worked out from the same definitions and lists as the card was. The page sends
+	 * the card's id and nothing else. The last read, the check and the save have no wait between them.
+	 */
+	approveConnections(owner: number, card: string): Promise<ConnectionCardResult> {
+		return answer<ConnectionCardResult>(async () => {
+			const { sessions } = this.#o;
+			const taken = sessions.takeConnections(owner, card);
+			if (!taken) return { ok: false, error: CARD_CLOSED };
+			const { session, project, changes, seen } = taken;
+			const signedIn: [string, Cli[]][] = [];
+			try {
+				let { plan, from } = await this.#planned(project, changes);
+				// Every agent signs out of a server it removes first, as in Settings; then all of it is worked out again.
+				const leaving = "error" in plan || plan.seen !== seen ? [] : changes.filter(({ action, name }) => action === "remove" && from.servers.servers.some((s) => s.name === name && signsInTo(s)));
+				if (leaving.length && sessions.connectionsHeld(session, card)) {
+					for (const { name } of leaving) signedIn.push([name, await this.#o.signOut(name)]);
+					({ plan, from } = await this.#planned(project, changes));
+				}
+				if (!sessions.connectionsHeld(session, card)) return { ok: false, error: CARD_CLOSED };
+				if ("error" in plan || plan.seen !== seen) {
+					sessions.endConnections(session, card, "stale");
+					return { ok: false, error: CONNECTIONS_STALE };
+				}
+				this.#save(from, plan);
+			} catch (error) {
+				sessions.releaseConnections(session, card);
+				throw error;
+			}
+			for (const { name } of changes) if (!isConnectorName(name)) sessions.serverChanged(name);
+			for (const [name, clis] of signedIn) if (clis.length) sessions.postNotice(session, `Removed ${name}. Lokkit couldn't sign ${clis.map((cli) => CLI_NAMES[cli]).join(" and ")} out of it, so it may still be signed in there.`);
+			const waits = (c: ConnectionRequest) => (c.action === "add" && "command" in c ? c.variables : []);
+			// One that waits for a key stays off, so no agent is asked about its sign-in.
+			sessions.endConnections(session, card, "approved", [...new Set(changes.flatMap(waits))],
+				changes.filter((c) => (c.action === "add" || c.action === "turn_on") && !isConnectorName(c.name) && !waits(c).length).map((c) => c.name));
+			return { ok: true };
+		});
+	}
+
+	/** Don't change: the card ends, and nothing was saved. */
+	declineConnections(owner: number, card: string): ConnectionCardResult {
+		const taken = this.#o.sessions.takeConnections(owner, card);
+		if (!taken) return { ok: false, error: CARD_CLOSED };
+		this.#o.sessions.endConnections(taken.session, card, "notChanged");
+		return { ok: true };
+	}
+
+	/** One server's or connector's switch: off, on in this project, or on in all. The project lists stay as they were under "all". */
+	setConnection(owner: number, project: string, { name, scope }: { name: string; scope: ConnectionScope }): Promise<ConnectionResult> {
+		return answer<ConnectionResult>(async () => {
+			if (isConnectorName(name)) return this.#setConnector(project, name, scope);
+			const failed = await this.#change(owner, (now) => {
+				const view = now.views.find((v) => v.name === name);
+				if (scope !== "off") {
+					if (!view) return { error: `Lokkit can't find a server named ${name} now.` };
+					// One found in an agent's settings wasn't checked by the form: it is refused here if the dialog couldn't show it.
+					const hidden = shownError(view.command, "A command");
+					if (hidden) return { error: `Lokkit can't show what ${name} runs, so it stays off. ${hidden}` };
+					const missing = missingValues(view);
+					if (missing.length) return { error: `${name} needs a value for ${missing.join(", ")} first. Choose Edit… in its menu.` };
+				}
+				const next = placed(now, project, name, scope);
+				const where = wider(places(now, name), places(next, name));
+				return { next, ...(view && where.length ? { confirm: serverConfirmation(view, shownPlaces(where)) } : {}), seen: definition(now, name) };
+			});
+			if (!failed) this.#o.sessions.serverChanged(name);
+			return failed ?? { ok: true, scope };
+		});
+	}
+
+	/**
+	 * Adds a server, or edits the one named `was`: checked, its keys encrypted, asked about when it will run in more places
+	 * or as something else, then saved. An empty value or token keeps the saved one.
+	 */
+	saveServer(owner: number, project: string, input: ServerInput): Promise<ServerSaveResult> {
+		return answer<ServerSaveResult>(async () => {
+			const bad = serverInputError(input);
+			if (bad) return { ok: false, ...bad };
+			// Before the dialog, so nothing waits between the last read and the write.
+			const typed: string[] = [];
+			for (const text of "url" in input ? [input.token] : input.variables.map((v) => v.value)) {
+				const kept = text ? await this.#o.encrypt(text) : { ok: true as const, encrypted: "" };
+				if (!kept.ok) return kept;
+				typed.push(kept.encrypted);
+			}
+			const { name, was, scope } = input;
+			const failed = await this.#change(owner, (now) => {
+				const old = now.servers.find((s) => s.name === was);
+				if (was !== null && !old) return { error: `There's no server named ${was} added in Lokkit now.` };
+				if (name !== was && now.views.some((v) => v.name === name)) return { error: `There's already a server named ${name}.`, field: "name" };
+				if (!old && now.servers.length >= MAX_ADDED_SERVERS) return { error: `At most ${MAX_ADDED_SERVERS} servers can be added in Lokkit. Remove one first.` };
+				let server: AddedServer;
+				if ("url" in input) {
+					const token = typed[0] || (old && "url" in old ? old.token : undefined);
+					const address = serverAddress(input.url, token !== undefined);
+					if ("error" in address) return address;
+					server = { name, url: address.url, ...(token !== undefined ? { token } : {}) };
+				} else {
+					const saved = old && "command" in old ? old.variables : [];
+					const variables = input.variables.map((v, i) => ({ name: v.name, value: typed[i] || (saved.find((s) => s.name === v.name)?.value ?? "") }));
+					const index = variables.findIndex((v) => !v.value);
+					if (index >= 0) return { error: `Enter a value for ${variables[index]!.name}.`, field: "variables", index };
+					server = { name, command: input.command.trim(), variables };
+				}
+				const renamed = was === null ? now : renamedIn(now, was, name);
+				const next = placed({ ...renamed, servers: [...now.servers.filter((s) => s !== old), server] }, project, name, scope);
+				const after = places(next, name);
+				const where = JSON.stringify(old) === JSON.stringify(server) ? wider(places(now, name), after) : after;
+				return { next, ...(where.length ? { confirm: serverConfirmation(serverViews({}, [], [server])[0]!, shownPlaces(where)) } : {}), seen: old ?? null };
+			});
+			if (!failed) this.#o.sessions.serverChanged(name);
+			return failed ?? { ok: true, name };
+		});
+	}
+
+	/**
+	 * Removes a server added here, its keys, and its name in every project's list. Every agent signs out of it first, while
+	 * Lokkit still has its address (settings README §9): one that can't is named, and doesn't keep the server.
+	 */
+	removeServer(owner: number, name: string): Promise<ServerRemoveResult> {
+		return answer<ServerRemoveResult>(async () => {
+			let signedIn: Cli[] = [];
+			const failed = await this.#change(owner, (now) => {
+				const old = now.servers.find((s) => s.name === name);
+				if (!old) return { error: `There's no server named ${name} added in Lokkit now.` };
+				const next = renamedIn({ ...now, servers: now.servers.filter((s) => s !== old) }, name);
+				const signsIn = signsInTo(old);
+				return { next, confirm: removeServerConfirmation(name, shownPlaces(places(now, name)), signsIn), seen: old,
+					...(signsIn ? { first: async () => void (signedIn = await this.#o.signOut(name)) } : {}) };
+			});
+			if (failed) return failed;
+			this.#o.sessions.serverChanged(name);
+			return { ok: true, ...(signedIn.length ? { signedIn } : {}) };
+		});
+	}
+
+	#now(found: Found): Now {
+		const { store } = this.#o;
+		const saved = store.connections();
+		return { ...saved, lists: store.allowlists(), found, views: serverViews(found.claude, found.codex, saved.servers) };
+	}
+
+	/**
+	 * Read, confirm, read again: `work` says what would change and what the user must agree to, once before the dialog and
+	 * once after it. Nothing is saved unless both say the same, down to the server's whole definition. The last read and the
+	 * write have no wait between them, so another change is never undone. Answers what stopped it, if anything did.
+	 */
+	async #change(owner: number, plan: (now: Now) => Change): Promise<(Refusal & { ok: false }) | typeof CANCELED | undefined> {
+		const { store, sessions, confirm } = this.#o;
+		const work = (now: Now): Change => {
+			const change = plan(now);
+			return "error" in change ? change : tooMany(change.next) ?? change;
+		};
+		let now = this.#now(await sessions.userMcpServers());
+		let change = work(now);
+		if ("error" in change) return { ok: false, ...change };
+		if (change.confirm) {
+			const shown = JSON.stringify([change.confirm, change.seen]);
+			if (!await confirm(owner, change.confirm)) return CANCELED;
+			await change.first?.();
+			now = this.#now(await sessions.userMcpServers());
+			change = work(now);
+			if ("error" in change || JSON.stringify([change.confirm, change.seen]) !== shown) return { ok: false, error: MCP_CHANGED };
+		}
+		const connectors = store.connectorLists();
+		this.#save({ servers: now, connectors }, { servers: change.next, connectors });
+		return undefined;
+	}
+
+	/**
+	 * Saves what differs, all of it or none: when one write fails, those before it are put back. The projects' lists first:
+	 * cut off half way, a server or connector is off somewhere it was to run, never on somewhere it wasn't.
+	 */
+	#save(from: Saved, next: Saved): void {
+		const { store } = this.#o;
+		const differ = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
+		const writes: ((to: Saved) => void)[] = [
+			...next.servers.lists.filter(({ path, names }) => differ(names, listOf(from.servers, path))).map(({ path }) => (to: Saved) => void store.setMcpAllowlist(path, listOf(to.servers, path))),
+			...next.connectors.lists.filter(({ path, connectors }) => differ(connectors, connectorsOf(from.connectors, path))).map(({ path }) => (to: Saved) => store.setConnectors(path, connectorsOf(to.connectors, path))),
+			...(differ([next.servers.servers, next.servers.everywhere], [from.servers.servers, from.servers.everywhere]) ? [(to: Saved) => store.setConnections(to.servers)] : []),
+			...(differ(next.connectors.everywhere, from.connectors.everywhere) ? [(to: Saved) => store.setConnectors(null, to.connectors.everywhere)] : []),
+		];
+		const done: typeof writes = [];
+		try {
+			for (const write of writes) {
+				write(next);
+				done.unshift(write);
+			}
+		} catch (error) {
+			let left = false;
+			for (const write of done) {
+				try {
+					write(from);
+				} catch {
+					left = true;
+				}
+			}
+			const text = error instanceof Error ? error.message : String(error);
+			throw left ? new StoreError(`${text} Lokkit couldn't put back all it had saved before that. Check Connections in Settings.`) : error;
+		}
 	}
 
 	/** A Build of this project, from the store. Another project's id isn't here. */
@@ -479,7 +971,7 @@ function oneLine(text: string, fallback = "Lokkit couldn't open the planner."): 
 const reasonLine = (text: string) => oneLine(text, "Lokkit couldn't do that");
 
 /** Turns anything thrown into a refusal, so an action always answers. */
-async function answer<R extends ActionResult<object> | SessionResult>(work: () => Promise<R> | R): Promise<R> {
+async function answer<R extends ActionResult<object> | SessionResult | OrderedResult>(work: () => Promise<R> | R): Promise<R> {
 	try {
 		return await work();
 	} catch (error) {

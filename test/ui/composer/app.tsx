@@ -13,7 +13,8 @@
 // ("ok,ok" without it); window.lk.usage is what the next read finds.
 // Orders: window.lk.orders(phase, extra) gives the header conversation a finished Build, a Build request and its closed
 // planner, each with an order in that phase (OrderLine.md's table), and sends them; extra changes each order.
-import type { AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
+import { snippetsApi } from "./store.ts";
+import type { AppSetting, AppSettingsView, ConnectorsResult, McpServerRow, McpServerView, ServerInput, AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
 import type { RecentProjects } from "../../../src/app/main/opening.ts";
 import type { ChatEvent, OpenProjectResult, OrderPhase, OrderView, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
 import type { SectionDiff } from "../../../src/app/main/plans.ts";
@@ -250,6 +251,26 @@ function fixture() {
 		state, logs, calls, answers, open, texts, diffs, tasks, reviews, delay: 30,
 		push: () => say("state", structuredClone(state)),
 		agents, usage, git: params.get("git"),
+		settings: { ["1".padStart(32, "0")]: { defaults: { home: { cli: "claude", model: "opus", effort: "high" } }, setupCommand: "npm ci", allowed: ["playwright", "tide-gauges"] } } as Record<string, { defaults?: object; setupCommand?: string; testCommand?: string; allowed?: string[] }>,
+		app: { appearance: "system", keepAwake: false, quiet: [] } as AppSettingsView,
+		servers: [
+			{ name: "chrome-devtools", clis: ["claude", "codex"], command: "npx chrome-devtools-mcp@latest" },
+			{ name: "playwright", clis: ["claude"], command: "npx @playwright/mcp@latest" },
+			{ name: "postgres", clis: ["codex"], command: `/opt/homebrew/bin/${"a-long-folder/".repeat(8)}server-postgres` },
+			// `alsoOn` and `trouble` as the server process would say them.
+		] as (McpServerView & Partial<McpServerRow>)[],
+		everywhere: [] as string[],
+		/** What each agent says of a web server's sign-in, by "claude tide-gauges"; one that isn't here is open to all. */
+		signIns: {} as Record<string, string>,
+		/** Ends the sign-in that waits, as the user would in the browser: `state` is what it came to. */
+		signInEnds: (_state: string, _reason?: string) => {},
+		/** The claude.ai account's connectors, as the server process lists them; one on without being here is gone from it. */
+		connectors: { ok: true, account: "account", connectors: [
+			{ name: "claude.ai Gmail", needsSignIn: false, showsEmail: true }, { name: "claude.ai Google Calendar", needsSignIn: false }, { name: "claude.ai Google Drive", needsSignIn: false }, { name: "claude.ai Linear", needsSignIn: false },
+			{ name: "claude.ai Figma", needsSignIn: true }, { name: "claude.ai Notion", needsSignIn: true }, { name: "claude.ai Slack", needsSignIn: true },
+		] } as ConnectorsResult,
+		/** The other projects each connector is on in. */
+		alsoOn: { "claude.ai Google Calendar": ["field-recorder"] } as Record<string, string[]>,
 		line: (cli: Cli, text: string) => say("auth", cli, text),
 		/** The person finished the sign-in in the browser. */
 		signed: (cli: Cli) => {
@@ -260,6 +281,11 @@ function fixture() {
 		exit: (id: string, code: number | null = 1) => {
 			open.delete(id);
 			say("exit", id, code);
+		},
+		// The whole app's settings, changed by another tab.
+		tell: (settings: AppSettingsView) => {
+			lk.app = settings;
+			say("settings", settings);
 		},
 		menu: (command: unknown) => say("menu", command),
 		opened: (id: string) => {
@@ -286,9 +312,77 @@ function fixture() {
 			lk.push();
 		},
 	};
+	/** A server's switch, saved: every tab is told, this one too. */
+	const putOn = (key: string, name: string, scope: string) => {
+		const own = (lk.settings[key] ??= {});
+		lk.everywhere = [...lk.everywhere.filter((n) => n !== name), ...(scope === "all" ? [name] : [])];
+		if (scope !== "all") own.allowed = [...(own.allowed ?? []).filter((n) => n !== name), ...(scope === "one" ? [name] : [])];
+		say("settings", { ...lk.app });
+	};
 	const own: Record<string, (...args: any[]) => unknown> = {
 		getProject: () => project,
-		recentProjects: () => recents(kind ?? "none"),
+		recentProjects: () => recents(kind ?? "saved"),
+		// The whole app's settings: a save tells every tab, this one too.
+		getSettings: () => ({ ok: true, settings: lk.app }),
+		setSetting: ({ name, value }: AppSetting) => {
+			const { error: _, ...kept } = lk.app;
+			lk.app = { ...kept, [name]: value };
+			say("settings", lk.app);
+			return { ok: true, settings: lk.app };
+		},
+		openLink: () => ({ ok: true }),
+		// Settings, by project key: what a save there would keep. A script steers one answer with lk.answers.
+		projectSettings: (key: string) => ({ ok: true, name: "project", defaults: structuredClone(lk.settings[key]?.defaults ?? {}), models: structuredClone(state.models), ...(lk.settings[key]?.setupCommand ? { setupCommand: lk.settings[key]!.setupCommand } : {}), ...(lk.settings[key]?.testCommand ? { testCommand: lk.settings[key]!.testCommand } : {}) }),
+		setDefaults: (key: string, defaults: object) => ({ ok: true, defaults: ((lk.settings[key] ??= {}).defaults = defaults) }),
+		getConnections: (key: string) => {
+			const allowed = lk.settings[key]?.allowed ?? [];
+			const isConnector = (name: string) => name.startsWith("claude.ai ");
+			const scope = (name: string) => (lk.everywhere.includes(name) ? "all" : allowed.includes(name) ? "one" : "off");
+			const gone = allowed.filter((name) => !isConnector(name) && !lk.servers.some((s) => s.name === name)).map((name) => ({ name, clis: [], command: "", gone: true }));
+			return { ok: true, servers: [...lk.servers, ...gone].map((s) => ({ alsoOn: [], ...structuredClone(s), scope: scope(s.name) })),
+				connectors: [...new Set([...lk.everywhere, ...allowed, ...Object.keys(lk.alsoOn)])].filter(isConnector).map((name) => ({ name, scope: scope(name), alsoOn: scope(name) === "all" ? [] : lk.alsoOn[name] ?? [], ...(name.includes("Gmail") ? { showsEmail: true } : {}) })) };
+		},
+		getConnectors: () => structuredClone(lk.connectors),
+		setConnection: (key: string, name: string, scope: string) => {
+			putOn(key, name, scope);
+			return { ok: true, scope };
+		},
+		// Saved without asking; a script steers a refusal with lk.answers. A value is never kept: only that there is one.
+		saveServer: (key: string, { was, name, scope, ...rest }: ServerInput) => {
+			const had = lk.servers.find((s) => s.name === was)?.own;
+			const row = "url" in rest ? { name, clis: [], command: rest.url, own: { web: true, variables: [], hasToken: rest.token !== "" || had?.hasToken === true } }
+				: { name, clis: [], command: rest.command, own: { web: false, variables: rest.variables.map((v) => ({ name: v.name, hasValue: true })), hasToken: false } };
+			lk.servers = [...lk.servers.filter((s) => s.name !== was), row].sort((a, b) => (a.name < b.name ? -1 : 1));
+			putOn(key, name, scope);
+			return { ok: true, name };
+		},
+		removeServer: (key: string, name: string) => {
+			lk.servers = lk.servers.filter((s) => s.name !== name);
+			putOn(key, name, "off");
+			return { ok: true };
+		},
+		serverSignInStatus: (name: string, cli: Cli) => ({ ok: true, state: lk.signIns[`${cli} ${name}`] ?? "none" }),
+		serverSignIn: (name: string, cli: Cli) => new Promise((done) => {
+			lk.signInEnds = (state, reason) => {
+				if (state === "signedIn") {
+					lk.signIns[`${cli} ${name}`] = state;
+					say("settings", { ...lk.app });
+				}
+				done({ ok: true, state, ...(reason ? { reason } : {}) });
+			};
+		}),
+		serverSignInOpen: () => ({ ok: true, state: "waiting" }),
+		serverSignInCancel: () => {
+			lk.signInEnds("needed");
+			return { ok: true, state: "needed" };
+		},
+		serverSignOut: (name: string, cli: Cli) => {
+			lk.signIns[`${cli} ${name}`] = "needed";
+			say("settings", { ...lk.app });
+			return { ok: true, state: "needed" };
+		},
+		setSetupCommand: (key: string, setupCommand: string) => ({ ok: true, setupCommand: ((lk.settings[key] ??= {}).setupCommand = setupCommand) }),
+		setTestCommand: (key: string, testCommand: string) => ({ ok: true, testCommand: ((lk.settings[key] ??= {}).testCommand = testCommand) }),
 		openProject: (): OpenProjectResult => ({ status: "canceled" }),
 		openRecent: opened,
 		openDropped: opened,
@@ -311,8 +405,23 @@ function fixture() {
 		close: (id: string) => open.delete(id),
 		send: () => true,
 		answer: () => true,
+		// As the driver: the card's own events, before the answer. A script says what the tool answered.
+		answerEmail: (id: string, emailId: string, send: boolean) => {
+			lk.emit(id, { type: "emailed", id: emailId, state: send ? "sending" : "notSent" });
+			return true;
+		},
+		// As the server: the card's own end, before the answer. A script gives another end, or a refusal, with lk.answers.
+		approveConnections: (card: string) => {
+			lk.emit(HEADER, { type: "connectionsEnded", id: card, state: "approved" });
+			return { ok: true };
+		},
+		declineConnections: (card: string) => {
+			lk.emit(HEADER, { type: "connectionsEnded", id: card, state: "notChanged" });
+			return { ok: true };
+		},
 		listSkills: () => ({ ok: true, skills: [] }),
-		listSnippets: () => ({ ok: true, folder: "/data/snippets", snippets: [], skipped: [] }),
+		// The same as Lokkit's, on store.ts.
+		listSnippets: snippetsApi.list, readSnippet: snippetsApi.read, createSnippet: snippetsApi.create, saveSnippet: snippetsApi.save, removeSnippet: snippetsApi.remove, revealSnippets: snippetsApi.reveal,
 		listCommands: () => ({ ok: true, idle: true, commands: [] }),
 		searchFiles: () => ({ ok: true, more: false, hits: [] }),
 		pickAttachments: () => [],
@@ -327,7 +436,7 @@ function fixture() {
 		},
 		diffPlan: (id: string) => (id in diffs ? { ok: true, plan: structuredClone(plan(id)), base: structuredClone(plan(plan(id)!.basedOn!)), sections: diffs[id] } : { ok: false, error: `The fixture has no changes for ${id}.` }),
 	};
-	const events: Record<string, string> = { onMenuCommand: "menu", onEvent: "event", onOpened: "opened", onAuthLine: "auth", onExit: "exit", onState: "state" };
+	const events: Record<string, string> = { onMenuCommand: "menu", onEvent: "event", onOpened: "opened", onAuthLine: "auth", onExit: "exit", onState: "state", onSettings: "settings" };
 	const lokkit = new Proxy({}, {
 		get: (_, name: string) => {
 			if (events[name]) return on(events[name]);
@@ -362,7 +471,7 @@ export function install() {
 // request the page made, as [name, argument]. The strip fits to the page's width, as the strip page does.
 
 const stripTab = (id: number, name: string, extra: Partial<TabView> = {}): TabView => ({ id, name, project: true, selected: false, mark: "folder", state: "", back: false, ...extra });
-const stripView = (tabs: TabView[], extra: Partial<TabsView> = {}): TabsView => ({ tabs, closed: { needs: 0, working: 0 }, fullScreen: false, welcome: false, ...extra });
+const stripView = (tabs: TabView[], extra: Partial<TabsView> = {}): TabsView => ({ tabs, closed: { needs: 0, working: 0 }, fullScreen: false, welcome: false, settings: false, ...extra });
 const NAMES = ["tidepool", "field-recorder", "invoice-parser", "ledger", "atlas", "notes", "storefront", "pi-extensions", "lokkit", "harbor", "orchard", "quarry"];
 
 export const STRIP_VIEWS: Record<string, TabsView> = {
@@ -378,6 +487,8 @@ export const STRIP_VIEWS: Record<string, TabsView> = {
 	long: stripView([stripTab(1, "a-project-with-a-very-long-name-".repeat(4), { selected: true }), stripTab(2, "another-very-long-project-name-".repeat(4), { state: "needs" })]),
 	welcome: stripView([stripTab(1, "Open a project", { project: false, selected: true })], { welcome: true }),
 	full: stripView([stripTab(1, "tidepool", { selected: true }), stripTab(2, "field-recorder")], { fullScreen: true }),
+	settings: stripView([stripTab(1, "tidepool", { selected: true, state: "needs" }), stripTab(2, "field-recorder", { mark: "ring" }), stripTab(3, "invoice-parser")], { settings: true }),
+	six: stripView(NAMES.slice(0, 6).map((name, i) => stripTab(i + 1, name, { selected: i === 0 }))),
 	announce: stripView([stripTab(1, "tidepool", { selected: true }), stripTab(2, "field-recorder", { state: "finished", back: true })], { announce: "field-recorder has finished." }),
 };
 
@@ -421,7 +532,7 @@ export function StripHarness() {
 	}, []);
 	return (
 		<Strip view={view} width={width} listOpen={listOpen} onSelect={record("select")} onClose={record("close")} onAdd={record("add")} onMenu={record("menu")}
-			onToggleList={() => { record("toggleList")(); setListOpen((open) => !open); }} />
+			onToggleList={() => { record("toggleList")(); setListOpen((open) => !open); }} onSettings={record("settings")} />
 	);
 }
 
@@ -435,7 +546,7 @@ export function OverlayHarness() {
 	// Main closes the overlay on a dismiss; the fixture hides it.
 	const dismiss = () => { record("dismiss")(); setShown(false); };
 	return shown ? (
-		<Overlay key={page} view={view} now={new Date()} onSelect={record("select")} onStop={record("stop")} onOpenRecent={record("openRecent")} onOpenAnother={record("openAnother")}
+		<Overlay key={page} view={view} now={new Date()} onSelect={record("select")} onStop={record("stop")} onOpenRecent={record("openRecent")} onOpenAnother={() => record("openAnother")()}
 			onDismiss={dismiss} onNote={record("note")} />
 	) : null;
 }

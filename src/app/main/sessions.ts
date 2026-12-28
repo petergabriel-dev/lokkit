@@ -9,16 +9,16 @@ import { promisify } from "node:util";
 import { checkAttachments, fileName, type Checked, type SendExtras } from "./attachments.ts";
 import { authStatus, loginCommand, runLogin, STATUS_TIMEOUT_MS } from "./auth.ts";
 import { newToken } from "./channel.ts";
-import { readClaudeUsage, startClaude, type DriverSession } from "./claude.ts";
+import { readClaudeUsage, readConnectors, startClaude, type DriverSession, type OnServer } from "./claude.ts";
 import { readCodexUsage, startCodex, type UsageDeps } from "./codex.ts";
 import { checkArgs, COMMAND_REFUSALS, commandInfo, COMMANDS, type CommandSpec } from "./commands.ts";
 import { buildHandoff } from "./handoff.ts";
 import {
 	CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_MERGE, CHECKOUT_DOCS, CHECKOUT_COMMIT, OFFER_ID, type CheckoutWait, type CheckoutView,
-	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
-	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
+	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, summaryLine, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
+	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
 	skillsConfirmation, commandConfirmation, type CommandListResult, type CommandRunResult, type Confirmation, type MessagePart, type SendResult, type StartParts,
-	type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
+	type AddedServer, type OpenServer, type ServerTrouble, type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type ConnectionAction, type ConnectionChange, type ConnectionRequest, type ConnectionsEnd, type Connector, type ConnectorRead, type ListedConnector, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type SignInInput, type SignInResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
 } from "./policy.ts";
 import type { PlannerKind } from "./notify.ts";
 import type { ModelLists, ProposalContext } from "./proposals.ts";
@@ -110,12 +110,20 @@ export interface SessionEvents {
 	 * question ("asks"), or a turn ended ("replied"). From Lokkit's status, never the agent's text.
 	 */
 	planner?(owner: number, project: string, kind: PlannerKind): void;
+	/** A conversation shows a card that waits for the user's click: an email. Once while any of its cards waits. */
+	approval?(owner: number, project: string): void;
 	/**
 	 * Orders (ADR-0042): a session's turn ended with its agent idle, or a resumed conversation's agent is ready and
 	 * idle. Once each. orders.ts looks then for what is due.
 	 */
 	idle?(owner: number, project: string, id: string, mode: Mode): void;
 }
+
+/** The user message a connection change would come from (ADR-0046). `given`: it already gave a card. */
+export interface ConnectionMessage { userTurns: number; text: string; given: boolean }
+
+/** A connection change waiting on its card: what the user approves, and a digest of what it was worked out from. */
+export interface ConnectionProposal { changes: ConnectionRequest[]; rows: ConnectionChange[]; seen: string }
 
 /** Orders (ADR-0042): the user message an order would come from, read with no await before markOrder. */
 export interface OrderMessage {
@@ -140,8 +148,10 @@ export interface HandoffChoice {
 }
 
 /** Starts an agent: claude.ts's startClaude or codex.ts's startCodex, or a test's fake. */
-export type StartDriver = (input: AgentInput, onEvent: (event: ChatEvent) => void) => DriverSession;
+export type StartDriver = (input: AgentInput, onEvent: (event: ChatEvent) => void, onServer?: OnServer) => DriverSession;
 
+/** Lists the claude.ai account's connectors: claude.ts's, or a test's. */
+export type ReadConnectors = (input: UsageInput, deps: Pick<UsageDeps, "signal">) => Promise<ConnectorRead>;
 /** Reads an agent's plan limits: claude.ts's readClaudeUsage or codex.ts's readCodexUsage, or a test's fake. */
 export type ReadUsage = (input: UsageInput, deps: Pick<UsageDeps, "signal">) => Promise<UsageResult>;
 
@@ -171,8 +181,21 @@ export interface SessionOptions {
 	skills: Skills;
 	/** Where Lokkit keeps Build worktrees (worktreesRoot). Without it no Build session starts. `temps` is for tests only. */
 	worktrees?: { root: string; temps?: readonly string[] };
-	/** The project's MCP allowlist (row 43), read from the store at each launch. Without it, none. */
+	/** The MCP servers on in the project, for it or for all (row 43), read from the store at each launch. Without it, none. */
 	mcpAllowlist?: (project: string) => readonly string[];
+	/** The servers added in Lokkit, their keys encrypted, and the Electron process's way to read one (ADR-0045). */
+	addedServers?: () => readonly AddedServer[];
+	decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>;
+	/** How often this agent's browser sign-in to a server finished or was undone since Lokkit started (signins.ts). */
+	signInTimes?: (name: string, cli: Cli) => number;
+	/** The user edited, removed or switched this server. */
+	serverChanged?: (name: string) => void;
+	/** A session reached this server, or needs the user's sign-in for it. */
+	serverHeard?: (name: string, cli: Cli, needed: boolean) => void;
+	/** Whether this agent needs a sign-in to this server: what is known, or a short check. It never rejects. */
+	signInStatus?: (name: string, cli: Cli) => Promise<SignInResult>;
+	/** The claude.ai connectors on in the project, for it or for all (rule 2). */
+	connectorsOn?: (project: string) => readonly Connector[];
 	/** Why the login shell's PATH couldn't be read the last time, for a CLI that isn't found (M6). */
 	pathNote?: () => string | undefined;
 	/** Tests only: how long a status check may take, in place of STATUS_TIMEOUT_MS. */
@@ -181,6 +204,8 @@ export interface SessionOptions {
 	drivers?: Readonly<Record<Cli, StartDriver>>;
 	/** The usage readers; tests pass fakes. */
 	usage?: Readonly<Record<Cli, ReadUsage>>;
+	/** The connector reader; tests pass a fake. */
+	connectors?: ReadConnectors;
 	/**
 	 * M11b T4: the owner window's native dialog (api's confirmOver). Only `true` is yes; without it,
 	 * every question is no, so project skills are never used unasked.
@@ -194,6 +219,7 @@ export interface SessionOptions {
 
 /** M11b T4: a send with skills or objects that can't go now. Nothing was sent for any of them. */
 export const SEND_GONE = "This conversation isn't running. Nothing was sent.";
+const RESTARTING = "The agent is starting again. Try again in a moment.";
 /** M11c: a command for a session that closed, ended, switched or isn't this window's. */
 export const COMMAND_GONE = "This conversation isn't running. Nothing ran.";
 export const SKILLS_CANCELED = "Canceled. Nothing was sent.";
@@ -203,11 +229,12 @@ export const skillsUnavailable = (cli: Cli) => `A skill in this message isn't av
 const USAGE_READERS: Readonly<Record<Cli, ReadUsage>> = { claude: readClaudeUsage, codex: readCodexUsage };
 /** How long an agent's limits are shared before they are read again. */
 export const USAGE_KEPT_MS = 30_000;
+const CONNECTORS_STOPPED: ConnectorRead = { ok: false, error: "Lokkit stopped reading your connectors." };
 const USAGE_STOPPED: UsageResult = { ok: false, error: "Lokkit stopped reading the limits." };
 
 const DRIVERS: Readonly<Record<Cli, StartDriver>> = {
-	claude: (input, onEvent) => startClaude(input, { onEvent }),
-	codex: (input, onEvent) => startCodex(input, { onEvent, processes: { below: commandsBelow, end: (pids) => endProcesses(pids) } }),
+	claude: (input, onEvent, onServer) => startClaude(input, { onEvent, onServer }),
+	codex: (input, onEvent, onServer) => startCodex(input, { onEvent, onServer, processes: { below: commandsBelow, end: (pids) => endProcesses(pids) } }),
 };
 
 /** What the channel needs to act for a session: its thread id and its checked project. */
@@ -289,6 +316,22 @@ interface Session {
 	/** Orders: the current user message's objects, readable text, one-line words and the planner it started. Never saved. */
 	named: { kind: ObjectKind; id: string }[];
 	messageText: string;
+	/** ADR-0046: the user message (by userTurns) that last gave a connection card; -1 for none. Counted apart from orderTurn. */
+	connectionTurn: number;
+	/** The last refused change shown, by its message, so a second try shows no second line. */
+	connectionRefused: string;
+	/** The connection change on the open card. Held here only: a page and the log get its words. */
+	proposed: (ConnectionProposal & { id: string; applying?: true }) | undefined;
+	/** Lokkit's fixed message about the user's click on it, until the conversation is idle. */
+	telling: string | undefined;
+	/** The lines that say a server needs a sign-in, by row id, until the user has signed in; and which this launch has had. */
+	signIns: Map<string, string>;
+	signInsTold: Set<string>;
+	/** Those waiting for the conversation's first message: the line comes after it, and no log is left for a thread that never was. */
+	signInsLater: Set<string>;
+	/** The approved card that asks for sign-ins, and the servers a card stands for: the next launch gives those no line of their own. */
+	signInCard: { id: string; needs: string[]; names: string[] } | undefined;
+	signInsOnCard: Set<string>;
 	said: string;
 	handedTo: string | undefined;
 	/** Orders: resumed with no message, so its first idle is "ready" (SessionEvents.idle). */
@@ -301,6 +344,22 @@ interface Session {
 	writing: Map<string, string | undefined>;
 	/** L19: the questions the agent still waits on, so a close can end them in the log. */
 	asked: Set<string>;
+	/** The emails with no end yet: waiting for the user's click, or sent and not answered for. A close ends them in the log. */
+	emails: Map<string, "waiting" | "sending">;
+	/** The servers it was launched with (#serversOn's key): names, definitions and encrypted keys, never a key's text. */
+	servers?: string;
+	/** Those of them that didn't start, asked for again at the next message. */
+	failed: Set<string>;
+	/** Codex's own list of servers at the launch. */
+	codexList?: string;
+	/** Its agent is being ended and started again before a message (#freshen): no exit, and no status for the window. */
+	restarting: boolean;
+	/** Why the restarted agent stopped, as it said. */
+	stopped?: string;
+	/** Its agent ended for a restart and no other runs yet: the next message starts one. The window still shows it idle. */
+	gone: boolean;
+	/** A restart for an order's wake failed and was said: none is tried again until the user's next message. */
+	unwakeable: boolean;
 }
 
 type Release = () => void;
@@ -334,6 +393,7 @@ export class Sessions {
 	readonly #closing = new Map<string, Promise<void>>();
 	// One token per running agent process, given to its relay; dropped when the process exits.
 	readonly #tokens = new Map<string, Session>();
+	readonly #trouble = new Map<string, Map<string, ServerTrouble>>();
 	readonly #closedOwners = new Set<number>();
 	// Bumped when a window closes or reloads, so a start begun before that never launches (review F4).
 	readonly #generations = new Map<number, number>();
@@ -342,6 +402,10 @@ export class Sessions {
 	readonly #logins = new Map<Cli, { result: Promise<LoginResult>; cancel: AbortController; ran?: Promise<unknown> }>();
 	/** Each agent's limits: being read, or read at `at`. Memory only; a failed read isn't kept. */
 	readonly #usage = new Map<Cli, { result: Promise<UsageResult>; cancel: AbortController; at?: number }>();
+	/** The read of the account's connectors under way, or the last one that worked. Memory only: the addresses and ids stay here. */
+	#connectors: { result: Promise<ConnectorRead>; cancel: AbortController; done?: true } | undefined;
+	/** The account's connectors as last listed, addresses and all; a sign-in empties it. */
+	#listed: readonly ListedConnector[] | undefined;
 	#quitting = false;
 	readonly #locks = new Map<string, Checkout>();
 
@@ -394,7 +458,7 @@ export class Sessions {
 			return { ok: false, error: sent.error };
 		}
 		// M11a: a first message with attachments waits for them to be read; one without is sent as before.
-		if (message !== undefined && !(await this.send(owner, session.id, message, attachments))) {
+		if (message !== undefined && (await this.send(owner, session.id, message, attachments)) !== true) {
 			// The window closed or the agent ended during the launch: nothing was sent, so nothing is saved.
 			await this.close(owner, session.id);
 			return { ok: false, error: "The conversation ended before its first message was sent. Send it again." };
@@ -554,6 +618,11 @@ export class Sessions {
 			if (live.build || live.project !== project) return refuse("That thread isn't a planner in this project.");
 			if (live.owner !== owner) return refuse("The planner is open in another window. Close it there first.");
 			if (!live.driver) return refuse("The planner's session is still starting. Try again in a moment.");
+			if (this.#stale(live)) {
+				const failed = await this.#queue(live, () => this.#freshen(live));
+				if (failed !== undefined) return refuse(failed);
+				if (this.#own(owner, id) !== live || !live.driver) return refuse("The planner closed before it got the message. Try again.");
+			}
 			this.#message(live, PLANNER_FIRST_MESSAGES.planChange, undefined, FIXED);
 			return { ok: true, session: info(live) };
 		}
@@ -695,7 +764,9 @@ export class Sessions {
 		const idle = (): string | undefined => {
 			if (session.build) return "A Build keeps the agent and mode it was approved with.";
 			if (!session.driver) return "This session isn't running.";
+			if (session.restarting) return RESTARTING;
 			if (session.status === "working") return "Wait for the agent to finish its turn, or stop it, then switch.";
+			if ([...session.emails.values()].includes("waiting")) return "Answer the email first: Send or Don't send. Then switch.";
 			if (session.status === "waiting") return "Answer the agent's question first, then switch.";
 			return undefined;
 		};
@@ -720,6 +791,7 @@ export class Sessions {
 		next.orderTurn = session.orderTurn;
 		next.named = session.named;
 		next.messageText = session.messageText;
+		next.connectionTurn = session.connectionTurn;
 		next.said = session.said;
 		next.handedTo = session.handedTo;
 		if (target.model !== undefined) {
@@ -738,6 +810,7 @@ export class Sessions {
 		if (this.#sessions.get(id) !== session) return { ok: false, error: "That session closed." };
 		const changed = idle();
 		if (changed) return refuse(changed);
+		this.#dropConnections(session);
 		this.#sessions.set(id, next);
 		this.#advance(session.project, session);
 		// Not current any more, so its last events and its exit are neither sent nor logged.
@@ -955,12 +1028,14 @@ export class Sessions {
 		if (session.build) return refuse("A Build's model and effort are chosen when it's approved.");
 		const driver = session.driver;
 		if (!driver) return refuse("This session isn't running.");
+		if (session.restarting) return refuse(RESTARTING);
 		if (!session.models) return refuse("This session hasn't listed its models yet.");
 		const found = session.models.find((m) => m.id === model);
 		if (!found) return refuse("That model isn't in this session's list.");
 		if (effort !== undefined && !found.efforts.includes(effort)) return refuse(`${found.label} doesn't offer that effort.`);
 		try {
-			await driver.setModel(model, effort);
+			// With no agent, the one the next message starts is launched with it.
+			if (!session.gone) await driver.setModel(model, effort);
 		} catch (error) {
 			return refuse(`The agent didn't take the change: ${error instanceof Error ? error.message : String(error)}`);
 		}
@@ -974,16 +1049,20 @@ export class Sessions {
 	 * The user's message to a session open in this window. False when it isn't running.
 	 * M11a (ADR-0033): `attachments` are paths the window named. They are read here, at send, before
 	 * the message goes: the answer is then a promise. A message sent meanwhile waits behind it, so
-	 * the user's messages reach the agent in the order they were sent.
+	 * the user's messages reach the agent in the order they were sent. One that must wait for a restart
+	 * (#freshen) is a promise too, and answers why it couldn't go: nothing was sent, and the window keeps it.
 	 */
-	send(owner: number, id: string, text: string, attachments?: readonly string[]): boolean | Promise<boolean> {
+	send(owner: number, id: string, text: string, attachments?: readonly string[]): boolean | Promise<boolean | SendResult> {
 		const session = this.#own(owner, id);
 		if (!session?.driver) return false;
-		if (!attachments && !session.sending) {
+		if (!attachments && !session.sending && !this.#stale(session)) {
+			this.#retryServers(session);
 			this.#userMessage(session, text);
 			return true;
 		}
 		return this.#queue(session, async () => {
+			const failed = await this.#freshen(session);
+			if (failed !== undefined) return { ok: false as const, error: failed };
 			const checked = attachments ? await checkAttachments(attachments, session.cli) : undefined;
 			// Closed, ended or switched to the other agent while the files were read: nothing is sent, and the window keeps the draft.
 			if (this.#own(owner, id) !== session || !session.driver) return false;
@@ -1005,6 +1084,8 @@ export class Sessions {
 		if (!session?.driver) return Promise.resolve({ ok: false, error: SEND_GONE });
 		const live = () => this.#own(owner, id) === session && session.driver !== undefined;
 		return this.#queue(session, async (): Promise<SendResult> => {
+			const failed = await this.#freshen(session);
+			if (failed !== undefined) return { ok: false, error: failed };
 			const checked = attachments ? await checkAttachments(attachments, session.cli) : undefined;
 			if (!live()) return { ok: false, error: SEND_GONE };
 			let resolved = await resolveSkills(parts, this.#skillWhere(session));
@@ -1070,7 +1151,10 @@ export class Sessions {
 			const line = named.trimStart().split(/[\r\n\u2028\u2029]/, 1)[0]!.replace(/[\p{Cc}\s]+/gu, " ").trim();
 			session.title = shortTitle(line);
 		}
+		// One being saved right now keeps its yes.
+		if (!session.proposed?.applying) this.#dropConnections(session);
 		session.userTurns += 1;
+		session.unwakeable = false;
 		// Orders: what this message holds, for this message only.
 		session.named = named;
 		session.messageText = text;
@@ -1106,13 +1190,16 @@ export class Sessions {
 	 * fixed message (HOME_WHAT_NOW): no worker text (invariant 10). It shows and logs as Lokkit's notice,
 	 * never as a user row; it counts no user message, and start_plan waits for the user's next (invariant 1).
 	 */
-	whatNow(owner: number, id: string): WhatNowResult {
+	whatNow(owner: number, id: string): WhatNowResult | Promise<WhatNowResult> {
 		const session = this.#own(owner, id);
 		// M10a: any of the window's own conversations: the one the user landed on.
 		if (!session || session.mode !== "home") return { ok: false, error: "Skipped: that isn't one of this window's conversations." };
 		if (!session.driver || session.ended) return { ok: false, error: "Skipped: the conversation isn't running." };
 		if (session.status !== "idle") return { ok: false, error: "Skipped: the conversation isn't idle." };
 		if (this.#locks.get(session.project)?.action) return { ok: false, error: "Skipped: Lokkit holds the checkout." };
+		// Checked again after a restart: the user may have written meanwhile.
+		if (this.#stale(session)) return this.#queue(session, () => this.#freshen(session)).then((failed) => failed === undefined ? this.whatNow(owner, id) : { ok: false, error: failed });
+		this.#retryServers(session);
 		this.#lokkitMessage(session, HOME_WHAT_NOW, WHAT_NOW_NOTICE);
 		return { ok: true, asked: true };
 	}
@@ -1140,6 +1227,173 @@ export class Sessions {
 		if (s) s.orderTurn = s.userTurns;
 	}
 
+	// ── Connection changes from the chat (ADR-0046) ──
+
+	/**
+	 * The user message a connection change would come from, or why there is none: a live conversation in its turn, after
+	 * a message the user sent in the window, in a turn Lokkit didn't start. Synchronous, as orderMessage.
+	 */
+	connectionMessage(id: string): ConnectionMessage | string {
+		const s = this.#sessions.get(id);
+		if (!s || s.mode !== "home") return "Only a conversation can propose a change to the connections.";
+		if (!s.driver || s.ended || !this.#inTurn(s)) return "Lokkit takes a change to the connections only in the turn of the user's message.";
+		if (s.userTurns === 0) return "This conversation has no message from the user yet, so there's no change to propose.";
+		if (s.lokkitTurn === s.userTurns) return "Lokkit started this turn, so it takes no change to the connections. Wait for the user's next message.";
+		return { userTurns: s.userTurns, text: s.messageText, given: s.connectionTurn === s.userTurns };
+	}
+
+	/** Logs, then shows, the card for a change actions.ts has checked, and marks its message. It changes no setting (rule 1). */
+	postConnections(id: string, proposal: ConnectionProposal): boolean {
+		const s = this.#sessions.get(id);
+		const event = chatEvent({ type: "connections", id: `connections-${randomUUID()}`, changes: proposal.rows });
+		if (!s || event?.type !== "connections") return false;
+		s.connectionTurn = s.userTurns;
+		// An earlier one still open would be a second yes to give.
+		this.#dropConnections(s);
+		s.proposed = { ...proposal, id: event.id };
+		this.#deliver(s, event);
+		if (![...s.emails.values()].includes("waiting")) this.#approval(s);
+		return true;
+	}
+
+	/**
+	 * The user's one click on an open card of this window's (rules 1 and 10): the change Lokkit stored, for the caller to
+	 * make, or undefined when that card takes no answer any more. A second click gets nothing.
+	 */
+	takeConnections(owner: number, card: string): (ConnectionProposal & { session: string; project: string }) | undefined {
+		const s = [...this.#sessions.values()].find((session) => session.owner === owner && session.proposed?.id === card);
+		if (!s?.proposed || s.proposed.applying) return undefined;
+		s.proposed.applying = true;
+		const { changes, rows, seen } = s.proposed;
+		return { session: s.id, project: s.project, changes, rows, seen };
+	}
+
+	/** Whether that click still counts: the conversation wasn't closed or switched meanwhile. No await between this and the save. */
+	connectionsHeld(id: string, card: string): boolean {
+		return this.#sessions.get(id)?.proposed?.id === card;
+	}
+
+	/** The save failed and nothing was changed: the card takes a click again. */
+	releaseConnections(id: string, card: string): void {
+		const proposed = this.#sessions.get(id)?.proposed;
+		if (proposed?.id === card) delete proposed.applying;
+	}
+
+	/**
+	 * What became of a card the user clicked: logged and shown, then told to the agent once it is idle. `turnedOn`: the
+	 * servers an approved one added or turned on; those that need a sign-in are checked for first, and the card offers it.
+	 */
+	endConnections(id: string, card: string, state: ConnectionsEnd, needs: readonly string[] = [], turnedOn: readonly string[] = []): void {
+		const s = this.#sessions.get(id);
+		if (!s || s.proposed?.id !== card) return;
+		s.proposed = undefined;
+		this.#endCard(s, { id: card, needs: [...needs], names: [] }, state);
+		const tell = (text: string) => {
+			s.telling = text;
+			this.#tell(s);
+		};
+		const check = this.#options.signInStatus;
+		if (state !== "approved" || !turnedOn.length || !check) return tell(state === "approved" ? CONNECTIONS_APPROVED : CONNECTIONS_UNCHANGED);
+		for (const name of turnedOn) s.signInsOnCard.add(name);
+		void Promise.all(turnedOn.map((name) => check(name, s.cli))).then((states) => {
+			if (!this.#current(s)) return;
+			const names = turnedOn.filter((name, i) => {
+				const now = states[i]!;
+				if (now.ok && now.state === "needed") return true;
+				s.signInsOnCard.delete(name);
+				return false;
+			});
+			if (names.length) this.#endCard(s, s.signInCard = { id: card, needs: [...needs], names }, state);
+			tell(names.length ? CONNECTIONS_SIGN_IN : CONNECTIONS_APPROVED);
+		});
+	}
+
+	#endCard(s: Session, { id, needs, names }: NonNullable<Session["signInCard"]>, state: ConnectionsEnd): void {
+		this.#deliver(s, { type: "connectionsEnded", id, state, ...(needs.length ? { needs: [...needs] } : {}), ...(names.length ? { signIn: [...names] } : {}) });
+	}
+
+	/** A server that is on here needs the user's sign-in for this session's agent: one line per launch, and no "needs you" (D17). */
+	#needsSignIn(s: Session, name: string): void {
+		if (s.signInsTold.has(name)) return;
+		s.signInsTold.add(name);
+		// Its card says so already.
+		if (s.signInsOnCard.delete(name)) return;
+		if (!s.messaged) return void s.signInsLater.add(name);
+		this.#signInLine(s, name);
+	}
+
+	#signInLine(s: Session, name: string): void {
+		const event = chatEvent({ type: "signIn", id: `sign-in-${randomUUID()}`, name, state: "needed" });
+		if (event?.type !== "signIn") return;
+		s.signIns.set(event.id, name);
+		this.#deliver(s, event);
+	}
+
+	/** The user signed this agent in to a server: the lines and cards that asked for it say so. */
+	signedIn(name: string, cli: Cli): void {
+		for (const s of this.#sessions.values()) {
+			if (s.cli !== cli) continue;
+			s.signInsLater.delete(name);
+			s.signInsOnCard.delete(name);
+			for (const [id, server] of s.signIns) {
+				if (server !== name) continue;
+				s.signIns.delete(id);
+				this.#deliver(s, { type: "signIn", id, name, state: "signedIn" });
+			}
+			const card = s.signInCard;
+			if (!card?.names.includes(name)) continue;
+			card.names = card.names.filter((n) => n !== name);
+			this.#endCard(s, card, "approved");
+		}
+	}
+
+	/** An open card ends as "Not changed": the user wrote instead, or the conversation closed, ended or changed agents. */
+	#dropConnections(session: Session): void {
+		const card = session.proposed?.id;
+		session.proposed = undefined;
+		if (card !== undefined) this.#deliver(session, { type: "connectionsEnded", id: card, state: "notChanged" });
+	}
+
+	/**
+	 * Tells an idle conversation what the user's click did, as orderWake does, in a turn that gives no order and no card.
+	 * What was turned on is there by then: one whose connections changed starts again first. True when it was sent.
+	 */
+	#tell(s: Session): boolean {
+		const text = s.telling;
+		if (text === undefined || !this.#current(s) || !s.driver || s.ended || !this.#commandReady(s)) return false;
+		if (this.#stale(s)) {
+			void this.#queue(s, () => this.#freshen(s)).then((failed) => {
+				if (!this.#current(s)) return;
+				if (failed === undefined) return void this.#tell(s);
+				s.telling = undefined;
+				this.postNotice(s.id, `Lokkit couldn't tell the conversation about your answer. ${failed}`);
+			}).catch((error: unknown) => console.error(`lokkit: couldn't tell a conversation: ${message(error)}`));
+			return false;
+		}
+		s.telling = undefined;
+		this.#retryServers(s);
+		this.#lokkitMessage(s, text);
+		return true;
+	}
+
+	/** A card waits for the user's click: main may notify. */
+	#approval(session: Session): void {
+		try {
+			this.#options.events.approval?.(session.owner, session.project);
+		} catch (error) {
+			console.error(`lokkit: couldn't report a waiting conversation: ${message(error)}`);
+		}
+	}
+
+	/** The line for a change the user's message didn't name (D3): once for the same one. */
+	postConnectionRefused(id: string, action: ConnectionAction, name: string): void {
+		const s = this.#sessions.get(id);
+		const line = `${s?.userTurns} ${action} ${name}`;
+		if (!s || s.connectionRefused === line) return;
+		s.connectionRefused = line;
+		this.#post(id, { type: "connectionsRefused", id: `connections-${randomUUID()}`, action, name });
+	}
+
 	/** Lokkit's notice in a held session's chat: logged, capped and plain, as every event. Nothing when it isn't held. */
 	postNotice(id: string, text: string): void {
 		this.#post(id, { type: "notice", id: `order-${randomUUID()}`, level: "info", text });
@@ -1148,6 +1402,12 @@ export class Sessions {
 	/** An agent's note (merge_build's), as its own text row in a held session's chat. Nothing when it isn't held. */
 	postAgentNote(id: string, text: string): void {
 		this.#post(id, { type: "text", id: `order-note-${randomUUID()}`, text });
+	}
+
+	/** The project's test command that failed before an ordered merge, as a failed command row with the end of its output. */
+	postFailedTests(id: string, command: string, output: string): void {
+		const summary = summaryLine(command);
+		this.#post(id, { type: "tool", id: `order-tests-${randomUUID()}`, name: "Shell", summary, state: "failed", detail: output, ...(summary !== command ? { command } : {}) });
 	}
 
 	#post(id: string, event: ChatEvent): void {
@@ -1159,16 +1419,28 @@ export class Sessions {
 	/**
 	 * Wakes a conversation for a due order with Lokkit's fixed message: only a live one, idle, with nothing queued.
 	 * Shown as `notice`, it counts no user message and sets lokkitTurn, so the woken turn can't give an order.
+	 * One whose servers changed starts again first: false now, and its idle has the orders looked at again.
 	 */
-	orderWake(id: string, message: string, notice: string): boolean {
+	orderWake(id: string, text: string, notice: string): boolean {
 		const s = this.#sessions.get(id);
-		if (!s || s.mode !== "home" || !s.driver || s.ended || !this.#commandReady(s)) return false;
-		this.#lokkitMessage(s, message, notice);
+		if (!s || s.mode !== "home" || !s.driver || s.ended || s.unwakeable || !this.#commandReady(s)) return false;
+		if (this.#stale(s)) {
+			void this.#queue(s, () => this.#freshen(s)).then((failed) => {
+				if (this.#sessions.get(id) !== s) return;
+				if (failed === undefined) return this.#options.events.idle?.(s.owner, s.project, id, s.mode);
+				s.unwakeable = true;
+				this.postNotice(id, `Lokkit couldn't tell the conversation about your order. ${failed}`);
+			}).catch((error: unknown) => console.error(`lokkit: couldn't wake a conversation: ${message(error)}`));
+			return false;
+		}
+		this.#retryServers(s);
+		this.#lokkitMessage(s, text, notice);
 		return true;
 	}
 
-	#lokkitMessage(session: Session, message: string, text: string): void {
-		this.#deliver(session, { type: "notice", id: `what-now-${randomUUID()}`, level: "info", text });
+	/** `text`: its notice in the chat; none when what is shown there already says it. */
+	#lokkitMessage(session: Session, message: string, text?: string): void {
+		if (text !== undefined) this.#deliver(session, { type: "notice", id: `what-now-${randomUUID()}`, level: "info", text });
 		session.lokkitTurn = session.userTurns;
 		session.muteUser = true;
 		try {
@@ -1246,6 +1518,11 @@ export class Sessions {
 		return this.#own(owner, id)?.driver?.answer(questionId, answers) ?? false;
 	}
 
+	/** The user's Send or Don't send for the email on the card `emailId`. False when no such card is waiting. */
+	answerEmail(owner: number, id: string, emailId: string, send: boolean): boolean {
+		return this.#own(owner, id)?.driver?.answerEmail?.(emailId, send) ?? false;
+	}
+
 	/** The conversation of a session open in this window, from its log; null when it isn't running. */
 	async history(owner: number, id: string): Promise<LoggedEvent[] | null> {
 		const session = this.#own(owner, id);
@@ -1263,6 +1540,8 @@ export class Sessions {
 		// M11c: nothing the agent sends from here on is logged, so a running command's row ends now.
 		if (session.commandRow) this.#deliver(session, { ...session.commandRow, state: "failed", error: COMMAND_REFUSALS.ended_during });
 		for (const question of [...session.asked]) this.#deliver(session, { type: "settled", id: question, how: "withdrawn" });
+		for (const [email, state] of [...session.emails]) this.#deliver(session, { type: "emailed", id: email, state: state === "sending" ? "unknown" : "notSent" });
+		this.#dropConnections(session);
 		this.#sessions.delete(id);
 		this.#advance(session.project, session);
 		const done = this.#terminate(session);
@@ -1308,6 +1587,8 @@ export class Sessions {
 				read.cancel.abort();
 				return read.result;
 			}),
+			this.#connectors?.cancel.abort(),
+			this.#connectors?.result,
 		]);
 	}
 
@@ -1372,6 +1653,11 @@ export class Sessions {
 		return pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined, this.#options.pathNote?.());
 	}
 
+	/** Whether the CLI is on this Mac. */
+	installed(cli: Cli): Promise<boolean> {
+		return this.#bin(cli).then(() => true, () => false);
+	}
+
 	/**
 	 * Whether the CLI is signed in, and its version. A program that isn't found reads as missing (L30); one whose
 	 * status can't be read, as not signed in and `unknown`. Both are asked at once, so it answers within one limit.
@@ -1418,6 +1704,9 @@ export class Sessions {
 			this.#logins.delete(cli);
 			// The account may be another one now: what was read, or is being read, of the last one's limits goes.
 			this.#usage.get(cli)?.cancel.abort();
+			if (cli !== "claude") return;
+			this.#connectors?.cancel.abort();
+			this.#listed = undefined;
 		});
 		this.#logins.set(cli, { result, cancel });
 		return result;
@@ -1455,6 +1744,38 @@ export class Sessions {
 		};
 		this.#usage.set(cli, entry);
 		return entry.result;
+	}
+
+	/**
+	 * The account's claude.ai connectors, read again each time: one read at a time, for every window that asks
+	 * meanwhile. A read cut short by a sign-in ends before the next one starts. It never rejects.
+	 */
+	connectors(): Promise<ConnectorRead> {
+		const last = this.#connectors;
+		if (last && !last.done && !last.cancel.signal.aborted) return last.result;
+		const cancel = new AbortController();
+		const { signal } = cancel;
+		const { env, dataDir, mcp, connectors = readConnectors } = this.#options;
+		const read = async (): Promise<ConnectorRead> => {
+			await last?.result;
+			if (this.#quitting) return CONNECTORS_STOPPED;
+			try {
+				const answer = await connectors({ bin: await this.#bin("claude"), cwd: dirname(mcp.socket), dataDir, env }, { signal });
+				if (signal.aborted) return CONNECTORS_STOPPED;
+				if (answer.ok) this.#listed = answer.connectors;
+				return answer;
+			} catch (error) {
+				return { ok: false, error: message(error) };
+			}
+		};
+		const entry: { result: Promise<ConnectorRead>; cancel: AbortController; done?: true } = { cancel, result: read().finally(() => (entry.done = true)) };
+		return (this.#connectors = entry).result;
+	}
+
+	/** One of the account's connectors by its name, from Lokkit's own last list; read first when there is none. */
+	async connector(name: string): Promise<ListedConnector | undefined> {
+		if (!this.#listed) await this.connectors();
+		return this.#listed?.find((c) => c.name === name);
 	}
 
 	/** Cancels the CLI's running login, for every window that waits on it. False when there is none. */
@@ -1598,6 +1919,8 @@ export class Sessions {
 				session.startedFrom = undefined;
 				this.#deliver(session, { type: "notice", id: `started-from-${randomUUID()}`, level: "info", text });
 			}
+			for (const name of session.signInsLater) this.#signInLine(session, name);
+			session.signInsLater.clear();
 		}
 	}
 
@@ -1619,6 +1942,146 @@ export class Sessions {
 		}
 	}
 
+	/**
+	 * What an agent's own CLI needs to sign in to a web server (settings README §9): exactly the name, address and headers
+	 * a session gives it. Null for a server that takes no browser sign-in: one on this Mac, or one with an access token.
+	 */
+	async signInInput(name: string, cli: Cli): Promise<SignInInput | null> {
+		const { env, dataDir, mcp } = this.#options;
+		const run = { name, bin: await this.#bin(cli), cwd: dirname(mcp.socket), dataDir, env };
+		const added = this.#options.addedServers?.().find((s) => s.name === name);
+		if (added && (!("url" in added) || added.token !== undefined)) return null;
+		const url = added && "url" in added ? { url: added.url } : {};
+		const missing = new Error(`Lokkit can't find ${name} in ${CLI_NAMES[cli]}'s settings now.`);
+		if (cli === "claude") {
+			if (added) return { ...run, ...url };
+			const found = (await readClaudeServers(env))[name];
+			if (!found) throw missing;
+			return typeof found.url === "string" ? { ...run, found } : null;
+		}
+		const listed = await listCodexServers(run.bin, run.cwd, env);
+		const found = listed.entries.find((s) => s.name === name);
+		if (!added && !found) throw missing;
+		return added || typeof found!.transport.url === "string" ? { ...run, ...url, codexServers: listed.names } : null;
+	}
+
+	/** What's wrong with a project's servers, as of its last launch or turn: Settings shows it for those that are on. */
+	#troubleIn(project: string): Map<string, ServerTrouble> {
+		let found = this.#trouble.get(project);
+		if (!found) this.#trouble.set(project, found = new Map());
+		return found;
+	}
+
+	serverTrouble(project: string): ReadonlyMap<string, ServerTrouble> {
+		return this.#troubleIn(project);
+	}
+
+	/** The user changed this server, so what was wrong with it may not be now. */
+	serverChanged(name: string): void {
+		for (const found of this.#trouble.values()) found.delete(name);
+		this.#options.serverChanged?.(name);
+	}
+
+	/**
+	 * The servers and connectors a session runs with now. `key` is the same while none of it changes: moving one from this
+	 * project to all doesn't. Connectors are for a conversation on Claude Code only (rule 2). A browser sign-in or
+	 * sign-out that finished since is a change too: the agent reads it only as it starts.
+	 */
+	#serversOn({ project, mode, cli }: Session): { on: readonly string[]; added: AddedServer[]; connectors: readonly Connector[]; key: string } {
+		const on = this.#options.mcpAllowlist?.(project) ?? [];
+		const connectors = mode === "home" && cli === "claude" ? this.#options.connectorsOn?.(project) ?? [] : [];
+		const added = (this.#options.addedServers?.() ?? []).filter((s) => on.includes(s.name));
+		// ponytail: a found server is known by its name; its own agent's file changing isn't noticed until the next launch, as ever.
+		const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : 1);
+		const signIns = [...on].sort().flatMap((name) => {
+			const times = this.#options.signInTimes?.(name, cli) ?? 0;
+			return times ? [[name, times]] : [];
+		});
+		return { on, added, connectors, key: JSON.stringify([[...on].sort(), [...added].sort(byName), [...connectors].sort(byName), signIns]) };
+	}
+
+	/** An idle conversation or planner launched with other servers than it should have now, or whose restart failed. A Build keeps its own until it is resumed. */
+	#stale(session: Session): boolean {
+		if (session.build || !session.driver || session.ended || session.restarting) return false;
+		return session.gone || (session.status === "idle" && !session.stopping && session.commanding === undefined && session.servers !== this.#serversOn(session).key);
+	}
+
+	/**
+	 * Before a message to an idle conversation or planner (ADR-0045): one whose servers changed since its launch ends, and
+	 * its agent starts again in the same conversation with the new ones, ready before the message goes. Runs in the send
+	 * queue, so nothing else is sent meanwhile. Not an exit: the window sees "Sending…". Answers why it couldn't start; then
+	 * nothing was sent, and the next message tries again.
+	 */
+	async #freshen(session: Session): Promise<string | undefined> {
+		if (!this.#stale(session)) {
+			this.#retryServers(session);
+			return undefined;
+		}
+		const { id } = session;
+		const held = () => this.#sessions.get(id) === session && !session.ended;
+		const generation = this.#generation(session.owner);
+		try {
+			// Found and signed in before the old agent ends, so a refusal here leaves it running.
+			await this.#prepare(session);
+			if (!held()) return SEND_GONE;
+			// It began a turn of its own, or the change was undone: the message goes in as it is.
+			if (!this.#stale(session)) return undefined;
+			session.restarting = true;
+			// One agent process per session: the old one and all it started are gone first (invariant 5).
+			await this.#terminate(session);
+			session.stopped = undefined;
+			// One with no message of its own yet has nothing to resume: a new one, with the handoff it still holds.
+			const resume = session.messaged && session.handoff === undefined;
+			if (!resume) {
+				session.claudeSessionId = session.cli === "claude" ? randomUUID() : undefined;
+				session.codexThreadId = undefined;
+			}
+			await this.#launch(session, session.mode, resume ? "resume" : "start", generation);
+			await Promise.race([session.driver!.ready, session.exited]);
+			if (session.gone) throw new Error(session.stopped ?? "it ended as it started.");
+			return held() ? undefined : SEND_GONE;
+		} catch (error) {
+			if (!held()) return SEND_GONE;
+			if (session.gone) session.status = "idle";
+			return `Your connections changed, so ${CLI_NAMES[session.cli]} has to start again, and it didn't: ${message(error)}`;
+		} finally {
+			session.restarting = false;
+		}
+	}
+
+	/** At a message: servers that didn't start are asked for again, and nothing waits for them. */
+	#retryServers(session: Session): void {
+		const { driver, codexList } = session;
+		if (!driver || session.failed.size === 0 || session.status !== "idle") return;
+		const names = [...session.failed];
+		if (session.cli === "claude") return driver.retryServers(names);
+		// Codex reads its settings again to do it, and would start a server written there since the launch, with no click of the
+		// user's (rule 2; probed 2026-12-28 on 0.179.0). So only while its list is still the one this session was launched with.
+		void listCodexServers(session.bin, folder(session), this.#options.env).then((now) => {
+			if (session.driver === driver && JSON.stringify(now) === codexList) driver.retryServers(names);
+		}).catch(() => {});
+	}
+
+	/** An added server with its keys read, for the launch about to happen, or undefined when one can't be: it stays out of the session. */
+	async #openServer(server: AddedServer): Promise<OpenServer | undefined> {
+		const read = async (encrypted: string) => {
+			const key = await this.#options.decrypt?.(encrypted);
+			return key?.ok ? key.text : undefined;
+		};
+		if ("url" in server) {
+			if (server.token === undefined) return { name: server.name, url: server.url };
+			const token = await read(server.token);
+			return token === undefined ? undefined : { name: server.name, url: server.url, token };
+		}
+		const env: Record<string, string> = {};
+		for (const { name, value } of server.variables) {
+			const text = await read(value);
+			if (text === undefined) return undefined;
+			env[name] = text;
+		}
+		return { name: server.name, command: server.command, env };
+	}
+
 	async #launch(session: Session, mode: Mode, form: Form, generation: number): Promise<void> {
 		const { env, prompts, events, mcp } = this.#options;
 		// Build mode and a Build go together: only startBuild, resumeBuild and requestChanges make a
@@ -1627,16 +2090,31 @@ export class Sessions {
 		this.#preflight(session);
 		const cwd = folder(session);
 		// Row 43: the allowlisted servers each CLI defines at user level. Nothing more runs while the list is empty.
-		const allowlist = this.#options.mcpAllowlist?.(session.project) ?? [];
+		const { on, added, connectors, key } = this.#serversOn(session);
+		const allowlist = on.filter((name) => !added.some((s) => s.name === name));
 		let codexServers: string[] = [];
 		let codexNames: string[] = [];
 		if (session.cli === "codex") {
 			const listed = await listCodexServers(session.bin, cwd, env);
 			codexServers = listed.names;
+			session.codexList = JSON.stringify(listed);
 			// From Lokkit's run folder, outside every project: the user's own definitions.
 			if (allowlist.length) codexNames = codexAllowed(allowlist, listed.entries, (await listCodexServers(session.bin, dirname(mcp.socket), env)).entries);
 		}
 		const claudeServers = session.cli === "claude" && allowlist.length ? claudeAllowed(allowlist, await readClaudeServers(env)) : {};
+		const trouble = this.#troubleIn(session.project);
+		session.failed.clear();
+		session.signInsTold.clear();
+		session.signInsLater.clear();
+		const addedServers: OpenServer[] = [];
+		for (const server of added) {
+			const open = await this.#openServer(server);
+			if (!open) trouble.set(server.name, "key");
+			else {
+				addedServers.push(open);
+				if (trouble.get(server.name) === "key") trouble.delete(server.name);
+			}
+		}
 		if (this.#quitting || this.#closedOwners.has(session.owner)) throw new Error("The window was closed.");
 		if (this.#generation(session.owner) !== generation) throw new Error("The window was reloaded.");
 		if (this.#sessions.get(session.id) !== session) throw new Error("The session was closed.");
@@ -1648,11 +2126,12 @@ export class Sessions {
 			env, session: session.id,
 			mcp: { command: mcp.command, args: mcp.args, env: relayEnv(mcp.socket, token) },
 			dataDir: this.#options.dataDir,
+			...(addedServers.length ? { addedServers } : {}),
 			...(session.handoff !== undefined ? { handoff: session.handoff } : {}),
 			...(session.model !== undefined ? { model: session.model } : {}),
 			...(session.effort !== undefined ? { effort: session.effort } : {}),
 			...(session.cli === "claude"
-				? { conversation: session.claudeSessionId, pluginDir: this.#options.pluginDir, claudeServers }
+				? { conversation: session.claudeSessionId, pluginDir: this.#options.pluginDir, claudeServers, ...(connectors.length ? { connectors } : {}) }
 				: { codexServers, codexAllowed: codexNames, ...(form === "resume" ? { conversation: session.codexThreadId } : {}) }),
 		};
 		// A closed session's last events and exit aren't forwarded: a resume may already own its id.
@@ -1700,6 +2179,8 @@ export class Sessions {
 					}
 				}
 			}
+			// Told once while any waits: two at once are one thing to look at.
+			if (event.type === "email" && current() && ![...session.emails.values()].includes("waiting")) this.#approval(session);
 			if (event.type === "command" && current()) {
 				session.commandRow = event.state === "running" ? event : undefined;
 				if (event.state !== "running" && session.commanding) session.commanding = "ended";
@@ -1716,10 +2197,13 @@ export class Sessions {
 				session.codexThreadId = event.id.toLowerCase();
 				if (session.messaged) this.#saveThread(session);
 			}
-			this.#deliver(session, event);
+			if (session.restarting && event.type === "status") session.stopped = event.error ?? session.stopped;
+			else this.#deliver(session, event);
 			if (event.type === "status" && session.mode === "home" && !this.#inTurn(session)) this.#advance(session.project, session);
 			if (event.type === "status" && current() && event.status === "idle" && (idleFrom === "working" || idleFrom === "waiting" || session.resumed)) {
 				session.resumed = false;
+				// Its turn comes first: an order due is looked at again at the next idle.
+				if (this.#tell(session)) return;
 				try {
 					events.idle?.(session.owner, session.project, session.id, session.mode);
 				} catch (error) {
@@ -1727,8 +2211,19 @@ export class Sessions {
 				}
 			}
 		};
-		const driver = (this.#options.drivers ?? DRIVERS)[session.cli](input, onEvent);
+		const driver = (this.#options.drivers ?? DRIVERS)[session.cli](input, onEvent, (name, now) => {
+			if (!current() || !(on.includes(name) || connectors.some((c) => c.name === name))) return;
+			if (now === "failed") trouble.set(name, "start");
+			else trouble.delete(name);
+			session.failed[now === "failed" ? "add" : "delete"](name);
+			// A session older than a change to its servers, or than a sign-in, says nothing of how they are now.
+			if (now === "failed" || !on.includes(name) || this.#serversOn(session).key !== key) return;
+			this.#options.serverHeard?.(name, session.cli, now === "signIn");
+			if (now === "signIn") this.#needsSignIn(session, name);
+		});
 		session.driver = driver;
+		session.gone = false;
+		session.servers = key;
 		this.#tokens.set(token, session);
 		// Every Build launch comes through here, so the window learns it's running at once (row 64).
 		if (session.build) {
@@ -1741,9 +2236,14 @@ export class Sessions {
 		session.ended = false;
 		session.exited = driver.exited.then(() => {
 			this.#tokens.delete(token);
+			if (session.restarting) {
+				session.gone = true;
+				return;
+			}
 			if (session.driver === driver) {
 				session.driver = undefined;
 				session.ended = true;
+				this.#dropConnections(session);
 				this.#advance(session.project, session);
 			}
 			// The thread is saved before `exited` resolves, so quitting waits for it.
@@ -1808,7 +2308,7 @@ export class Sessions {
 	// grace period would get the SIGKILL: improbable, since pids would have to wrap around first.
 	async #terminate(session: Session): Promise<void> {
 		const driver = session.driver;
-		if (!driver) return;
+		if (!driver || session.gone) return;
 		const pid = driver.pid;
 		if (pid === undefined) {
 			await driver.close().catch(() => {});
@@ -1839,7 +2339,7 @@ const FIXED: SendExtras = { attachments: [], images: [], note: "", fixed: true }
  * the reply's text when it's whole. So the text says which row it goes before. Nothing waits: the row is logged at once.
  */
 function placed(session: Session, event: ChatEvent): ChatEvent {
-	const { writing, asked } = session;
+	const { writing, asked, emails } = session;
 	switch (event.type) {
 		case "delta":
 			if (!writing.has(event.id)) writing.set(event.id, undefined);
@@ -1859,6 +2359,18 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 		case "question":
 			asked.add(event.id);
 			break;
+		case "emailed":
+			if (event.state === "sending") emails.set(event.id, "sending");
+			else emails.delete(event.id);
+			return event;
+		case "email":
+			emails.set(event.id, "waiting");
+			break;
+		case "signIn":
+			if (event.state === "signedIn") return event;
+			break;
+		case "connections":
+		case "connectionsRefused":
 		case "user":
 		case "notice":
 		case "proposal":
@@ -1871,7 +2383,7 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, named: [], messageText: "", said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set() };
+	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, named: [], messageText: "", connectionTurn: -1, connectionRefused: "", proposed: undefined, telling: undefined, signIns: new Map(), signInsTold: new Set(), signInsLater: new Set(), signInCard: undefined, signInsOnCard: new Set(), said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: false };
 }
 
 /**

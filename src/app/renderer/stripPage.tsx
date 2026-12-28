@@ -27,7 +27,7 @@ function StripPage() {
 	if (!view) return null;
 	return (
 		<Strip view={view} width={width} listOpen={view.listOpen ?? false} onSelect={window.strip.select} onClose={window.strip.close} onAdd={window.strip.add}
-			onMenu={window.strip.showTabMenu} onToggleList={window.strip.toggleList} />
+			onMenu={window.strip.showTabMenu} onToggleList={window.strip.toggleList} onSettings={window.strip.settings} />
 	);
 }
 

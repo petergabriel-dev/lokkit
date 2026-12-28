@@ -24,6 +24,7 @@ test("Orders T13: every phase's icon, words, the text beside them and its button
 		[{ phase: "next" }, ["git-merge", "Tide alerts checks it next", "“merge it”", ["Cancel order"]]],
 		[{ phase: "checks" }, ["loader-circle", "Tide alerts is checking it before it merges", "“merge it”", ["Cancel order"]]],
 		[{ phase: "checks", buildId: undefined, build: true }, ["loader-circle", "Tide alerts is checking the plan before it builds", "“merge it”", ["Cancel order"]]],
+		[{ phase: "tests" }, ["loader-circle", "Lokkit is running the tests before it merges", "“merge it”", ["Cancel order"]]],
 		[{ phase: "waits" }, ["clock", "Waits until you open Tide alerts", "It checks the Build there, then merges it.", ["Open conversation", "Cancel order"]]],
 		[{ phase: "waits", buildId: undefined, build: true }, ["clock", "Waits until you open Tide alerts", "It checks the plan there, then builds it.", ["Open conversation", "Cancel order"]]],
 		[{ phase: "stopped", reason: "The Build needs you" }, ["circle-alert", "Order stopped", "The Build needs you. Nothing was merged.", []]],
@@ -32,7 +33,7 @@ test("Orders T13: every phase's icon, words, the text beside them and its button
 	for (const [extra, expected] of cases) assert.deepEqual(parts(render(OrderLine, { ...props, order: order(extra) })), expected, JSON.stringify(extra));
 	// Waits and stopped take the attention colours; the others don't.
 	for (const phase of ["waits", "stopped"] as const) assert.equal(orderWords(order({ phase })).attention, true);
-	for (const phase of ["open", "next", "checks"] as const) assert.equal(orderWords(order({ phase })).attention, undefined);
+	for (const phase of ["open", "next", "checks", "tests"] as const) assert.equal(orderWords(order({ phase })).attention, undefined);
 });
 
 test("Orders T13: no Cancel order once stopped; a row leaves the message out but keeps waits' and stopped's own text", () => {
@@ -74,7 +75,7 @@ test("Orders T13: a long reason wraps and a long message is cut: both CSS blocks
 	const wraps = rule(".order-line[data-attention] .order-beside");
 	for (const part of ["white-space: normal;", "color: var(--ink);", "overflow-wrap: anywhere;"]) assert.ok(wraps.includes(part), part);
 	assert.ok(rule(".order-line[data-attention]").includes("background: var(--attention-tint);") && rule(".order-line[data-attention]").includes("border-color: var(--attention);"));
-	assert.ok(rule(".order-line[data-phase=\"checks\"] > .icon").includes("animation: order-spin var(--duration-spin) linear infinite;"));
+	assert.ok(rule(".order-line[data-phase=\"checks\"] > .icon,\n.order-line[data-phase=\"tests\"] > .icon").includes("animation: order-spin var(--duration-spin) linear infinite;"));
 	assert.ok(rule(".order-actions").includes("margin-left: auto;"));
 	assert.ok(rule(".order-error").includes("color: var(--danger);"));
 	assert.ok(rule(".worker-modal .order").includes("margin: 0 var(--space-6) var(--space-2);"));
@@ -83,7 +84,7 @@ test("Orders T13: a long reason wraps and a long message is cut: both CSS blocks
 	assert.match(solid, /\.order-line \{\s*background: var\(--surface-solid\);\s*\}/);
 	assert.match(solid, /\.order-line\[data-attention\] \{\s*background: linear-gradient\(var\(--attention-tint\), var\(--attention-tint\)\), var\(--surface-solid\);\s*\}/);
 	const still = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
-	assert.match(still, /\.order-line\[data-phase="checks"\] > \.icon \{\s*animation: none;\s*\}/);
+	assert.match(still, /\.order-line\[data-phase="checks"\] > \.icon,\s*\.order-line\[data-phase="tests"\] > \.icon \{\s*animation: none;\s*\}/);
 	// No raw value: every colour, space, size and duration in the line's rules is a token.
 	const own = css.match(/(?:^|\})\s*\.order[^{]*\{[^}]*\}/g)!.join("\n");
 	assert.doesNotMatch(own, /#[0-9a-f]{3,8}\b|rgba?\(|\d+px(?! solid)|\d+ms/i);

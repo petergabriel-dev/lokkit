@@ -24,7 +24,7 @@ async page => {
   await page.keyboard.type("/");
   await page.waitForTimeout(80);
   check("/ groups", await headings(), "Snippets|Claude Code commands|Skills|Actions");
-  check("/ options", await options(), "Daily standup, snippet|review, snippet|/context, Claude Code command, Show how much of the context window this conversation uses.|/compact, Claude Code command, Summarize the conversation so far to free up context.|review, Lokkit skill|review, project skill, .claude/skills/review|deploy, personal skill, ~/.claude/skills/deploy|Attach Files…|Defaults…|MCP Servers…");
+  check("/ options", await options(), "Daily standup, snippet|review, snippet|/context, Claude Code command, Show how much of the context window this conversation uses.|/compact, Claude Code command, Summarize the conversation so far to free up context.|review, Lokkit skill|review, project skill, .claude/skills/review|deploy, personal skill, ~/.claude/skills/deploy|Attach Files…|Defaults…|Connections…");
   check("/ announced", await page.evaluate(() => document.querySelector('[role="status"]').textContent), "10 matches");
   // Keyboard: "review" is shared (M11c), so nothing is active; ↓ three times then Enter picks the project copy, one pill and a space.
   await page.keyboard.type("rev");

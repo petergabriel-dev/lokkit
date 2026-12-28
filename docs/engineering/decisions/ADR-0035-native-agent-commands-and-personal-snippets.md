@@ -3,7 +3,7 @@ id: ADR-0035
 title: Lokkit runs a verified few of each agent's own commands natively, and keeps personal snippets as Markdown files changed only by name and revision
 status: Active
 date: 2026-12-22
-readWhen: touching commands.ts or a driver's commands() or runCommand(), commands:list or commands:run, the command chat event or its row, snippets.ts, the snippets:* requests or snippets:reveal, the SnippetsDialog, Save as Snippet, or the Snippets and commands groups in the / list
+readWhen: touching commands.ts or a driver's commands() or runCommand(), commands:list or commands:run, the command chat event or its row, snippets.ts, the snippets:* requests or snippets:reveal, Settings → Snippets, Save as Snippet, or the Snippets and commands groups in the / list
 ---
 
 # ADR-0035: Lokkit runs a verified few of each agent's own commands natively, and keeps personal snippets as Markdown files changed only by name and revision
@@ -45,8 +45,8 @@ readWhen: touching commands.ts or a driver's commands() or runCommand(), command
 - **The UI keeps unsaved work and never overwrites.**
   - **Inserting:** a snippet picked from `/` is read fresh and replaces only its token, as plain text, in one edit that one undo reverses. A `/` or `@` in it stays text. A changed or deleted snippet, a moved draft or caret, or a message over 64 KB inserts nothing.
   - **Save as Snippet:** from File (⌥⌘S), from the `/` list's last action or from the bare composer. It takes the selection, or else the whole draft, as text only (pills and attachments left out), and leaves the draft as it was.
-  - **Conflicts:** the SnippetsDialog shows "changed outside Lokkit since you opened it" with Reload, or "was deleted outside Lokkit", and offers Save a Copy ("<name> copy", "copy 2"…).
-  - **Unsaved edits:** Back, Cancel, Escape or a second Save as Snippet asks "Discard your changes to <name>?" with Keep Editing focused.
+  - **Conflicts:** Settings → Snippets shows "changed outside Lokkit since you opened it" with Reload, or "was deleted outside Lokkit", and offers Save a Copy ("<name> copy", "copy 2"…).
+  - **Unsaved edits:** leaving the snippet in any way asks "Discard your changes to <name>?" with Keep Editing focused.
 
 ## Why
 
@@ -67,7 +67,7 @@ readWhen: touching commands.ts or a driver's commands() or runCommand(), command
 
 Docs:
 
-- `docs/design/components/Chat.md` (M11c: native agent commands, the CommandPrompt, Save as Snippet), `docs/design/components/SnippetsDialog.md`
+- `docs/design/components/Chat.md` (M11c: native agent commands, the CommandPrompt, Save as Snippet), `docs/design/components/Settings.md` (Snippets)
 - `docs/engineering/architecture.md` ("Agent commands and snippets in the Composer (built in M11c)", the trust boundaries), `invariants.md` (rules 1, 2 and 10), `traps.md` (the M11c traps)
 - `docs/roadmap.md` (M11c), `docs/checklists/live-sessions.md` (§27, CM1–CM10 and SN1–SN10), `spike/chat/CHECKLIST.md` ("The inventory")
 
@@ -75,8 +75,8 @@ Code:
 
 - `src/app/main/commands.ts`: `COMMANDS`, `commandSpec`, `commandInfo`, `claudeCommands`, `codexCommands`, `codexVersion`, `checkArgs`, `claudeCommandText`, `slashLeading`, `COMMAND_REFUSALS`, `COMMAND_TIMEOUT_MS`, `RunningCommand`.
 - `src/app/main/claude.ts` and `codex.ts` (`commands()`, `runCommand()`, the command row), `sessions.ts` (`commands`, `runCommand`, `#commandReady`, `commanding`), `handoff.ts` (the command row in a handoff record).
-- `src/app/main/snippets.ts` (`Snippets`), `api.ts` (the `commands:*` and `snippets:*` handlers), `main.ts` (`snippets:reveal`, File → Snippets… and Save as Snippet…), `policy.ts` (the parsers, `commandConfirmation`, `snippetDeleteConfirmation`, `WINDOW_METHODS`, `MenuCommand`), `preload/preload.ts`.
-- `src/app/renderer/attach.ts` (`slashGroups` with Snippets and commands, the shared-name rule), `draft.ts` (`pickText`), `Chat.tsx` (the Composer's picks, `CommandPrompt`, `CommandRow`, `snippetText`), `chat.ts`, `snippetForm.ts`, `SnippetsDialog.tsx`, `SessionPanel.tsx`, `App.tsx`, `app.css`.
+- `src/app/main/snippets.ts` (`Snippets`), `api.ts` (the `commands:*` and `snippets:*` handlers), `main.ts` (`snippets:reveal`, File → Save as Snippet…), `policy.ts` (the parsers, `commandConfirmation`, `snippetDeleteConfirmation`, `WINDOW_METHODS`, `MenuCommand`), `preload/preload.ts`.
+- `src/app/renderer/attach.ts` (`slashGroups` with Snippets and commands, the shared-name rule), `draft.ts` (`pickText`), `Chat.tsx` (the Composer's picks, `CommandPrompt`, `CommandRow`, `snippetText`), `chat.ts`, `snippetForm.ts`, `Settings.tsx` (`SnippetsSection`), `SessionPanel.tsx`, `App.tsx`, `app.css`.
 
 Evidence:
 
@@ -101,7 +101,7 @@ Evidence:
 
 ## Read when
 
-- touching agent commands (the inventory, a driver's runs, `commands:*`, the command row), snippets (storage, the `snippets:*` requests, the SnippetsDialog, Save as Snippet), or the Snippets and commands groups in the `/` list
+- touching agent commands (the inventory, a driver's runs, `commands:*`, the command row), snippets (storage, the `snippets:*` requests, Settings → Snippets, Save as Snippet), or the Snippets and commands groups in the `/` list
 
 ## Supersedes
 

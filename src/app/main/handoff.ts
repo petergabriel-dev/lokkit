@@ -16,7 +16,7 @@ export const HANDOFF_END = "--- end of Lokkit's record ---";
 /** One row of a conversation, as the handoff and read_conversation number it: from 1, in log order. */
 export interface ConversationRow {
 	n: number;
-	kind: "user" | "agent" | "tool" | "question" | "notice" | "proposal";
+	kind: "user" | "agent" | "tool" | "question" | "email" | "connections" | "notice" | "proposal";
 	/** The row's whole text, one row per id: a tool row is its latest state. */
 	text: string;
 	/** A tool row's output and diff, kept apart so the handoff can keep a part of them. */
@@ -72,6 +72,33 @@ export function conversationRows(events: readonly LoggedEvent[]): ConversationRo
 				if (row) row.text += ` (${event.how === "answered" ? `answered: ${Object.values(event.answers).join("; ")}` : QUESTION_END_WORDS[event.how]})`;
 				break;
 			}
+			case "email": {
+				const kind = { send: "New email", reply: "Email reply", forward: "Forwarded email" }[event.kind];
+				put(`email:${event.id}`, { kind: "email", text: [`${kind} (${EMAIL_WORDS.waiting})`, ...event.fields.map((f) => `${f.label}: ${f.value}`), event.body, event.html].filter(Boolean).join("\n") });
+				break;
+			}
+			case "emailed": {
+				const row = at.get(`email:${event.id}`);
+				// The first parentheses are Lokkit's own: the state.
+				if (row) row.text = row.text.replace(/\([^)]*\)/, `(${EMAIL_WORDS[event.state]})`);
+				break;
+			}
+			case "connections":
+				put(`connections:${event.id}`, { kind: "connections", text: [`Change to the connections (${CONNECTION_WORDS.waiting})`, ...event.changes.map((c) => `${c.what}, ${c.where}: ${c.note}`)].join("\n") });
+				break;
+			case "connectionsEnded": {
+				const row = at.get(`connections:${event.id}`);
+				// Told again once the user has signed in: what they still had to do goes.
+				if (row) row.text = row.text.replace(/\nThe user still has to [\s\S]*$/, "").replace(/\([^)]*\)/, `(${CONNECTION_WORDS[event.state]})`) + (event.needs ? `\nThe user still has to add ${event.needs.join(", ")} in Settings.` : "")
+					+ (event.signIn ? `\nThe user still has to sign in to ${event.signIn.join(", ")}.` : "");
+				break;
+			}
+			case "connectionsRefused":
+				put(`connections:${event.id}`, { kind: "connections", text: `Change to the connections (refused: the user's message didn't name ${event.name})` });
+				break;
+			case "signIn":
+				put(`notice:${event.id}`, { kind: "notice", text: event.state === "needed" ? `${event.name} needs the user to sign in. It didn't work here until then.` : `The user signed in to ${event.name}.` });
+				break;
 			case "notice":
 				put(`notice:${event.id}`, { kind: "notice", text: event.text });
 				break;
@@ -90,7 +117,11 @@ export function conversationRows(events: readonly LoggedEvent[]): ConversationRo
 }
 
 /** The kinds of row a reply can be placed before: those `Sessions` names in a text's `before`. */
-const PLACED = ["user", "notice", "question", "proposal"] as const;
+const PLACED = ["user", "notice", "question", "email", "connections", "proposal"] as const;
+/** An email's state in the record: only Lokkit's own "sent" says that one went out. */
+const EMAIL_WORDS = { waiting: "not sent: the user hadn't answered", sending: "the user chose Send; whether it went out isn't known", sent: "sent", notSent: "not sent", unknown: "the user chose Send; whether it went out isn't known" } as const;
+/** A connection change's state in the record: only "approved" says that one was made. */
+const CONNECTION_WORDS = { waiting: "not made: the user hadn't answered", approved: "approved by the user, and made", notChanged: "not made", stale: "not made: the connections had changed since" } as const;
 const QUESTION_END_WORDS = { chat: "answered in the user's next message", stopped: "not answered: stopped", withdrawn: "not answered" } as const;
 
 export interface Handoff {

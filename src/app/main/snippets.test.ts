@@ -56,7 +56,7 @@ test("M11c T4: bodies: text, not blank, well-formed, no NUL, at most 64 KB in UT
 		assert.equal(checkBody(bad).ok, false);
 	}
 	ok(await snippets.create("full", "a".repeat(SNIPPET_LIMITS.body)));
-	assert.deepEqual((await snippets.list()).snippets.map((s) => [s.name, s.size]), [["full", 65536]]);
+	assert.deepEqual((await snippets.list()).snippets.map((s) => [s.name, s.size, s.start.length]), [["full", 65536, 200]]);
 });
 
 test("M11c T4: names collide in any case: create refuses, rename refuses and leaves both files, a rename in case only is the same snippet", async (t) => {

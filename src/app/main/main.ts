@@ -5,7 +5,7 @@
 // open windows, and gets no permissions. Every IPC message is checked: a project request must come from a
 // tab's own page, carry a valid payload, and touch only that tab's sessions; a strip request only from the
 // strip (invariant 10).
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, WebContentsView, webContents, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerSaveBlocker, safeStorage, session, shell, WebContentsView, webContents, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { spawn } from "node:child_process";
 import { lstat, open, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -13,16 +13,17 @@ import inspector from "node:inspector";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-	ATTACHMENT_LIMITS, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseNoteAction, parseSwitchMenu, parseTabId, parseTabReport, parseThumb, refused, REFUSED, STRIP_HEIGHT, switchMenuItems,
-	viewOptions, WINDOW_METHODS, windowOptions, withoutTelemetry,
-	type AttachmentKind, type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type WindowMethod,
+	ATTACHMENT_LIMITS, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, decryptSecret, encryptSecret, isAllowedNavigation, OUTSIDE_LINKS, parseNoteAction, parseOutsideLink, parseSwitchMenu, parseTabId, parseTabReport, parseThumb, refused, REFUSED, signInAddress, STRIP_HEIGHT, switchMenuItems,
+	START_SETTINGS, viewOptions, WINDOW_METHODS, windowOptions, withoutTelemetry,
+	type AppSettings, type AttachmentKind, type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type WindowMethod,
 } from "./policy.ts";
 import { parseCopy } from "./copy.ts";
-import { Notifier } from "./notify.ts";
+import type { InitResult } from "./api.ts";
+import { Notifier, SWITCH_OF, type NotifyEvent } from "./notify.ts";
 import { Opening, type RecentProjects } from "./opening.ts";
 import { Peer, processPort } from "./rpc.ts";
 import type { Orphan, RecentProject } from "./store.ts";
-import { fromRecent, QUIET, tabLabel, Tabs, type NoteKind, type Recent, type Tab } from "./tabs.ts";
+import { fromRecent, KeepAwake, QUIET, tabLabel, Tabs, type NoteKind, type Recent, type Tab } from "./tabs.ts";
 import type { OverlayView, TabsView } from "../preload/strip.ts";
 // ponytail: readLoginPath lives in sessions.ts, so its chunk (and the Agent SDK it imports) still loads
 // in this process, as before M8a. Moving readLoginPath out of sessions.ts would drop it.
@@ -53,6 +54,7 @@ const tabs = new Tabs<WebContentsView>({
 	contentsId: (view) => view.webContents.id,
 	ownerClosed,
 	forget: (path) => notifier.forget(path),
+	closeSettings: (id) => send(id, "menu:command", { type: "close-settings" } satisfies MenuCommand),
 	closeView: (view) => {
 		live()?.contentView.removeChildView(view);
 		if (!view.webContents.isDestroyed()) view.webContents.close();
@@ -81,6 +83,19 @@ let loginPathNote: string | undefined;
 let server: Peer | undefined;
 // Set when the app quits, so the server's exit then is expected.
 let quitting = false;
+
+// The whole app's settings, as the server last said: from its start, before the first window, and after each change.
+let settings: Readonly<AppSettings> = START_SETTINGS;
+// The screen can still turn off, and closing the lid sleeps the Mac as usual.
+const awake = new KeepAwake({ start: () => powerSaveBlocker.start("prevent-app-suspension"), stop: (id) => void powerSaveBlocker.stop(id) });
+const updateAwake = () => awake.update(settings.keepAwake && tabs.working() && !quitting);
+
+/** Every page follows the theme at once: tokens.css reads prefers-color-scheme. */
+function applySettings(next: AppSettings): void {
+	settings = next;
+	nativeTheme.themeSource = next.appearance;
+	updateAwake();
+}
 
 // Notifications from Lokkit's own Build state (ADR-0019): a banner while no Lokkit window is focused,
 // an informational bounce, and a badge (best effort: macOS shows it only with notification permission).
@@ -165,16 +180,31 @@ async function startServer(): Promise<string | undefined> {
 		const { project, state } = payload as { project: string; state: unknown };
 		for (const tab of tabs.all()) if (tab.project?.path === project) send(tab.id, "state:changed", state);
 	});
+	// The whole app's settings changed: every tab shows them, whatever its project.
+	peer.on("settings:changed", (settings) => {
+		applySettings(settings as AppSettings);
+		for (const tab of tabs.all()) send(tab.id, "settings:changed", settings);
+	});
 	// A Build or (M9b) planner event, as Lokkit's own text: only for a project in a tab, open or closed.
 	peer.on("notify", (payload) => {
-		const { project, body } = payload as { project: string; body: string };
+		const { project, kind, body } = payload as NotifyEvent;
 		if (!tabs.byProject(project)) return;
-		notifier.post(body, () => showProject(project), project);
+		notifier.post(body, () => showProject(project), project, settings.quiet.includes(SWITCH_OF[kind]));
 	});
 	// The server asks; the user answers here, in a native dialog on the one window, its tab selected (invariants 1 and 10).
 	peer.handle("confirm", (params) => {
 		const { owner, confirmation } = params as { owner: number; confirmation: Confirmation };
 		return confirm(owner, confirmation);
+	});
+	// A key the user typed for a server they added: encrypted for the server to keep, or read back for a launch. Only the
+	// server can ask: no page's request reaches this channel by name (rule 6).
+	peer.handle("secret:encrypt", (text) => encryptSecret(safeStorage, text));
+	peer.handle("secret:decrypt", (encrypted) => decryptSecret(safeStorage, encrypted));
+	// A server's sign-in page, from the agent's CLI by way of the server process: never from a page, and never logged.
+	peer.handle("signin:open", async (value) => {
+		const address = signInAddress(value);
+		if (address === undefined) return false;
+		return shell.openExternal(address).then(() => true, () => false);
 	});
 	// The server gone, or never started: the app can't work without it.
 	const lost = (why: string) => {
@@ -186,8 +216,10 @@ async function startServer(): Promise<string | undefined> {
 	child.on("error", (error) => lost(`couldn't run: ${errorText(error)}`));
 	child.on("exit", (code, signal) => lost(`ended unexpectedly (${signal ?? `exit code ${code}`})`));
 	try {
-		const result = await peer.request("init", { userData: USER_DATA, packaged: app.isPackaged, ...(loginPathNote !== undefined ? { pathNote: loginPathNote } : {}) }) as { ok: boolean; error?: string };
-		return result.ok ? undefined : result.error ?? "the server refused to start";
+		const result = await peer.request("init", { userData: USER_DATA, packaged: app.isPackaged, ...(loginPathNote !== undefined ? { pathNote: loginPathNote } : {}) }) as InitResult;
+		if (!result.ok) return result.error;
+		applySettings(result.settings);
+		return undefined;
 	} catch (error) {
 		return errorText(error);
 	}
@@ -223,6 +255,7 @@ function tabsView(announce?: string): TabsView {
 		closed: { needs: closed.filter((state) => state === "needs").length, working: closed.filter((state) => state === "working").length },
 		fullScreen: live()?.isFullScreen() ?? false,
 		welcome: selected?.report.welcome ?? false,
+		settings: selected?.report.settings ?? false,
 		listOpen: !!overlay && overlay.note === undefined,
 		...(announce ? { announce } : {}),
 	};
@@ -230,6 +263,8 @@ function tabsView(announce?: string): TabsView {
 
 /** Sends the strip its tabs, never moving the focus: a tab that comes back doesn't take it (D1). */
 function sendStrip(announce?: string): void {
+	// Every change to a tab's state comes here.
+	updateAwake();
 	const shown = live();
 	if (shown && !shown.webContents.isDestroyed()) shown.webContents.send("tabs:view", tabsView(announce));
 	// An open list follows the tabs: a Stop, a close or a return shows there at once.
@@ -382,7 +417,21 @@ function stepTab(step: 1 | -1): void {
 function pickTab(n: number): void {
 	const strip = tabs.strip();
 	const tab = n === 9 ? strip.at(-1) : strip[n - 1];
-	if (tab && shownWindow()) selectTab(tab);
+	if (tab && shownWindow()) pickedTab(tab);
+}
+
+/** The user picked this tab: Settings closes even when it is the selected one, so the project shows. */
+function pickedTab(tab: ProjectTab): void {
+	if (tab === tabs.selected()) tabs.closeSettings(tab);
+	selectTab(tab);
+}
+
+/** Lokkit → Settings… (⌘,) and the strip's gear: the selected tab's page opens Settings, or closes an open one. Not on Welcome and agents. */
+function toggleSettings(): void {
+	const tab = shownWindow() && tabs.selected();
+	if (!tab || tab.report.welcome) return;
+	send(tab.id, "menu:command", { type: "settings" } satisfies MenuCommand);
+	focusSelected();
 }
 
 function bindProject(tab: ProjectTab, project: ProjectInfo): void {
@@ -402,7 +451,11 @@ function createView(id: number): WebContentsView {
 	contents.on("did-start-navigation", (event) => {
 		if (event.isMainFrame && !event.isSameDocument) ownerClosed(id, false);
 	});
-	contents.on("render-process-gone", () => ownerClosed(id, false));
+	contents.on("render-process-gone", () => {
+		ownerClosed(id, false);
+		tabs.crashed(id);
+		sendStrip();
+	});
 	contents.on("did-finish-load", focusSelected);
 	live()?.contentView.addChildView(view);
 	void contents.loadFile(INDEX);
@@ -494,6 +547,7 @@ function createWindow(project?: ProjectInfo): void {
 		closeOverlay();
 		// Every tab's agents stop. The views' pages outlive the window, so each is closed.
 		tabs.clear();
+		updateAwake();
 	});
 	void shown.loadFile(STRIP);
 	selectTab(addTab(project ?? null));
@@ -561,7 +615,23 @@ function setAppMenu(recent: readonly RecentProject[] = []): void {
 		else focused[way]();
 	};
 	Menu.setApplicationMenu(Menu.buildFromTemplate([
-		{ role: "appMenu" },
+		{
+			// Electron's own app menu has no Settings…, so it is written out.
+			label: app.name,
+			submenu: [
+				{ role: "about" },
+				{ type: "separator" },
+				{ label: "Settings…", accelerator: "CmdOrCtrl+,", click: toggleSettings },
+				{ type: "separator" },
+				{ role: "services" },
+				{ type: "separator" },
+				{ role: "hide" },
+				{ role: "hideOthers" },
+				{ role: "unhide" },
+				{ type: "separator" },
+				{ role: "quit" },
+			],
+		},
 		{
 			label: "File",
 			submenu: [
@@ -574,13 +644,9 @@ function setAppMenu(recent: readonly RecentProject[] = []): void {
 				{ label: "New Session", accelerator: "CmdOrCtrl+T", click: toFocused({ type: "new-conversation" }) },
 				// M11a: the active Composer opens the native dialog (attachment:pick), so a drop has a keyboard path.
 				{ label: "Attach Files…", accelerator: "Shift+CmdOrCtrl+A", click: toFocused({ type: "attach" }) },
-				// M11c: the user's snippets; Save as Snippet… opens the editor with the active Composer's text.
-				{ label: "Snippets…", click: toFocused({ type: "snippets" }) },
+				// M11c: opens a new snippet in Settings with the active Composer's text.
 				{ label: "Save as Snippet…", accelerator: "Alt+CmdOrCtrl+S", click: toFocused({ type: "save-snippet" }) },
 				{ type: "separator" },
-				{ label: "Build Setup Command…", click: toFocused({ type: "setup-command" }) },
-				{ label: "MCP Servers…", click: toFocused({ type: "mcp-servers" }) },
-				{ label: "Defaults…", click: toFocused({ type: "defaults" }) },
 				{ label: "Set Up Engineering Docs…", click: toFocused({ type: "docs-init" }) },
 				{ label: "Re-link Moved Project…", click: () => {
 					const tab = live() ? tabs.selected() : undefined;
@@ -801,6 +867,14 @@ function registerIpc(): void {
 		return failed ? { ok: false, error: "Finder couldn't open the snippets folder." } : { ok: true };
 	}));
 
+	// Settings' two links out of Lokkit, by name: only these fixed addresses are opened, never one from a page.
+	ipcMain.handle("settings:link", (event, payload: unknown) => guard<{ ok: true } | { ok: false; error: string }>(() => ({ ok: false, error: "Your Mac couldn't open that." }), async () => {
+		const name = parseOutsideLink(payload);
+		if (!senderTab(event) || name === null) return { ok: false, error: REFUSED };
+		await shell.openExternal(OUTSIDE_LINKS[name]);
+		return { ok: true };
+	}));
+
 	// A command Lokkit shows, copied by its name: web permissions stay refused, and the page never sends the text.
 	ipcMain.handle("copy:command", (event, payload: unknown) => guard<boolean>(() => false, async () => {
 		const text = parseCopy(payload);
@@ -864,7 +938,7 @@ function registerIpc(): void {
 		const tab = tabOf(payload);
 		if (!tab) return;
 		closeOverlay();
-		selectTab(tab);
+		pickedTab(tab);
 	});
 	stripOnly("tabs:close", (payload) => {
 		const tab = tabOf(payload);
@@ -892,6 +966,9 @@ function registerIpc(): void {
 	stripOnly("tabs:add", (payload) => {
 		if (payload === undefined) selectTab(addTab(null));
 	});
+	stripOnly("tabs:settings", (payload) => {
+		if (payload === undefined) toggleSettings();
+	});
 	stripOnly("tabs:list", (payload) => {
 		if (payload === undefined) void toggleList().catch((error) => console.error(error));
 	});
@@ -910,7 +987,7 @@ function registerIpc(): void {
 		const tab = tabOf(payload);
 		if (!tab) return;
 		closeOverlay();
-		selectTab(tab);
+		pickedTab(tab);
 	});
 	// Stop on a closed row: task 9's Stop; the list stays, without the row.
 	overlayOnly("overlay:stop", (payload) => {
@@ -1031,6 +1108,7 @@ function start(): void {
 		event.preventDefault();
 		if (quitting) return;
 		quitting = true;
+		updateAwake();
 		void (server && !server.closed ? server.request("shutdown") : Promise.resolve()).catch(() => {}).finally(() => app.exit(0));
 	});
 }

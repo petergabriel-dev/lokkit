@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import type { AgentStatus, AuthStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, ModelOption, OfferResult, OpenProjectResult, OrderView, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
+import type { AgentStatus, AppSettingsView, AuthStatus, BuildView, ChatEvent, Cli, MenuCommand, ModelOption, OfferResult, OpenProjectResult, OrderView, ProjectInfo, ProjectStateView, SendResult, SessionInfo, SessionResult, SettingsSection } from "../main/policy.ts";
 import type { RecentProjects } from "../main/opening.ts";
 import type { CommandName } from "../main/copy.ts";
 import { Agents, type AgentStatuses } from "./Agents.tsx";
@@ -16,15 +16,13 @@ import { isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, ty
 import { PlanCard } from "./PlanCard.tsx";
 import { focusPlans, PlansPane, PLANS_WIDE, plansVisible, type BuildChoice, type PlansChoice } from "./PlansPane.tsx";
 import { isSuggestion, planAlone, type GitView } from "./SessionPanel.tsx";
-import { McpServersDialog } from "./McpServersDialog.tsx";
-import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
-import { SnippetsDialog, type SnippetsApi } from "./SnippetsDialog.tsx";
-import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
+import { lastSection, rememberSection, Settings, type SettingsHold, type SnippetsApi } from "./Settings.tsx";
+import type { AskedSignIn } from "./SettingsConnections.tsx";
 import { checkoutWait, CLI_LABELS, CLIS, conversationName, MODE_LIMITS, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
 import {
-	gatherWork, needsCount, needsYou, NO_WORK, othersNeedingYou, placeWork, plansNeedingYou, pruneAnswered, returnAction, savedLabel, tabReport, workAnnouncement, workByConversation, workItems,
+	gatherWork, needsCount, needsYou, NO_WORK, othersNeedingYou, placeWork, plansNeedingYou, pruneAnswered, returnAction, savedLabel, tabReport, withCards, workAnnouncement, workByConversation, workItems,
 	isAnswered as isAnsweredIn, type Answered, type WorkerTab, type WorkItem, type WorkPlacement,
 } from "./work.ts";
 import { WorkRow, workStateWords } from "./Work.tsx";
@@ -55,6 +53,9 @@ const EMPTY_STATE: ProjectStateView = { threads: [], plans: [], notes: [], build
 function fromAgent(status: AgentStatus | undefined): SessionStatus | null {
 	return status === "starting" || status === "idle" || status === "working" || status === "waiting" ? status : null;
 }
+
+/** What came of a message sent as text: why it couldn't go, when the server says so. */
+const sentResult = (sent: boolean | SendResult, gone: string): SendResult => (typeof sent === "object" ? sent : sent ? { ok: true } : { ok: false, error: gone });
 
 const exitText = (exitCode: number | null) => (exitCode === null ? "Session ended." : `Session ended (exit ${exitCode})`);
 
@@ -136,11 +137,23 @@ export function App() {
 	const gitAsked = useRef(false);
 	// Welcome and agents shows over the open project, which stays mounted behind it with its drafts and sessions.
 	const [settingUp, setSettingUp] = useState(false);
-	// M11c: each conversation Composer's field, by session key, for the File menu's Save as Snippet…; and the
-	// SnippetsDialog: open, the text it opens with (Save as Snippet), a request count (a new one while open),
-	// and the Composer it came from, which gets focus back.
+	// Settings covers the project or the open screen the same way; undefined while it's closed. The saved projects, read
+	// each time it opens, and what had the focus, which gets it back.
+	const [settings, setSettings] = useState<{ section: SettingsSection; project?: string; snippet?: string; signIn?: AskedSignIn }>();
+	/** What is open on the page and may not be saved: asked before the page closes or changes. */
+	const settingsHold = useRef<SettingsHold>(null);
+	const [saved, setSaved] = useState<RecentProjects>();
+	/** The whole app's settings: read once, then after a change in any tab. */
+	const [appSettings, setAppSettings] = useState<AppSettingsView>();
+	useEffect(() => {
+		const off = window.lokkit.onSettings(setAppSettings);
+		// A change told meanwhile is newer.
+		void window.lokkit.getSettings().then((read) => read.ok && setAppSettings((now) => now ?? read.settings));
+		return off;
+	}, []);
+	const settingsFrom = useRef<Element>(null);
+	// M11c: each conversation Composer's field, by session key, for the File menu's Save as Snippet….
 	const fields = useRef(new Map<string, FieldHandle>());
-	const [snippetsUi, setSnippetsUi] = useState<{ open: boolean; text?: string; request: number; from?: string }>({ open: false, request: 0 });
 	const [focusStart, setFocusStart] = useState(0);
 	const selectedOnOpen = useRef<string | null>(null);
 	const [said, setSaid] = useState("");
@@ -151,8 +164,6 @@ export function App() {
 	const [attachErrors, setAttachErrors] = useState<Record<string, string>>({});
 	const [saving, setSaving] = useState<Record<string, number>>({});
 	const [dragging, setDragging] = useState<string | null>(null);
-	// M9a: File → Defaults….
-	const [defaultsOpen, setDefaultsOpen] = useState(false);
 	const know = (cli: Cli, status: AuthStatus) => setAgents((all) => ({ ...all, [cli]: status }));
 	/** A login or a start said whether the agent is signed in; its version is still the one read before. */
 	const connect = (cli: Cli, signedIn: boolean) => setAgents(({ [cli]: was, ...rest }) => ({ ...rest, [cli]: { signedIn, ...(was?.version ? { version: was.version } : {}) } }));
@@ -175,8 +186,8 @@ export function App() {
 	});
 	// M10a: the bare composer starts on the project's conversation default, or the first signed-in agent.
 	const choice: AgentChoice = pick ?? state.defaults?.home ?? { cli: connected[0] ?? "claude" };
-	const current = useRef({ project, opening, agents, sessions, activeKey, state, chats, draft, choice, modal, settingUp });
-	current.current = { project, opening, agents, sessions, activeKey, state, chats, draft, choice, modal, settingUp };
+	const current = useRef({ project, opening, agents, sessions, activeKey, state, chats, draft, choice, modal, settingUp, settings });
+	current.current = { project, opening, agents, sessions, activeKey, state, chats, draft, choice, modal, settingUp, settings };
 	// When each session started: the time in an unnamed thread's label until it's saved.
 	const started = useRef(new Map<string, string>());
 	// Past threads being resumed, and why a resume failed, by thread id.
@@ -189,14 +200,11 @@ export function App() {
 	// Sessions being switched to another agent; checked synchronously, unlike React state, so a second
 	// switch before a re-render does nothing.
 	const switching = useRef(new Set<string>());
-	// Builds: the plan whose Build is starting, each Build's review, and the setup-command dialog.
+	// Builds: the plan whose Build is starting, and each Build's review.
 	const [approving, setApproving] = useState<string>();
 	// Why the last approval was refused, and of which plan: Home's card shows it only under its own plan.
 	const [approveError, setApproveError] = useState<{ plan: string; text: string }>();
 	const [reviews, setReviews] = useState<Record<string, ReviewState>>({});
-	const [setup, setSetup] = useState<{ open: boolean; error?: string }>({ open: false });
-	// The MCP Servers dialog (row 43): the list from main, undefined while it loads.
-	const [mcp, setMcp] = useState<{ open: boolean; servers?: McpServerView[]; allowed: string[]; error?: string }>({ open: false, allowed: [] });
 	const busyBuilds = useRef(new Set<string>());
 	// Plan changes: each proposal delivered once, by Build and time; the plan Read revision opens; docs setup.
 	const deliveries = useRef(new Set<string>());
@@ -357,7 +365,7 @@ export function App() {
 		const message = draftMessage(draft);
 		const gone = "Lokkit couldn't send that message: the session isn't running.";
 		const result = "text" in message
-			? ((await window.lokkit.send(id, messageText(message.text, paths.length), paths)) ? { ok: true as const } : { ok: false as const, error: gone })
+			? sentResult(await window.lokkit.send(id, messageText(message.text, paths.length), paths), gone)
 			: ((await window.lokkit.sendParts(id, message.parts, paths)) || { ok: false as const, error: gone });
 		setSendErrors(({ [id]: _old, ...rest }) => (result.ok ? rest : { ...rest, [id]: result.error }));
 		setUnavailable(({ [id]: _old, ...rest }) => (!result.ok && result.unavailable?.length ? { ...rest, [id]: result.unavailable } : rest));
@@ -371,20 +379,15 @@ export function App() {
 
 	/** M11b: the skills the agent of a session, or the one picked for the bare composer, can use. */
 	const skillsFor = (target: { cli: Cli } | { id: string }, cli: Cli): ComposerSkills => ({ agent: CLI_LABELS[cli], list: () => window.lokkit.listSkills(target) });
-	/** M11c: the SnippetsDialog's requests: by name and revision, never a path; a delete is confirmed natively by the server. */
+	/** M11c: Settings' Snippets section's requests: by name and revision, never a path; a delete is confirmed natively by the server. */
 	const snippetsApi: SnippetsApi = {
 		list: () => window.lokkit.listSnippets(), read: (name) => window.lokkit.readSnippet(name), create: (name, text) => window.lokkit.createSnippet(name, text),
 		save: (name, revision, text, newName) => window.lokkit.saveSnippet(name, revision, text, newName), remove: (name, revision) => window.lokkit.removeSnippet(name, revision),
 		reveal: () => window.lokkit.revealSnippets(),
 	};
 	const fieldOf = (key: string): FieldHandle | null => (key === START_KEY ? startField.current : fields.current.get(key) ?? null);
-	/** Save as Snippet: the editor with that Composer's text only; its draft stays as it was. */
-	const saveAsSnippet = (key: string, text: string) => setSnippetsUi((now) => ({ open: true, text, request: now.request + 1, from: key }));
-	const closeSnippets = () => {
-		const from = snippetsUi.from;
-		setSnippetsUi((now) => ({ open: false, request: now.request }));
-		if (from) requestAnimationFrame(() => fieldOf(from)?.focus());
-	};
+	/** Save as Snippet: a new snippet with that Composer's text only; its draft stays as it was. */
+	const saveAsSnippet = (text: string) => openSettings("snippets", text);
 	/** M11c: the Composer File → Save as Snippet… reads: the WorkerModal's worker, else the centre's conversation, else the bare composer. */
 	function snippetTarget(): string {
 		return openWorkerSession()?.key ?? current.current.activeKey ?? START_KEY;
@@ -406,16 +409,15 @@ export function App() {
 	const objects: ComposerObjects = { items: objectItems, snapshot: (kind, id) => window.lokkit.snapshot(kind, id) };
 
 	/**
-	 * M11b: the / list's actions: each opens the UI its menu item opens, with its own dialog and confirmations,
-	 * and sends nothing. A worker's Chat tab offers Attach Files… only: the WorkerModal holds focus.
+	 * M11b: the / list's actions: each opens existing UI, the project's settings on their page, and sends nothing. A worker's Chat tab offers Attach Files… only: the WorkerModal holds focus.
 	 */
 	const actionsFor = (key: string, worker: boolean): ComposerAction[] => [
 		{ id: "attach", run: () => void pickFor(key) },
 		...(worker ? [] : [
 			{ id: "plans", run: showPlans },
-			{ id: "defaults", run: () => setDefaultsOpen(true) },
-			{ id: "setup", run: () => setSetup({ open: true }) },
-			{ id: "mcp", run: () => void openMcpServers() },
+			{ id: "defaults", run: () => openSettings("defaults") },
+			{ id: "setup", run: () => openSettings("builds") },
+			{ id: "connections", run: () => openSettings("connections") },
 		] satisfies ComposerAction[]),
 	];
 
@@ -428,6 +430,27 @@ export function App() {
 		});
 		return accepted;
 	}
+
+	/** One click on a card: the card then follows Lokkit's own events. `ask` says why it did nothing. */
+	async function answerCard(id: string, card: string, ask: () => Promise<string | undefined>): Promise<void> {
+		const say = (error?: string) => setQuestionErrors((all) => {
+			const { [card]: _old, ...rest } = all[id] ?? {};
+			return { ...all, [id]: error ? { ...rest, [card]: error } : rest };
+		});
+		say();
+		const error = await ask();
+		if (error) say(error);
+	}
+
+	/** The one click that sends an email, or doesn't: its card's id and yes or no. */
+	const answerEmail = (id: string, emailId: string, send: boolean) => answerCard(id, emailId, async () =>
+		await window.lokkit.answerEmail(id, emailId, send).catch(() => false) ? undefined : "Lokkit couldn't send your answer: the agent isn't waiting for it.");
+
+	/** The one click that makes a proposed connection change, or doesn't: the card's id alone. */
+	const answerConnections = (id: string, card: string, approve: boolean) => answerCard(id, card, async () => {
+		const result = await (approve ? window.lokkit.approveConnections(card) : window.lokkit.declineConnections(card)).catch(() => ({ ok: false as const, error: "Lokkit couldn't take your answer. Try again." }));
+		return result.ok ? undefined : result.error;
+	});
 
 	/** Reads the open screen's list; one that can't be read again keeps the last one shown, with the reason. */
 	async function readRecents() {
@@ -602,6 +625,51 @@ export function App() {
 		for (const cli of CLIS) if (!current.current.agents[cli]?.signedIn) void checkSignIn(cli, true);
 	}
 
+	function showSection(section: SettingsSection, snippet?: string, signIn?: AskedSignIn) {
+		rememberSection(section);
+		setSettings((now) => ({ section, ...(now?.project !== undefined ? { project: now.project } : {}), ...(snippet !== undefined ? { snippet } : {}), ...(signIn ? { signIn } : {}) }));
+	}
+	/** Runs `then` at once, or once the user discards what isn't saved on the page. */
+	const leaving = (then: () => void) => (settingsHold.current ? settingsHold.current.leave(then) : then());
+	const closeSettings = () => leaving(() => setSettings(undefined));
+
+	/** The page every setting is on, at the section `asked` for or the one used last. A dialog left open in the hidden app would block the page. */
+	function openSettings(asked?: SettingsSection, snippet?: string, signIn?: AskedSignIn) {
+		if (document.querySelector("dialog[open]:not(.worker-modal)")) return;
+		if (current.current.modal) flushSync(() => setModal(undefined));
+		if (!current.current.settings) settingsFrom.current = document.activeElement;
+		showSection(asked ?? lastSection(), snippet, signIn);
+		void window.lokkit.recentProjects().then(setSaved);
+	}
+	useLayoutEffect(() => {
+		if (settings) return;
+		(settingsFrom.current as HTMLElement | null)?.focus({ preventScroll: true });
+		settingsFrom.current = null;
+	}, [settings]);
+
+	/** Sign in… on a chat's line or card: that server's dialog in Settings, then back to where it was asked for, with the focus there. */
+	const signInServer = (key: string, server: string) => {
+		const { modal } = current.current;
+		openSettings("connections", undefined, { server, onDone: () => {
+			const from = settingsFrom.current as HTMLElement | null;
+			flushSync(closeSettings);
+			if (modal) flushSync(() => setModal(modal));
+			// The worker window draws its chat afresh.
+			const button = modal ? [...document.querySelectorAll<HTMLElement>(".worker-modal [data-sign-in]")].findLast((b) => b.dataset.signIn === server) : from;
+			if (button?.isConnected) button.focus();
+			else fields.current.get(key)?.focus();
+		} });
+	};
+
+	/** From Settings: a sign-in there must never send the kept draft, as a refused Send's own would. Only Send starts an agent (invariant 1). */
+	const withoutSending = (act: (cli: Cli) => void) => (cli: Cli) => {
+		if (sendAfterSignIn.current) {
+			sendAfterSignIn.current = null;
+			setStart({});
+		}
+		act(cli);
+	};
+
 	// Check again, after installing the agent or signing in from Terminal. What it said before stays until the answer.
 	// `afresh`: Lokkit asks by itself, so an agent that still isn't ready isn't told "still".
 	async function checkSignIn(cli: Cli, afresh = false) {
@@ -729,14 +797,6 @@ export function App() {
 	function newConversation() {
 		setActiveKey(undefined);
 		setFocusStart((n) => n + 1);
-	}
-
-	/** M9a: the Defaults dialog's Save. Resolves to the server's refusal; success closes it, and the state push shows the new defaults. */
-	async function saveDefaults(next: DefaultsValue): Promise<string | undefined> {
-		const result = await window.lokkit.setDefaults(next);
-		if (!result.ok) return result.error;
-		setDefaultsOpen(false);
-		return undefined;
 	}
 
 	// Continues a past thread in a new tab, its earlier messages above. Main runs the launch checks and refuses a thread
@@ -985,27 +1045,6 @@ export function App() {
 		}
 	}
 
-	async function saveSetupCommand(command: string) {
-		setSetup({ open: true });
-		const result = await window.lokkit.setSetupCommand(command);
-		// Cancel in the main process's confirmation leaves the dialog open, with the text as typed.
-		setSetup(result.ok ? { open: false } : { open: true, ...(result.canceled ? {} : { error: result.error }) });
-	}
-
-	async function openMcpServers() {
-		setMcp({ open: true, allowed: [] });
-		const result = await window.lokkit.getMcpServers();
-		// Closed while loading: it stays closed.
-		setMcp((m) => (!m.open ? m : result.ok ? { open: true, servers: result.servers, allowed: result.allowed } : { open: true, servers: [], allowed: [], error: result.error }));
-	}
-
-	async function saveMcpAllowlist(names: string[]) {
-		setMcp(({ error: _, ...m }) => m);
-		const result = await window.lokkit.setMcpAllowlist(names);
-		// Cancel in the main process's confirmation leaves the dialog open, with the ticks as they were.
-		setMcp((m) => (result.ok ? { open: false, allowed: [] } : result.canceled ? m : { ...m, error: result.error }));
-	}
-
 	// A new plan from a running session shows in its header: "Plan saved: <title>".
 	function onProjectState(next: ProjectStateView) {
 		// M10a: no agent starts on open. The most recently active conversation is selected as a past thread, or nothing.
@@ -1084,6 +1123,16 @@ export function App() {
 		// A menu command leaves Welcome and agents first: a dialog opened in the hidden app would block the page and show
 		// nothing. "returned" isn't one: it's Lokkit's own word that the user is back, as from signing in in the browser.
 		if (current.current.settingUp && command.type !== "undo" && command.type !== "redo" && command.type !== "returned") flushSync(() => setSettingUp(false));
+		if (command.type === "settings") return current.current.settings && !command.section ? closeSettings() : leaving(() => openSettings(command.section));
+		if (command.type === "close-settings") return closeSettings();
+		if (current.current.settings) {
+			if (command.type === "close-session") return;
+			// As above: the others act on the app, which has to show first.
+			if (command.type !== "undo" && command.type !== "redo" && command.type !== "returned") return leaving(() => {
+				flushSync(() => setSettings(undefined));
+				commands.current(command);
+			});
+		}
 		// L28: the Session menu acts on what the user sees: the open worker, never the conversation hidden behind it.
 		const active = current.current.modal ? openWorkerSession()?.key : current.current.activeKey;
 		switch (command.type) {
@@ -1109,16 +1158,12 @@ export function App() {
 			// M10b: F6 and ⇧F6 do nothing while the WorkerModal is open.
 			case "focus-threads": return current.current.modal ? undefined : showThreads();
 			case "focus-plans": return current.current.modal ? undefined : showPlans();
-			case "setup-command": return current.current.project ? setSetup({ open: true }) : setError("Open a project first, then set its Build setup command.");
-			case "mcp-servers": return current.current.project ? void openMcpServers() : setError("Open a project first, then choose its MCP servers.");
-			case "defaults": return current.current.project ? setDefaultsOpen(true) : setError("Open a project first, then set its defaults.");
 			case "returned": return onReturned(command.awayMs);
 			case "docs-init": return void initDocs();
-			case "snippets": return current.current.project ? setSnippetsUi((now) => ({ open: true, request: now.request + 1 })) : setError("Open a project first, then open your snippets.");
 			case "save-snippet": {
 				if (!current.current.project) return setError("Open a project first, then save a snippet.");
 				const key = snippetTarget();
-				return saveAsSnippet(key, fieldOf(key)?.snippetText() ?? "");
+				return saveAsSnippet(fieldOf(key)?.snippetText() ?? "");
 			}
 			case "attach": {
 				if (!current.current.project) return setError("Open a project first, then attach files.");
@@ -1293,7 +1338,8 @@ export function App() {
 	// Project tabs: this page's tab state, sent once each time it changes, from this effect: never from a timer or a frame,
 	// which a hidden page slows or stops.
 	const [welcome, setWelcome] = useState(false);
-	const report = useMemo(() => tabReport(sessions, needs, state.builds, welcome), [sessions, needs, state.builds, welcome]);
+	const carded = Object.keys(withCards({}, chats)).join();
+	const report = useMemo(() => tabReport(sessions, needs, state.builds, welcome, settings !== undefined, state.orders, carded.split(",")), [sessions, needs, state.builds, welcome, settings !== undefined, state.orders, carded]);
 	const tabReported = useRef("");
 	useEffect(() => {
 		const said = JSON.stringify(report);
@@ -1375,7 +1421,10 @@ export function App() {
 				for (const card of item.questions) {
 					if (!(await answer(id, card.id, Object.fromEntries(card.questions.map((q) => [q.question, text]))))) return "Lokkit couldn't send your reply: the planner isn't waiting for that answer any more. Send it again.";
 				}
-			} else if (!(await window.lokkit.send(id, text))) return "Lokkit couldn't send your reply: the session isn't running.";
+			} else {
+				const sent = sentResult(await window.lokkit.send(id, text), "Lokkit couldn't send your reply: the session isn't running.");
+				if (!sent.ok) return sent.error;
+			}
 		} else {
 			const worker = item.kind === "planner" ? "the planner" : "the Build";
 			// L29: one resume at a time, whether Resume or Reply asked for it.
@@ -1439,13 +1488,20 @@ export function App() {
 		agents, logins, onSignIn: (cli: Cli) => void signIn(cli), onCancel: (cli: Cli) => void window.lokkit.cancelSignIn(cli), onCheckAgain: (cli: Cli) => void checkSignIn(cli),
 		onCopy: (command: CommandName) => window.lokkit.copyCommand(command),
 	};
-	if (!project) return <OpenProject recents={recents ?? { projects: [] }} busy={opening} setup={agentSetup}
+	const settingsPage = settings && (
+		<Settings section={settings.section} projects={saved?.error !== undefined && !saved.projects.length ? undefined : saved?.projects} error={saved?.error} projectKey={settings.project ?? saved?.selected ?? saved?.projects[0]?.key}
+			app={appSettings} onSet={window.lokkit.setSetting} onLink={window.lokkit.openLink} project={window.lokkit} snippets={snippetsApi} snippetText={settings.snippet} signIn={settings.signIn} hold={settingsHold}
+			onSection={(section) => leaving(() => showSection(section))}
+			onProject={(key) => setSettings((now) => now && { section: now.section, project: key })} onClose={closeSettings}
+			agents={{ ...agentSetup, onSignIn: withoutSending(agentSetup.onSignIn), onCheckAgain: withoutSending(agentSetup.onCheckAgain) }} />
+	);
+	if (!project) return <>{settingsPage}<OpenProject recents={recents ?? { projects: [] }} busy={opening} setup={agentSetup}
 		alert={refusedFolder && refusedFolder.error === error ? { title: `Lokkit can't open “${refusedFolder.name}”`, text: refusedFolder.reason }
 			: error !== undefined ? { text: error } : recents?.error !== undefined ? { text: recents.error } : undefined}
 		onOpen={() => void openProject()} onOpenRecent={(key, conversation) => void openProject(conversation ?? key, () => window.lokkit.openRecent(key), conversation)}
-		onLocate={(key) => void openProject(key, () => window.lokkit.locateProject(key))} onDrop={dropProject} onWelcome={setWelcome} />;
+		onLocate={(key) => void openProject(key, () => window.lokkit.locateProject(key))} onDrop={dropProject} onWelcome={setWelcome} /></>;
 
-	const rows = threadRows(sessions, state, started.current, needs);
+	const rows = threadRows(sessions, state, started.current, withCards(needs, chats));
 	const activeRow = rows.find((row) => row.id === activeKey);
 	const past = activeRow && !activeRow.live ? activeRow : undefined;
 	// What the Usage panel counts one model's limits for: the conversation in view, or the new one's choice.
@@ -1509,11 +1565,11 @@ export function App() {
 				{...(session.id ? { skills: skillsFor({ id: session.id }, session.cli), ...(unavailable[session.id] ? { unavailable: unavailable[session.id] } : {}) } : {})}
 				objects={objects} actions={actionsFor(session.key, session.mode !== "home" || build !== undefined)}
 				snippets={snippets} {...(session.id ? { commands: commandsFor(session.id, session.cli, session.mode !== "home" || build !== undefined) } : {})}
-				{...(session.mode === "home" && build === undefined ? { onSaveSnippet: (text: string) => saveAsSnippet(session.key, text) } : {})}
+				{...(session.mode === "home" && build === undefined ? { onSaveSnippet: saveAsSnippet } : {})}
 				onField={(handle) => (handle ? fields.current.set(session.key, handle) : fields.current.delete(session.key))}
 				attachments={attachmentsFor(session.key)} drop={dropFor(session.key)}
 				{...(session.id ? { mentions: mentionsFor(session.id) } : {})}
-				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
+				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)} onEmail={answerEmail} onConnections={answerConnections} onOpenConnections={() => openSettings("connections")} onSignInServer={signInServer}
 				onSetModel={(key, model, effort) => void setModel(key, model, effort)}
 				savedModels={state.models} connected={connected} missing={missing} {...(session.id && !build ? resumeFor(session, session.id) : {})} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
 				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps} plans={renderPlan}
@@ -1658,7 +1714,8 @@ export function App() {
 			setSettingUp(false);
 			setFocusStart((n) => n + 1);
 		}} />}
-		<div className="app" hidden={settingUp} data-threads={threadsOpen || undefined} data-plans={(plansOpen && !plansOverlay) || undefined}>
+		{settingsPage}
+		<div className="app" hidden={settingUp || settings !== undefined} data-threads={threadsOpen || undefined} data-plans={(plansOpen && !plansOverlay) || undefined}>
 			{threadsOpen && (
 				<div className="left">
 					<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey} onNew={newConversation}
@@ -1677,7 +1734,7 @@ export function App() {
 						{...(git.view && !git.hidden ? { git: git.view } : {})} gitBusy={git.busy} onGitCheck={() => void checkGit(true)} onGitHide={() => setGit((g) => ({ ...g, hidden: true }))}
 						onOpenTop={() => void openProject(PICKING, () => window.lokkit.openTopFolder())} onCopy={agentSetup.onCopy}
 						attachments={attachmentsFor(START_KEY)} mentions={mentionsFor()} skills={skillsFor({ cli: choice.cli }, choice.cli)}
-						objects={objects} actions={actionsFor(START_KEY, false)} snippets={snippets} onSaveSnippet={(text) => saveAsSnippet(START_KEY, text)}
+						objects={objects} actions={actionsFor(START_KEY, false)} snippets={snippets} onSaveSnippet={saveAsSnippet}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
 						{...(start.signIn ? { signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
 							{...otherAgent(start.signIn)} onSwitchAgent={switchStartAgent} /> } : {})} />
@@ -1699,10 +1756,6 @@ export function App() {
 				onTab={openWorkerTab} onClose={() => setModal(undefined)}>
 				{workerModal?.panel}
 			</WorkerModal>
-			<SnippetsDialog open={snippetsUi.open} {...(snippetsUi.text !== undefined ? { initialText: snippetsUi.text } : {})} request={snippetsUi.request} snippets={snippetsApi} onClose={closeSnippets} />
-			<SetupCommandDialog open={setup.open} value={state.setupCommand ?? ""} error={setup.error} onSave={saveSetupCommand} onClose={() => setSetup({ open: false })} />
-			<DefaultsDialog open={defaultsOpen} defaults={state.defaults ?? {}} lists={state.models ?? {}} connected={connected} missing={missing} checking={checking} onSave={saveDefaults} onClose={() => setDefaultsOpen(false)} />
-			<McpServersDialog open={mcp.open} servers={mcp.servers} allowed={mcp.allowed} error={mcp.error} onSave={saveMcpAllowlist} onClose={() => setMcp({ open: false, allowed: [] })} />
 			{plansOpen && (
 				// M10b: the read-only library. A plan opens its planner's Plan tab; "Open its Build" opens the Build; no Approve here.
 				<PlansPane state={state} needing={needingPlans} {...(conversation !== undefined ? { conversation } : {})} overlay={plansOverlay} onClose={() => setPlansOpen(false)}

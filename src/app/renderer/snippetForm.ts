@@ -1,4 +1,4 @@
-// M11c T7: the SnippetsDialog's checks and words, pure so `npm test` covers them (SnippetsDialog.md "Copy").
+// M11c T7: a snippet's checks and words, pure so `npm test` covers them (Settings.md "Snippets").
 // The server checks everything again (main/snippets.ts); these only say what's wrong before a request.
 import type { DraftPart } from "./draft.ts";
 
@@ -6,8 +6,8 @@ export const SNIPPET_NAME_MAX = 64;
 export const SNIPPET_TEXT_MAX = 64 * 1024;
 const NAME = /^[\p{L}\p{N} ._-]+$/u;
 
-export const SNIPPETS_EMPTY = "No snippets yet. Save one from a message with Save as Snippet…, or choose New Snippet…";
-export const SNIPPET_HELP = "Insert it from / in any message. Names use letters, numbers, spaces, dots, dashes and underscores.";
+export const SNIPPETS_EMPTY = "No snippets yet. Save one from a message with Save as Snippet…, or choose New snippet.";
+export const SNIPPET_HELP = "Names use letters, numbers, spaces, dots, dashes and underscores.";
 export const changedOutside = (name: string) => `${name} changed outside Lokkit since you opened it.`;
 export const deletedOutside = (name: string) => `${name} was deleted outside Lokkit.`;
 export const discardQuestion = (name: string) => `Discard your changes to ${name}?`;

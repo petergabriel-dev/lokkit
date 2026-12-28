@@ -1631,6 +1631,609 @@ body {
 	padding: 0 var(--space-4);
 }
 
+/* --- Settings (Settings.md) --- */
+
+/* Over the project or the open screen, which stay behind it: the app hidden by its own attribute, the open screen here. */
+.settings {
+	position: fixed;
+	inset: 0;
+	display: grid;
+	grid-template-columns: var(--size-sidebar) minmax(0, 1fr);
+	gap: var(--space-2);
+	box-sizing: border-box;
+	padding: var(--space-2);
+}
+
+.settings ~ .open-project,
+.settings ~ .first-run {
+	display: none;
+}
+
+.settings p,
+.settings h1,
+.settings h2,
+.settings ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.settings-nav {
+	gap: var(--space-2);
+	padding: var(--space-3) var(--space-2);
+	overflow-y: auto;
+}
+
+.settings-nav-title,
+.settings-head h1,
+.settings-part-head h2 {
+	font: var(--type-title);
+}
+
+.settings .settings-nav-title {
+	padding: var(--space-1) var(--space-3);
+}
+
+.settings-nav ul {
+	display: grid;
+	gap: var(--space-half);
+}
+
+.settings-nav-row {
+	box-sizing: border-box;
+	width: 100%;
+	min-height: var(--size-button-large);
+	padding: var(--space-1) var(--space-3);
+	font: var(--type-body-strong);
+	color: var(--ink);
+	text-align: left;
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-md);
+	transition: background-color var(--duration-fade) var(--ease-out);
+}
+
+.settings-nav-row:hover,
+.settings-nav-row:active {
+	background: var(--float-hover);
+}
+
+.settings-nav-row[aria-current] {
+	background: var(--float-selected);
+}
+
+.settings-nav-row:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
+}
+
+.settings-main {
+	overflow: hidden;
+}
+
+.settings-head {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: var(--space-3);
+	padding: var(--space-3) var(--space-3) var(--space-3) var(--space-6);
+	border-bottom: 1px solid var(--glass-stroke);
+}
+
+.settings-head h1 {
+	flex: 1;
+}
+
+.settings-project,
+.settings-everywhere {
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.settings-project {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.settings-project .picker-select {
+	min-width: var(--size-select-min);
+	max-width: 32ch;
+	color: var(--ink);
+}
+
+.settings-body {
+	flex: 1;
+	min-height: 0;
+	padding: var(--space-6) var(--space-6) var(--space-8);
+	overflow-y: auto;
+	scrollbar-width: thin;
+}
+
+.settings-column {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-8);
+	max-width: var(--size-transcript);
+	margin: 0 auto;
+}
+
+.settings-part {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-3);
+}
+
+.settings-part-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--space-4);
+}
+
+.settings-part-head > div {
+	display: grid;
+	gap: var(--space-half);
+	max-width: var(--size-setting-copy);
+}
+
+.settings-part-head > .button {
+	flex: none;
+}
+
+.settings-note {
+	max-width: var(--size-setting-note);
+}
+
+fieldset.settings-part {
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+/* Agent, Model and Effort in one row, wrapping when narrow. */
+.settings-choice {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(16ch, 1fr));
+	gap: var(--space-3);
+}
+
+.settings-choice .picker-select {
+	width: 100%;
+	max-width: none;
+	color: var(--ink);
+}
+
+.settings-choice .picker-select:disabled {
+	color: var(--ink-muted);
+	border-style: dashed;
+	opacity: 1;
+}
+
+.settings-away {
+	justify-self: start;
+}
+
+.settings-away .dialog-input {
+	width: var(--size-away);
+	font: var(--type-body);
+}
+
+.settings .dialog-input::placeholder {
+	color: var(--ink-muted);
+}
+
+.settings-command {
+	display: grid;
+	gap: var(--space-3);
+	justify-items: start;
+}
+
+.settings-command .dialog-field {
+	width: 100%;
+}
+
+.settings-command code {
+	font: var(--type-code);
+}
+
+/* One snippet. */
+.settings-snippet {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-3);
+}
+
+.settings-back {
+	justify-self: start;
+	margin-left: calc(-1 * var(--space-3));
+}
+
+/* Names and text are the user's words, not code. */
+.settings-snippet .dialog-input {
+	font: var(--type-body);
+}
+
+/* Eight lines, then it grows with its text to --size-composer-max and scrolls. */
+.settings-snippet textarea {
+	min-height: 8lh;
+	max-height: var(--size-composer-max);
+	padding: var(--space-1) var(--space-2);
+	field-sizing: content;
+	resize: none;
+	overflow-y: auto;
+}
+
+/* What is asked, or the main button, at the left; what undoes at the right. */
+.settings-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.settings-actions > p {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.settings-actions > .button-danger {
+	margin-left: auto;
+}
+
+/* A line under a list, and its button. */
+.settings-under {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-1) var(--space-4);
+}
+
+.settings-folder {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-4);
+}
+
+.settings-folder > code {
+	min-width: 0;
+	font: var(--type-code-caption);
+	color: var(--ink-muted);
+	overflow-wrap: anywhere;
+}
+
+.settings-folder > .button {
+	flex: none;
+}
+
+/* A list: an inset pane whose rows are split by hairlines. */
+.settings-part > ul {
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+}
+
+.settings-part > ul > li {
+	box-sizing: border-box;
+	min-height: var(--size-setting-row);
+	padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+	border: 0;
+}
+
+.settings-part > ul > li + li {
+	border-top: 1px solid var(--glass-stroke);
+}
+
+/* A setting: its name and the lines under it, and its control at the right. */
+.settings-row {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+}
+
+.settings-row-name {
+	flex: 1;
+	min-width: 0;
+}
+
+.settings-row-name > p:first-child {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--type-body-strong);
+}
+
+.settings-row-line {
+	overflow-wrap: anywhere;
+	font: var(--type-detail);
+	color: var(--ink-muted);
+}
+
+/* A row that opens something: the whole row is the button. */
+.settings-part > ul > .settings-open {
+	padding: 0;
+}
+
+.settings-open > button {
+	box-sizing: border-box;
+	width: 100%;
+	min-height: var(--size-setting-row);
+	padding: var(--space-2) var(--space-4);
+	color: var(--ink);
+	text-align: left;
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-lg);
+	transition: background-color var(--duration-fade) var(--ease-out);
+}
+
+.settings-open > button:hover,
+.settings-open > button:active {
+	background: var(--float-hover);
+}
+
+.settings-open > button:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
+}
+
+.settings-open > button > .icon {
+	color: var(--ink-muted);
+}
+
+.settings-open .settings-row-name > span:not(.visually-hidden) {
+	display: block;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--type-detail);
+	color: var(--ink-muted);
+}
+
+.settings-open .settings-row-name > span:first-child {
+	font: var(--type-body-strong);
+	color: var(--ink);
+}
+
+/* Where a server came from, then its command, cut where the row ends. */
+.settings-row-line:has(> code) {
+	display: flex;
+	gap: var(--space-2);
+}
+
+.settings-row-line > span {
+	flex: none;
+}
+
+.settings-row-line > code {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--type-code-caption);
+}
+
+.settings-row-line[data-trouble] {
+	font-weight: 600;
+	color: var(--danger);
+}
+
+.settings-row-line[data-attention] {
+	font-weight: 600;
+	color: var(--attention);
+}
+
+/* The fold of the connectors that need a sign-in: in the text's own type. */
+.settings-fold .pane-fold {
+	gap: var(--space-1);
+	font: inherit;
+}
+
+/* A server found nowhere has no "…": its choices still line up with the others'. */
+.servers .segmented:last-child {
+	margin-right: calc(var(--size-button) + var(--space-3));
+}
+
+/* The server form: a dialog whose fields scroll while its buttons stay in view. */
+/* It holds the focus itself only while Lokkit checks a sign-in: no ring around the whole dialog. */
+.dialog.server-form {
+	outline: none;
+	width: min(var(--size-server-form), calc(100vw - 2 * var(--space-6)));
+	max-height: none;
+	padding: 0;
+	overflow: hidden;
+}
+
+.server-form > form {
+	display: flex;
+	flex-direction: column;
+	max-height: calc(100vh - 2 * var(--space-6));
+}
+
+.server-fields {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+	min-height: 0;
+	padding: var(--space-6) var(--space-6) var(--space-2);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+}
+
+.server-foot {
+	flex: none;
+	padding: 0 var(--space-6) var(--space-6);
+}
+
+/* A server's agents: a row's buttons go under its words when both don't fit beside them. */
+.sign-ins {
+	flex: none;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+}
+
+.sign-ins > li {
+	box-sizing: border-box;
+	flex-wrap: wrap;
+	min-height: var(--size-setting-row);
+	padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+}
+
+.sign-ins > li + li {
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.sign-ins .settings-row-name {
+	flex-basis: 10rem;
+}
+
+.sign-in-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+.server-hint {
+	font: var(--type-detail);
+	color: var(--ink-muted);
+}
+
+.server-label {
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.server-group {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-2);
+	justify-items: start;
+}
+
+.server-group > .button-quiet {
+	margin-left: calc(-1 * var(--space-3));
+}
+
+/* A long project name is cut; All projects stays whole. */
+.server-group > .segmented {
+	max-width: 100%;
+	box-sizing: border-box;
+}
+
+.server-group > .segmented > button {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.server-group > .segmented > button:last-child {
+	flex: none;
+}
+
+.server-fields .server-name {
+	font: var(--type-body);
+}
+
+.server-variable {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--size-button);
+	align-items: center;
+	gap: var(--space-2);
+	width: 100%;
+}
+
+/* "Saved. Leave empty to keep it." in half a row. */
+.server-variable .dialog-input[type="password"]::placeholder {
+	font: var(--type-body);
+}
+
+.server-variable > .error {
+	grid-column: 1 / -1;
+}
+
+/* No list to show: one sentence, and at most one button. */
+.settings-empty {
+	display: grid;
+	gap: var(--space-2);
+	justify-items: start;
+	padding: var(--space-4);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+}
+
+/* Welcome and agents' rows, in this list's type: a line is caption weight only when it needs the user. */
+.settings .setup-line[data-tone="muted"] {
+	font: var(--type-detail);
+}
+
+.settings .setup-signed-in {
+	color: var(--ink-muted);
+}
+
+.settings .setup-agents > li {
+	padding-right: var(--space-4);
+}
+
+.settings .setup-agents > li:first-child {
+	border-top: 0;
+}
+
+/* One choice of a few, which acts at once. */
+.segmented {
+	display: flex;
+	flex: none;
+	padding: var(--space-half);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-md);
+}
+
+.segmented > button {
+	min-height: var(--size-control);
+	padding: 0 var(--space-segment);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+	white-space: nowrap;
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-segment);
+	transition: background-color var(--duration-fade) var(--ease-out), color var(--duration-fade) var(--ease-out);
+}
+
+.segmented > button:hover:not([aria-disabled]),
+.segmented > button:active:not([aria-disabled]) {
+	color: var(--ink);
+}
+
+.segmented > button[aria-checked="true"] {
+	color: var(--ink);
+	background: var(--float-selected);
+}
+
+.segmented > button[data-on] {
+	color: var(--on-action);
+	background: var(--action);
+}
+
+.segmented > button[data-on]:hover:not([aria-disabled]),
+.segmented > button[data-on]:active:not([aria-disabled]) {
+	color: var(--on-action);
+}
+
+.segmented > button:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
+}
+
+.segmented > button[data-on]:focus-visible {
+	outline-offset: 2px;
+}
+
 /* --- WorkerModal (M10b) --- */
 
 /* Inset --space-6 from the window, at most --size-modal wide and --size-modal-height high, centred, the same size on
@@ -1722,6 +2325,52 @@ body {
 	border: 1px solid var(--glass-stroke);
 	border-radius: var(--radius-lg);
 	box-shadow: var(--shadow-modal);
+}
+
+/* A settings row's "…", the same pane: its few items, or the line that says why there are none. */
+.row-menu {
+	width: var(--size-row-menu);
+	padding: var(--space-1);
+}
+
+.row-menu[data-wide] {
+	width: var(--size-row-menu-wide);
+}
+
+.row-menu:focus-visible {
+	outline: 2px solid var(--focus);
+}
+
+.row-menu > p {
+	padding: var(--space-2);
+	font: var(--type-detail);
+}
+
+.row-menu > button {
+	box-sizing: border-box;
+	display: block;
+	width: 100%;
+	min-height: var(--size-option);
+	padding: var(--space-1) var(--space-2);
+	font: var(--type-body);
+	color: var(--ink);
+	text-align: left;
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-sm);
+}
+
+.row-menu > button[data-danger] {
+	color: var(--danger);
+}
+
+.row-menu > button:hover {
+	background: var(--float-hover);
+}
+
+.row-menu > button:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
 }
 
 .worker-more dl {
@@ -2694,7 +3343,7 @@ body {
 }
 
 /* M8b: a native select's label and the select, at the small controls' height, border and radius; each at most 16ch,
-   its options carrying the full label (DefaultsDialog, Approve Build…'s "Build with", a proposal's "Plan with"). */
+   its options carrying the full label (Settings, Approve Build…'s "Build with", a proposal's "Plan with"). */
 .picker-label {
 	font: var(--type-caption);
 	color: var(--ink-muted);
@@ -2843,7 +3492,7 @@ body {
 	margin: 0;
 }
 
-/* --- SetupCommandDialog --- */
+/* --- Dialogs --- */
 
 /* M10d: every dialog, the WorkerModal included, is modal glass over --scrim; it fades in and lifts --space-2 as it
    opens (the close is instant). */
@@ -2938,145 +3587,6 @@ body {
 	color: var(--ink);
 }
 
-/* --- DefaultsDialog (M9a) --- */
-
-/* Each role a fieldset: its legend above its three selects, which wrap; each select at most 16ch (.picker-select). */
-.defaults-row {
-	min-width: 0;
-	margin: 0;
-	padding: 0;
-	border: 0;
-}
-
-.defaults-legend {
-	padding: 0;
-	margin-bottom: var(--space-1);
-	font: var(--type-caption);
-	color: var(--ink-muted);
-}
-
-.defaults-fields {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--space-2);
-}
-
-.defaults-field {
-	display: flex;
-	flex-direction: column;
-	gap: var(--space-1);
-}
-
-.defaults-error {
-	margin: 0;
-	color: var(--danger);
-}
-
-/* --- SnippetsDialog (M11c) --- */
-
-/* Inside the window at every viewport: the pane scrolls past it. */
-.snippets-dialog {
-	max-height: calc(100vh - 2 * var(--space-6));
-	overflow-y: auto;
-	overscroll-behavior: contain;
-}
-
-.snippets-dialog .dialog-actions {
-	flex-wrap: wrap;
-	align-items: center;
-}
-
-/* Names and text are the user's words, not code. */
-.snippets-dialog .dialog-input {
-	font: var(--type-body);
-}
-
-/* Grows with its text to --size-composer-max, then scrolls. */
-.snippets-text {
-	min-height: calc(3 * var(--size-control));
-	max-height: var(--size-composer-max);
-	padding: var(--space-1) var(--space-2);
-	field-sizing: content;
-	resize: none;
-	overflow-y: auto;
-}
-
-.snippets-folder {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--space-2);
-	margin: 0;
-}
-
-.snippets-folder .button {
-	flex: none;
-	white-space: nowrap;
-}
-
-.snippets-path {
-	min-width: 0;
-	font: var(--type-caption);
-	font-family: var(--font-mono);
-	color: var(--ink-muted);
-	overflow-wrap: anywhere;
-}
-
-/* Past 8 rows the list scrolls; its padding keeps a row's focus ring in view. */
-.snippets-list {
-	max-height: calc(8 * var(--size-button));
-	margin: 0;
-	padding: var(--space-1);
-	overflow-y: auto;
-	overscroll-behavior: contain;
-	list-style: none;
-}
-
-.snippets-row {
-	display: block;
-	box-sizing: border-box;
-	width: 100%;
-	min-height: var(--size-button);
-	padding: 0 var(--space-2);
-	overflow: hidden;
-	font: var(--type-body);
-	color: var(--ink);
-	text-align: left;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	background: transparent;
-	border: 0;
-	border-radius: var(--radius-sm);
-	cursor: pointer;
-}
-
-.snippets-row:hover:not(:disabled),
-.snippets-row:active:not(:disabled) {
-	background: var(--glass-fill);
-}
-
-.snippets-row:focus-visible {
-	outline: 2px solid var(--focus);
-	outline-offset: 2px;
-}
-
-.snippets-subhead {
-	margin: 0;
-	font: var(--type-caption);
-	color: var(--ink-muted);
-}
-
-.snippets-skipped {
-	margin: 0;
-	padding-left: var(--space-3);
-	font: var(--type-caption);
-	color: var(--ink-muted);
-}
-
-.snippets-top {
-	display: flex;
-}
-
 .snippets-conflict p {
 	margin: 0;
 }
@@ -3088,26 +3598,7 @@ body {
 	margin-top: var(--space-2);
 }
 
-.snippets-field-error {
-	margin: 0;
-	font: var(--type-caption);
-	color: var(--danger);
-}
-
-/* Delete… stands apart at the left of the foot. */
-.snippets-delete {
-	margin-right: auto;
-}
-
-.snippets-guard-question {
-	flex: 1 1 100%;
-	margin: 0;
-	color: var(--ink);
-}
-
-/* --- McpServersDialog --- */
-
-/* M10d: the attention Alert. */
+/* M10d: the attention Alert, on a dialog or a settings page. */
 .dialog-warning {
 	margin: 0;
 	padding: var(--space-2) var(--space-3);
@@ -3115,59 +3606,6 @@ body {
 	background: var(--attention-tint);
 	border: 1px solid var(--attention);
 	border-radius: var(--radius-md);
-}
-
-/* One row per server, split by hairlines; past 8 rows the list scrolls. No box of its own. */
-.mcp-list {
-	max-height: calc(8 * var(--size-button));
-	min-width: 0;
-	margin: 0;
-	padding: 0;
-	overflow-y: auto;
-	overscroll-behavior: contain;
-	border: 0;
-}
-
-.mcp-row {
-	display: flex;
-	align-items: center;
-	gap: var(--space-2);
-	min-height: var(--size-button);
-	padding: 0 var(--space-1);
-	white-space: nowrap;
-	border-bottom: 1px solid var(--glass-stroke);
-}
-
-.mcp-row input {
-	flex: none;
-	margin: 0;
-}
-
-.mcp-row input:focus-visible {
-	outline: 2px solid var(--focus);
-	outline-offset: 2px;
-}
-
-/* A long name or command is cut with an ellipsis and shown in full in its title. */
-.mcp-name {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	font: var(--type-body-strong);
-}
-
-.mcp-clis {
-	flex: none;
-	color: var(--ink-muted);
-}
-
-.mcp-command {
-	flex: 1;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	font: var(--type-code-caption);
-	color: var(--ink-muted);
 }
 
 /* --- DiffView (DiffView.md, 2026-12-27): one file of a diff, its lines wrapping in place, never sideways --- */
@@ -4555,6 +4993,196 @@ button.preview-line:active {
 	display: block;
 }
 
+/* The cards that wait for one click (docs/design/components/ApprovalCards.md): the column's full width, an --attention
+   edge and badge while they wait. Everything inside is agent text, shown whole: it wraps anywhere, and no line's
+   direction reaches another. */
+.approval-card {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-2);
+	box-sizing: border-box;
+	padding: var(--space-3);
+	color: var(--ink);
+	overflow-wrap: anywhere;
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+}
+
+.approval-card[data-waiting] {
+	border-color: var(--attention);
+}
+
+.approval-head,
+.approval-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1) var(--space-2);
+}
+
+.approval-head {
+	border-radius: var(--radius-sm);
+}
+
+.approval-head:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.approval-badge {
+	flex: none;
+	box-sizing: border-box;
+	padding: calc(var(--space-1) / 2) var(--space-2);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+	background: var(--glass-fill);
+	border-radius: var(--radius-pill);
+}
+
+.approval-card[data-waiting] .approval-badge {
+	color: var(--attention);
+	background: var(--attention-tint);
+}
+
+.approval-title {
+	min-width: 0;
+	font: var(--type-body-strong);
+	unicode-bidi: isolate;
+}
+
+.approval-end {
+	font: var(--type-caption);
+	font-weight: 400;
+	color: var(--ink-muted);
+}
+
+.approval-end:empty {
+	display: none;
+}
+
+.approval-content {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-2);
+	padding: var(--space-2) 0 0;
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.approval-actions {
+	padding-top: var(--space-2);
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.approval-error {
+	margin: 0;
+	color: var(--danger);
+}
+
+.email-fields {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: calc(var(--space-1) / 2);
+	margin: 0;
+}
+
+/* A label wider than --size-mail-label keeps its own width; one that leaves its value no room sits above it. */
+.email-fields > div {
+	display: flex;
+	flex-wrap: wrap;
+	column-gap: var(--space-2);
+}
+
+.email-fields dt {
+	box-sizing: border-box;
+	min-width: var(--size-mail-label);
+	max-width: 100%;
+	color: var(--ink-muted);
+}
+
+.email-fields dd {
+	flex: 1 1 24ch;
+	min-width: 0;
+	margin: 0;
+	font: var(--type-body-strong);
+}
+
+.email-fields dd,
+.email-body,
+.email-html {
+	white-space: pre-wrap;
+	unicode-bidi: plaintext;
+}
+
+.email-note,
+.email-body,
+.email-html {
+	margin: 0;
+}
+
+.email-note {
+	color: var(--ink-muted);
+}
+
+.email-html {
+	font: var(--type-code);
+}
+
+/* A connection card's rows: what and what it means, then where at the right, or under them when there's no room. */
+.connection-changes {
+	gap: 0;
+	margin: 0;
+	list-style: none;
+}
+
+.connection-changes > li {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-1) var(--space-3);
+}
+
+.connection-changes > li + li {
+	padding-top: var(--space-2);
+	margin-top: var(--space-2);
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.connection-changes > li > div {
+	flex: 1 1 40ch;
+	min-width: 0;
+}
+
+.connection-what,
+.connection-note,
+.connection-needs {
+	margin: 0;
+	unicode-bidi: plaintext;
+}
+
+.connection-what,
+.connection-needs {
+	font: var(--type-body-strong);
+}
+
+.connection-note {
+	font: var(--type-detail);
+	color: var(--ink-muted);
+}
+
+.connection-where {
+	min-width: 0;
+	font: var(--type-caption);
+	unicode-bidi: isolate;
+}
+
+.connection-needs {
+	color: var(--attention);
+}
+
+.connection-changes ~ .approval-actions {
+	padding-top: var(--space-1);
+	border-top: 0;
+}
+
 /* M9b: Home's work rows (Chat.md "WorkRow", "ApproveBuildCard"): Lokkit's own rows in the transcript, inset glass
    (above), the kind a Badge in Planner's or Build's colours. One line, its height from the card's padding and its
    --size-button buttons: the chip, the title (it shrinks to 12ch, with an ellipsis), the state, then the buttons,
@@ -4788,6 +5416,30 @@ button.preview-line:active {
 	overflow-wrap: anywhere;
 }
 
+/* A sign-in line (ApprovalCards.md, SignInLine): its words are never cut, and its button goes under them when narrow. */
+.sign-in-line {
+	display: flex;
+	flex: 1;
+	flex-wrap: wrap;
+	gap: var(--space-1) 0;
+	align-items: center;
+	min-width: 0;
+	padding: var(--space-1) 0;
+}
+
+.sign-in-line > p {
+	flex: 1 1 36ch;
+	min-width: 0;
+	margin: 0;
+	padding-right: var(--space-2);
+	overflow-wrap: anywhere;
+}
+
+.sign-in-line .order-beside {
+	margin-left: var(--space-1);
+	white-space: normal;
+}
+
 .order-actions {
 	display: flex;
 	flex: none;
@@ -4795,7 +5447,8 @@ button.preview-line:active {
 	margin-left: auto;
 }
 
-.order-line[data-phase="checks"] > .icon {
+.order-line[data-phase="checks"] > .icon,
+.order-line[data-phase="tests"] > .icon {
 	animation: order-spin var(--duration-spin) linear infinite;
 }
 
@@ -4879,16 +5532,6 @@ button.preview-line:active {
 .chat-question-answer,
 .chat-question-error {
 	margin: 0;
-}
-
-/* M9c: the Away time input, 8ch wide; the dialog's input rule otherwise. */
-.defaults-away {
-	width: 8ch;
-	box-sizing: content-box;
-}
-
-.defaults-away:focus-visible {
-	outline-offset: 2px;
 }
 
 /* A saved plan in its planner's chat (docs/design/components/Chat.md, "PlanCard"). The native summary keeps its
@@ -5229,6 +5872,20 @@ button.preview-line:active {
 	.preview[data-open="true"] > .preview-head {
 		background: var(--surface-solid-raised);
 	}
+
+	.settings .dialog-input,
+	.settings-open > button:hover,
+	.settings-open > button:active,
+	.settings-nav-row:hover,
+	.settings-nav-row:active {
+		background: var(--surface-solid-raised);
+	}
+
+	.settings-nav-row[aria-current],
+	.segmented > button[aria-checked="true"]:not([data-on]) {
+		background: var(--surface-solid-raised);
+		box-shadow: inset 0 0 0 1px var(--glass-stroke);
+	}
 }
 
 /* Nothing moves. */
@@ -5236,6 +5893,9 @@ button.preview-line:active {
 	.button,
 	.suggestion,
 	.thread-item,
+	.settings-nav-row,
+	.settings-open > button,
+	.segmented > button,
 	.thread-close,
 	.usage-summary,
 	.chat-tool-line,
@@ -5250,7 +5910,8 @@ button.preview-line:active {
 	/* A task being built is marked, still; the order line's checking icon stands still (each as specific as the rule
 	   that turns it). */
 	.worker-task-list > li[data-s="doing"] .icon,
-	.order-line[data-phase="checks"] > .icon {
+	.order-line[data-phase="checks"] > .icon,
+	.order-line[data-phase="tests"] > .icon {
 		animation: none;
 	}
 
