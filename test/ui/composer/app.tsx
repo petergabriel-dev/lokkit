@@ -250,6 +250,7 @@ function fixture() {
 		state, logs, calls, answers, open, texts, diffs, tasks, reviews, delay: 30,
 		push: () => say("state", structuredClone(state)),
 		agents, usage, git: params.get("git"),
+		settings: { ["1".padStart(32, "0")]: { defaults: { home: { cli: "claude", model: "opus", effort: "high" } }, setupCommand: "npm ci" } } as Record<string, { defaults?: object; setupCommand?: string }>,
 		line: (cli: Cli, text: string) => say("auth", cli, text),
 		/** The person finished the sign-in in the browser. */
 		signed: (cli: Cli) => {
@@ -288,7 +289,11 @@ function fixture() {
 	};
 	const own: Record<string, (...args: any[]) => unknown> = {
 		getProject: () => project,
-		recentProjects: () => recents(kind ?? "none"),
+		recentProjects: () => recents(kind ?? "saved"),
+		// Settings, by project key: what a save there would keep. A script steers one answer with lk.answers.
+		projectSettings: (key: string) => ({ ok: true, name: "project", defaults: structuredClone(lk.settings[key]?.defaults ?? {}), models: structuredClone(state.models), ...(lk.settings[key]?.setupCommand ? { setupCommand: lk.settings[key]!.setupCommand } : {}) }),
+		setDefaults: (key: string, defaults: object) => ({ ok: true, defaults: ((lk.settings[key] ??= {}).defaults = defaults) }),
+		setSetupCommand: (key: string, setupCommand: string) => ({ ok: true, setupCommand: ((lk.settings[key] ??= {}).setupCommand = setupCommand) }),
 		openProject: (): OpenProjectResult => ({ status: "canceled" }),
 		openRecent: opened,
 		openDropped: opened,

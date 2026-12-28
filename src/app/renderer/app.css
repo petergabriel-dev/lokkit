@@ -1785,6 +1785,59 @@ body {
 	max-width: var(--size-setting-note);
 }
 
+fieldset.settings-part {
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+/* Agent, Model and Effort in one row, wrapping when narrow. */
+.settings-choice {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(16ch, 1fr));
+	gap: var(--space-3);
+}
+
+.settings-choice .picker-select {
+	width: 100%;
+	max-width: none;
+	color: var(--ink);
+}
+
+.settings-choice .picker-select:disabled {
+	color: var(--ink-muted);
+	border-style: dashed;
+	opacity: 1;
+}
+
+.settings-away {
+	justify-self: start;
+}
+
+.settings-away .dialog-input {
+	width: var(--size-away);
+	font: var(--type-body);
+}
+
+.settings .dialog-input::placeholder {
+	color: var(--ink-muted);
+}
+
+.settings-command {
+	display: grid;
+	gap: var(--space-3);
+	justify-items: start;
+}
+
+.settings-command .dialog-field {
+	width: 100%;
+}
+
+.settings-command code {
+	font: var(--type-code);
+}
+
 /* A list: an inset pane whose rows are split by hairlines. */
 .settings-part > ul {
 	border: 1px solid var(--glass-stroke);
@@ -5466,6 +5519,7 @@ button.preview-line:active {
 		background: var(--surface-solid-raised);
 	}
 
+	.settings .dialog-input,
 	.settings-nav-row:hover,
 	.settings-nav-row:active {
 		background: var(--surface-solid-raised);

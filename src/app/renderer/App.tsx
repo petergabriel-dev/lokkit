@@ -19,8 +19,8 @@ import { isSuggestion, planAlone, type GitView } from "./SessionPanel.tsx";
 import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
 import { SnippetsDialog, type SnippetsApi } from "./SnippetsDialog.tsx";
-import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
-import { lastSection, rememberSection, Settings } from "./Settings.tsx";
+import { DefaultsDialog } from "./DefaultsDialog.tsx";
+import { lastSection, rememberSection, Settings, type DefaultsValue } from "./Settings.tsx";
 import { checkoutWait, CLI_LABELS, CLIS, conversationName, MODE_LIMITS, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
@@ -140,7 +140,7 @@ export function App() {
 	// Settings covers the project or the open screen the same way; undefined while it's closed. The saved projects, read
 	// each time it opens, and what had the focus, which gets it back.
 	const [settings, setSettings] = useState<{ section: SettingsSection; project?: string }>();
-	const [saved, setSaved] = useState<RecentProjects>({ projects: [] });
+	const [saved, setSaved] = useState<RecentProjects>();
 	const settingsFrom = useRef<Element>(null);
 	// M11c: each conversation Composer's field, by session key, for the File menu's Save as Snippet…; and the
 	// SnippetsDialog: open, the text it opens with (Save as Snippet), a request count (a new one while open),
@@ -1489,7 +1489,8 @@ export function App() {
 		onCopy: (command: CommandName) => window.lokkit.copyCommand(command),
 	};
 	const settingsPage = settings && (
-		<Settings section={settings.section} projects={saved.projects} projectKey={settings.project ?? saved.selected ?? saved.projects[0]?.key}
+		<Settings section={settings.section} projects={saved?.error !== undefined && !saved.projects.length ? undefined : saved?.projects} error={saved?.error} projectKey={settings.project ?? saved?.selected ?? saved?.projects[0]?.key}
+			project={{ read: window.lokkit.projectSettings, setDefaults: window.lokkit.setDefaults, setSetupCommand: window.lokkit.setSetupCommand }}
 			onSection={showSection}
 			onProject={(key) => setSettings((now) => now && { ...now, project: key })} onClose={() => setSettings(undefined)}
 			agents={{ ...agentSetup, onSignIn: withoutSending(agentSetup.onSignIn), onCheckAgain: withoutSending(agentSetup.onCheckAgain) }} />

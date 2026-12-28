@@ -1,0 +1,38 @@
+// Settings (Settings.md): a screenshot of each section and state at 900, 1280 and 1680 px, light, dark and Reduce
+// transparency, in out/ui-composer/shots, to compare with docs/design/reference/settings/images. Run by run.sh; returns one
+// PASS or FAIL line per state: nothing is wider than its box.
+async page => {
+  const out = [];
+  const wait = (ms = 100) => page.waitForTimeout(ms);
+  page.setDefaultTimeout(5000);
+  const cdp = await page.context().newCDPSession(page);
+  const media = (scheme, solid) => cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-transparency", value: solid ? "reduce" : "no-preference" }] });
+  const index = page.url().split("?")[0];
+  const menu = (command) => page.evaluate((command) => window.lk.menu(command), command);
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  // Each state: its name, the fixture's query, the section, and what to do there.
+  const states = [
+    ["agents", "signedout=codex", "agents"],
+    ["agents-help", "signedout=claude&missing=codex", "agents", () => button("How to install Codex").click()],
+    ["defaults", "", "defaults"],
+    ["builds", "", "builds"],
+  ];
+  for (const [name, query, section, act] of states) {
+    const wide = [];
+    try {
+      await page.setViewportSize({ width: 1280, height: 760 });
+      await page.goto("about:blank"); await page.goto(`${index}?app&${query}`); await wait(200);
+      await menu({ type: "settings", section }); await wait(150);
+      if (act) { await act(); await wait(150); }
+      for (const [width, height] of [[900, 560], [1280, 760], [1680, 1010]]) for (const [look, scheme, solid] of [["dark", "dark"], ["light", "light"], ["solid-dark", "dark", true], ["solid-light", "light", true]]) {
+        await page.setViewportSize({ width, height }); await media(scheme, solid); await wait(150);
+        if (await page.evaluate(() => [document.documentElement, ...document.querySelectorAll(".settings-body, .settings-part > *")].some((el) => el.scrollWidth > el.clientWidth + 1))) wide.push(`${width} ${look}`);
+        await page.screenshot({ path: `shots/settings-${name}-${width}-${look}.png` });
+      }
+      out.push(`${wide.length ? "FAIL" : "PASS"} ${name}${wide.length ? `: wider than its box at ${wide.join(", ")}` : ""}`);
+    } catch (error) {
+      out.push(`FAIL ${name}: ${String(error).split("\n")[0]}`);
+    }
+  }
+  return out.join("\n");
+}

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { SETTINGS_SECTIONS } from "../main/policy.ts";
 import { iconWords, render } from "./render.ts";
 
-const { lastSection, rememberSection, Segmented, Settings } = await import("./Settings.tsx");
+const { AWAY_ERROR, CommandPart, DefaultsSection, lastSection, parseAway, rememberSection, Segmented, Settings } = await import("./Settings.tsx");
 
 const nothing = () => {};
 type Props = Parameters<typeof Settings>[0];
@@ -12,8 +12,9 @@ const PROJECTS = [{ key: "a", name: "tidepool", path: "~/tidepool" }, { key: "b"
 const draw = (more: Partial<Props> = {}) => iconWords(render(Settings, {
 	section: "agents", projects: PROJECTS, projectKey: "a", onSection: nothing, onProject: nothing, onClose: nothing,
 	agents: { agents: { claude: { signedIn: true, version: "2.1.346" }, codex: { signedIn: false } }, logins: {}, onSignIn: nothing, onCancel: nothing, onCheckAgain: nothing, onCopy: async () => true },
+	project: { read: async () => ({ ok: false, error: "" }), setDefaults: async () => ({ ok: false, error: "" }), setSetupCommand: async () => ({ ok: false, error: "" }) },
 	...more,
-}));
+} as Props));
 const words = (html: string) => html.replace(/<[^>]*>/g, "|").replace(/\|+/g, "|");
 const rows = (html: string) => [...html.matchAll(/<button type="button" class="settings-nav-row"([^>]*)>([^<]*)</g)].map(([, attrs, label]) => (attrs!.includes('aria-current="page"') ? `[${label}]` : label!));
 
@@ -23,13 +24,59 @@ test("the page: a named list of sections beside a main named by its one h1, and 
 	assert.match(html, /<main class="pane settings-main" aria-labelledby="settings-title"><header class="settings-head"><h1 id="settings-title">Agents<\/h1><span class="settings-everywhere">For all projects<\/span>/);
 	assert.equal(html.split("<h1").length, 2);
 	assert.match(html, />\[x\] Close settings<\/button>/);
-	assert.deepEqual(rows(html).filter((row) => row.startsWith("[")), ["[Agents]"]);
+	assert.deepEqual(rows(html), ["[Agents]", "Defaults", "Builds"]);
 	assert.doesNotMatch(html, /style=/);
 });
 
-test("a section that isn't listed yet falls back to the first one", () => {
-	const [first] = rows(draw());
-	assert.equal(rows(draw({ section: "snippets" }))[0], `[${first!.replace(/[[\]]/g, "")}]`);
+test("D14: with no saved project the project sections aren't listed, and one asked for falls back to the first", () => {
+	assert.deepEqual(rows(draw({ section: "defaults", projects: [] })), ["[Agents]"]);
+	assert.deepEqual(rows(draw({ section: "defaults", projects: undefined })), ["Agents", "[Defaults]", "Builds"], "not while the list is being read");
+});
+
+test("a project section: the Project select, two of one name told apart by their folders; Loading…, or why the list wasn't read", () => {
+	const html = draw({ section: "defaults", projects: [...PROJECTS, { key: "c", name: "ledger", path: "~/old/ledger" }], projectKey: "b" });
+	assert.match(html, /<label class="settings-project">Project<select class="picker-select"><option value="a">tidepool<\/option><option value="b" selected="">ledger \(~\/ledger\)<\/option><option value="c">ledger \(~\/old\/ledger\)<\/option><\/select><\/label>/);
+	assert.doesNotMatch(html, /For all projects/);
+	assert.match(html, /<p class="muted" role="status">Loading…<\/p>/);
+	assert.match(draw({ section: "builds", projects: undefined, projectKey: undefined, error: "Lokkit can't read it." }), /<p class="error" role="alert">Lokkit can&#x27;t read it\.<\/p>/);
+});
+
+const MODELS = { codex: [{ id: "gpt-6", label: "GPT-6", efforts: ["low", "high"] }], claude: [{ id: "opus", label: "Opus", efforts: [] }] };
+const defaults = (saved: object) => render(DefaultsSection, { saved, models: MODELS, agents: { codex: { signedIn: true }, claude: { signedIn: false } }, read: async () => ({ ok: false, error: "" }), onSave: async () => ({ ok: false, error: "" }) });
+
+test("Defaults: Agent, Model and Effort by Lokkit's labels, for conversations and planners; an agent that can't start is marked", () => {
+	const html = defaults({ planner: { cli: "codex", model: "gpt-6", effort: "high" } });
+	const parts = [...html.matchAll(/<fieldset class="settings-part" aria-labelledby="([^"]+)">[\s\S]*?<h2 id="([^"]+)">([^<]+)<\/h2>/g)];
+	assert.deepEqual(parts.map((m) => [m[1] === m[2], m[3]]), [[true, "Conversations"], [true, "Planners"], [true, "What now?"]]);
+	const [home, planner] = html.split("<fieldset").slice(1);
+	assert.equal([...html.matchAll(/<label class="dialog-field">(Agent|Model|Effort)<select/g)].length, 6);
+	assert.match(home!, /<option value="" selected="">Not set<\/option><option value="claude">Claude Code \(not signed in\)<\/option><option value="codex">Codex<\/option>/);
+	assert.equal(home!.match(/<select class="picker-select" disabled="">/g)?.length, 2, "with no agent, no model or effort");
+	assert.match(planner!, /<option value="">Default model<\/option><option value="gpt-6" selected="">GPT-6<\/option>/);
+	assert.match(planner!, /<option value="">Default effort<\/option><option value="low">low<\/option><option value="high" selected="">high<\/option>/);
+	assert.equal(defaults({ home: { cli: "claude", model: "opus" } }).split("<fieldset")[1]!.match(/disabled=""/g)?.length, 1, "a model with no levels has no effort");
+	assert.ok(words(html).includes("|Conversations|A new conversation starts with these.|") && words(html).includes("|Planners|A planner uses these unless you pick others when you start it.|"));
+	const source = readFileSync(new URL("./Settings.tsx", import.meta.url), "utf8");
+	assert.doesNotMatch(source, /confirm\(|style=|dangerouslySetInnerHTML|window\.lokkit/);
+});
+
+test("Defaults: the away time's field, and what its text saves as", () => {
+	assert.match(defaults({}), /<label class="dialog-field settings-away">Away time \(minutes\)<input class="dialog-input" autoComplete="off" inputMode="numeric" placeholder="5" value=""\/><\/label><\/fieldset>/);
+	assert.match(defaults({ awayMinutes: 12 }), / value="12"\/>/);
+	assert.deepEqual(["", " ", "1", "5", "240", " 30 "].map(parseAway), [undefined, undefined, 1, 5, 240, 30]);
+	for (const bad of ["0", "241", "2.5", "-1", "1e2", "abc", "5 5"]) assert.equal(parseAway(bad), null, bad);
+	assert.equal(AWAY_ERROR, "Enter a whole number of minutes from 1 to 240.");
+});
+
+test("Builds: the setup command's words, its field and its own Save…, off while nothing changed", () => {
+	const html = render(CommandPart, { title: "Setup command", about: "About.", help: "Help.", value: "npm ci", onSave: async () => ({ ok: true }) });
+	assert.match(html, /<label class="dialog-field">Command<input type="text" class="dialog-input" maxLength="2000" spellcheck="false"[^>]* value="npm ci"\/><\/label><p id="([^"]+)-help" class="muted">Help\.<\/p>/i);
+	assert.match(html, /<button type="submit" class="button button-primary" aria-disabled="true">Save…<\/button>/);
+	const source = readFileSync(new URL("./Settings.tsx", import.meta.url), "utf8");
+	assert.ok(source.includes("about=\"Runs in each new Build worktree, outside any sandbox, before the agent works there. Leave it empty to run nothing.\""));
+	assert.ok(source.includes("<><code>LOKKIT_PROJECT</code> is your project's folder.</>"));
+	const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
+	assert.ok(app.includes("project={{ read: window.lokkit.projectSettings, setDefaults: window.lokkit.setDefaults, setSetupCommand: window.lokkit.setSetupCommand }}"));
 });
 
 test("Agents: the approved words, Welcome's own rows, and Check again", () => {

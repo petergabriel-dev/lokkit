@@ -1,6 +1,6 @@
 // Settings (Settings.md): opening, closing and the focus, over a project and over the open screen, and its sections, in the
-// whole window on fixtures. Screenshots of each section go in out/ui-composer/shots. Run by run.sh; returns one PASS or
-// FAIL line per check.
+// whole window on fixtures. Run by run.sh; returns one PASS or FAIL line per check.
+// Its screenshots are shots-settings.js.
 async page => {
   const out = [];
   const check = (name, got, want) => out.push(`${JSON.stringify(got) === JSON.stringify(want) ? "PASS" : "FAIL"} ${name}: ${JSON.stringify(got)}${JSON.stringify(got) === JSON.stringify(want) ? "" : ` want ${JSON.stringify(want)}`}`);
@@ -100,18 +100,68 @@ async page => {
   await page.keyboard.press("Escape"); await wait();
   check("a sign-in here never sends the kept draft", [refused, await starts(), await typed()], [1, 1, "Fix the header"]);
 
-  // ── Screenshots ──
-  const shot = async (name) => {
-    for (const [width, height] of [[900, 560], [1280, 760], [1680, 1010]]) for (const [look, scheme, solid] of [["dark", "dark"], ["light", "light"], ["solid-dark", "dark", true], ["solid-light", "light", true]]) {
-      await page.setViewportSize({ width, height }); await media(scheme, solid); await wait(200);
-      const overflow = await page.evaluate(() => { const body = document.querySelector(".settings-body"); return document.documentElement.scrollWidth > innerWidth || body.scrollWidth > body.clientWidth; });
-      if (overflow) check(`${name} ${width} ${look} fits`, "overflows", "fits");
-      await page.screenshot({ path: `shots/settings-${name}-${width}-${look}.png` });
-    }
-    await page.setViewportSize({ width: 1280, height: 760 }); await media("dark");
-  };
-  await load("signedout=codex"); await toggle(); await shot("agents");
-  await load("signedout=claude&missing=codex"); await toggle(); await press("How to install Codex"); await shot("agents-help");
+  // ── Defaults ──
+  const KEY = "1".padStart(32, "0"), OTHER = "2".padStart(32, "0");
+  const saved = (key = KEY) => page.evaluate((key) => window.lk.settings[key], key);
+  const answer = (name, value) => page.evaluate(([name, value]) => { window.lk.answers[name] = value; }, [name, value]);
+  const part = (name) => page.getByRole("group", { name, exact: true });
+  const values = (name) => part(name).locator("select").evaluateAll((all) => all.map((s) => `${s.selectedOptions[0].textContent}${s.disabled ? " (off)" : ""}`));
+  const alerts = () => page.locator(".settings [role=alert]").allTextContents();
+  await load(); await toggle("defaults"); await wait();
+  check("Defaults: the tab's own project, and its values", [await title(), await page.getByRole("combobox", { name: "Project", exact: true }).evaluate((s) => s.selectedOptions[0].textContent), await values("Conversations"), await values("Planners")],
+    ["Defaults", "storefront", ["Claude Code", "Opus", "high"], ["Not set", "Default model (off)", "Default effort (off)"]]);
+  await part("Planners").getByRole("combobox", { name: "Agent", exact: true }).selectOption("codex"); await wait(150);
+  check("a pick saves at once, and changes only its row", [await values("Planners"), (await saved()).defaults], [["Codex", "Default model", "Default effort (off)"], { home: { cli: "claude", model: "opus", effort: "high" }, planner: { cli: "codex" } }]);
+  await part("Conversations").getByRole("combobox", { name: "Agent", exact: true }).selectOption("codex"); await wait(150);
+  check("another agent sets the other two back", [await values("Conversations"), (await saved()).defaults.home], [["Codex", "Default model", "Default effort (off)"], { cli: "codex" }]);
+  await page.evaluate(() => { window.lk.delay = 150; });
+  await part("Planners").getByRole("combobox", { name: "Model", exact: true }).selectOption("gpt");
+  await part("Conversations").getByRole("combobox", { name: "Agent", exact: true }).selectOption("claude"); await wait(30);
+  check("while they save", await page.locator(".settings fieldset").evaluateAll((all) => all.map((f) => f.getAttribute("aria-busy"))), ["true", "true", null]);
+  await wait(900);
+  check("two rows at once both save", (await saved()).defaults, { planner: { cli: "codex", model: "gpt" }, home: { cli: "claude" } });
+  await page.evaluate(() => { window.lk.delay = 30; });
+  await answer("setDefaults", { ok: false, error: "That agent, model or effort isn't one Lokkit has for it." });
+  await part("Conversations").getByRole("combobox", { name: "Model", exact: true }).selectOption("opus"); await wait(200);
+  check("a refusal puts the old value back and says why", [await values("Conversations"), await alerts()], [["Claude Code", "Default model", "Default effort (off)"], ["That agent, model or effort isn't one Lokkit has for it."]]);
+  const away = page.getByRole("textbox", { name: "Away time (minutes)", exact: true });
+  await away.fill("300");
+  check("a wrong away time says so, and saves nothing", [await alerts().then((all) => all.at(-1)), await away.getAttribute("aria-invalid"), await away.evaluate((el) => document.getElementById(el.getAttribute("aria-describedby")).textContent)], ["Enter a whole number of minutes from 1 to 240.", "true", "Enter a whole number of minutes from 1 to 240."]);
+  await away.press("Enter"); await wait(150);
+  const kept = (await saved()).defaults.awayMinutes ?? null;
+  await away.fill("12"); await away.press("Enter"); await wait(150);
+  check("Return saves it", [kept, (await saved()).defaults.awayMinutes], [null, 12]);
+  await away.fill("20"); await page.keyboard.press("Tab"); await wait(150);
+  check("so does leaving the field", (await saved()).defaults.awayMinutes, 20);
+  await away.fill("25"); await page.keyboard.press("Escape"); await wait(150);
+  check("and closing the page", [await open(), (await saved()).defaults.awayMinutes], [0, 25]);
+  await toggle(); await wait();
+  check("Settings opens again on the section used last", await title(), "Defaults");
+  await page.getByRole("combobox", { name: "Project", exact: true }).selectOption({ label: "field-notes" }); await wait(150);
+  await part("Planners").getByRole("combobox", { name: "Agent", exact: true }).selectOption("claude"); await wait(150);
+  check("another project's values, saved to it alone", [await values("Conversations"), await saved(OTHER), (await saved()).defaults.planner], [["Not set", "Default model (off)", "Default effort (off)"], { defaults: { planner: { cli: "claude" } } }, { cli: "codex", model: "gpt" }]);
+
+  // ── Builds ──
+  await page.evaluate(() => { window.lk.settings["1".padStart(32, "0")].setupCommand = "npm ci"; });
+  await toggle(); await toggle("builds"); await wait();
+  await page.getByRole("combobox", { name: "Project", exact: true }).selectOption({ label: "storefront" }); await wait(150);
+  const command = page.locator(".settings-command input"), save = page.locator(".settings-command button");
+  const state = async () => [await command.inputValue(), await save.textContent(), await save.getAttribute("aria-disabled")];
+  check("Builds: the saved command, Save… off", await state(), ["npm ci", "Save…", "true"]);
+  await command.fill("npm ci && npm run build"); await answer("setSetupCommand", { ok: false, canceled: true, error: "Canceled." });
+  await press("Save…", 150);
+  check("Cancel in Lokkit's dialog keeps what was typed", [await state(), await alerts(), await focus()], [["npm ci && npm run build", "Save…", "false"], [], "Save…"]);
+  await answer("setSetupCommand", { ok: false, error: "A setup command is one line." });
+  await press("Save…", 150);
+  check("a refusal says why", [await state(), await alerts()], [["npm ci && npm run build", "Save…", "false"], ["A setup command is one line."]]);
+  await command.press("Enter"); await wait(150);
+  check("saved", [await state(), await alerts(), (await saved()).setupCommand], [["npm ci && npm run build", "Save…", "true"], [], "npm ci && npm run build"]);
+  await answer("projectSettings", { ok: false, error: "Lokkit no longer has that project saved." });
+  await button("Defaults").click(); await wait(150);
+  check("a project that can't be read says why", await alerts(), ["Lokkit no longer has that project saved."]);
+  await load("open=none"); await menu({ type: "close-settings" });
+  await toggle("defaults"); await wait();
+  check("with no saved project, only what's for all projects", await page.locator(".settings-nav-row").allTextContents(), ["Agents"]);
   } catch (error) {
     check(`the script ran to its end (${String(error).slice(0, 300)})`, "threw", "no error");
   }

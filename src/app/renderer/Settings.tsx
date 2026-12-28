@@ -1,13 +1,15 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { SettingsSection } from "../main/policy.ts";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import type { Cli, DefaultsResult, ProjectSettingsResult, SettingsSection, SetupCommandResult } from "../main/policy.ts";
 import type { RecentProject } from "../main/store.ts";
 import { AgentList, type AgentListProps } from "./Agents.tsx";
 import { IconButton } from "./Icon.tsx";
-import { CLIS } from "./labels.ts";
+import { agentOption, AWAY_MINUTES, CLIS, isAwayMinutes } from "./labels.ts";
 
 /** The sections there are, in order (Settings.md). `project`: it shows one project's settings, so it needs a saved one (D14). */
 const SECTIONS: readonly { id: SettingsSection; label: string; project?: boolean }[] = [
 	{ id: "agents", label: "Agents" },
+	{ id: "defaults", label: "Defaults", project: true },
+	{ id: "builds", label: "Builds", project: true },
 ];
 
 /** The section used last, for the next time Settings opens in any tab. */
@@ -15,22 +17,37 @@ const LAST = "lokkit.settings.section";
 export const rememberSection = (section: SettingsSection) => localStorage.setItem(LAST, section);
 export const lastSection = (): SettingsSection => SECTIONS.find((s) => s.id === localStorage.getItem(LAST))?.id ?? "general";
 
+/** What a new conversation or a planner starts with. */
+export type Choice = { cli: Cli; model?: string; effort?: string };
+/** `awayMinutes` is the project's away time; unset means 5. */
+export type DefaultsValue = { home?: Choice; planner?: Choice; awayMinutes?: number };
+
+/** One project's settings, by its key: main and the server find the project, and check every value again. */
+export interface ProjectSettingsApi {
+	read(key: string): Promise<ProjectSettingsResult>;
+	setDefaults(key: string, defaults: DefaultsValue): Promise<DefaultsResult>;
+	/** Lokkit asks before it saves. */
+	setSetupCommand(key: string, command: string): Promise<SetupCommandResult>;
+}
+
 export interface SettingsProps {
 	/** What was asked for; when it isn't listed, the first section shows. */
 	section: SettingsSection;
-	/** The saved projects, and the one the project sections show. */
-	projects: readonly Pick<RecentProject, "key" | "name" | "path">[];
+	/** The saved projects, undefined until they're read, why they weren't, and the one the project sections show. */
+	projects: readonly Pick<RecentProject, "key" | "name" | "path">[] | undefined;
+	error?: string;
 	projectKey?: string;
 	onSection(section: SettingsSection): void;
 	onProject(key: string): void;
 	onClose(): void;
 	agents: Omit<AgentListProps, "rest">;
+	project: ProjectSettingsApi;
 }
 
 /** The Settings page (Settings.md): it covers the project, which stays mounted and running behind it. */
-export function Settings({ section, projects, projectKey, onSection, onProject, onClose, agents }: SettingsProps) {
+export function Settings({ section, projects, error, projectKey, onSection, onProject, onClose, agents, project }: SettingsProps) {
 	const nav = useRef<HTMLElement>(null);
-	const listed = SECTIONS.filter((s) => !s.project || projects.length > 0);
+	const listed = SECTIONS.filter((s) => !s.project || !projects || projects.length > 0);
 	const shown = listed.find((s) => s.id === section) ?? listed[0]!;
 
 	useEffect(() => nav.current?.querySelector<HTMLElement>("[aria-current]")?.focus(), []);
@@ -64,16 +81,17 @@ export function Settings({ section, projects, projectKey, onSection, onProject, 
 						<label className="settings-project">
 							Project
 							<select className="picker-select" value={projectKey} onChange={(event) => onProject(event.target.value)}>
-								{projects.map((p) => <option key={p.key} value={p.key}>{projects.some((other) => other !== p && other.name === p.name) ? `${p.name} (${p.path})` : p.name}</option>)}
+								{projects?.map((p) => <option key={p.key} value={p.key}>{projects.some((other) => other !== p && other.name === p.name) ? `${p.name} (${p.path})` : p.name}</option>)}
 							</select>
 						</label>
 					) : <span className="settings-everywhere">For all projects</span>}
 					<IconButton icon="x" name="Close settings" onClick={onClose} />
 				</header>
-				{/* Its own scroll position for each section. */}
-				<div className="settings-body" key={shown.id}>
+				{/* Afresh for each section and project: its values are read again, and it scrolls from the top. */}
+				<div className="settings-body" key={shown.project ? `${shown.id}:${projectKey}` : shown.id}>
 					<div className="settings-column">
 						{shown.id === "agents" && <AgentsSection {...agents} />}
+						{(shown.id === "defaults" || shown.id === "builds") && <ProjectSection section={shown.id} projectKey={projectKey} error={error} api={project} {...agents} />}
 					</div>
 				</div>
 			</main>
@@ -81,11 +99,17 @@ export function Settings({ section, projects, projectKey, onSection, onProject, 
 	);
 }
 
-/** A part of a section: its title, a line about it, at most one button at the right, then its list or fields. */
-export function Part({ title, about, action, children }: { title: string; about?: ReactNode; action?: ReactNode; children?: ReactNode }) {
+/** A request whose answer never came reads as a refusal. */
+const reached = <T,>(answer: Promise<T>) => answer.catch(() => ({ ok: false as const, error: "Lokkit couldn't reach its server. Try again." }));
+
+/**
+ * A part of a section: its title, a line about it, at most one button at the right, then its list or fields.
+ * `as` a fieldset for a few choices that belong together.
+ */
+export function Part({ title, about, action, children, as: Tag = "section", busy }: { title: string; about?: ReactNode; action?: ReactNode; children?: ReactNode; as?: "section" | "fieldset"; busy?: boolean }) {
 	const id = useId();
 	return (
-		<section className="settings-part" aria-labelledby={id}>
+		<Tag className="settings-part" aria-labelledby={id} aria-busy={busy || undefined}>
 			<div className="settings-part-head">
 				<div>
 					<h2 id={id}>{title}</h2>
@@ -94,7 +118,7 @@ export function Part({ title, about, action, children }: { title: string; about?
 				{action}
 			</div>
 			{children}
-		</section>
+		</Tag>
 	);
 }
 
@@ -114,6 +138,193 @@ function AgentsSection(agents: SettingsProps["agents"]) {
 				<p className="muted settings-note">They run as you, and can change any file or run any command without asking first. Only Lokkit's own data is protected.</p>
 			</Part>
 		</>
+	);
+}
+
+interface ProjectSectionProps extends Pick<AgentListProps, "agents"> {
+	section: "defaults" | "builds";
+	projectKey: string | undefined;
+	error: string | undefined;
+	api: ProjectSettingsApi;
+}
+
+/** Defaults and Builds: one project's values, read when the section opens. */
+function ProjectSection({ section, projectKey, error, api, agents }: ProjectSectionProps) {
+	const [read, setRead] = useState<ProjectSettingsResult>();
+	useEffect(() => {
+		if (projectKey === undefined) return;
+		let shown = true;
+		void reached(api.read(projectKey)).then((result) => shown && setRead(result));
+		return () => void (shown = false);
+	}, [projectKey]);
+	if (projectKey === undefined || !read) return error && projectKey === undefined ? <p className="error" role="alert">{error}</p> : <p className="muted" role="status">Loading…</p>;
+	if (!read.ok) return <p className="error" role="alert">{read.error}</p>;
+	if (section === "defaults") return <DefaultsSection saved={read.defaults} models={read.models} agents={agents} read={() => api.read(projectKey)} onSave={(next) => api.setDefaults(projectKey, next)} />;
+	return (
+		<CommandPart title="Setup command" about="Runs in each new Build worktree, outside any sandbox, before the agent works there. Leave it empty to run nothing."
+			help={<><code>LOKKIT_PROJECT</code> is your project's folder.</>} value={read.setupCommand ?? ""} onSave={(command) => api.setSetupCommand(projectKey, command)} />
+	);
+}
+
+export const AWAY_ERROR = "Enter a whole number of minutes from 1 to 240.";
+
+/** The Away time field's text as the server keeps it: undefined when empty, a number when valid, else null. */
+export function parseAway(text: string): number | undefined | null {
+	const trimmed = text.trim();
+	if (trimmed === "") return undefined;
+	if (!/^\d+$/.test(trimmed)) return null;
+	const minutes = Number(trimmed);
+	return isAwayMinutes(minutes) ? minutes : null;
+}
+
+const ROLES = [["home", "Conversations", "A new conversation starts with these."], ["planner", "Planners", "A planner uses these unless you pick others when you start it."]] as const;
+
+export interface DefaultsSectionProps extends Pick<AgentListProps, "agents"> {
+	saved: DefaultsValue;
+	models: Extract<ProjectSettingsResult, { ok: true }>["models"];
+	/** The values now: a card or another tab may have changed one since the section opened. */
+	read(): Promise<ProjectSettingsResult>;
+	onSave(next: DefaultsValue): Promise<DefaultsResult>;
+}
+
+/** Each choice saves at once. No confirmation: a default grants nothing, and every start checks it again. */
+export function DefaultsSection({ saved, models, agents, read, onSave }: DefaultsSectionProps) {
+	const [value, setValue] = useState(saved);
+	const [busy, setBusy] = useState<Partial<Record<keyof DefaultsValue, boolean>>>({});
+	const [errors, setErrors] = useState<Partial<Record<keyof DefaultsValue, string>>>({});
+	// One save at a time, each on what is saved by then: the request carries all three, and must change only one.
+	const queue = useRef<Promise<unknown>>(Promise.resolve());
+	const save = async <K extends keyof DefaultsValue>(part: K, next: DefaultsValue[K]): Promise<boolean> => {
+		const was = value[part];
+		setValue((all) => ({ ...all, [part]: next }));
+		setBusy((all) => ({ ...all, [part]: true }));
+		setErrors((all) => ({ ...all, [part]: undefined }));
+		const saving = queue.current.then(() => reached((async () => {
+			const now = await read();
+			if (!now.ok) return now;
+			const { [part]: _old, ...others } = now.defaults;
+			return onSave({ ...others, ...(next === undefined ? {} : { [part]: next }) });
+		})()));
+		queue.current = saving;
+		const result = await saving;
+		setBusy((all) => ({ ...all, [part]: false }));
+		if (!result.ok) {
+			setValue((all) => ({ ...all, [part]: was }));
+			setErrors((all) => ({ ...all, [part]: result.error }));
+		}
+		return result.ok;
+	};
+	return (
+		<>
+			{ROLES.map(([role, title, about]) => (
+				<Part key={role} as="fieldset" title={title} about={about} busy={busy[role]}>
+					<ChoiceFields value={value[role]} models={models} agents={agents} busy={busy[role]} onPick={(next) => void save(role, next)} />
+					{errors[role] && <p className="error" role="alert">{errors[role]}</p>}
+				</Part>
+			))}
+			<Part as="fieldset" title="What now?" about="After Lokkit has been in the background this long and something changed, a conversation gathers open work and suggests what's next." busy={busy.awayMinutes}>
+				<AwayField saved={value.awayMinutes} error={errors.awayMinutes} onSave={(minutes) => save("awayMinutes", minutes)} />
+			</Part>
+		</>
+	);
+}
+
+/** Agent, Model and Effort. While its last pick saves, a pick does nothing; the selects keep the focus. */
+function ChoiceFields({ value, models, agents, busy, onPick }: { value: Choice | undefined; models: DefaultsSectionProps["models"]; agents: AgentListProps["agents"]; busy: boolean | undefined; onPick(next: Choice | undefined): void }) {
+	const list = (value && models[value.cli]) ?? [];
+	const model = list.find((m) => m.id === value?.model);
+	const efforts = model?.efforts ?? [];
+	const option = (cli: Cli) => agentOption(cli, CLIS.filter((c) => agents[c]?.signedIn), CLIS.filter((c) => agents[c]?.missing), CLIS.filter((c) => !agents[c]));
+	const field = (label: string, now: string, off: boolean, first: string, options: readonly { id: string; label: string }[], pick: (id: string | undefined) => void) => (
+		<label className="dialog-field">
+			{label}
+			<select className="picker-select" value={now} disabled={off} aria-disabled={busy || undefined} onChange={(event) => !busy && pick(options.find((o) => o.id === event.target.value)?.id)}>
+				<option value="">{first}</option>
+				{options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+			</select>
+		</label>
+	);
+	return (
+		<div className="settings-choice">
+			{field("Agent", value?.cli ?? "", false, "Not set", CLIS.map((cli) => ({ id: cli, label: option(cli) })), (cli) => onPick(cli ? { cli: cli as Cli } : undefined))}
+			{field("Model", model?.id ?? "", !value, "Default model", list, (id) => value && onPick({ cli: value.cli, ...(id ? { model: id } : {}) }))}
+			{field("Effort", value?.effort !== undefined && efforts.includes(value.effort) ? value.effort : "", !model || efforts.length === 0, "Default effort", efforts.map((id) => ({ id, label: id })),
+				(effort) => value && model && onPick({ cli: value.cli, model: model.id, ...(effort ? { effort } : {}) }))}
+		</div>
+	);
+}
+
+/** Saves on Return and on leaving the field, which leaving the page is too. */
+function AwayField({ saved, error, onSave }: { saved: number | undefined; error: string | undefined; onSave(minutes: number | undefined): Promise<boolean> }) {
+	const [text, setText] = useState(saved?.toString() ?? "");
+	const errorId = useId();
+	const invalid = parseAway(text) === null;
+	const said = invalid ? AWAY_ERROR : error;
+	const commit = () => {
+		const minutes = parseAway(text);
+		if (minutes === null || (minutes ?? AWAY_MINUTES.default) === (saved ?? AWAY_MINUTES.default)) return;
+		void onSave(minutes).then((ok) => ok || setText(saved?.toString() ?? ""));
+	};
+	const left = useRef(commit);
+	left.current = commit;
+	useEffect(() => () => left.current(), []);
+	return (
+		<>
+			<label className="dialog-field settings-away">
+				Away time (minutes)
+				<input className="dialog-input" autoComplete="off" inputMode="numeric" placeholder={String(AWAY_MINUTES.default)} value={text} aria-invalid={invalid || undefined} aria-describedby={said ? errorId : undefined}
+					onChange={(event) => setText(event.target.value)} onBlur={commit} onKeyDown={(event) => event.key === "Enter" && !event.nativeEvent.isComposing && commit()} />
+			</label>
+			{said && <p id={errorId} className="error" role="alert">{said}</p>}
+		</>
+	);
+}
+
+const MAX_COMMAND = 2000;
+
+export interface CommandPartProps {
+	title: string;
+	about: string;
+	help?: ReactNode;
+	placeholder?: string;
+	/** The saved command, or "" when there is none. */
+	value: string;
+	/** Sends the request. Lokkit asks the user in a native dialog before anything is saved (invariant 10). */
+	onSave(command: string): Promise<{ ok: true } | { ok: false; error: string; canceled?: boolean }>;
+}
+
+/** A project's own command, with its own Save…. Cancel in the dialog keeps what was typed. */
+export function CommandPart({ title, about, help, placeholder, value, onSave }: CommandPartProps) {
+	const [saved, setSaved] = useState(value);
+	const [command, setCommand] = useState(value);
+	const [saving, setSaving] = useState(false);
+	const [error, setError] = useState<string>();
+	const ids = useId();
+	const next = command.trim();
+	const off = saving || next === saved.trim();
+	const submit = async (event: FormEvent) => {
+		event.preventDefault();
+		if (off) return;
+		setSaving(true);
+		setError(undefined);
+		const result = await reached(onSave(next));
+		setSaving(false);
+		if (result.ok) setSaved(next);
+		else if (!("canceled" in result && result.canceled)) setError(result.error);
+	};
+	return (
+		<Part title={title} about={about}>
+			<form className="settings-command" onSubmit={(event) => void submit(event)}>
+				<label className="dialog-field">
+					Command
+					<input type="text" className="dialog-input" value={command} maxLength={MAX_COMMAND} placeholder={placeholder} spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off" readOnly={saving}
+						aria-invalid={error ? true : undefined} aria-describedby={`${ids}-help ${ids}-error`} onChange={(event) => setCommand(event.target.value)} />
+				</label>
+				{help && <p id={`${ids}-help`} className="muted">{help}</p>}
+				{error && <p id={`${ids}-error`} className="error" role="alert">{error}</p>}
+				<button type="submit" className="button button-primary" aria-disabled={off} aria-busy={saving || undefined}>{saving ? "Saving…" : "Save…"}</button>
+			</form>
+		</Part>
 	);
 }
 

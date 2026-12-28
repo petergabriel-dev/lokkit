@@ -22,7 +22,7 @@ cd "$root/out/ui-composer"
 page="http://127.0.0.1:$port/index.html"
 # matrix <name> <query>: runs <name>.js on a fresh page.
 matrix() {
-	[ -z "${ONLY:-}" ] || [ "$ONLY" = "$1" ] || return 0
+	[ -z "${ONLY:-}" ] || [ "$ONLY" = "$1" ] || [ "shots-$ONLY" = "$1" ] || return 0
 	playwright-cli -s="$session" goto "about:blank" >/dev/null
 	playwright-cli -s="$session" goto "$page$2" >/dev/null
 	result=$(playwright-cli -s="$session" run-code "$(cat "$here/$1.js")" | sed -n 2p | sed 's/^"//; s/"$//; s/\\n/\
@@ -47,8 +47,9 @@ matrix library "?app"
 matrix window "?app&window"
 # Chat previews: every row kind closed, opened, wrapped and copied (app.tsx PREVIEWS).
 matrix previews "?app&previews"
-# Settings, over a project and over the open screen (Settings.md), with its screenshots in out/ui-composer/shots.
+# Settings, over a project and over the open screen (Settings.md), and its screenshots in out/ui-composer/shots.
 matrix settings "?app"
+matrix shots-settings "?app"
 # Project tabs: the strip and the overlay, each alone on fixtures (app.tsx).
 matrix strip "?strip"
 matrix overlay "?overlay"

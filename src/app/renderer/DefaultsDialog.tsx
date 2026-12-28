@@ -6,23 +6,10 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { Cli } from "../main/policy.ts";
 import type { ModelLists } from "../main/proposals.ts";
-import { agentOption, AWAY_MINUTES, CLIS, isAwayMinutes } from "./labels.ts";
+import { agentOption, AWAY_MINUTES, CLIS } from "./labels.ts";
+import { AWAY_ERROR, parseAway, type Choice, type DefaultsValue } from "./Settings.tsx";
 
-export type Choice = { cli: Cli; model?: string; effort?: string };
-/** M9c: `awayMinutes` is the project's away time; unset means 5. */
-export type DefaultsValue = { home?: Choice; planner?: Choice; awayMinutes?: number };
-
-export const AWAY_ERROR = "Enter a whole number of minutes from 1 to 240.";
 export const AWAY_HELP = "After Lokkit has been in the background this long and something changed, a conversation gathers open work under What now? and suggests what's next. 1 to 240; 5 if empty.";
-
-/** M9c: the Away time field's text as the server keeps it: undefined when empty, a number when valid, else null. */
-export function parseAway(text: string): number | undefined | null {
-	const trimmed = text.trim();
-	if (trimmed === "") return undefined;
-	if (!/^\d+$/.test(trimmed)) return null;
-	const minutes = Number(trimmed);
-	return isAwayMinutes(minutes) ? minutes : null;
-}
 
 interface Props {
 	open: boolean;

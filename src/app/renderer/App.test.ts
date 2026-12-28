@@ -1087,7 +1087,8 @@ test("M9c T7: a return gathers Home's open rows after the away time (5 minutes u
 
 test("M9c T7: the Defaults dialog's What now? row: Away time with its help, the saved value, its error, and Save sends it with the roles", async () => {
 	const { render } = await import("./render.ts");
-	const { AWAY_ERROR, AWAY_HELP, DefaultsDialog, parseAway } = await import("./DefaultsDialog.tsx");
+	const { AWAY_HELP, DefaultsDialog } = await import("./DefaultsDialog.tsx");
+	const { AWAY_ERROR, parseAway } = await import("./Settings.tsx");
 	const noop = () => {};
 	const props = (defaults: object) => ({ open: false, defaults, lists: {}, connected: [], onSave: async () => undefined, onClose: noop });
 	const unset = render(DefaultsDialog, props({}));
