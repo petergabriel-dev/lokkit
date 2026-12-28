@@ -96,6 +96,8 @@ export interface IconButtonProps extends Omit<ComponentProps<"button">, "name" |
 	icon: IconName;
 	/** What the button does, or what is happening: its accessible name, and its tooltip. */
 	name: string;
+	/** The tooltip, where the name says more than the row beside it needs: "More". */
+	tip?: string;
 	/** Its keys, after the name in the tooltip and nowhere else. */
 	shortcut?: string;
 	tone?: "quiet" | "primary";
@@ -103,16 +105,16 @@ export interface IconButtonProps extends Omit<ComponentProps<"button">, "name" |
 	small?: boolean;
 }
 
-export function IconButton({ icon, name, shortcut, tone = "quiet", round, small, className, ...rest }: IconButtonProps) {
-	const tip = useId();
+export function IconButton({ icon, name, tip = name, shortcut, tone = "quiet", round, small, className, ...rest }: IconButtonProps) {
+	const id = useId();
 	return (
 		<>
-			<button type="button" {...rest} {...interestFor(tip)} aria-label={name}
+			<button type="button" {...rest} {...interestFor(id)} aria-label={name}
 				className={["button", `button-${tone}`, "button-icon", small && "button-small", round && "button-round", className].filter(Boolean).join(" ")}>
 				<Icon name={icon} size={small ? "small" : "button"} />
 			</button>
 			{/* Beside the button, never in it: a click on the tooltip isn't a click on the button. */}
-			<span id={tip} popover="hint" className="tooltip" aria-hidden="true">{shortcut ? `${name} ${shortcut}` : name}</span>
+			<span id={id} popover="hint" className="tooltip" aria-hidden="true">{shortcut ? `${tip} ${shortcut}` : tip}</span>
 		</>
 	);
 }

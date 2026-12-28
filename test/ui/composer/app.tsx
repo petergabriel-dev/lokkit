@@ -14,7 +14,7 @@
 // Orders: window.lk.orders(phase, extra) gives the header conversation a finished Build, a Build request and its closed
 // planner, each with an order in that phase (OrderLine.md's table), and sends them; extra changes each order.
 import { snippetsApi } from "./store.ts";
-import type { AppSetting, AppSettingsView, McpServerView, AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
+import type { AppSetting, AppSettingsView, McpServerRow, McpServerView, ServerInput, AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
 import type { RecentProjects } from "../../../src/app/main/opening.ts";
 import type { ChatEvent, OpenProjectResult, OrderPhase, OrderView, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
 import type { SectionDiff } from "../../../src/app/main/plans.ts";
@@ -257,7 +257,9 @@ function fixture() {
 			{ name: "chrome-devtools", clis: ["claude", "codex"], command: "npx chrome-devtools-mcp@latest" },
 			{ name: "playwright", clis: ["claude"], command: "npx @playwright/mcp@latest" },
 			{ name: "postgres", clis: ["codex"], command: `/opt/homebrew/bin/${"a-long-folder/".repeat(8)}server-postgres` },
-		] as McpServerView[],
+			// `alsoOn` and `trouble` as the server process would say them.
+		] as (McpServerView & Partial<McpServerRow>)[],
+		everywhere: [] as string[],
 		line: (cli: Cli, text: string) => say("auth", cli, text),
 		/** The person finished the sign-in in the browser. */
 		signed: (cli: Cli) => {
@@ -299,6 +301,13 @@ function fixture() {
 			lk.push();
 		},
 	};
+	/** A server's switch, saved: every tab is told, this one too. */
+	const putOn = (key: string, name: string, scope: string) => {
+		const own = (lk.settings[key] ??= {});
+		lk.everywhere = [...lk.everywhere.filter((n) => n !== name), ...(scope === "all" ? [name] : [])];
+		if (scope !== "all") own.allowed = [...(own.allowed ?? []).filter((n) => n !== name), ...(scope === "one" ? [name] : [])];
+		say("settings", { ...lk.app });
+	};
 	const own: Record<string, (...args: any[]) => unknown> = {
 		getProject: () => project,
 		recentProjects: () => recents(kind ?? "saved"),
@@ -317,12 +326,25 @@ function fixture() {
 		getConnections: (key: string) => {
 			const allowed = lk.settings[key]?.allowed ?? [];
 			const gone = allowed.filter((name) => !lk.servers.some((s) => s.name === name)).map((name) => ({ name, clis: [], command: "", gone: true }));
-			return { ok: true, servers: [...lk.servers, ...gone].map((s) => ({ ...s, scope: allowed.includes(s.name) ? "one" : "off", alsoOn: [] })) };
+			return { ok: true, servers: [...lk.servers, ...gone].map((s) => ({ alsoOn: [], ...structuredClone(s), scope: lk.everywhere.includes(s.name) ? "all" : allowed.includes(s.name) ? "one" : "off" })) };
 		},
 		setConnection: (key: string, name: string, scope: string) => {
-			const own = (lk.settings[key] ??= {});
-			own.allowed = [...(own.allowed ?? []).filter((n) => n !== name), ...(scope === "one" ? [name] : [])];
+			putOn(key, name, scope);
 			return { ok: true, scope };
+		},
+		// Saved without asking; a script steers a refusal with lk.answers. A value is never kept: only that there is one.
+		saveServer: (key: string, { was, name, scope, ...rest }: ServerInput) => {
+			const had = lk.servers.find((s) => s.name === was)?.own;
+			const row = "url" in rest ? { name, clis: [], command: rest.url, own: { web: true, variables: [], hasToken: rest.token !== "" || had?.hasToken === true } }
+				: { name, clis: [], command: rest.command, own: { web: false, variables: rest.variables.map((v) => ({ name: v.name, hasValue: true })), hasToken: false } };
+			lk.servers = [...lk.servers.filter((s) => s.name !== was), row].sort((a, b) => (a.name < b.name ? -1 : 1));
+			putOn(key, name, scope);
+			return { ok: true, name };
+		},
+		removeServer: (key: string, name: string) => {
+			lk.servers = lk.servers.filter((s) => s.name !== name);
+			putOn(key, name, "off");
+			return { ok: true };
 		},
 		setSetupCommand: (key: string, setupCommand: string) => ({ ok: true, setupCommand: ((lk.settings[key] ??= {}).setupCommand = setupCommand) }),
 		setTestCommand: (key: string, testCommand: string) => ({ ok: true, testCommand: ((lk.settings[key] ??= {}).testCommand = testCommand) }),

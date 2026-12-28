@@ -1,11 +1,13 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import type { McpServersResult } from "../main/policy.ts";
+import type { McpServerRow, McpServersResult } from "../main/policy.ts";
 import { render } from "./render.ts";
 
-const { foundIn, Servers } = await import("./SettingsConnections.tsx");
+const { foundIn, ServerForm, serverNameError, Servers } = await import("./SettingsConnections.tsx");
 
-const draw = (read: McpServersResult | undefined) => render(Servers, { read, onAgain: () => {}, onSwitch: async () => ({ ok: false, error: "" }) });
+const draw = (read: McpServersResult | undefined) => render(Servers, { project: "tidepool", read, onAgain: () => {}, onSwitch: async () => ({ ok: false, error: "" }), onSave: async () => ({ ok: false, error: "" }), onRemove: async () => ({ ok: true }) });
+const drawForm = (server?: McpServerRow, project = "tidepool") => render(ServerForm, { ...(server ? { server } : {}), project, taken: ["playwright"], fallback: { current: null }, onSave: async () => ({ ok: false, error: "" }), onCancel: () => {} });
+const ADDED: McpServerRow = { name: "weather", clis: [], command: "npx weather-mcp", scope: "one", alsoOn: [], own: { web: false, variables: [{ name: "API_KEY", hasValue: true }], hasToken: false } };
 const SERVERS = [{ name: "playwright", clis: ["claude" as const], command: "npx @playwright/mcp@latest", scope: "off" as const, alsoOn: [] }, { name: "postgres", clis: ["codex" as const], command: "/bin/pg", scope: "one" as const, alsoOn: [] }];
 /** One server's choices, the chosen one in brackets. */
 const choices = (html: string, name: string) => {
@@ -16,20 +18,52 @@ const choices = (html: string, name: string) => {
 test("L33: the words above the servers name conversations, planners and Builds, and the sandbox they run outside of", () => {
 	const html = draw({ ok: true, servers: SERVERS });
 	assert.ok(html.includes("They run in conversations, planners and Builds, outside the agent&#x27;s sandbox, with your permissions."));
-	assert.ok(html.includes("Changes apply to conversations, planners and Builds you start next."));
+	assert.ok(html.includes("Changes apply from your next message. All projects includes ones you open later."));
 });
 
 test("a server's row: its name, where Lokkit found it, its command whole in the title, and its switch", () => {
 	const html = draw({ ok: true, servers: SERVERS });
 	assert.match(html, /<li class="settings-row"><div class="settings-row-name"><p title="playwright" translate="no">playwright<\/p><p class="settings-row-line"><span>From Claude Code<\/span> <code title="npx @playwright\/mcp@latest" translate="no">npx @playwright\/mcp@latest<\/code><\/p>/);
-	assert.deepEqual([choices(html, "playwright"), choices(html, "postgres")], [["[Off]", "This project"], ["Off", "[This project]"]]);
-	assert.deepEqual([foundIn(["claude"]), foundIn(["codex"]), foundIn(["codex", "claude"])], ["From Claude Code", "From Codex", "From Claude Code and Codex"]);
+	assert.deepEqual([choices(html, "playwright"), choices(html, "postgres")], [["[Off]", "This project", "All projects"], ["Off", "[This project]", "All projects"]]);
+	assert.deepEqual([foundIn(["claude"]), foundIn(["codex"]), foundIn(["codex", "claude"])], ["Claude Code", "Codex", "Claude Code and Codex"]);
 });
 
 test("a server that is on but in neither agent's settings keeps its row", () => {
 	const html = draw({ ok: true, servers: [...SERVERS, { name: "gone", clis: [], command: "", scope: "one", alsoOn: [], gone: true }] });
 	assert.match(html, /<p title="gone" translate="no">gone<\/p><p class="settings-row-line">Not in your Claude Code or Codex settings now\.<\/p>/);
 	assert.deepEqual(choices(html, "gone"), ["Off", "[This project]"]);
+	assert.doesNotMatch(html, /More for gone/);
+	assert.deepEqual(choices(draw({ ok: true, servers: [{ name: "gone", clis: [], command: "", scope: "all", alsoOn: [], gone: true }] }), "gone"), ["Off", "[All projects]"]);
+});
+
+test("a server's lines in order: what's wrong, where else it is on, and where it came from", () => {
+	const lines = (extra: Partial<McpServerRow>) => [...draw({ ok: true, servers: [{ ...ADDED, ...extra }] }).matchAll(/<p class="settings-row-line"[^>]*>(.*?)<\/p>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ""));
+	assert.deepEqual(lines({ trouble: "start", alsoOn: ["ledger", "atlas", "notes"] }), ["Didn&#x27;t start. Lokkit tries again with your next message.", "Also on in ledger, atlas and notes", "Added here npx weather-mcp"]);
+	assert.deepEqual(lines({ trouble: "key" })[0], "Lokkit can&#x27;t read this server&#x27;s key. Edit it to enter it again.");
+});
+
+test("a server's menu: Edit… and Remove… for one added here; for a found one, where to do it", () => {
+	const added = draw({ ok: true, servers: [ADDED] }), found = draw({ ok: true, servers: SERVERS });
+	assert.match(added, /aria-haspopup="menu" aria-expanded="false"[^>]*aria-label="More for weather"/);
+	assert.match(added, /popover="hint" class="tooltip" aria-hidden="true">More<\/span>/);
+	assert.match(added, /role="menu" aria-label="More for weather"[^>]*><button type="button" role="menuitem" tabindex="-1">Edit…<\/button><button type="button" role="menuitem" tabindex="-1" data-danger="true">Remove…<\/button>/);
+	assert.match(found, /role="dialog" aria-label="More for postgres"[^>]*><p class="muted">Lokkit found it in Codex&#x27;s settings\. Edit or remove it there\.<\/p>/);
+	assert.doesNotMatch(found, /menuitem/);
+});
+
+test("the form: a name's errors, and what an edit starts with; a saved key or token is a placeholder, never its text", () => {
+	assert.deepEqual(["", "lokkit", "my server", "a".repeat(65), "playwright", "weather-2_x"].map((n) => serverNameError(n, ["playwright"])),
+		[undefined, "Lokkit uses this name itself.", "Use letters, numbers, dashes and underscores.", "A name is at most 64 characters.", "There's already a server named playwright.", undefined]);
+	const add = drawForm();
+	assert.ok(add.includes("Add an MCP server") && add.includes(">Add…</button>") && /<button type="submit"[^>]*disabled=""/.test(add));
+	assert.deepEqual([choices(add, "Kind of server"), choices(add, "Turn it on for")], [["[Runs on this Mac]", "At a web address"], ["[tidepool]", "All projects"]]);
+	const edit = drawForm(ADDED);
+	assert.ok(edit.includes("Edit weather") && edit.includes('value="npx weather-mcp"') && edit.includes('value="API_KEY"'));
+	assert.match(edit, /<input type="password" class="dialog-input" aria-label="Value" placeholder="Saved\. Leave empty to keep it\." [^>]*value=""/);
+	assert.doesNotMatch(drawForm({ ...ADDED, trouble: "key" }), /Leave empty to keep it/, "one that can't be read isn't kept");
+	assert.deepEqual(choices(drawForm({ ...ADDED, scope: "off" }), "Turn it on for"), ["[Off]", "tidepool", "All projects"]);
+	const web = drawForm({ ...ADDED, command: "https://x.example/mcp", own: { web: true, variables: [], hasToken: true } });
+	assert.ok(web.includes('value="https://x.example/mcp"') && web.includes("Leave empty to keep it") && !web.includes("Keys and other variables"));
 });
 
 test("loading, none, and a read that failed", () => {

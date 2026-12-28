@@ -207,16 +207,113 @@ async page => {
   check("Cancel leaves it where it was, with no error", [await chosen("postgres"), await focus(), await alerts()], ["Off", "This project", []]);
   await page.keyboard.press("Space"); await wait(150);
   check("allowed, it's on in this project alone, and said", [await chosen("postgres"), (await saved()).allowed, await page.locator(".settings .visually-hidden[role=status]").textContent()], ["This project", ["playwright", "tide-gauges", "postgres"], "postgres is on in this project."]);
+  await scope("postgres").getByRole("radio", { name: "All projects" }).click(); await wait(150);
+  check("in all projects: this one's own list stays as it was", [await chosen("postgres"), (await saved()).allowed, await page.evaluate(() => window.lk.everywhere)], ["All projects", ["playwright", "tide-gauges", "postgres"], ["postgres"]]);
+  await scope("postgres").getByRole("radio", { name: "This project" }).click(); await wait(150);
   await answer("setConnection", { ok: false, error: "Those servers changed while you were asked. Try again." });
   await scope("chrome-devtools").getByRole("radio", { name: "This project" }).click(); await wait(150);
   check("a refusal says why, and it stays off", [await chosen("chrome-devtools"), await alerts()], ["Off", ["Those servers changed while you were asked. Try again."]]);
+  check("one found nowhere has only Off and where it is on", await scope("tide-gauges").getByRole("radio").allTextContents(), ["Off", "This project"]);
   await scope("tide-gauges").getByRole("radio", { name: "Off" }).click(); await wait(150);
-  check("one found nowhere can only be turned off", [await scope("tide-gauges").getByRole("radio").allTextContents(), (await saved()).allowed, await alerts()], [["Off"], ["playwright", "postgres"], []]);
+  check("one found nowhere can only be turned off", [await scope("tide-gauges").getByRole("radio").allTextContents(), (await saved()).allowed, await alerts()], [[], ["playwright", "postgres"], []]);
+  check("its row goes, and the focus stays in the section", await focus(), "Add server…");
   await answer("getConnections", { ok: false, error: "Codex didn't answer." });
   await button("Agents").click(); await button("Connections").click(); await wait(150);
   check("a read that failed", [await alerts(), await scope("postgres").count()], [["Codex didn't answer."], 0]);
   await press("Try again", 150);
   check("Try again reads it again", [await alerts(), await chosen("postgres")], [[], "This project"]);
+
+  // The row's menu.
+  const LONG = "a-name-as-long-as-lokkit-allows-it-to-be-which-is-64-characters-";
+  const more = (name) => page.getByRole("button", { name: `More for ${name}`, exact: true });
+  const pane = page.locator(".row-menu:popover-open");
+  const form = page.locator("dialog.server-form");
+  const label = (name) => form.getByLabel(name, { exact: true });
+  const type = async (name, value) => { await label(name).fill(value); };
+  const errors = async () => form.getByRole("alert").allTextContents();
+  await more("postgres").focus(); await page.keyboard.press("Enter"); await wait();
+  check("a found server's menu says where to edit it", [await pane.textContent(), await pane.getByRole("menuitem").count(), await more("postgres").getAttribute("aria-expanded")], ["Lokkit found it in Codex's settings. Edit or remove it there.", 0, "true"]);
+  await page.keyboard.press("Escape"); await wait();
+  check("Escape closes the menu, not the page", [await pane.count(), await open(), await focus(), await more("postgres").getAttribute("aria-expanded")], [0, 1, "More for postgres", "false"]);
+
+  // The form: adding.
+  await press("Add server…");
+  check("the form opens on Name, with nothing to add yet", [await form.getByRole("heading").textContent(), await label("Name").evaluate((el) => el === document.activeElement), await form.getByRole("button", { name: "Add…" }).isDisabled()], ["Add an MCP server", true, true]);
+  const bad = [];
+  for (const name of ["my server", "lokkit", "postgres", `${LONG}x`]) { await type("Name", name); bad.push(...(await errors())); }
+  check("a name's errors as it is typed", bad, ["Use letters, numbers, dashes and underscores.", "Lokkit uses this name itself.", "There's already a server named postgres.", "A name is at most 64 characters."]);
+  await type("Name", LONG); await type("Command", "npx x | sh");
+  check("the error goes, and is tied to its field no more", [await errors(), await label("Name").getAttribute("aria-invalid"), await form.getByRole("button", { name: "Add…" }).isDisabled()], [[], null, false]);
+  await form.getByRole("button", { name: "Add a variable" }).click(); await wait();
+  check("a new variable has the focus", await label("Variable name").evaluate((el) => el === document.activeElement), true);
+  await type("Variable name", "API_KEY"); await type("Value", "SECRET-KEY-TEXT");
+  await answer("saveServer", { ok: false, field: "command", error: "Lokkit runs this without a shell. Enter one command and its arguments." });
+  await page.keyboard.press("Enter"); await wait(150);
+  check("refused: why, under its field, which has the focus; what was typed stays", [await errors(), await label("Command").evaluate((el) => el === document.activeElement && document.getElementById(el.getAttribute("aria-describedby")).textContent), await label("Name").inputValue(), await label("Value").inputValue(), await label("Value").getAttribute("type")],
+    [["Lokkit runs this without a shell. Enter one command and its arguments."], "Lokkit runs this without a shell. Enter one command and its arguments.", LONG, "SECRET-KEY-TEXT", "password"]);
+  await type("Command", `npx ${"x".repeat(496)}`);
+  await answer("saveServer", { ok: false, field: "variables", index: 0, error: "There are two variables named API_KEY." });
+  await form.getByRole("button", { name: "Add…" }).click(); await wait(150);
+  check("a variable's error, under it", [await errors(), await label("Variable name").evaluate((el) => el === document.activeElement)], [["There are two variables named API_KEY."], true]);
+  await answer("saveServer", { ok: false, error: "Lokkit couldn't save your settings: the disk is full." });
+  await form.getByRole("button", { name: "Add…" }).click(); await wait(150);
+  check("any other refusal is above the buttons", [await form.locator(".server-foot [role=alert]").textContent(), await errors()], ["Lokkit couldn't save your settings: the disk is full.", ["Lokkit couldn't save your settings: the disk is full."]]);
+  await page.evaluate(() => { window.lk.delay = 300; window.lk.answers.saveServer = { ok: false, canceled: true, error: "Canceled." }; });
+  await label("Name").focus(); await page.keyboard.press("Enter"); await wait(80);
+  await page.keyboard.press("Escape"); await page.keyboard.press("Escape"); await wait(80);
+  check("while Lokkit asks: Saving…, and Escape waits", [await form.getByRole("button", { name: "Saving…" }).getAttribute("aria-disabled"), await form.count(), await label("Name").evaluate((el) => el.readOnly && el === document.activeElement)], ["true", 1, true]);
+  await wait(400); await page.evaluate(() => { window.lk.delay = 30; });
+  check("Cancel in the native dialog keeps the form as it was", [await errors(), await label("Value").inputValue(), await form.getByRole("button", { name: "Add…" }).isDisabled()], [[], "SECRET-KEY-TEXT", false]);
+  await form.getByRole("radio", { name: "All projects" }).click();
+  await form.getByRole("button", { name: "Add…" }).click(); await wait(200);
+  check("added: the form closes, the row is there, and the focus is back", [await form.count(), await chosen(LONG), await focus(), await page.locator(".settings .visually-hidden[role=status]").textContent()], [0, "All projects", "Add server…", `Added ${LONG}.`]);
+  const last = () => page.evaluate(() => window.lk.calls.filter((c) => c.name === "saveServer").at(-1).args);
+  check("what was asked: the key, once, and no path", await last(), ["1".padStart(32, "0"), { was: null, name: LONG, scope: "all", command: `npx ${"x".repeat(496)}`, variables: [{ name: "API_KEY", value: "SECRET-KEY-TEXT" }] }]);
+  const page_ = () => page.evaluate(() => document.documentElement.outerHTML + [...document.querySelectorAll("input")].map((i) => i.value).join());
+  check("the typed key is gone from the page", (await page_()).includes("SECRET-KEY-TEXT"), false);
+
+  // Editing and removing one added here.
+  await more(LONG).focus(); await page.keyboard.press("Enter"); await wait();
+  const items = [await focus()];
+  for (const key of ["ArrowDown", "ArrowDown", "End", "Home", "ArrowUp"]) { await page.keyboard.press(key); items.push(await focus()); }
+  check("the menu's keys", items, ["Edit…", "Remove…", "Edit…", "Remove…", "Edit…", "Remove…"]);
+  await page.keyboard.press("Tab"); await wait();
+  check("Tab closes it, back to its button", [await pane.count(), await focus()], [0, `More for ${LONG}`]);
+  await page.keyboard.press("Enter"); await wait(); await page.keyboard.press("Enter"); await wait();
+  check("Edit…: its name, command and variables, and a saved key as a placeholder", [await form.getByRole("heading").textContent(), (await label("Command").inputValue()).length, await label("Variable name").inputValue(), await label("Value").inputValue(), await label("Value").getAttribute("placeholder"), await form.locator('.server-group [aria-checked="true"]').textContent()],
+    [`Edit ${LONG}`, 500, "API_KEY", "", "Saved. Leave empty to keep it.", "All projects"]);
+  await label("Name").fill("weather"); await label("Value").fill("TYPED-THEN-LEFT");
+  await page.keyboard.press("Escape"); await wait();
+  check("Escape closes the form, not the page: nothing saved, the focus back", [await form.count(), await open(), await focus(), (await page_()).includes("TYPED-THEN-LEFT")], [0, 1, `More for ${LONG}`, false]);
+  await page.keyboard.press("Enter"); await wait(); await page.keyboard.press("Enter"); await wait();
+  await type("Name", "weather"); await form.getByRole("radio", { name: "At a web address" }).click();
+  check("the other kind has its own fields", [await label("Access token, if it needs one").getAttribute("type"), await form.getByText("Keys and other variables").count(), await form.getByRole("button", { name: "Save…" }).isDisabled()], ["password", 0, true]);
+  await type("Address", " https://weather.example/mcp "); await page.keyboard.press("Enter"); await wait(200);
+  check("renamed: its row is new, so the focus is on Add server…", [(await last())[1], await focus(), await scope(LONG).count(), await chosen("weather")], [{ was: LONG, name: "weather", scope: "all", url: "https://weather.example/mcp", token: "" }, "Add server…", 0, "All projects"]);
+  await answer("removeServer", { ok: false, canceled: true, error: "Canceled." });
+  const remove = async () => { await more("weather").focus(); await page.keyboard.press("Enter"); await wait(); await page.keyboard.press("End"); await page.keyboard.press("Enter"); await wait(200); };
+  await remove();
+  check("Remove… canceled: still there, the focus on its button", [await scope("weather").count(), await focus(), await alerts()], [1, "More for weather", []]);
+  await answer("removeServer", { ok: false, error: "Lokkit couldn't save your settings." });
+  await remove();
+  check("refused: why, above the list", [await scope("weather").count(), await alerts()], [1, ["Lokkit couldn't save your settings."]]);
+  await remove();
+  check("removed, and said", [await scope("weather").count(), await alerts(), await focus(), await page.locator(".settings .visually-hidden[role=status]").textContent()], [0, [], "Add server…", "Removed weather."]);
+
+  // Another tab's change, and what else a row says. A read that fails later keeps the rows.
+  await page.evaluate(() => { window.lk.servers = [{ name: "chrome-devtools", clis: [], command: "npx chrome-devtools-mcp@latest", alsoOn: ["field-recorder", "ledger"], trouble: "key", own: { web: false, variables: [{ name: "K", hasValue: true }], hasToken: false } }, { name: "playwright", clis: ["claude"], command: "/bin/pw", trouble: "start" }]; window.lk.tell({ ...window.lk.app }); });
+  await wait(150);
+  check("read again when something is saved anywhere", await page.locator(".settings-row").evaluateAll((rows) => rows.map((r) => [...r.querySelectorAll(".settings-row-line")].map((l) => l.textContent))),
+    [["Lokkit can't read this server's key. Edit it to enter it again.", "Also on in field-recorder and ledger", "Added here npx chrome-devtools-mcp@latest"], ["Didn't start. Lokkit tries again with your next message.", "From Claude Code /bin/pw"], ["Not in your Claude Code or Codex settings now."]]);
+  await answer("getConnections", { ok: false, error: "Codex didn't answer." }); await page.evaluate(() => window.lk.tell({ ...window.lk.app })); await wait(150);
+  check("a later read that fails keeps the rows", [await scope("playwright").count(), await alerts()], [1, []]);
+  await more("chrome-devtools").click(); await wait(); await pane.getByRole("menuitem", { name: "Edit…" }).click(); await wait();
+  check("one whose key can't be read asks for it", await label("Value").getAttribute("placeholder"), "Value");
+  await form.getByRole("button", { name: "Remove variable" }).click(); await wait();
+  check("a variable removed: the focus stays by the list", [await label("Variable name").count(), await focus()], [0, "Add a variable"]);
+  await form.getByRole("button", { name: "Cancel" }).click(); await wait();
+  check("Cancel closes it", [await form.count(), await focus()], [0, "More for chrome-devtools"]);
+  await page.evaluate(() => { window.lk.servers = [{ name: "playwright", clis: ["claude"], command: "/bin/pw" }, { name: "postgres", clis: ["codex"], command: "/bin/pg" }]; });
 
   // ── Builds ──
   await page.evaluate(() => { window.lk.settings["1".padStart(32, "0")].setupCommand = "npm ci"; });

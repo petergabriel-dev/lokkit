@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import type { AppSetting, AppSettingsResult, AppSettingsView, Cli, ConnectionScope, DefaultsResult, ConnectionResult, McpServersResult, NotifySwitch, OutsideLink, ProjectSettingsResult, SettingsSection, SetupCommandResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved, TestCommandResult } from "../main/policy.ts";
+import type { AppSetting, AppSettingsResult, AppSettingsView, Cli, ConnectionScope, DefaultsResult, ConnectionResult, McpServersResult, NotifySwitch, OutsideLink, ProjectSettingsResult, ServerInput, ServerRemoveResult, ServerSaveResult, SettingsSection, SetupCommandResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved, TestCommandResult } from "../main/policy.ts";
 import type { RecentProject } from "../main/store.ts";
 import { AgentList, type AgentListProps } from "./Agents.tsx";
 import { Icon, IconButton } from "./Icon.tsx";
@@ -39,6 +39,10 @@ export interface ProjectSettingsApi {
 	getConnections(key: string): Promise<McpServersResult>;
 	/** Lokkit asks before it saves. */
 	setConnection(key: string, name: string, scope: ConnectionScope): Promise<ConnectionResult>;
+	/** Lokkit asks before it saves one that will run in more places, or as something else. */
+	saveServer(key: string, server: ServerInput): Promise<ServerSaveResult>;
+	/** Lokkit asks before it removes it. */
+	removeServer(key: string, name: string): Promise<ServerRemoveResult>;
 }
 
 /** The user's snippets: by name and the revision the page read, never a path. */
@@ -99,7 +103,7 @@ export function Settings({ section, projects, error, projectKey, onSection, onPr
 	close.current = onClose;
 	useEffect(() => {
 		const onKey = (event: globalThis.KeyboardEvent) => {
-			if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing && !document.querySelector("dialog[open]") && !hold.current?.escape()) close.current();
+			if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing && !document.querySelector('dialog[open], [popover="auto"]:popover-open') && !hold.current?.escape()) close.current();
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
@@ -137,7 +141,7 @@ export function Settings({ section, projects, error, projectKey, onSection, onPr
 						{shown.id === "notifications" && (app ? <NotificationsSection {...app} onSet={onSet} onLink={onLink} /> : <Unread error={undefined} />)}
 						{shown.id === "agents" && <AgentsSection {...agents} />}
 						{shown.id === "snippets" && <SnippetsSection snippets={snippets} initialText={snippetText} hold={hold} />}
-						{shown.project && (projectKey === undefined ? <Unread error={error} /> : shown.id === "connections" ? <ConnectionsSection projectKey={projectKey} api={project} />
+						{shown.project && (projectKey === undefined ? <Unread error={error} /> : shown.id === "connections" ? <ConnectionsSection projectKey={projectKey} project={projects?.find((p) => p.key === projectKey)?.name ?? "This project"} api={project} saved={app} />
 							: <ProjectSection section={shown.id as "defaults" | "builds"} projectKey={projectKey} api={project} agents={agents.agents} />)}
 					</div>
 				</div>

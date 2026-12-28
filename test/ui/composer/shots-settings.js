@@ -18,6 +18,19 @@ async page => {
     await page.evaluate((all) => { for (const [name, text] of all) window.bump(name, text); }, SNIPPETS);
     await button("Agents").click(); await button("Snippets").click(); await page.locator(`[data-snippet="${name}"]`).click(); await wait();
   };
+  // The servers of the pictures.
+  const board = async () => {
+      await page.evaluate(() => {
+        const mac = (name, clis, command, more = {}) => ({ name, clis, command, ...more });
+        const own = { web: false, variables: [], hasToken: false };
+        window.lk.servers = [mac("chrome-devtools", [], "npx chrome-devtools-mcp@latest", { own }), mac("context7", ["claude", "codex"], "npx -y @upstash/context7-mcp"), mac("playwright", ["claude"], "npx @playwright/mcp@latest"), mac("postgres", ["codex"], "npx -y @modelcontextprotocol/server-postgres")];
+        window.lk.settings["1".padStart(32, "0")].allowed = ["chrome-devtools", "playwright"]; window.lk.everywhere = ["context7"];
+        window.lk.tell({ ...window.lk.app });
+      });
+      await wait(150);
+    };
+  const field = (name) => page.locator("dialog.server-form").getByLabel(name, { exact: true });
+  const add = async () => { await board(); await button("Add server…").click(); };
   // Each state: its name, the fixture's query, the section, and what to do there.
   const states = [
     ["general", "", "general"],
@@ -27,6 +40,23 @@ async page => {
     ["agents", "signedout=codex", "agents"],
     ["agents-help", "signedout=claude&missing=codex", "agents", () => button("How to install Codex").click()],
     ["connections", "", "connections"],
+    ["servers", "", "connections", board],
+    ["server-menu", "", "connections", async () => { await board(); await button("More for chrome-devtools").click(); }],
+    ["server-menu-found", "", "connections", async () => { await board(); await button("More for postgres").click(); }],
+    ["servers-trouble", "", "connections", async () => { await board(); await page.evaluate(() => { Object.assign(window.lk.servers[2], { trouble: "start" }); Object.assign(window.lk.servers[0], { trouble: "key", alsoOn: ["field-recorder", "invoice-parser"] }); window.lk.tell({ ...window.lk.app }); }); }],
+    ["servers-many", "", "connections", async () => { await page.evaluate(() => { window.lk.servers = Array.from({ length: 16 }, (_, i) => ({ name: `${"a-name-as-long-as-lokkit-allows-it-to-be-which-is-64-character"}${String(i).padStart(2, "0")}`, clis: [], command: `npx ${"x".repeat(496)}`, alsoOn: ["a-project-with-a-very-long-name-".repeat(4), "another-very-long-project-name-".repeat(4)], own: { web: false, variables: [], hasToken: false } })); window.lk.everywhere = window.lk.servers.map((s) => s.name); window.lk.tell({ ...window.lk.app }); }); }],
+    ["server-add", "", "connections", async () => { await add(); await field("Name").fill("chrome-devtools-2"); await field("Command").fill("npx chrome-devtools-mcp@latest"); }],
+    ["server-add-empty", "", "connections", add],
+    ["server-add-web", "", "connections", async () => { await add(); await page.getByRole("radio", { name: "At a web address" }).click(); await field("Name").fill("deepwiki"); await field("Address").fill("https://mcp.deepwiki.com/mcp"); }],
+    ["server-add-key", "", "connections", async () => { await add(); await field("Name").fill("weather"); await field("Command").fill("npx -y weather-mcp-server"); await button("Add a variable").click(); await field("Variable name").fill("WEATHER_API_KEY"); await field("Value").fill("sixteen-letters!"); await page.locator("dialog.server-form").getByRole("radio", { name: "All projects" }).click(); }],
+    ["server-errors", "", "connections", async () => {
+      await add(); await field("Name").fill("a-name-as-long-as-lokkit-allows-it-to-be-which-is-64-characters-"); await field("Command").fill(`npx ${"x".repeat(496)}`);
+      for (let i = 0; i < 6; i++) await button("Add a variable").click();
+      await page.locator(".server-variable input").evaluateAll((all) => all.length); await page.locator(".server-variable").nth(4).getByLabel("Variable name").fill("9KEY");
+      await page.evaluate(() => { window.lk.answers.saveServer = { ok: false, field: "variables", index: 0, error: "Use letters, numbers and underscores, not starting with a number." }; });
+      await button("Add…").click();
+    }],
+    ["server-edit", "", "connections", async () => { await board(); await page.evaluate(() => { Object.assign(window.lk.servers[0].own, { variables: [{ name: "API_KEY", hasValue: true }] }); window.lk.settings["1".padStart(32, "0")].allowed = []; window.lk.tell({ ...window.lk.app }); }); await wait(150); await button("More for chrome-devtools").click(); await page.getByRole("menuitem", { name: "Edit…" }).click(); await page.evaluate(() => { window.lk.answers.saveServer = { ok: false, error: "At most 16 servers can be on in one project. Turn one off first." }; }); await button("Save…").click(); }],
     ["connections-none", "", "connections", async () => { await page.evaluate(() => { window.lk.servers = []; window.lk.settings = {}; }); await button("Agents").click(); await button("Connections").click(); }],
     ["connections-failed", "", "connections", async () => { await page.evaluate(() => { window.lk.answers.getConnections = { ok: false, error: "Codex didn't answer." }; }); await button("Agents").click(); await button("Connections").click(); }],
     ["defaults", "", "defaults"],
@@ -48,7 +78,7 @@ async page => {
       if (act) { await act(); await wait(150); }
       for (const [width, height] of [[900, 560], [1280, 760], [1680, 1010]]) for (const [look, scheme, solid] of [["dark", "dark"], ["light", "light"], ["solid-dark", "dark", true], ["solid-light", "light", true]]) {
         await page.setViewportSize({ width, height }); await media(scheme, solid); await wait(150);
-        if (await page.evaluate(() => [document.documentElement, ...document.querySelectorAll(".settings-body, .settings-part > *")].some((el) => el.scrollWidth > el.clientWidth + 1))) wide.push(`${width} ${look}`);
+        if (await page.evaluate(() => [document.documentElement, ...document.querySelectorAll(".settings-body, .settings-part > *, .server-fields, .row-menu:popover-open")].some((el) => el.scrollWidth > el.clientWidth + 1))) wide.push(`${width} ${look}`);
         await page.screenshot({ path: `shots/settings-${name}-${width}-${look}.png` });
       }
       out.push(`${wide.length ? "FAIL" : "PASS"} ${name}${wide.length ? `: wider than its box at ${wide.join(", ")}` : ""}`);

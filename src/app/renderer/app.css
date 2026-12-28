@@ -2015,6 +2015,98 @@ fieldset.settings-part {
 	font: var(--type-code-caption);
 }
 
+.settings-row-line[data-trouble] {
+	font-weight: 600;
+	color: var(--danger);
+}
+
+/* A server found nowhere has no "…": its choices still line up with the others'. */
+.servers .segmented:last-child {
+	margin-right: calc(var(--size-button) + var(--space-3));
+}
+
+/* The server form: a dialog whose fields scroll while its buttons stay in view. */
+.dialog.server-form {
+	width: min(var(--size-server-form), calc(100vw - 2 * var(--space-6)));
+	max-height: none;
+	padding: 0;
+	overflow: hidden;
+}
+
+.server-form > form {
+	display: flex;
+	flex-direction: column;
+	max-height: calc(100vh - 2 * var(--space-6));
+}
+
+.server-fields {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+	min-height: 0;
+	padding: var(--space-6) var(--space-6) var(--space-2);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+}
+
+.server-foot {
+	flex: none;
+	padding: 0 var(--space-6) var(--space-6);
+}
+
+.server-label {
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.server-group {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-2);
+	justify-items: start;
+}
+
+.server-group > .button-quiet {
+	margin-left: calc(-1 * var(--space-3));
+}
+
+/* A long project name is cut; All projects stays whole. */
+.server-group > .segmented {
+	max-width: 100%;
+	box-sizing: border-box;
+}
+
+.server-group > .segmented > button {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.server-group > .segmented > button:last-child {
+	flex: none;
+}
+
+.server-fields .server-name {
+	font: var(--type-body);
+}
+
+.server-variable {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--size-button);
+	align-items: center;
+	gap: var(--space-2);
+	width: 100%;
+}
+
+/* "Saved. Leave empty to keep it." in half a row. */
+.server-variable .dialog-input[type="password"]::placeholder {
+	font: var(--type-body);
+}
+
+.server-variable > .error {
+	grid-column: 1 / -1;
+}
+
 /* No list to show: one sentence, and at most one button. */
 .settings-empty {
 	display: grid;
@@ -2183,6 +2275,52 @@ fieldset.settings-part {
 	border: 1px solid var(--glass-stroke);
 	border-radius: var(--radius-lg);
 	box-shadow: var(--shadow-modal);
+}
+
+/* A settings row's "…", the same pane: its few items, or the line that says why there are none. */
+.row-menu {
+	width: var(--size-row-menu);
+	padding: var(--space-1);
+}
+
+.row-menu[data-wide] {
+	width: var(--size-row-menu-wide);
+}
+
+.row-menu:focus-visible {
+	outline: 2px solid var(--focus);
+}
+
+.row-menu > p {
+	padding: var(--space-2);
+	font: var(--type-detail);
+}
+
+.row-menu > button {
+	box-sizing: border-box;
+	display: block;
+	width: 100%;
+	min-height: var(--size-option);
+	padding: var(--space-1) var(--space-2);
+	font: var(--type-body);
+	color: var(--ink);
+	text-align: left;
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-sm);
+}
+
+.row-menu > button[data-danger] {
+	color: var(--danger);
+}
+
+.row-menu > button:hover {
+	background: var(--float-hover);
+}
+
+.row-menu > button:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
 }
 
 .worker-more dl {

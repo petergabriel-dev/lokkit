@@ -17,7 +17,7 @@ Icons for everyday controls, the button that holds one, and its tooltip. Frozen 
   - *Since the worker window (2026-12-27, [WorkerModal](WorkerModal.md#worker-window-2026-12-27)):* also `ellipsis` (Lucide, from [`reference/worker-window/icons/`](../reference/worker-window/icons/); Feather drew it as `more-horizontal`, so it joins that licence's list): one more. Review's diff ([DiffView](DiffView.md)) uses the same `copy`.
 
   - *Since the Settings page (2026-12-28, [Settings](Settings.md)):* also `settings` and `external-link` (Lucide, from [`reference/settings/icons/`](../reference/settings/icons/); Feather drew both, so they join that licence's list): two more. Only their shapes are copied.
-  - *Since 2026-12-28* `IconButton` also takes `shortcut?: string`, shown in the tooltip after the name and nowhere else.
+  - *Since 2026-12-28* `IconButton` also takes `shortcut?: string`, shown in the tooltip after the name and nowhere else, and `tip?: string`, the tooltip where the name says more than the row beside it needs ("More for ‹name›" shows "More").
 
 ## Icon
 

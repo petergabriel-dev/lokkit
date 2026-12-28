@@ -113,6 +113,8 @@ One project at a time. Above everything else an error line, when there is one. U
 - **The scope:** Off, This project, All projects (All projects from step 4).
 - **What asks:** a wider choice (Off to on, one project to all). The native dialog's words are in [Native dialogs](#native-dialogs). Cancel leaves the choice where it was. A narrower choice doesn't ask from step 4; until then turning one off asks as the dialog did.
 - **On, but found nowhere:** the row stays with "Not in your Claude Code or Codex settings now." and can only be turned off (today's rule, its words not drawn).
+- **Said,** politely and not shown: "‹name› is off.", "‹name› is on in this project.", "‹name› is on in all projects.", "Added ‹name›.", "Saved ‹name›." and "Removed ‹name›."
+- **Read again** when anything is saved, in any tab, and after a refusal; the rows stay meanwhile. When a row goes with the focus in it, the focus moves to "Add server…".
 - **Empty:** "No MCP servers yet. The ones you set up in Claude Code or Codex show here too."
 - **Not drawn:** loading, "Loading servers…"; a read failure, the reason with "Try again".
 - **What reaches the page:** names, where they came from, the command or address, and variables' names with whether each has a value. Never a value, a header or a project's own servers.
@@ -123,6 +125,7 @@ One project at a time. Above everything else an error line, when there is one. U
 - **Pane:** a float pane under it, right-aligned, `--radius-lg`, padded `--space-1`; rows at least `--size-option` high, `--radius-sm`. It opens upward when there is no room under it.
 - **Added here** (`--size-row-menu`, 160 px): "Sign-ins…" (step 7, a server that signs in), "Edit…", "Remove…" in `--danger`.
 - **Found** (`--size-row-menu-wide`, 240 px): "Sign-ins…" (step 7), then the line "Lokkit found it in ‹Claude Code›'s settings. Edit or remove it there."
+- **On, but found nowhere:** no menu; its choices keep the others' line.
 - **Keyboard:** opens on the first item; ↑ ↓ Home End move; Esc or Tab closes and the focus goes back to the button. A click outside closes it.
 
 ### The server form (step 4)
