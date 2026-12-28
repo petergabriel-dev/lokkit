@@ -1800,7 +1800,7 @@ test("Orders T13: the order line joins both blocks: solid ground (the attention 
 	const solid = block("prefers-reduced-transparency: reduce");
 	assert.match(solid, /\.order-line \{\s*background: var\(--surface-solid\);\s*\}/);
 	assert.match(solid, /\.order-line\[data-attention\] \{\s*background: linear-gradient\(var\(--attention-tint\), var\(--attention-tint\)\), var\(--surface-solid\);\s*\}/);
-	assert.match(block("prefers-reduced-motion: reduce"), /\.order-line\[data-phase="checks"\] > \.icon \{\s*animation: none;\s*\}/);
+	assert.match(block("prefers-reduced-motion: reduce"), /\.order-line\[data-phase="checks"\] > \.icon,\s*\.order-line\[data-phase="tests"\] > \.icon \{\s*animation: none;\s*\}/);
 	// The only motion is the turning icon in checks, as strip.css's tab-spin.
 	assert.match(css, /@keyframes order-spin \{\s*to \{\s*transform: rotate\(360deg\);\s*\}\s*\}/);
 	assert.match(read("./strip.css"), /@keyframes tab-spin \{\s*to \{\s*transform: rotate\(360deg\);\s*\}\s*\}/);

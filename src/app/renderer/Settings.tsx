@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import type { AppSetting, AppSettingsResult, AppSettingsView, Cli, ConnectionScope, DefaultsResult, McpAllowlistResult, McpServersResult, NotifySwitch, OutsideLink, ProjectSettingsResult, SettingsSection, SetupCommandResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved } from "../main/policy.ts";
+import type { AppSetting, AppSettingsResult, AppSettingsView, Cli, ConnectionScope, DefaultsResult, McpAllowlistResult, McpServersResult, NotifySwitch, OutsideLink, ProjectSettingsResult, SettingsSection, SetupCommandResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved, TestCommandResult } from "../main/policy.ts";
 import type { RecentProject } from "../main/store.ts";
 import { AgentList, type AgentListProps } from "./Agents.tsx";
 import { Icon, IconButton } from "./Icon.tsx";
@@ -34,6 +34,8 @@ export interface ProjectSettingsApi {
 	setDefaults(key: string, defaults: DefaultsValue): Promise<DefaultsResult>;
 	/** Lokkit asks before it saves. */
 	setSetupCommand(key: string, command: string): Promise<SetupCommandResult>;
+	/** Lokkit asks before it saves. */
+	setTestCommand(key: string, command: string): Promise<TestCommandResult>;
 	getConnections(key: string): Promise<McpServersResult>;
 	/** Lokkit asks before it saves. */
 	setConnection(key: string, name: string, scope: ConnectionScope): Promise<McpAllowlistResult>;
@@ -299,8 +301,12 @@ function ProjectSection({ section, projectKey, api, agents }: ProjectSectionProp
 	if (!read?.ok) return <Unread error={read?.error} />;
 	if (section === "defaults") return <DefaultsSection saved={read.defaults} models={read.models} agents={agents} read={() => api.projectSettings(projectKey)} onSave={(next) => api.setDefaults(projectKey, next)} />;
 	return (
-		<CommandPart title="Setup command" about="Runs in each new Build worktree, outside any sandbox, before the agent works there. Leave it empty to run nothing."
-			help={<><code>LOKKIT_PROJECT</code> is your project's folder.</>} value={read.setupCommand ?? ""} onSave={(command) => api.setSetupCommand(projectKey, command)} />
+		<>
+			<CommandPart title="Setup command" about="Runs in each new Build worktree, outside any sandbox, before the agent works there. Leave it empty to run nothing."
+				help={<><code>LOKKIT_PROJECT</code> is your project's folder.</>} value={read.setupCommand ?? ""} onSave={(command) => api.setSetupCommand(projectKey, command)} />
+			<CommandPart title="Test command" about="When you order a merge ahead, Lokkit runs this in the Build's worktree first, outside any sandbox. If it fails, nothing is merged and you're asked. Leave it empty and the agent picks the tests."
+				placeholder="npm test" value={read.testCommand ?? ""} onSave={(command) => api.setTestCommand(projectKey, command)} />
+		</>
 	);
 }
 

@@ -30,14 +30,16 @@ async page => {
     open: { build: ["git-merge", "Merges when it's done", null, ["Cancel order"]], request: ["git-merge", "Builds when the plan is saved", null, ["Cancel order"]], planner: ["git-merge", "Builds when the plan is saved, then merges when it's done", null, ["Cancel order"]] },
     next: { build: ["git-merge", `${C} checks it next`, null, ["Cancel order"]], request: ["git-merge", `${C} checks it next`, null, ["Cancel order"]], planner: ["git-merge", `${C} checks it next`, null, ["Cancel order"]] },
     checks: { build: ["loader-circle", `${C} is checking it before it merges`, null, ["Cancel order"]], request: ["loader-circle", `${C} is checking the plan before it builds`, null, ["Cancel order"]], planner: ["loader-circle", `${C} is checking the plan before it builds`, null, ["Cancel order"]] },
+    tests: { build: ["loader-circle", "Lokkit is running the tests before it merges", null, ["Cancel order"]] },
     waits: { build: ["clock", `Waits until you open ${C}`, "It checks the Build there, then merges it.", ["Open conversation", "Cancel order"]], request: ["clock", `Waits until you open ${C}`, PLAN, ["Open conversation", "Cancel order"]], planner: ["clock", `Waits until you open ${C}`, PLAN, ["Open conversation", "Cancel order"]] },
     stopped: { build: ["circle-alert", "Order stopped", "The Build needs you. Nothing was merged.", []], request: ["circle-alert", "Order stopped", "The Build needs you. Nothing was built.", []], planner: ["circle-alert", "Order stopped", "The Build needs you. Nothing was merged.", []] },
   };
-  const words = { open: "Done · 3/3", next: "Done · 3/3", checks: "Done · 3/3", waits: "Waiting for you · 3/3", stopped: "Ready to review · 3/3" };
+  const words = { open: "Done · 3/3", next: "Done · 3/3", checks: "Done · 3/3", tests: "Done · 3/3", waits: "Waiting for you · 3/3", stopped: "Ready to review · 3/3" };
   for (const phase of Object.keys(expected)) {
     await orders(phase);
     await wait();
-    for (const kind of Object.keys(ROWS)) {
+    // Only a Build has tests to run.
+    for (const kind of Object.keys(expected[phase])) {
       check(`${phase}, ${kind} row`, await line(row(kind)), expected[phase][kind]);
       check(`${phase}, ${kind} row: the card's last line, its message only in the title`, await row(kind).evaluate((card) => [card.lastElementChild.className, card.querySelector(".order-line").title]), ["order", `From your message: “${{ build: "merge it when it's done", request: "build it", planner: "plan it, build it and merge it" }[kind]}”`]);
     }
@@ -97,14 +99,32 @@ async page => {
   await wait(250);
 
   // ── The turning icon stops under reduced motion. ──
-  await orders("checks");
-  await wait();
   const spin = () => row("build").locator(".order-line > .icon").evaluate((el) => getComputedStyle(el).animationName);
-  const turning = await spin();
-  await media([{ name: "prefers-reduced-motion", value: "reduce" }]);
+  for (const phase of ["checks", "tests"]) {
+    await media([{ name: "prefers-reduced-motion", value: "no-preference" }]);
+    await orders(phase);
+    await wait();
+    const turning = await spin();
+    await media([{ name: "prefers-reduced-motion", value: "reduce" }]);
+    await wait();
+    check(`${phase} turns, and stands still under reduced motion`, [turning, await spin()], ["order-spin", "none"]);
+    await media([]);
+  }
+
+  // ── The project's test command failed: its row, as Sessions.postFailedTests sends it, then the order's notice. ──
+  const conversation = await page.evaluate(() => window.lk.state.orders[0].conversationId);
+  await page.evaluate((id) => window.lk.opened(id), conversation);
   await wait();
-  check("checks turns, and stands still under reduced motion", [turning, await spin()], ["order-spin", "none"]);
-  await media([]);
+  await page.evaluate((id) => {
+    window.lk.emit(id, { type: "tool", id: "order-tests-1", name: "Shell", summary: "npm test", state: "failed", detail: "1 failing\n\n  header keeps its height\n    AssertionError: 48 !== 56\n" });
+    window.lk.emit(id, { type: "notice", id: "order-1", level: "info", text: "Order stopped: The test command failed (exit 1). Nothing was merged." });
+  }, conversation);
+  await wait();
+  const failed = page.locator(".preview", { has: page.locator(".preview-text", { hasText: /^npm test$/ }) }).last();
+  check("failed tests: the command, and failed", await failed.locator(".preview-line").evaluate((el) => [el.querySelector(".icon").dataset.icon, el.querySelector(".preview-text").textContent, el.querySelector(".preview-failed")?.textContent]), ["square-terminal", "npm test", "failed"]);
+  await failed.locator(".preview-line").click();
+  await wait();
+  check("failed tests: the output's end, opened", (await failed.textContent()).includes("AssertionError: 48 !== 56"), true);
 
   // ── Screenshots: rows in each phase, and the window, at both sizes, light and dark, glass and solid. ──
   let shots = 0;
@@ -114,13 +134,24 @@ async page => {
       for (const rt of ["no-preference", "reduce"]) {
         await media([{ name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-transparency", value: rt }]);
         const tag = `${w}x${h}-${scheme}-${rt === "reduce" ? "solid" : "glass"}`;
-        for (const phase of ["open", "checks", "waits", "stopped"]) {
+        for (const phase of ["open", "checks", "tests", "waits", "stopped"]) {
           await orders(phase);
           await wait(200);
           await row("planner").scrollIntoViewIfNeeded();
           await page.screenshot({ path: `shots/orders-${tag}-rows-${phase}.png` });
           shots += 1;
         }
+        await failed.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `shots/orders-${tag}-tests-failed.png` });
+        shots += 1;
+        await orders("tests");
+        await wait();
+        await row("build").getByRole("button", { name: "Open", exact: true }).click();
+        await wait(300);
+        await page.screenshot({ path: `shots/orders-${tag}-window-tests.png` });
+        shots += 1;
+        await page.keyboard.press("Escape");
+        await wait(250);
         await orders("waits");
         await wait();
         await row("build").getByRole("button", { name: "Open", exact: true }).click();
@@ -133,6 +164,6 @@ async page => {
     }
   }
   await media([]);
-  check("screenshots taken", shots, 40);
+  check("screenshots taken", shots, 64);
   return out.join("\n");
 }

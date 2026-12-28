@@ -31,6 +31,7 @@ async page => {
     ["connections-failed", "", "connections", async () => { await page.evaluate(() => { window.lk.answers.getConnections = { ok: false, error: "Codex didn't answer." }; }); await button("Agents").click(); await button("Connections").click(); }],
     ["defaults", "", "defaults"],
     ["builds", "", "builds"],
+    ["builds-both", "", "builds", async () => { await page.evaluate(() => { window.lk.settings["1".padStart(32, "0")].testCommand = "npm test"; window.lk.answers.setTestCommand = { ok: false, error: "Lokkit couldn't save the test command." }; }); await button("Agents").click(); await button("Builds").click(); await wait(150); const field = page.getByRole("region", { name: "Test command", exact: true }).getByLabel("Command", { exact: true }); await field.fill("npm run a-long-test-script -- --reporter=dot --concurrency=4 && npm run lint && npm run typecheck && npm run build"); await field.press("Enter"); }],
     ["snippets", "", "snippets", async () => { await page.evaluate((all) => { for (const [name, text] of all) window.bump(name, text); }, SNIPPETS); await button("Agents").click(); await button("Snippets").click(); }],
     ["snippets-none", "", "snippets"],
     ["snippet", "", "snippets", () => openSnippet("review")],

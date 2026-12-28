@@ -251,7 +251,7 @@ function fixture() {
 		state, logs, calls, answers, open, texts, diffs, tasks, reviews, delay: 30,
 		push: () => say("state", structuredClone(state)),
 		agents, usage, git: params.get("git"),
-		settings: { ["1".padStart(32, "0")]: { defaults: { home: { cli: "claude", model: "opus", effort: "high" } }, setupCommand: "npm ci", allowed: ["playwright", "tide-gauges"] } } as Record<string, { defaults?: object; setupCommand?: string; allowed?: string[] }>,
+		settings: { ["1".padStart(32, "0")]: { defaults: { home: { cli: "claude", model: "opus", effort: "high" } }, setupCommand: "npm ci", allowed: ["playwright", "tide-gauges"] } } as Record<string, { defaults?: object; setupCommand?: string; testCommand?: string; allowed?: string[] }>,
 		app: { appearance: "system", keepAwake: false, quiet: [] } as AppSettingsView,
 		servers: [
 			{ name: "chrome-devtools", clis: ["claude", "codex"], command: "npx chrome-devtools-mcp@latest" },
@@ -312,7 +312,7 @@ function fixture() {
 		},
 		openLink: () => ({ ok: true }),
 		// Settings, by project key: what a save there would keep. A script steers one answer with lk.answers.
-		projectSettings: (key: string) => ({ ok: true, name: "project", defaults: structuredClone(lk.settings[key]?.defaults ?? {}), models: structuredClone(state.models), ...(lk.settings[key]?.setupCommand ? { setupCommand: lk.settings[key]!.setupCommand } : {}) }),
+		projectSettings: (key: string) => ({ ok: true, name: "project", defaults: structuredClone(lk.settings[key]?.defaults ?? {}), models: structuredClone(state.models), ...(lk.settings[key]?.setupCommand ? { setupCommand: lk.settings[key]!.setupCommand } : {}), ...(lk.settings[key]?.testCommand ? { testCommand: lk.settings[key]!.testCommand } : {}) }),
 		setDefaults: (key: string, defaults: object) => ({ ok: true, defaults: ((lk.settings[key] ??= {}).defaults = defaults) }),
 		getConnections: (key: string) => ({ ok: true, servers: lk.servers, allowed: lk.settings[key]?.allowed ?? [] }),
 		setConnection: (key: string, name: string, scope: string) => {
@@ -321,6 +321,7 @@ function fixture() {
 			return { ok: true, mcpAllowlist: own.allowed };
 		},
 		setSetupCommand: (key: string, setupCommand: string) => ({ ok: true, setupCommand: ((lk.settings[key] ??= {}).setupCommand = setupCommand) }),
+		setTestCommand: (key: string, testCommand: string) => ({ ok: true, testCommand: ((lk.settings[key] ??= {}).testCommand = testCommand) }),
 		openProject: (): OpenProjectResult => ({ status: "canceled" }),
 		openRecent: opened,
 		openDropped: opened,

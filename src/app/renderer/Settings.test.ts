@@ -14,7 +14,7 @@ const START = { appearance: "system", keepAwake: false, quiet: [] } as const;
 const draw = (more: Partial<Props> = {}) => iconWords(render(Settings, {
 	section: "agents", app: START, onSet: async () => ({ ok: false, error: "" }), onLink: async () => ({ ok: true }), projects: PROJECTS, projectKey: "a", onSection: nothing, onProject: nothing, onClose: nothing,
 	agents: { agents: { claude: { signedIn: true, version: "2.1.346" }, codex: { signedIn: false } }, logins: {}, onSignIn: nothing, onCancel: nothing, onCheckAgain: nothing, onCopy: async () => true },
-	project: { getConnections: async () => ({ ok: false, error: "" }), setConnection: async () => ({ ok: false, error: "" }), projectSettings: async () => ({ ok: false, error: "" }), setDefaults: async () => ({ ok: false, error: "" }), setSetupCommand: async () => ({ ok: false, error: "" }) },
+	project: { getConnections: async () => ({ ok: false, error: "" }), setConnection: async () => ({ ok: false, error: "" }), projectSettings: async () => ({ ok: false, error: "" }), setDefaults: async () => ({ ok: false, error: "" }), setSetupCommand: async () => ({ ok: false, error: "" }), setTestCommand: async () => ({ ok: false, error: "" }) },
 	snippets: SNIPPETS, hold: { current: null },
 	...more,
 } as Props));
@@ -93,13 +93,15 @@ test("Defaults: the away time's field, and what its text saves as", () => {
 	assert.equal(AWAY_ERROR, "Enter a whole number of minutes from 1 to 240.");
 });
 
-test("Builds: the setup command's words, its field and its own Save…, off while nothing changed", () => {
+test("Builds: the two commands' words, their field and their own Save…, off while nothing changed", () => {
 	const html = render(CommandPart, { title: "Setup command", about: "About.", help: "Help.", value: "npm ci", onSave: async () => ({ ok: true }) });
 	assert.match(html, /<label class="dialog-field">Command<input type="text" class="dialog-input" maxLength="2000" spellcheck="false"[^>]* value="npm ci"\/><\/label><p id="([^"]+)-help" class="muted">Help\.<\/p>/i);
 	assert.match(html, /<button type="submit" class="button button-primary" aria-disabled="true">Save…<\/button>/);
 	const source = readFileSync(new URL("./Settings.tsx", import.meta.url), "utf8");
 	assert.ok(source.includes("about=\"Runs in each new Build worktree, outside any sandbox, before the agent works there. Leave it empty to run nothing.\""));
 	assert.ok(source.includes("<><code>LOKKIT_PROJECT</code> is your project's folder.</>"));
+	assert.ok(source.includes("title=\"Test command\" about=\"When you order a merge ahead, Lokkit runs this in the Build's worktree first, outside any sandbox. If it fails, nothing is merged and you're asked. Leave it empty and the agent picks the tests.\""));
+	assert.match(render(CommandPart, { title: "Test command", about: "About.", placeholder: "npm test", value: "", onSave: async () => ({ ok: true }) }), /placeholder="npm test"[^>]* value=""/);
 	const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
 	assert.ok(app.includes("project={window.lokkit}"));
 });

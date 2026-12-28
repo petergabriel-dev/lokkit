@@ -183,6 +183,16 @@ test("tool lines: an icon stands for a tool Lokkit knows, a wrench stands beside
 	assert.equal(line('<img src=x onerror="boom()">', "failed"), `[wrench]<span class="preview-name">&lt;img src=x onerror=&quot;boom()&quot;&gt;</span><span class="preview-text">src/a.ts</span><span class="preview-meta"><span class="preview-failed">failed</span>${chevron}</span>`);
 });
 
+test("a test command that failed before an ordered merge: a command row with \"failed\", its line the command and its block the output's end, as plain text", async () => {
+	const { ToolPreview } = await import("./Preview.tsx");
+	const { previewOf } = await import("./previewText.ts");
+	// What Sessions.postFailedTests sends.
+	const row = { kind: "tool", id: "order-tests-1", name: "Shell", summary: "npm test", state: "failed", detail: "1 failing\n<b>boom</b>" } as const;
+	const html = iconWords(render(ToolPreview, { row }));
+	assert.match(html, /\[square-terminal\]<span class="visually-hidden">Shell<\/span><span class="preview-text">npm test<\/span><span class="preview-meta"><span class="preview-failed">failed<\/span>/);
+	assert.deepEqual(previewOf(row, "square-terminal").blocks.map((b) => [b.label, "lines" in b && b.lines]), [["Output", ["1 failing", "<b>boom</b>"]]]);
+});
+
 test("chat previews: every tool row starts closed, a failed one too, with Copy named per the Copy table, and none when cut (D1, D9, D12)", () => {
 	const rows: Extract<ChatRow, { kind: "tool" }>[] = [
 		{ kind: "tool", id: "c", name: "Bash", summary: "npm test", state: "failed", command: "cd x &&\nnpm test", detail: "boom" },
