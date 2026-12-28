@@ -16,9 +16,9 @@ import { buildHandoff } from "./handoff.ts";
 import {
 	CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_MERGE, CHECKOUT_DOCS, CHECKOUT_COMMIT, OFFER_ID, type CheckoutWait, type CheckoutView,
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, summaryLine, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
-	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
+	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, CONNECTIONS_APPROVED, CONNECTIONS_UNCHANGED, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
 	skillsConfirmation, commandConfirmation, type CommandListResult, type CommandRunResult, type Confirmation, type MessagePart, type SendResult, type StartParts,
-	type AddedServer, type OpenServer, type ServerTrouble, type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type ConnectionAction, type ConnectionChange, type ConnectionRequest, type Connector, type ConnectorRead, type ListedConnector, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
+	type AddedServer, type OpenServer, type ServerTrouble, type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type ConnectionAction, type ConnectionChange, type ConnectionRequest, type ConnectionsEnd, type Connector, type ConnectorRead, type ListedConnector, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
 } from "./policy.ts";
 import type { PlannerKind } from "./notify.ts";
 import type { ModelLists, ProposalContext } from "./proposals.ts";
@@ -313,7 +313,9 @@ interface Session {
 	/** The last refused change shown, by its message, so a second try shows no second line. */
 	connectionRefused: string;
 	/** The connection change on the open card. Held here only: a page and the log get its words. */
-	proposed: (ConnectionProposal & { id: string }) | undefined;
+	proposed: (ConnectionProposal & { id: string; applying?: true }) | undefined;
+	/** Lokkit's fixed message about the user's click on it, until the conversation is idle. */
+	telling: string | undefined;
 	said: string;
 	handedTo: string | undefined;
 	/** Orders: resumed with no message, so its first idle is "ready" (SessionEvents.idle). */
@@ -792,6 +794,7 @@ export class Sessions {
 		if (this.#sessions.get(id) !== session) return { ok: false, error: "That session closed." };
 		const changed = idle();
 		if (changed) return refuse(changed);
+		this.#dropConnections(session);
 		this.#sessions.set(id, next);
 		this.#advance(session.project, session);
 		// Not current any more, so its last events and its exit are neither sent nor logged.
@@ -1132,6 +1135,8 @@ export class Sessions {
 			const line = named.trimStart().split(/[\r\n\u2028\u2029]/, 1)[0]!.replace(/[\p{Cc}\s]+/gu, " ").trim();
 			session.title = shortTitle(line);
 		}
+		// One being saved right now keeps its yes.
+		if (!session.proposed?.applying) this.#dropConnections(session);
 		session.userTurns += 1;
 		session.unwakeable = false;
 		// Orders: what this message holds, for this message only.
@@ -1227,9 +1232,83 @@ export class Sessions {
 		const event = chatEvent({ type: "connections", id: `connections-${randomUUID()}`, changes: proposal.rows });
 		if (!s || event?.type !== "connections") return false;
 		s.connectionTurn = s.userTurns;
+		// An earlier one still open would be a second yes to give.
+		this.#dropConnections(s);
 		s.proposed = { ...proposal, id: event.id };
 		this.#deliver(s, event);
+		if (![...s.emails.values()].includes("waiting")) this.#approval(s);
 		return true;
+	}
+
+	/**
+	 * The user's one click on an open card of this window's (rules 1 and 10): the change Lokkit stored, for the caller to
+	 * make, or undefined when that card takes no answer any more. A second click gets nothing.
+	 */
+	takeConnections(owner: number, card: string): (ConnectionProposal & { session: string; project: string }) | undefined {
+		const s = [...this.#sessions.values()].find((session) => session.owner === owner && session.proposed?.id === card);
+		if (!s?.proposed || s.proposed.applying) return undefined;
+		s.proposed.applying = true;
+		const { changes, rows, seen } = s.proposed;
+		return { session: s.id, project: s.project, changes, rows, seen };
+	}
+
+	/** Whether that click still counts: the conversation wasn't closed or switched meanwhile. No await between this and the save. */
+	connectionsHeld(id: string, card: string): boolean {
+		return this.#sessions.get(id)?.proposed?.id === card;
+	}
+
+	/** The save failed and nothing was changed: the card takes a click again. */
+	releaseConnections(id: string, card: string): void {
+		const proposed = this.#sessions.get(id)?.proposed;
+		if (proposed?.id === card) delete proposed.applying;
+	}
+
+	/** What became of a card the user clicked: logged and shown, then told to the agent once it is idle. */
+	endConnections(id: string, card: string, state: ConnectionsEnd, needs: readonly string[] = []): void {
+		const s = this.#sessions.get(id);
+		if (!s || s.proposed?.id !== card) return;
+		s.proposed = undefined;
+		this.#deliver(s, { type: "connectionsEnded", id: card, state, ...(needs.length ? { needs: [...needs] } : {}) });
+		s.telling = state === "approved" ? CONNECTIONS_APPROVED : CONNECTIONS_UNCHANGED;
+		this.#tell(s);
+	}
+
+	/** An open card ends as "Not changed": the user wrote instead, or the conversation closed, ended or changed agents. */
+	#dropConnections(session: Session): void {
+		const card = session.proposed?.id;
+		session.proposed = undefined;
+		if (card !== undefined) this.#deliver(session, { type: "connectionsEnded", id: card, state: "notChanged" });
+	}
+
+	/**
+	 * Tells an idle conversation what the user's click did, as orderWake does, in a turn that gives no order and no card.
+	 * What was turned on is there by then: one whose connections changed starts again first. True when it was sent.
+	 */
+	#tell(s: Session): boolean {
+		const text = s.telling;
+		if (text === undefined || !this.#current(s) || !s.driver || s.ended || !this.#commandReady(s)) return false;
+		if (this.#stale(s)) {
+			void this.#queue(s, () => this.#freshen(s)).then((failed) => {
+				if (!this.#current(s)) return;
+				if (failed === undefined) return void this.#tell(s);
+				s.telling = undefined;
+				this.postNotice(s.id, `Lokkit couldn't tell the conversation about your answer. ${failed}`);
+			}).catch((error: unknown) => console.error(`lokkit: couldn't tell a conversation: ${message(error)}`));
+			return false;
+		}
+		s.telling = undefined;
+		this.#retryServers(s);
+		this.#lokkitMessage(s, text);
+		return true;
+	}
+
+	/** A card waits for the user's click: main may notify. */
+	#approval(session: Session): void {
+		try {
+			this.#options.events.approval?.(session.owner, session.project);
+		} catch (error) {
+			console.error(`lokkit: couldn't report a waiting conversation: ${message(error)}`);
+		}
 	}
 
 	/** The line for a change the user's message didn't name (D3): once for the same one. */
@@ -1285,8 +1364,9 @@ export class Sessions {
 		return true;
 	}
 
-	#lokkitMessage(session: Session, message: string, text: string): void {
-		this.#deliver(session, { type: "notice", id: `what-now-${randomUUID()}`, level: "info", text });
+	/** `text`: its notice in the chat; none when what is shown there already says it. */
+	#lokkitMessage(session: Session, message: string, text?: string): void {
+		if (text !== undefined) this.#deliver(session, { type: "notice", id: `what-now-${randomUUID()}`, level: "info", text });
 		session.lokkitTurn = session.userTurns;
 		session.muteUser = true;
 		try {
@@ -1387,6 +1467,7 @@ export class Sessions {
 		if (session.commandRow) this.#deliver(session, { ...session.commandRow, state: "failed", error: COMMAND_REFUSALS.ended_during });
 		for (const question of [...session.asked]) this.#deliver(session, { type: "settled", id: question, how: "withdrawn" });
 		for (const [email, state] of [...session.emails]) this.#deliver(session, { type: "emailed", id: email, state: state === "sending" ? "unknown" : "notSent" });
+		this.#dropConnections(session);
 		this.#sessions.delete(id);
 		this.#advance(session.project, session);
 		const done = this.#terminate(session);
@@ -1987,13 +2068,7 @@ export class Sessions {
 				}
 			}
 			// Told once while any waits: two at once are one thing to look at.
-			if (event.type === "email" && current() && ![...session.emails.values()].includes("waiting")) {
-				try {
-					events.approval?.(session.owner, session.project);
-				} catch (error) {
-					console.error(`lokkit: couldn't report a waiting conversation: ${error instanceof Error ? error.message : String(error)}`);
-				}
-			}
+			if (event.type === "email" && current() && ![...session.emails.values()].includes("waiting")) this.#approval(session);
 			if (event.type === "command" && current()) {
 				session.commandRow = event.state === "running" ? event : undefined;
 				if (event.state !== "running" && session.commanding) session.commanding = "ended";
@@ -2015,6 +2090,8 @@ export class Sessions {
 			if (event.type === "status" && session.mode === "home" && !this.#inTurn(session)) this.#advance(session.project, session);
 			if (event.type === "status" && current() && event.status === "idle" && (idleFrom === "working" || idleFrom === "waiting" || session.resumed)) {
 				session.resumed = false;
+				// Its turn comes first: an order due is looked at again at the next idle.
+				if (this.#tell(session)) return;
 				try {
 					events.idle?.(session.owner, session.project, session.id, session.mode);
 				} catch (error) {
@@ -2050,6 +2127,7 @@ export class Sessions {
 			if (session.driver === driver) {
 				session.driver = undefined;
 				session.ended = true;
+				this.#dropConnections(session);
 				this.#advance(session.project, session);
 			}
 			// The thread is saved before `exited` resolves, so quitting waits for it.
@@ -2186,7 +2264,7 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, named: [], messageText: "", connectionTurn: -1, connectionRefused: "", proposed: undefined, said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: false };
+	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, named: [], messageText: "", connectionTurn: -1, connectionRefused: "", proposed: undefined, telling: undefined, said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: false };
 }
 
 /**

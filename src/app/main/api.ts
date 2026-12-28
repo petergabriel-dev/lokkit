@@ -17,11 +17,11 @@ import { Git, GitError, type Where } from "./git.ts";
 import { notificationBody, plannerBody, type NotifyEvent, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
-	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseEmailAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
+	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseConnectionCard, parseEmailAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
 	KEY_NOT_SAVED, KEY_UNREADABLE, showsEmail, parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type AppSettingsResult, type AppSettingsView, type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
-	type FileSearchResult, type GitCheckResult, type ConnectionResult, type ConnectorsResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
+	type FileSearchResult, type GitCheckResult, type ConnectionCardResult, type ConnectionResult, type ConnectorsResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
 	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
@@ -661,6 +661,17 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		const request = parseEmailAnswer(payload);
 		return request ? sessions.answerEmail(owner, request.id, request.emailId, request.send) : false;
 	}));
+
+	// The one click on a connection card (rules 1 and 10): the card's id, for the exact change this process stored.
+	window("connections:approve", async (ready, { owner, payload }): Promise<ConnectionCardResult> => {
+		const id = parseConnectionCard(payload);
+		return id === null ? refused("connections:approve") as ConnectionCardResult : told(ready, ready.actions.approveConnections(owner, id));
+	});
+
+	window("connections:decline", ({ actions }, { owner, payload }): ConnectionCardResult => {
+		const id = parseConnectionCard(payload);
+		return id === null ? refused("connections:decline") as ConnectionCardResult : actions.declineConnections(owner, id);
+	});
 
 	// M9c (ADR-0030): the window asks its Home what's next after the user came back. Skipped while a
 	// Build of the project is ready to review, so Lokkit's own turn never holds up its Merge (invariant 4).

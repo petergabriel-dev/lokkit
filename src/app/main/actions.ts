@@ -21,8 +21,8 @@ import type { Builds } from "./builds.ts";
 import type { Git } from "./git.ts";
 import { mergedNotice, startedNotice, type Orders } from "./orders.ts";
 import {
-	approveConfirmation, connectionChange, connectorError, discardConfirmation, docsInitConfirmation, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, seen as visible, serverViews, setupConfirmation, shownError, shownName, showsEmail, testConfirmation, unnamedChange,
-	type AddedServer, type Cli, type ConnectionChange, type ConnectionRequest, type ConnectionResult, type ConnectionScope, type Connector, type ConnectorRow, type ListedConnector, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult,
+	approveConfirmation, connectionChange, connectorError, discardConfirmation, docsInitConfirmation, CONNECTIONS_STALE, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, missingValues, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, seen as visible, serverViews, setupConfirmation, shownError, shownName, showsEmail, testConfirmation, unnamedChange,
+	type AddedServer, type Cli, type ConnectionCardResult, type ConnectionChange, type ConnectionRequest, type ConnectionResult, type ConnectionScope, type Connector, type ConnectorRow, type ListedConnector, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult,
 	type ActionResult, type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DocsInitResult, type DiscardResult, type DismissResult, type MergeResult, type ReviewResult,
 	type RevisionResult, type SessionResult, type SetupCommandResult, type TestCommandResult,
 } from "./policy.ts";
@@ -33,7 +33,7 @@ export interface ActionsOptions {
 	store: Store;
 	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard"
 		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
-	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests">;
+	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests">;
 	/** ADR-0042: what's in flight, and stopping an order with its notice. */
 	orders: Pick<Orders, "fly" | "landed" | "acted" | "stop" | "testing" | "tested">;
 	/** Docs setup's reads, and its one commit. */
@@ -58,6 +58,8 @@ type Found = Awaited<ReturnType<Sessions["userMcpServers"]>>;
 /** Which servers are on where: each saved project's own list, and the one for all projects. */
 interface Lists { lists: readonly { path: string; names: readonly string[] }[]; everywhere: string[] }
 interface Now extends Connections, Lists { found: Found; views: McpServerView[] }
+/** Every list a change can touch, saved together. */
+interface Saved { servers: Connections & Lists; connectors: ConnectorLists }
 interface Refusal { error: string; field?: ServerField; index?: number }
 /** What a change would save, what the user must agree to first, and the definition it was worked out from. */
 type Change = Refusal | { next: Connections & Lists; confirm?: Confirmation; seen: unknown };
@@ -152,6 +154,8 @@ function planned(project: string, changes: readonly ConnectionRequest[], now: No
 				if (!view) return { error: `Lokkit can't find a server named ${name} now. To add one, pass its command or address.` };
 				const hidden = shownError(view.command, "A command");
 				if (hidden) return { error: `Lokkit can't show what ${name} runs, so it stays off. ${hidden}` };
+				const missing = missingValues(view);
+				if (missing.length) return { error: `${name} needs a value for ${missing.join(", ")} first. Only the user can add it, in Settings.` };
 				servers = placed(servers, project, name, scope);
 			}
 		} else if (action === "turn_off") {
@@ -196,6 +200,7 @@ function planned(project: string, changes: readonly ConnectionRequest[], now: No
 /** Settings' words for where something is on, and what is wrong with it, as the connections tool answers them. */
 const ON = { off: "off", one: "this_project", all: "all_projects" } as const;
 const SERVER_PROBLEM = { start: "It didn't start. Lokkit tries again with the user's next message.", key: "Lokkit can't read its key. The user can enter it again in Settings." } as const;
+const CARD_CLOSED = "This card takes no answer any more, so nothing was changed.";
 const ONE_CARD = "This message already gave a card. One message gives one: wait for the user's next message.";
 
 export class BuildActions {
@@ -644,11 +649,11 @@ export class BuildActions {
 	async #setConnector(project: string, name: string, scope: ConnectionScope): Promise<ConnectionResult> {
 		const { store, sessions } = this.#o;
 		const listed = scope === "off" ? undefined : await sessions.connector(name);
-		const next = placedConnector(store.connectorLists(), project, name, scope, listed);
+		const connectors = store.connectorLists();
+		const next = placedConnector(connectors, project, name, scope, listed);
 		if ("error" in next) return { ok: false, ...next };
-		// Its own list first: stopped half way, it is where it already was, or nowhere.
-		store.setConnectors(project, [...connectorsOf(next, project)]);
-		store.setConnectors(null, next.everywhere);
+		const servers = { ...store.connections(), lists: store.allowlists() };
+		this.#save({ servers, connectors }, { servers, connectors: next });
 		return { ok: true, scope };
 	}
 
@@ -680,7 +685,7 @@ export class BuildActions {
 	 */
 	proposeConnections(project: string, id: string, changes: ConnectionRequest[]): Promise<OrderedResult> {
 		return answer<OrderedResult>(async () => {
-			const { store, sessions } = this.#o;
+			const { sessions } = this.#o;
 			const asked = sessions.connectionMessage(id);
 			if (typeof asked === "string") return { ok: false, error: asked };
 			const missing = unnamedChange(asked.text, changes);
@@ -689,9 +694,7 @@ export class BuildActions {
 				return { ok: false, error: `The user's message doesn't name ${shownName(missing.name)}, so Lokkit showed no card. If the user wants this change, ask them to name it in their next message.` };
 			}
 			if (asked.given) return { ok: false, error: ONE_CARD };
-			const listed = new Map<string, ListedConnector | undefined>();
-			for (const { action, name } of changes) if (action === "turn_on" && isConnectorName(name)) listed.set(name, await sessions.connector(name));
-			const plan = planned(project, changes, this.#now(await sessions.userMcpServers()), store.connectorLists(), listed);
+			const { plan } = await this.#planned(project, changes);
 			if ("error" in plan) return { ok: false, error: plan.error };
 			const still = sessions.connectionMessage(id);
 			if (typeof still === "string") return { ok: false, error: still };
@@ -700,6 +703,53 @@ export class BuildActions {
 			if (!sessions.postConnections(id, { changes, rows: plan.rows, seen: plan.seen })) return { ok: false, error: "Lokkit couldn't show that card." };
 			return { ok: true, text: "Shown. Nothing changes until the user approves it. End your turn." };
 		});
+	}
+
+	/** A proposed list of changes, worked out from what is there now, with what it was worked out from. */
+	async #planned(project: string, changes: readonly ConnectionRequest[]): Promise<{ plan: Refusal | Planned; from: Saved }> {
+		const { store, sessions } = this.#o;
+		const listed = new Map<string, ListedConnector | undefined>();
+		for (const { action, name } of changes) if (action === "turn_on" && isConnectorName(name)) listed.set(name, await sessions.connector(name));
+		const servers = this.#now(await sessions.userMcpServers());
+		const connectors = store.connectorLists();
+		return { plan: planned(project, changes, servers, connectors, listed), from: { servers, connectors } };
+	}
+
+	/**
+	 * The user's click on a connection card (rules 1 and 10): one yes, with no second dialog. It makes the change Lokkit
+	 * stored, whole, and only while it is worked out from the same definitions and lists as the card was. The page sends
+	 * the card's id and nothing else. The last read, the check and the save have no wait between them.
+	 */
+	approveConnections(owner: number, card: string): Promise<ConnectionCardResult> {
+		return answer<ConnectionCardResult>(async () => {
+			const { sessions } = this.#o;
+			const taken = sessions.takeConnections(owner, card);
+			if (!taken) return { ok: false, error: CARD_CLOSED };
+			const { session, project, changes, seen } = taken;
+			try {
+				const { plan, from } = await this.#planned(project, changes);
+				if (!sessions.connectionsHeld(session, card)) return { ok: false, error: CARD_CLOSED };
+				if ("error" in plan || plan.seen !== seen) {
+					sessions.endConnections(session, card, "stale");
+					return { ok: false, error: CONNECTIONS_STALE };
+				}
+				this.#save(from, plan);
+			} catch (error) {
+				sessions.releaseConnections(session, card);
+				throw error;
+			}
+			for (const { name } of changes) if (!isConnectorName(name)) sessions.serverChanged(name);
+			sessions.endConnections(session, card, "approved", [...new Set(changes.flatMap((c) => c.action === "add" && "command" in c ? c.variables : []))]);
+			return { ok: true };
+		});
+	}
+
+	/** Don't change: the card ends, and nothing was saved. */
+	declineConnections(owner: number, card: string): ConnectionCardResult {
+		const taken = this.#o.sessions.takeConnections(owner, card);
+		if (!taken) return { ok: false, error: CARD_CLOSED };
+		this.#o.sessions.endConnections(taken.session, card, "notChanged");
+		return { ok: true };
 	}
 
 	/** One server's or connector's switch: off, on in this project, or on in all. The project lists stay as they were under "all". */
@@ -713,6 +763,8 @@ export class BuildActions {
 					// One found in an agent's settings wasn't checked by the form: it is refused here if the dialog couldn't show it.
 					const hidden = shownError(view.command, "A command");
 					if (hidden) return { error: `Lokkit can't show what ${name} runs, so it stays off. ${hidden}` };
+					const missing = missingValues(view);
+					if (missing.length) return { error: `${name} needs a value for ${missing.join(", ")} first. Choose Edit… in its menu.` };
 				}
 				const next = placed(now, project, name, scope);
 				const where = wider(places(now, name), places(next, name));
@@ -805,13 +857,42 @@ export class BuildActions {
 			change = work(now);
 			if ("error" in change || JSON.stringify([change.confirm, change.seen]) !== shown) return { ok: false, error: MCP_CHANGED };
 		}
-		const { next } = change;
-		// The lists first: stopped half way, a server is off somewhere it was to run, never on somewhere it wasn't.
-		for (const { path, names } of next.lists) {
-			if (JSON.stringify(names) !== JSON.stringify(listOf(now, path))) store.setMcpAllowlist(path, names);
-		}
-		if (JSON.stringify([next.servers, next.everywhere]) !== JSON.stringify([now.servers, now.everywhere])) store.setConnections(next);
+		const connectors = store.connectorLists();
+		this.#save({ servers: now, connectors }, { servers: change.next, connectors });
 		return undefined;
+	}
+
+	/**
+	 * Saves what differs, all of it or none: when one write fails, those before it are put back. The projects' lists first:
+	 * cut off half way, a server or connector is off somewhere it was to run, never on somewhere it wasn't.
+	 */
+	#save(from: Saved, next: Saved): void {
+		const { store } = this.#o;
+		const differ = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
+		const writes: ((to: Saved) => void)[] = [
+			...next.servers.lists.filter(({ path, names }) => differ(names, listOf(from.servers, path))).map(({ path }) => (to: Saved) => void store.setMcpAllowlist(path, listOf(to.servers, path))),
+			...next.connectors.lists.filter(({ path, connectors }) => differ(connectors, connectorsOf(from.connectors, path))).map(({ path }) => (to: Saved) => store.setConnectors(path, connectorsOf(to.connectors, path))),
+			...(differ([next.servers.servers, next.servers.everywhere], [from.servers.servers, from.servers.everywhere]) ? [(to: Saved) => store.setConnections(to.servers)] : []),
+			...(differ(next.connectors.everywhere, from.connectors.everywhere) ? [(to: Saved) => store.setConnectors(null, to.connectors.everywhere)] : []),
+		];
+		const done: typeof writes = [];
+		try {
+			for (const write of writes) {
+				write(next);
+				done.unshift(write);
+			}
+		} catch (error) {
+			let left = false;
+			for (const write of done) {
+				try {
+					write(from);
+				} catch {
+					left = true;
+				}
+			}
+			const text = error instanceof Error ? error.message : String(error);
+			throw left ? new StoreError(`${text} Lokkit couldn't put back all it had saved before that. Check Connections in Settings.`) : error;
+		}
 	}
 
 	/** A Build of this project, from the store. Another project's id isn't here. */

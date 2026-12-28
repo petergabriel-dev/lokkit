@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import type { CommandSpec } from "./commands.ts";
-import { claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AddedServer, type AgentInput, type ChatEvent, type Cli, type Connector, type ProjectStateView, type SessionInfo, type UsageInput, type UsageResult } from "./policy.ts";
+import { CONNECTIONS_APPROVED, CONNECTIONS_UNCHANGED, claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AddedServer, type AgentInput, type ChatEvent, type Cli, type Connector, type ProjectStateView, type SessionInfo, type UsageInput, type UsageResult } from "./policy.ts";
 import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type ReadConnectors, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { readCodexUsage } from "./codex.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
@@ -3780,4 +3780,90 @@ test("D3: a refused change shows one line, not one for each try", async (t) => {
 	last(id).emit({ type: "status", status: "working" });
 	sessions.postConnectionRefused(id, "add", "weather");
 	assert.deepEqual(lines(), ["add weather", "add weather"], "a new message's refusal shows");
+});
+
+/** A conversation whose message gave a card, with its agent still in that turn. */
+async function carded(t: { after(fn: () => unknown): void }, more: Parameters<typeof setup>[2] = {}) {
+	const s = setup(t, {}, more);
+	const home = await s.sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	s.sessions.send(1, id, "Turn on github");
+	s.last(id).emit({ type: "status", status: "working" });
+	assert.ok(s.sessions.postConnections(id, PROPOSAL));
+	const chat = () => (s.events.get(id) ?? []).filter((e) => e.type === "connections" || e.type === "connectionsEnded");
+	const card = chat()[0]!.id;
+	return { ...s, id, chat, card, ends: () => chat().flatMap((e) => (e.type === "connectionsEnded" ? [e.state] : [])) };
+}
+
+test("rule 10: a card gives its change to one click of its own window, and its end is told once the conversation is idle, in a turn that gives nothing", async (t) => {
+	const { sessions, last, id, card, ends, events } = await carded(t);
+	assert.equal(sessions.takeConnections(2, card), undefined, "another window's click");
+	assert.equal(sessions.takeConnections(1, "connections-other"), undefined);
+	assert.deepEqual(sessions.takeConnections(1, card), { session: id, project: PROJECT, ...PROPOSAL });
+	assert.equal(sessions.takeConnections(1, card), undefined, "a second click");
+	// A save that failed gives the click back.
+	sessions.releaseConnections(id, card);
+	assert.ok(sessions.takeConnections(1, card));
+	sessions.endConnections(id, card, "approved", ["API_KEY"]);
+	sessions.endConnections(id, card, "notChanged");
+	assert.deepEqual(ends(), ["approved"], "one end");
+	assert.equal(sessions.connectionsHeld(id, card), false);
+	const sent = last(id).sent.length;
+	assert.equal(last(id).sent.includes(CONNECTIONS_APPROVED), false, "not during its turn");
+	last(id).emit({ type: "status", status: "idle" });
+	assert.deepEqual(last(id).sent.slice(sent), [CONNECTIONS_APPROVED]);
+	assert.ok(!(events.get(id) ?? []).some((e) => (e.type === "user" || e.type === "notice") && e.text.includes("connections")), "the card already says it");
+	last(id).emit({ type: "status", status: "working" });
+	assert.match(sessions.connectionMessage(id) as string, /^Lokkit started this turn/);
+	assert.match(sessions.orderMessage(id) as string, /^Lokkit started this turn/);
+	last(id).emit({ type: "status", status: "idle" });
+	assert.equal(last(id).sent.length, sent + 1, "told once");
+});
+
+test("an open card ends as Not changed: on a new message, a switch of agent, a close, and an agent that ended; one being saved keeps its yes through a message only", async (t) => {
+	const message = await carded(t);
+	message.sessions.send(1, message.id, "Never mind");
+	assert.deepEqual(message.ends(), ["notChanged"]);
+	assert.equal(message.sessions.takeConnections(1, message.card), undefined);
+	const types = (message.events.get(message.id) ?? []).map((e) => e.type);
+	assert.ok(types.indexOf("connectionsEnded") < types.lastIndexOf("user"), "before the message");
+
+	const switched = await carded(t);
+	switched.last(switched.id).emit({ type: "status", status: "idle" });
+	assert.ok(switched.sessions.takeConnections(1, switched.card));
+	assert.ok((await switched.sessions.switchSession(1, switched.id, { cli: "codex" })).ok);
+	assert.deepEqual([switched.ends(), switched.sessions.connectionsHeld(switched.id, switched.card)], [["notChanged"], false], "though it was being saved: the save finds it gone");
+
+	const closed = await carded(t);
+	assert.ok(closed.sessions.takeConnections(1, closed.card));
+	await closed.sessions.close(1, closed.id);
+	assert.deepEqual([closed.ends(), closed.sessions.connectionsHeld(closed.id, closed.card)], [["notChanged"], false]);
+
+	const ended = await carded(t);
+	ended.last(ended.id).end();
+	await until(() => ended.ends().length > 0);
+	assert.deepEqual(ended.ends(), ["notChanged"]);
+
+	const saving = await carded(t);
+	assert.ok(saving.sessions.takeConnections(1, saving.card));
+	saving.sessions.send(1, saving.id, "And hurry");
+	assert.deepEqual([saving.ends(), saving.sessions.connectionsHeld(saving.id, saving.card)], [[], true]);
+	saving.sessions.endConnections(saving.id, saving.card, "stale");
+	assert.deepEqual(saving.ends(), ["stale"]);
+	saving.last(saving.id).emit({ type: "status", status: "idle" });
+	assert.equal(saving.last(saving.id).sent.at(-1), CONNECTIONS_UNCHANGED);
+});
+
+test("the agent is told only after it has started again with what was turned on", async (t) => {
+	const on: string[] = [];
+	const { sessions, launches, id, card } = await carded(t, { mcpAllowlist: on });
+	launches.at(-1)!.emit({ type: "status", status: "idle" });
+	sessions.takeConnections(1, card);
+	on.push("github");
+	sessions.endConnections(id, card, "approved");
+	assert.equal(launches.at(-1)!.sent.includes(CONNECTIONS_APPROVED), false);
+	await until(() => launches.at(-1)!.sent.includes(CONNECTIONS_APPROVED));
+	assert.equal(launches.length, 2, "a new process, with the server");
+	assert.equal(launches[0]!.sent.includes(CONNECTIONS_APPROVED), false);
 });

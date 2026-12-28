@@ -12,7 +12,7 @@ import { applyInit, planInit } from "../../docs/docs.ts";
 import { confirmOver, secretsOver, serve } from "./api.ts";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
-import { decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type SecretStorage, type WindowMethod } from "./policy.ts";
+import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type SecretStorage, type WindowMethod } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
 import { ATTACH_REFUSED, NOT_A_REPOSITORY } from "./attachments.ts";
@@ -247,6 +247,10 @@ test("api: a session's methods reach its owner's session, and its events carry t
 	assert.equal(await call("email:answer", 7, { id, emailId: "e1", send: true }), true);
 	assert.equal(await call("email:answer", 8, { id, emailId: "e1", send: true }), false, "another window's");
 	assert.equal(await call("email:answer", 7, { id, emailId: "e1", send: true, to: "x@y.z" }), false, "nothing of the email comes from a page");
+	for (const method of ["connections:approve", "connections:decline"] as const) {
+		assert.deepEqual(await call(method, 7, { id: "connections-1", changes: [] }), { ok: false, error: REFUSED }, "nothing of the change comes from a page");
+		assert.deepEqual(await call(method, 7, { id: "connections-1" }), { ok: false, error: "This card takes no answer any more, so nothing was changed." });
+	}
 	// History comes from the conversation's log, which holds what the window was sent: the start's message first (M10a).
 	assert.deepEqual(await call("session:history", 7, { id }), [{ type: "user", id: "user-1", text: "hi" }, { type: "user", id: "user-2", text: "hello" }]);
 	assert.equal(await call("session:close", 7, { id }), true);
@@ -1612,6 +1616,19 @@ test("rule 1: the connections tool over the socket shows a card in the user's ow
 		{ type: "connections", id: "", changes: [{ what: "Add weather", where: basename(path), note: "Runs npx weather in conversations, planners and Builds, outside the sandbox, with your permissions. It needs API_KEY, so it stays off until you add it in Settings." }] },
 	]);
 	assert.deepEqual([store.connections(), store.snapshot(path).mcpAllowlist, existsSync(join(userData, "projects", "settings.json"))], [{ servers: [], everywhere: [] }, undefined, false]);
-	// The log kept both, for a replay.
-	assert.deepEqual(store.readConversation(path, started.session.id).map((e) => e.type).filter((type) => type.startsWith("connections")), ["connectionsRefused", "connections"]);
+	// Another window's click does nothing; this one's saves it, and the agent hears of it once it is idle.
+	const card = (chat()[1] as unknown as { id: string }).id;
+	assert.equal((await call("connections:approve", 2, { id: card }, path) as { ok: boolean }).ok, false);
+	assert.deepEqual(await call("connections:approve", 1, { id: card }, path), { ok: true });
+	assert.deepEqual([store.connections(), store.snapshot(path).mcpAllowlist], [{ servers: [{ name: "weather", command: "npx weather", variables: [{ name: "API_KEY", value: "" }] }], everywhere: [] }, undefined], "saved, and off until it has its key");
+	assert.deepEqual(chat().at(-1), { type: "connectionsEnded", id: card, state: "approved", needs: ["API_KEY"] });
+	assert.ok(events.some((e) => e.event === "settings:changed"));
+	assert.ok(events.some((e) => e.event === "notify" && e.payload.kind === "approval"));
+	assert.ok(!agent.sent.includes(CONNECTIONS_APPROVED), "not during its turn");
+	agent.emit({ type: "status", status: "idle" });
+	assert.equal(agent.sent.at(-1), CONNECTIONS_APPROVED);
+	agent.emit({ type: "status", status: "working" });
+	assert.match((await tool(add("weather"))).text, /Lokkit started this turn/);
+	// The log kept them all, for a replay.
+	assert.deepEqual(store.readConversation(path, started.session.id).map((e) => e.type).filter((type) => type.startsWith("connections")), ["connectionsRefused", "connections", "connectionsEnded"]);
 });

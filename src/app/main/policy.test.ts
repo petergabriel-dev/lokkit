@@ -17,7 +17,7 @@ import {
 	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
-	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, sessionPath, summaryLine, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, claudeUsageOptions, claudeConnectorOptions, claudeAccount, connectorList, connectionRequests, unnamedChange, connectionChange, codexUsageLaunch, usageLimit, usageLimits, isModelList, modelList, parseAnswer, parseEmailAnswer, askRules, emailCard, emailTool, MAX_EMAIL, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput, type Connector,
+	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, sessionPath, summaryLine, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, claudeUsageOptions, claudeConnectorOptions, claudeAccount, connectorList, connectionRequests, unnamedChange, connectionChange, codexUsageLaunch, usageLimit, usageLimits, isModelList, modelList, parseAnswer, parseConnectionCard, CONNECTIONS_APPROVED, CONNECTIONS_UNCHANGED, parseEmailAnswer, askRules, emailCard, emailTool, MAX_EMAIL, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput, type Connector,
 	commandConfirmation, parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation,
 } from "./policy.ts";
 import { validatePlanDocsTags } from "./plans.ts";
@@ -966,6 +966,16 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		assert.ok(!main.includes('"email:answer"') && !read("main/tools.ts").includes("answerEmail"), "no tool sends one");
 		assert.ok(read("preload/preload.ts").includes('answerEmail: (id: string, emailId: string, send: boolean): Promise<boolean> => ipcRenderer.invoke("email:answer", { id, emailId, send }),'));
 	}
+	// The connection card's two buttons: the card's id alone, for the change the server process stored. No tool reaches them.
+	for (const [method, call, name] of [["approve", "told(ready, ready.actions.approveConnections(owner, id))", "approveConnections"], ["decline", "actions.declineConnections(owner, id)", "declineConnections"]] as const) {
+		const at = api.indexOf(`window("connections:${method}"`);
+		assert.ok(at > 0 && api.indexOf(`window("connections:${method}"`, at + 1) === -1, "handled once");
+		const body = api.slice(at, api.indexOf("\n\t});", at));
+		assert.ok(body.includes("parseConnectionCard(payload)") && body.includes(call), body);
+		assert.equal(api.split(`.${name}(`).length, 2, "from the window's request only");
+		assert.ok(!main.includes(`"connections:${method}"`) && !read("main/tools.ts").includes(name), "no tool answers one");
+		assert.ok(read("preload/preload.ts").includes(`${name}: (id: string): Promise<ConnectionCardResult> => ipcRenderer.invoke("connections:${method}", { id }),`));
+	}
 	// ADR-0042: order:cancel checks its payload, and cancels only an order of the window's own project; main names it only through WINDOW_METHODS.
 	{
 		const at = api.indexOf('window("order:cancel"');
@@ -1141,17 +1151,21 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		assert.ok(gate > first && !actions.slice(gate, second).includes("confirm("), `${call} in an ordered path is behind its open-order gate`);
 	}
 	// The MCP servers are saved in one place, after a dialog whose words the change itself gives: without them, it is a narrower choice.
-	const change = actions.slice(actions.indexOf("	async #change("), actions.indexOf("\n	}\n", actions.indexOf("	async #change(")));
-	for (const call of ["store.setMcpAllowlist(", "store.setConnections("]) {
+	const method = (start: string) => actions.slice(actions.indexOf(`\t${start}`), actions.indexOf("\n	}\n", actions.indexOf(`\t${start}`)));
+	const [change, save, connector, approval] = [method("async #change("), method("#save("), method("async #setConnector("), method("approveConnections(")];
+	for (const [call, times] of [["store.setMcpAllowlist(", 1], ["store.setConnections(", 1], ["store.setConnectors(", 2]] as const) {
 		assert.deepEqual(sources.filter((f) => readFileSync(join(dir, f), "utf8").includes(call)), ["actions.ts"], call);
-		assert.equal(actions.split(call).length, 2, `${call} once`);
-		assert.ok(change.indexOf("if (!await confirm(owner, change.confirm)) return CANCELED;") > 0 && change.indexOf("return { ok: false, error: MCP_CHANGED };") < change.indexOf(call), call);
+		assert.deepEqual([actions.split(call).length, save.split(call).length], [times + 1, times + 1], `${call} only in #save`);
 	}
+	assert.ok(change.indexOf("if (!await confirm(owner, change.confirm)) return CANCELED;") > 0 && change.indexOf("return { ok: false, error: MCP_CHANGED };") < change.indexOf("this.#save("));
+	// Three ways to it: the change above, a connector's switch, and the user's click on a card (rules 1 and 10), which asks no
+	// dialog and has nothing between its checks and the save.
+	assert.equal(actions.split("this.#save(").length, 4);
+	const checks = ["sessions.takeConnections(owner, card)", "await this.#planned(project, changes)", "if (!sessions.connectionsHeld(session, card)) return", "plan.seen !== seen", "this.#save(from, plan);"].map((line) => approval.indexOf(line));
+	assert.ok(checks[0]! > 0 && checks.every((at, i) => i === 0 || at > checks[i - 1]!), String(checks));
+	assert.ok(!approval.includes("confirm(") && !approval.slice(checks[2]).includes("await"));
 	// A connector's switch asks nothing: one place saves it, with the address and id of the server process's own list.
-	const connector = actions.slice(actions.indexOf("	async #setConnector("), actions.indexOf("\n	}\n", actions.indexOf("	async #setConnector(")));
-	assert.deepEqual(sources.filter((f) => readFileSync(join(dir, f), "utf8").includes("store.setConnectors(")), ["actions.ts"]);
-	assert.deepEqual([actions.split("store.setConnectors(").length, connector.split("store.setConnectors(").length], [3, 3]);
-	assert.ok(connector.includes("await sessions.connector(name)") && connector.includes("placedConnector(store.connectorLists(), project, name, scope, listed)") && actions.includes("(listed && { name, url: listed.url, id: listed.id })"));
+	assert.ok(connector.includes("await sessions.connector(name)") && connector.includes("placedConnector(connectors, project, name, scope, listed)") && actions.includes("(listed && { name, url: listed.url, id: listed.id })"));
 	// Rule 1: what the connections tool reaches saves nothing and asks nothing.
 	const proposal = actions.slice(actions.indexOf("\tasync readConnections("), actions.indexOf("\n\t}\n", actions.indexOf("\tproposeConnections(")));
 	assert.ok(proposal.includes("sessions.postConnections("));
@@ -1539,8 +1553,8 @@ test("M8a: refused(method) is each window request's refusal from before the serv
 	// M11c T5: commands:list and commands:run, and the five snippets:* requests. Onboarding: auth:cancel and git:check. The Usage panel: usage:get.
 	// Settings (ADR-0043): five settings:* requests, in place of defaults:set, setup-command:set, mcp-servers:get and mcp-servers:set.
 	// settings.json: settings:get and settings:set. The test command: settings:test-command.
-	assert.equal(WINDOW_METHODS.length, 60);
-	assert.equal(new Set(WINDOW_METHODS).size, 60);
+	assert.equal(WINDOW_METHODS.length, 62);
+	assert.equal(new Set(WINDOW_METHODS).size, 62);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1775,7 +1789,7 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
 	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list and T3 object:snapshot, reads;
 	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; the Usage panel usage:get, a read; settings:*, by a project's key, and the whole app's settings:get and settings:set; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 60);
+	assert.equal(WINDOW_METHODS.length, 62);
 	assert.ok(!WINDOW_METHODS.some((m) => /(^|[:-])mode($|[:-])|switch-to/.test(m)), "no mode request (set-model is the model picker)");
 });
 
@@ -2665,5 +2679,19 @@ test("a connection card's event is logged, and refused rather than cut or cleane
 	const refused = { type: "connectionsRefused", id: "connections-2", action: "add", name: "weather" };
 	assert.deepEqual(chatEvent({ ...refused, text: "x" }), refused);
 	for (const bad of [{ action: "steal" }, { name: "" }, { name: "a\u202Eb" }, { name: "x".repeat(201) }, { id: undefined }]) assert.equal(chatEvent({ ...refused, ...bad }), null, JSON.stringify(bad));
-	assert.ok(LOGGED_EVENTS.includes("connections") && LOGGED_EVENTS.includes("connectionsRefused"));
+	assert.ok(LOGGED_EVENTS.includes("connections") && LOGGED_EVENTS.includes("connectionsEnded") && LOGGED_EVENTS.includes("connectionsRefused"));
+});
+
+test("a connection card's end: its state, the names of what it needs, and requests that carry the card's id alone", () => {
+	const ended = { type: "connectionsEnded", id: "connections-1", state: "approved" };
+	assert.deepEqual(chatEvent({ ...ended, by: "x" }), ended);
+	assert.deepEqual(chatEvent({ ...ended, needs: ["API_KEY", "REGION"] }), { ...ended, needs: ["API_KEY", "REGION"] });
+	for (const state of ["notChanged", "stale"]) assert.deepEqual(chatEvent({ ...ended, state }), { ...ended, state });
+	for (const bad of [{ state: "applying" }, { state: undefined }, { needs: [] }, { needs: ["KEY=secret"] }, { needs: "KEY" }, { id: "a b" }]) assert.equal(chatEvent({ ...ended, ...bad }), null, JSON.stringify(bad));
+	assert.equal(parseConnectionCard({ id: "connections-1" }), "connections-1");
+	for (const bad of [undefined, null, "connections-1", {}, { id: 7 }, { id: "" }, { id: "a b" }, { id: "connections-1", changes: [] }, { id: "connections-1", name: "github" }]) assert.equal(parseConnectionCard(bad), null, JSON.stringify(bad));
+	for (const text of [CONNECTIONS_APPROVED, CONNECTIONS_UNCHANGED]) assert.match(text, /^Lokkit: [^\n]+ Don't change files, start a plan or show a card in this turn\.$/);
+	// A server that waits for a key is one Lokkit may have saved; any other text in a value's place isn't.
+	const server = (value: unknown) => [{ name: "w", command: "npx w", variables: [{ name: "KEY", value }] }];
+	assert.deepEqual([server(""), server("U0VD"), server("plain key!"), server(undefined)].map(isServerList), [true, true, false, false]);
 });

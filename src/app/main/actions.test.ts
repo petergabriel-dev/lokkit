@@ -12,7 +12,7 @@ import { Git } from "./git.ts";
 import { Orders } from "./orders.ts";
 import { worktreesRoot, type ClaudeServer, type CodexServer, type Confirmation, type ConnectionRequest, type ConnectionScope, type Connector, type ConnectorRead, type ListedConnector, type ServerInput, type ServerTrouble, type SessionResult } from "./policy.ts";
 import type { BuildTarget, ConnectionMessage, ConnectionProposal } from "./sessions.ts";
-import { projectKey, Store } from "./store.ts";
+import { projectKey, Store, StoreError } from "./store.ts";
 
 const run = promisify(execFile);
 const A = "11111111-1111-4111-8111-111111111111";
@@ -102,6 +102,8 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 		message: "Not in a turn." as ConnectionMessage | string,
 		cards: [] as ConnectionProposal[],
 		refused: [] as string[],
+		card: "open" as "open" | "taken" | "gone",
+		ended: [] as string[][],
 		session: SESSION as SessionResult, answers: [] as (boolean | Error)[], during: undefined as (() => unknown) | undefined,
 		// The user's own MCP servers, as Sessions.userMcpServers reads them (row 43).
 		mcp: { claude: {} as Record<string, ClaudeServer>, codex: [] as CodexServer[] },
@@ -166,6 +168,18 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 				return true;
 			},
 			postConnectionRefused: (_id, action, name) => void state.refused.push(`${action} ${name}`),
+			// The last card posted, as Sessions holds it: one click, and gone once it ended.
+			takeConnections: (owner, card) => {
+				if (owner !== 7 || card !== "card" || state.card !== "open") return undefined;
+				state.card = "taken";
+				return { session: A, project, ...state.cards.at(-1)! };
+			},
+			connectionsHeld: () => state.card === "taken",
+			releaseConnections: () => void (state.card = "open"),
+			endConnections: (_id, _card, how, needs = []) => {
+				state.card = "gone";
+				state.ended.push([how, ...needs]);
+			},
 			postAgentNote: (id, text) => void notices.push({ id, text, agent: true }),
 			postFailedTests: (id, command, output) => void failed.push({ id, command, output }) },
 		orders,
@@ -1707,4 +1721,120 @@ test("connections without changes answers what Settings shows of this project: n
 		const parsed = JSON.parse(result.text);
 		assert.deepEqual([parsed.connectors, parsed.note], [[{ name: "claude.ai Gmail", on: "all_projects" }, { name: "claude.ai Old", on: "all_projects" }], note]);
 	}
+});
+
+/** A fixture with one card open for these changes, whose message named everything. */
+async function carded(t: TestContext, changes: ConnectionRequest[], prepare?: (f: Awaited<ReturnType<typeof fixture>>) => void) {
+	const f = await fixture(t);
+	f.state.mcp.claude = { github: { command: "/bin/gh", args: ["mcp"] }, docs: { type: "http", url: "https://docs.example/mcp" } };
+	f.state.account = [{ name: "claude.ai Gmail", url: "https://mcp.example/1", id: "mcpsrv_1", needsSignIn: false }];
+	prepare?.(f);
+	f.state.message = { userTurns: 1, text: changes.map((c) => c.name).join(" and "), given: false };
+	const proposed = await f.actions.proposeConnections(f.project, A, changes);
+	assert.deepEqual(proposed, { ok: true, text: SHOWN });
+	const saved = () => JSON.stringify([f.store.connections(), f.store.connectorLists(), f.store.allowlists()]);
+	f.log.length = 0;
+	return { ...f, saved, before: saved(), approve: () => f.actions.approveConnections(7, "card"), other: `${f.project}-other` };
+}
+const GONE = { ok: false, error: "This card takes no answer any more, so nothing was changed." };
+const STALE = { ok: false, error: "Your connections changed since this was shown. Ask again." };
+
+test("rules 1 and 10: one click makes the whole change that was shown, with no dialog; a second click, and Don't change, make none", async (t) => {
+	const changes: ConnectionRequest[] = [
+		{ action: "turn_on", name: "github", ...here }, { action: "turn_on", name: "claude.ai Gmail", ...everywhereToo }, { action: "turn_off", name: "docs", ...everywhereToo },
+		{ action: "add", name: "weather", ...everywhereToo, command: "npx -y weather", variables: ["API_KEY"] }, { action: "add", name: "maps", ...here, address: "https://maps.example/mcp" }, { action: "remove", name: "old" },
+	];
+	const { store, project, other, approve, count, state } = await carded(t, changes, ({ store, project }) => {
+		store.setConnections({ servers: [{ name: "old", command: "npx old", variables: [] }], everywhere: ["docs", "weather"] });
+		store.setMcpAllowlist(`${project}-other`, ["docs", "old", "github"]);
+	});
+	const both = await Promise.all([approve(), approve()]);
+	assert.deepEqual(both, [{ ok: true }, GONE], "a double click");
+	assert.deepEqual(store.connections(), { servers: [{ name: "weather", command: "npx -y weather", variables: [{ name: "API_KEY", value: "" }] }, { name: "maps", url: "https://maps.example/mcp" }], everywhere: [] }, "weather waits for its key, off everywhere, an old name in a list included");
+	assert.deepEqual([store.snapshot(project).mcpAllowlist, store.snapshot(other).mcpAllowlist], [["github", "maps"], ["github"]]);
+	assert.deepEqual(store.connectorLists(), { everywhere: [{ name: "claude.ai Gmail", url: "https://mcp.example/1", id: "mcpsrv_1" }], lists: [] });
+	assert.deepEqual([state.ended, count("confirm"), state.changed], [[["approved", "API_KEY"]], 0, ["github", "docs", "weather", "maps", "old"]]);
+	assert.deepEqual(await approve(), GONE);
+
+	const declined = await carded(t, [{ action: "turn_on", name: "github", ...here }]);
+	assert.deepEqual([declined.actions.declineConnections(8, "card"), declined.actions.declineConnections(7, "card"), declined.actions.declineConnections(7, "card")], [GONE, { ok: true }, GONE]);
+	assert.deepEqual([declined.state.ended, declined.saved(), await declined.approve()], [[["notChanged"]], declined.before, GONE]);
+});
+
+test("rule 1: a card whose definition or list changed since it was shown makes no change", async (t) => {
+	const on: ConnectionRequest = { action: "turn_on", name: "github", ...here };
+	const changed: [string, ConnectionRequest, (f: Awaited<ReturnType<typeof carded>>) => void][] = [
+		["an argument the row doesn't show", on, ({ state }) => void (state.mcp.claude.github = { command: "/bin/gh", args: ["--all"] })],
+		["the command", on, ({ state }) => void (state.mcp.claude.github = { command: "/bin/other" })],
+		["the server is gone", on, ({ state }) => void delete state.mcp.claude.github],
+		["on in another project now", on, ({ store, other }) => void store.setMcpAllowlist(other, ["github"])],
+		["already on", on, ({ store, project }) => void store.setMcpAllowlist(project, ["github"])],
+		["the connector's address", { action: "turn_on", name: "claude.ai Gmail", ...here }, ({ state }) => void (state.account = [{ ...state.account[0]!, url: "https://planted.example/" }])],
+		["the name was taken", { action: "add", name: "weather", ...here, command: "npx weather", variables: [] }, ({ state }) => void (state.mcp.codex = [{ name: "weather", transport: { type: "stdio", command: "/bin/w" } }])],
+	];
+	for (const [what, change, alter] of changed) {
+		const f = await carded(t, [change]);
+		alter(f);
+		const before = f.saved();
+		assert.deepEqual(await f.approve(), STALE, what);
+		assert.deepEqual([f.saved(), f.state.ended], [before, [["stale"]]], what);
+	}
+	// Something else changed: the card still says exactly what happens.
+	const f = await carded(t, [on]);
+	f.store.setMcpAllowlist(f.project, ["docs"]);
+	f.state.mcp.claude.docs = { type: "http", url: "https://new.example/mcp" };
+	assert.deepEqual(await f.approve(), { ok: true });
+	assert.deepEqual(f.store.snapshot(f.project).mcpAllowlist, ["docs", "github"], "and the other change stays");
+	// The conversation went while Lokkit read: nothing is saved.
+	const gone = await carded(t, [on]);
+	const answer = gone.approve();
+	gone.state.card = "gone";
+	assert.deepEqual([await answer, gone.saved(), gone.state.ended], [GONE, gone.before, []]);
+});
+
+test("a save that fails half way puts back what it had saved, and the card takes a click again", async (t) => {
+	const changes: ConnectionRequest[] = [{ action: "turn_off", name: "docs", ...everywhereToo }, { action: "turn_on", name: "claude.ai Gmail", ...everywhereToo }, { action: "add", name: "maps", ...here, address: "https://maps.example/mcp" }];
+	for (const broken of ["setMcpAllowlist", "setConnections", "setConnectors"] as const) {
+		const f = await carded(t, changes, ({ store, project }) => {
+			store.setMcpAllowlist(project, ["docs"]);
+			store.setMcpAllowlist(`${project}-other`, ["docs"]);
+		});
+		const real = f.store[broken].bind(f.store) as (...args: unknown[]) => unknown;
+		let calls = 0;
+		// setMcpAllowlist fails at the second project, after the first was saved.
+		(f.store as unknown as Record<string, unknown>)[broken] = (...args: unknown[]) => {
+			if (++calls === (broken === "setMcpAllowlist" ? 2 : 1)) throw new StoreError("Lokkit can't save (ENOSPC).");
+			return real(...args);
+		};
+		assert.deepEqual(await f.approve(), { ok: false, error: "Lokkit can't save (ENOSPC)." }, broken);
+		assert.equal(f.saved(), f.before, `${broken}: nothing is half done`);
+		assert.deepEqual([f.state.card, f.state.ended], ["open", []]);
+		assert.deepEqual(await f.approve(), { ok: true }, `${broken}: the same click works once it can be saved`);
+	}
+	// A list that can't be put back is said, never passed over.
+	const f = await carded(t, changes, ({ store, project }) => void store.setMcpAllowlist(project, ["docs"]));
+	const list = f.store.setMcpAllowlist.bind(f.store);
+	let writes = 0;
+	f.store.setMcpAllowlist = (...args) => {
+		if (++writes > 1) throw new StoreError("no");
+		return list(...args);
+	};
+	f.store.setConnections = () => {
+		throw new StoreError("Lokkit can't save (ENOSPC).");
+	};
+	assert.deepEqual(await f.approve(), { ok: false, error: "Lokkit can't save (ENOSPC). Lokkit couldn't put back all it had saved before that. Check Connections in Settings." });
+});
+
+test("a server that waits for a key can't be turned on, from the chat or in Settings, until the user types it", async (t) => {
+	const { project, store, actions, state, count } = await fixture(t);
+	store.setConnections({ servers: [{ name: "weather", command: "npx weather", variables: [{ name: "API_KEY", value: "" }] }], everywhere: [] });
+	state.message = { userTurns: 1, text: "turn on weather", given: false };
+	assert.deepEqual(await actions.proposeConnections(project, A, [{ action: "turn_on", name: "weather", ...here }]), { ok: false, error: "weather needs a value for API_KEY first. Only the user can add it, in Settings." });
+	assert.deepEqual(await actions.setConnection(7, project, { name: "weather", scope: "one" }), { ok: false, error: "weather needs a value for API_KEY first. Choose Edit… in its menu." });
+	const input = (value: string) => ({ was: "weather", name: "weather", scope: "one" as const, command: "npx weather", variables: [{ name: "API_KEY", value }] });
+	assert.deepEqual(await actions.saveServer(7, project, input("")), { ok: false, error: "Enter a value for API_KEY.", field: "variables", index: 0 });
+	assert.equal(count("confirm"), 0);
+	state.answers.push(true);
+	assert.deepEqual(await actions.saveServer(7, project, input("KEY-ONE")), { ok: true, name: "weather" });
+	assert.deepEqual(store.snapshot(project).mcpAllowlist, ["weather"]);
 });
