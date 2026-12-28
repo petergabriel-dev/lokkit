@@ -1587,3 +1587,31 @@ for (const command of [undefined, "test -f search.txt"]) test(`Orders T15: "plan
 	await until(() => events.some((e) => e.event === "notify" && String(e.payload.body).endsWith("was merged on your order")), "the merged notification");
 	assert.ok(!events.some((e) => e.event === "notify" && String(e.payload.body).endsWith("is ready to review")), "D8");
 });
+
+test("rule 1: the connections tool over the socket shows a card in the user's own turn, and saves nothing", async (t) => {
+	const { home, userData, electron, call, launches, events } = setup(t);
+	await electron.request("init", { userData });
+	mkdirSync(join(PROJECT, "out"), { recursive: true });
+	const outside = mkdtempSync(join(PROJECT, "out", "connections-e2e-"));
+	t.after(() => rmSync(outside, { recursive: true, force: true }));
+	const { path, store } = await project(outside, home, userData);
+	const started = await call("session:start", 1, { cli: "claude", message: "Please add the weather server" }, path) as { ok: true; session: { id: string } };
+	assert.equal(started.ok, true, JSON.stringify(started));
+	const agent = launches[0]!;
+	const tool = (args: unknown) => toolCall(userData, agent.input.mcp.env.LOKKIT_TOKEN!, "connections", args);
+	const add = (name: string) => ({ changes: [{ action: "add", name, where: "this_project", command: `npx ${name}`, variables: ["API_KEY"] }] });
+	const chat = () => events.filter((e) => e.event === "session:event").map((e) => (e.payload as { event: { type: string } }).event).filter((e) => e.type.startsWith("connections"));
+	assert.match((await tool(add("weather"))).text, /only in the turn of the user's message/);
+	agent.emit({ type: "status", status: "working" });
+	assert.deepEqual(JSON.parse((await tool({})).text).servers, []);
+	assert.match((await tool(add("planted"))).text, /doesn't name planted/);
+	assert.deepEqual(await tool(add("weather")), { text: "Shown. Nothing changes until the user approves it. End your turn." });
+	assert.deepEqual(await tool(add("weather")), { text: "This message already gave a card. One message gives one: wait for the user's next message.", isError: true });
+	assert.deepEqual(chat().map((e) => ({ ...e, id: "" })), [
+		{ type: "connectionsRefused", id: "", action: "add", name: "planted" },
+		{ type: "connections", id: "", changes: [{ what: "Add weather", where: basename(path), note: "Runs npx weather in conversations, planners and Builds, outside the sandbox, with your permissions. It needs API_KEY, so it stays off until you add it in Settings." }] },
+	]);
+	assert.deepEqual([store.connections(), store.snapshot(path).mcpAllowlist, existsSync(join(userData, "projects", "settings.json"))], [{ servers: [], everywhere: [] }, undefined, false]);
+	// The log kept both, for a replay.
+	assert.deepEqual(store.readConversation(path, started.session.id).map((e) => e.type).filter((type) => type.startsWith("connections")), ["connectionsRefused", "connections"]);
+});

@@ -10,8 +10,8 @@ import { BuildActions } from "./actions.ts";
 import { Builds, UNCOMMITTED_REFUSAL } from "./builds.ts";
 import { Git } from "./git.ts";
 import { Orders } from "./orders.ts";
-import { worktreesRoot, type ClaudeServer, type CodexServer, type Confirmation, type ConnectionScope, type Connector, type ListedConnector, type ServerInput, type ServerTrouble, type SessionResult } from "./policy.ts";
-import type { BuildTarget } from "./sessions.ts";
+import { worktreesRoot, type ClaudeServer, type CodexServer, type Confirmation, type ConnectionRequest, type ConnectionScope, type Connector, type ConnectorRead, type ListedConnector, type ServerInput, type ServerTrouble, type SessionResult } from "./policy.ts";
+import type { BuildTarget, ConnectionMessage, ConnectionProposal } from "./sessions.ts";
 import { projectKey, Store } from "./store.ts";
 
 const run = promisify(execFile);
@@ -96,6 +96,12 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 		changed: [] as string[],
 		/** The user's claude.ai account, as Sessions last listed it. */
 		account: [] as ListedConnector[],
+		/** Its answer in place of that list: signed out, or a failed read. */
+		accountRead: undefined as ConnectorRead | undefined,
+		/** The user's message a proposal would come from, or why there is none; and what a proposal posted. */
+		message: "Not in a turn." as ConnectionMessage | string,
+		cards: [] as ConnectionProposal[],
+		refused: [] as string[],
 		session: SESSION as SessionResult, answers: [] as (boolean | Error)[], during: undefined as (() => unknown) | undefined,
 		// The user's own MCP servers, as Sessions.userMcpServers reads them (row 43).
 		mcp: { claude: {} as Record<string, ClaudeServer>, codex: [] as CodexServer[] },
@@ -144,7 +150,7 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 	const actions = new BuildActions({
 		store, builds, git,
 		encrypt: async (text) => (log.push("encrypt"), state.noKeys ? { ok: false, error: "no keys" } : { ok: true, encrypted: Buffer.from(`enc:${text}`).toString("base64") }),
-		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), userMcpServers: async () => structuredClone(state.mcp), connector: async (name) => (log.push(`sessions.connector ${name}`), state.account.find((c) => c.name === name)), serverTrouble: () => state.trouble, serverChanged: (name) => void state.changed.push(name),
+		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), userMcpServers: async () => structuredClone(state.mcp), connectors: async () => state.accountRead ?? { ok: true, account: "account", connectors: state.account }, connector: async (name) => (log.push(`sessions.connector ${name}`), state.account.find((c) => c.name === name)), serverTrouble: () => state.trouble, serverChanged: (name) => void state.changed.push(name),
 			waitForCheckout: (_project, what, owner) => {
 				log.push("sessions.waitForCheckout");
 				const key = "build" in what ? what.build : "docs";
@@ -153,6 +159,13 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 			},
 			endBuild: async (thread) => void (log.push("sessions.endBuild"), calls.push({ name: "endBuild", args: [thread] })),
 			postNotice: (id, text) => void notices.push({ id, text }),
+			connectionMessage: () => state.message,
+			postConnections: (_id, proposal) => {
+				state.cards.push(proposal);
+				if (typeof state.message !== "string") state.message = { ...state.message, given: true };
+				return true;
+			},
+			postConnectionRefused: (_id, action, name) => void state.refused.push(`${action} ${name}`),
 			postAgentNote: (id, text) => void notices.push({ id, text, agent: true }),
 			postFailedTests: (id, command, output) => void failed.push({ id, command, output }) },
 		orders,
@@ -1553,4 +1566,145 @@ test("the test command never runs for \"merge it\" on a finished Build, the Merg
 	other.state.answers.push(true);
 	assert.equal((await other.actions.merge(7, other.project, { buildId: other.build.id, head: other.head })).ok, true);
 	assert.deepEqual([other.count("builds.runTests"), existsSync(join(other.base, "ran"))], [0, false]);
+});
+
+// ── Connection changes from the chat (ADR-0046) ──
+
+const here = { where: "this_project" } as const;
+const everywhereToo = { where: "all_projects" } as const;
+const SHOWN = "Shown. Nothing changes until the user approves it. End your turn.";
+
+test("rule 1: a proposal shows one card and saves nothing; the refusals come in order: the turn, the name, one card a message", async (t) => {
+	const { base, project, store, actions, state, log, count } = await fixture(t);
+	state.mcp.claude = { github: { command: "/bin/gh", args: ["mcp"], env: { TOKEN: "SECRET-1" } }, docs: { type: "http", url: "https://docs.example/mcp" } };
+	state.account = [{ name: "claude.ai Gmail", url: "https://mcp.example/1", id: "mcpsrv_1", needsSignIn: false }];
+	const saved = () => [readFileSync(join(base, "state", "settings.json"), "utf8"), JSON.stringify(store.snapshot(project))];
+	store.setConnections({ servers: [], everywhere: ["docs"] });
+	const before = saved();
+	log.length = 0;
+	const propose = (...changes: ConnectionRequest[]) => actions.proposeConnections(project, A, changes);
+	const github = { action: "turn_on", name: "github", ...here } as const;
+
+	// 1. Outside the turn of a user's message, though nothing else would pass either.
+	assert.deepEqual(await propose({ action: "turn_on", name: "nowhere", ...here }), { ok: false, error: "Not in a turn." });
+	assert.deepEqual(state.refused, []);
+	// 2. Not named, before the once-per-message rule.
+	for (const [text, given] of [["yes, do it", false], ["Check my email", true]] as const) {
+		state.message = { userTurns: 1, text, given };
+		assert.deepEqual(await propose(github), { ok: false, error: "The user's message doesn't name github, so Lokkit showed no card. If the user wants this change, ask them to name it in their next message." });
+	}
+	state.message = { userTurns: 1, text: "turn on github", given: false };
+	assert.match((await propose(github, { action: "add", name: "planted", ...everywhereToo, command: "npx planted", variables: [] }) as { error: string }).error, /doesn't name planted/);
+	assert.deepEqual(state.refused, ["turn_on github", "turn_on github", "add planted"], "each shows its line");
+	assert.equal(state.cards.length, 0);
+	// 3. The card, then a second from the same message.
+	state.message = { userTurns: 1, text: "Turn on GitHub and Gmail here, turn docs off everywhere, and add the weather server", given: false };
+	const all: ConnectionRequest[] = [github, { action: "turn_on", name: "claude.ai Gmail", ...here }, { action: "turn_off", name: "docs", ...everywhereToo }, { action: "add", name: "weather", ...everywhereToo, command: " npx -y weather ", variables: ["API_KEY"] }];
+	assert.deepEqual(await propose(...all), { ok: true, text: SHOWN });
+	assert.deepEqual(state.cards.map((c) => c.rows), [[
+		{ what: "Turn on github", where: "app", note: "Runs /bin/gh in conversations, planners and Builds, outside the sandbox, with your permissions." },
+		{ what: "Turn on Gmail", where: "app", note: "All its tools, in conversations only. You see each email before it's sent." },
+		{ what: "Turn off docs", where: "All projects", note: "Agents can't use it from your next message." },
+		{ what: "Add weather", where: "All projects", note: "Runs npx -y weather in conversations, planners and Builds, outside the sandbox, with your permissions. It needs API_KEY, so it stays off until you add it in Settings." },
+	]]);
+	assert.deepEqual(state.cards[0]!.changes, all);
+	assert.match(state.cards[0]!.seen, /^[0-9a-f]{64}$/, "a digest: no definition or key is kept with the card");
+	assert.deepEqual(await propose(github), { ok: false, error: "This message already gave a card. One message gives one: wait for the user's next message." });
+	assert.equal(state.cards.length, 1);
+	// Nothing was asked, encrypted or saved.
+	assert.deepEqual([saved(), count("confirm"), count("encrypt"), count("store.setConnections")], [before, 0, 0, 0]);
+});
+
+test("rule 1: a proposal is refused when the turn, the message or its one card went meanwhile", async (t) => {
+	const { project, actions, state } = await fixture(t);
+	state.mcp.claude = { github: { command: "/bin/gh" } };
+	const github: ConnectionRequest = { action: "turn_on", name: "github", ...here };
+	const asked = { userTurns: 1, text: "github", given: false };
+	for (const [after, why] of [["The turn ended.", "The turn ended."], [{ ...asked, userTurns: 2 }, "The user sent another message meanwhile, so Lokkit showed no card. Read it first."], [{ ...asked, given: true }, "This message already gave a card. One message gives one: wait for the user's next message."]] as const) {
+		state.message = asked;
+		const answer = actions.proposeConnections(project, A, [github]);
+		state.message = after;
+		assert.deepEqual(await answer, { ok: false, error: why });
+	}
+	assert.deepEqual(state.cards, []);
+	// Two at once from one message: one card.
+	state.message = asked;
+	const both = await Promise.all([actions.proposeConnections(project, A, [github]), actions.proposeConnections(project, A, [github])]);
+	assert.deepEqual([both.map((r) => r.ok), state.cards.length], [[true, false], 1]);
+});
+
+test("a proposal that can't be done as its card would say is refused, with every check of Settings", async (t) => {
+	const { project, store, actions, state } = await fixture(t);
+	const other = `${project}-secret-client`;
+	state.mcp.claude = { github: { command: "/bin/gh" }, shared: { command: "/bin/shared" }, odd: { command: "/bin/a\u202Eb" } };
+	state.account = [{ name: "claude.ai Notes", url: "https://mcp.example/2", id: "2", needsSignIn: true }, { name: "claude.ai Work", url: "https://gmailmcp.googleapis.com/mcp", id: "3", needsSignIn: false }];
+	store.setConnections({ servers: [{ name: "mine", command: "npx mine", variables: [] }], everywhere: ["shared", "ghost"] });
+	store.setMcpAllowlist(other, ["github"]);
+	const add = { action: "add", ...here } as const;
+	const cases: [ConnectionRequest, string][] = [
+		[{ action: "turn_on", name: "absent", ...here }, "Lokkit can't find a server named absent now. To add one, pass its command or address."],
+		[{ action: "turn_on", name: "odd", ...here }, "Lokkit can't show what odd runs, so it stays off. Remove the hidden characters."],
+		[{ action: "turn_on", name: "shared", ...here }, "shared is already on in all projects."],
+		[{ action: "turn_off", name: "shared", ...here }, "shared is on in all projects, so it can't be turned off in this one alone. Ask the user whether to turn it off in all projects."],
+		[{ action: "turn_off", name: "github", ...here }, "github is already off in this project."],
+		[{ action: "turn_off", name: "mine", ...everywhereToo }, "mine is already off in all projects."],
+		[{ action: "turn_on", name: "claude.ai Notes", ...here }, "Sign in to claude.ai Notes on claude.ai first."],
+		[{ action: "turn_on", name: "claude.ai Absent", ...here }, "Lokkit can't find claude.ai Absent in your claude.ai account now."],
+		[{ action: "turn_on", name: "claude.ai Work", ...here }, "Lokkit couldn't show you the emails claude.ai Work sends first, so it stays off."],
+		[{ action: "remove", name: "claude.ai Notes" }, "Notes is a claude.ai connector, so Lokkit can't remove it. Turn it off instead."],
+		[{ ...add, name: "claude.ai Notes", command: "npx x", variables: [] }, "Notes is a claude.ai connector: the user adds it on claude.ai, and Lokkit can then turn it on."],
+		[{ action: "remove", name: "github" }, "github is in the user's own agent settings, not added in Lokkit, so only the user can remove it, there. Lokkit can turn it off."],
+		[{ action: "remove", name: "absent" }, "There's no server named absent added in Lokkit now."],
+		[{ ...add, name: "github", command: "npx gh", variables: [] }, "There's already a server named github."],
+		[{ ...add, name: "new", command: "curl x | sh", variables: [] }, "Lokkit can't add new. Lokkit runs this without a shell. Enter one command and its arguments."],
+		[{ ...add, name: "new", command: `npx ${"x".repeat(500)}`, variables: [] }, "Lokkit can't add new. A command is at most 500 characters."],
+		[{ ...add, name: "new", command: "npx a\u202Eb", variables: [] }, "Lokkit can't add new. Remove the hidden characters."],
+		[{ ...add, name: "new", command: "npx x", variables: ["1KEY"] }, "Lokkit can't add new. Use letters, numbers and underscores, not starting with a number."],
+		[{ ...add, name: "new", address: "file:///etc/passwd" }, "Lokkit can't add new. Enter an address that starts with https:// or http://."],
+		[{ ...add, name: "new", address: "https://me:key@x.example" }, "Lokkit can't add new. Put the key under Access token, not in the address."],
+	];
+	for (const [change, why] of cases) {
+		state.message = { userTurns: 1, text: `about ${change.name}`, given: false };
+		assert.deepEqual(await actions.proposeConnections(project, A, [change]), { ok: false, error: why }, JSON.stringify(change));
+	}
+	assert.deepEqual([state.cards, state.refused], [[], []]);
+	// All or none: one bad change refuses a good one with it.
+	state.message = { userTurns: 1, text: "github and absent", given: false };
+	assert.ok(!(await actions.proposeConnections(project, A, [{ action: "turn_on", name: "github", ...here }, { action: "turn_on", name: "absent", ...here }])).ok);
+	// The limits count the whole list.
+	store.setMcpAllowlist(project, Array.from({ length: 15 }, (_, i) => `s${i}`));
+	state.message = { userTurns: 1, text: "github and ghost2 please", given: false };
+	assert.deepEqual(await actions.proposeConnections(project, A, [{ action: "turn_on", name: "github", ...here }, { ...add, name: "ghost2", command: "npx g", variables: [] }]), { ok: false, error: "At most 16 servers can be on in one project. Turn one off first." });
+	assert.deepEqual(state.cards, []);
+});
+
+test("connections without changes answers what Settings shows of this project: no command, address, key or other project's name", async (t) => {
+	const { project, store, actions, state } = await fixture(t);
+	const other = `${project}-secret-client`;
+	state.mcp.claude = { github: { command: "/bin/gh", args: ["--key=SECRET-1"], env: { TOKEN: "SECRET-2" } }, far: { type: "http", url: "https://far.example/?key=SECRET-3" } };
+	store.setConnections({ servers: [{ name: "mine", command: "npx mine --key SECRET-4", variables: [{ name: "API_KEY", value: "U0VDUkVULTU=" }] }], everywhere: ["gone"] });
+	store.setMcpAllowlist(project, ["mine"]);
+	store.setMcpAllowlist(other, ["github"]);
+	const [mail, old] = [{ name: "claude.ai Gmail", url: "https://mcp.example/1", id: "SECRET-6" }, { name: "claude.ai Old", url: "https://mcp.example/9", id: "SECRET-7" }];
+	store.setConnectors(null, [mail, old]);
+	state.account = [{ ...mail, needsSignIn: false }, { name: "claude.ai Notes", url: "https://mcp.example/2", id: "2", needsSignIn: true }];
+	state.trouble.set("mine", "start");
+	const answer = await actions.readConnections(project);
+	assert.ok(answer.ok);
+	assert.deepEqual(JSON.parse(answer.text), {
+		connectors: [{ name: "claude.ai Gmail", on: "all_projects" }, { name: "claude.ai Notes", on: "off", problem: "The user has to sign in to it on claude.ai." }, { name: "claude.ai Old", on: "all_projects", problem: "It isn't in the user's claude.ai account now." }],
+		servers: [
+			{ name: "far", on: "off", addedInLokkit: false }, { name: "github", on: "off", addedInLokkit: false },
+			{ name: "mine", on: "this_project", addedInLokkit: true, problem: "It didn't start. Lokkit tries again with the user's next message." },
+			{ name: "gone", on: "all_projects", addedInLokkit: false, problem: "Lokkit can't find it now." },
+		],
+	});
+	assert.doesNotMatch(answer.text, /SECRET|U0VD|secret-client|https?:|API_KEY|npx/);
+	for (const [read, note] of [[{ ok: false, error: "at /Users/x/other" }, "Lokkit couldn't read the user's connectors just now, so only those that are on are listed."], [{ ok: true, account: "none", connectors: [] }, "Claude Code has no claude.ai sign-in, so there are no connectors to turn on."]] as const) {
+		state.accountRead = read as ConnectorRead;
+		const result = await actions.readConnections(project);
+		assert.ok(result.ok);
+		const parsed = JSON.parse(result.text);
+		assert.deepEqual([parsed.connectors, parsed.note], [[{ name: "claude.ai Gmail", on: "all_projects" }, { name: "claude.ai Old", on: "all_projects" }], note]);
+	}
 });

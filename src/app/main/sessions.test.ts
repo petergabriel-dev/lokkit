@@ -3707,3 +3707,77 @@ test("Orders T15: what orders.ts reads: liveSessions gives a planner's status (w
 	assert.equal(sessions.orderWake(home.session.id, ORDER_PLAN_READY, ORDER_PLAN_NOTICE), true);
 	assert.equal(last(home.session.id).sent.at(-1), ORDER_PLAN_READY);
 });
+
+// ── Connection changes from the chat (ADR-0046) ──
+
+const ROWS = [{ what: "Turn on github", where: "app", note: "Runs gh" }];
+const PROPOSAL = { changes: [{ action: "turn_on" as const, name: "github", where: "this_project" as const }], rows: ROWS, seen: "digest" };
+
+test("rule 1: a connection change comes only from the turn of a user's message to a conversation, and one message gives one card", async (t) => {
+	const { dir, sessions, last, events } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	const turn = "Lokkit takes a change to the connections only in the turn of the user's message.";
+	last(id).emit({ type: "status", status: "working" });
+	assert.equal(sessions.connectionMessage(id), "This conversation has no message from the user yet, so there's no change to propose.");
+	last(id).emit({ type: "status", status: "idle" });
+	sessions.send(1, id, "Turn on github");
+	assert.equal(sessions.connectionMessage(id), turn, "sent, but its turn hasn't started");
+	last(id).emit({ type: "status", status: "working" });
+	assert.deepEqual(sessions.connectionMessage(id), { userTurns: 1, text: "Turn on github", given: false });
+	// An order from the same message leaves the card free, and the other way round.
+	sessions.markOrder(id);
+	assert.deepEqual(sessions.connectionMessage(id), { userTurns: 1, text: "Turn on github", given: false });
+	assert.ok(sessions.postConnections(id, PROPOSAL));
+	assert.deepEqual(sessions.connectionMessage(id), { userTurns: 1, text: "Turn on github", given: true });
+	const cards = () => (events.get(id) ?? []).filter((e) => e.type === "connections");
+	assert.equal(cards().length, 1);
+	assert.deepEqual({ ...cards()[0], id: "" }, { type: "connections", id: "", changes: ROWS }, "the page gets the rows, never what is stored");
+	last(id).emit({ type: "status", status: "idle" });
+	// The mark goes with a switch of agent.
+	assert.ok((await sessions.switchSession(1, id, { cli: "codex" })).ok);
+	last(id).emit({ type: "status", status: "working" });
+	assert.equal((sessions.connectionMessage(id) as { given: boolean }).given, true);
+	last(id).emit({ type: "status", status: "idle" });
+	// A turn Lokkit started never counts, though the user's last message named it.
+	assert.deepEqual(sessions.whatNow(1, id), { ok: true, asked: true });
+	last(id).emit({ type: "status", status: "working" });
+	assert.equal(sessions.connectionMessage(id), "Lokkit started this turn, so it takes no change to the connections. Wait for the user's next message.");
+	last(id).emit({ type: "status", status: "idle" });
+	sessions.send(1, id, "And Gmail");
+	last(id).emit({ type: "status", status: "working" });
+	assert.deepEqual(sessions.connectionMessage(id), { userTurns: 2, text: "And Gmail", given: false });
+	// A planner and a Build never propose one.
+	const only = "Only a conversation can propose a change to the connections.";
+	const plan = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }));
+	assert.ok(plan.ok);
+	sessions.send(1, plan.session.id, "Turn on github");
+	last(plan.session.id).emit({ type: "status", status: "working" });
+	assert.equal(sessions.connectionMessage(plan.session.id), only);
+	const build = target(dir);
+	assert.ok((await sessions.startBuild(1, PROJECT, build, "start")).ok);
+	last(build.thread).emit({ type: "status", status: "working" });
+	assert.equal(sessions.connectionMessage(build.thread), only);
+	await sessions.close(1, id);
+	assert.equal(sessions.connectionMessage(id), only, "a closed conversation isn't held");
+	assert.equal(sessions.postConnections(id, PROPOSAL), false);
+});
+
+test("D3: a refused change shows one line, not one for each try", async (t) => {
+	const { sessions, last, events } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	const lines = () => (events.get(id) ?? []).flatMap((e) => e.type === "connectionsRefused" ? [`${e.action} ${e.name}`] : []);
+	sessions.send(1, id, "Read my email");
+	last(id).emit({ type: "status", status: "working" });
+	sessions.postConnectionRefused(id, "add", "weather");
+	sessions.postConnectionRefused(id, "add", "weather");
+	assert.deepEqual(lines(), ["add weather"]);
+	last(id).emit({ type: "status", status: "idle" });
+	sessions.send(1, id, "yes, do it");
+	last(id).emit({ type: "status", status: "working" });
+	sessions.postConnectionRefused(id, "add", "weather");
+	assert.deepEqual(lines(), ["add weather", "add weather"], "a new message's refusal shows");
+});

@@ -11,7 +11,7 @@ import { TOOL_NAMES, TOOLS } from "../../mcp/tools.ts";
 import { ALL_DONE, Builds } from "./builds.ts";
 import { Git } from "./git.ts";
 import { worktreesRoot, type Mode, type SessionResult } from "./policy.ts";
-import { callTool, handlers, MAX_EDITS, NOT_OWN_WORKER, OTHER_CONVERSATION, WORK_CAP, WORK_TEXT, type LiveConversation, type OrderSink, type PlanSink, type ProposalSink, type ToolResult, type ToolSession, type WorkSink } from "./tools.ts";
+import { callTool, handlers, MAX_EDITS, NOT_OWN_WORKER, OTHER_CONVERSATION, WORK_CAP, WORK_TEXT, type ConnectionSink, type LiveConversation, type OrderSink, type PlanSink, type ProposalSink, type ToolResult, type ToolSession, type WorkSink } from "./tools.ts";
 import type { ProposalContext } from "./proposals.ts";
 import { MAX_PLAN_CHANGE_PROPOSAL, PLAN_CHANGE_WAITING, Store, StoreError } from "./store.ts";
 
@@ -39,10 +39,10 @@ const error = (result: ToolResult) => {
 	return result.content[0]!.text;
 };
 
-test("invariant 1: agents get exactly these twenty-five tools, each with a handler, and none that discards, switches or commits; only approve_build and merge_build approve or merge, on the user's order", () => {
-	assert.deepEqual([...TOOL_NAMES].sort(), ["add_notes", "approve_build", "changes_done", "check_plan", "claim_checkout", "clear_plan", "diff_plans", "docs_check", "get_build", "get_notes", "get_plan", "get_work", "list_plans",
+test("invariant 1: agents get exactly these twenty-six tools, each with a handler, and none that discards, switches or commits; only approve_build and merge_build approve or merge, on the user's order", () => {
+	assert.deepEqual([...TOOL_NAMES].sort(), ["add_notes", "approve_build", "changes_done", "check_plan", "claim_checkout", "clear_plan", "connections", "diff_plans", "docs_check", "get_build", "get_notes", "get_plan", "get_work", "list_plans",
 		"merge_build", "needs_user", "propose", "propose_plan_change", "read_conversation", "request_build", "restore_plan", "save_plan", "start_plan", "stop_order", "take_order", "task_done"]);
-	assert.equal(TOOL_NAMES.length, 25);
+	assert.equal(TOOL_NAMES.length, 26);
 	assert.deepEqual(Object.keys(handlers).sort(), [...TOOL_NAMES].sort());
 	for (const tool of TOOLS) {
 		// M9a: start_plan is the one tool that starts anything, and only a Plan from its own Home (tested below).
@@ -55,10 +55,10 @@ test("invariant 1: agents get exactly these twenty-five tools, each with a handl
 	}
 	const props = (name: string) => Object.keys(TOOLS.find((tool) => tool.name === name)!.inputSchema.properties).sort();
 	assert.deepEqual([props("request_build"), props("get_build"), props("task_done"), props("changes_done"), props("needs_user"), props("propose_plan_change"), props("propose"), props("start_plan"), props("get_work"), props("read_conversation"),
-		props("take_order"), props("approve_build"), props("merge_build"), props("stop_order")],
+		props("take_order"), props("approve_build"), props("merge_build"), props("stop_order"), props("connections")],
 		[["cli", "effort", "model", "plan"], [], ["summary", "task"], ["summary"], ["reason"], ["proposal", "reason"], ["ui"], ["cli", "effort", "model"], ["plan"], ["offset", "row", "thread"],
-			["plan", "planner", "what"], ["plan"], ["checked", "note", "plan", "tests"], ["plan", "planner", "reason", "why"]]);
-	for (const name of ["take_order", "approve_build", "merge_build", "stop_order"]) assert.match(TOOLS.find((tool) => tool.name === name)!.description, /^Conversations only\./, name);
+			["plan", "planner", "what"], ["plan"], ["checked", "note", "plan", "tests"], ["plan", "planner", "reason", "why"], ["changes"]]);
+	for (const name of ["take_order", "approve_build", "merge_build", "stop_order", "connections"]) assert.match(TOOLS.find((tool) => tool.name === name)!.description, /^Conversations only\./, name);
 });
 
 test("invariant 1: no tool call can make a plan active or completed, or change another thread's plan", async (t) => {
@@ -705,7 +705,7 @@ test("M9a T10: no tool handler changes a default: only the window's settings:def
 	const source = readFileSync(fileURLToPath(new URL("./tools.ts", import.meta.url)), "utf8");
 	assert.doesNotMatch(source, /setDefaults?\(/);
 	// Settings (ADR-0043): no tool reaches any of its setters.
-	assert.doesNotMatch(source, /setSetupCommand|setTestCommand|setMcpAllowlist|setConnection|setConnector|saveServer|removeServer|setAppSetting|settings:/);
+	assert.doesNotMatch(source, /setSetupCommand|setTestCommand|setMcpAllowlist|setConnection|setConnector|connections\.(?!read\(|propose\()|saveServer|removeServer|setAppSetting|settings:/);
 	const api = readFileSync(fileURLToPath(new URL("./api.ts", import.meta.url)), "utf8");
 	assert.equal(api.match(/store\.setDefaults?\(/g)?.join(), "store.setDefault(,store.setDefaults(");
 	assert.ok(api.indexOf("store.setDefault(") > api.indexOf('window("session:plan-handoff"'));
@@ -1203,4 +1203,39 @@ test("Orders T9: get_work lists the conversation's orders, and a plan's detail a
 	store.discardBuild(project, build.id);
 	const ended = json(await work(A)).orders[0];
 	assert.deepEqual([ended.state, ended.reason], ["stopped", "You discarded the Build"]);
+});
+
+// --- connections (ADR-0046) -------------------------------------------------------------------------
+
+test("rule 1: connections is refused in Plan and Build, checks every argument before its sink, and reaches only the sink's read and propose, for the calling session", async (t) => {
+	const { store, project } = setup(t);
+	const calls: unknown[][] = [];
+	const sink: ConnectionSink = {
+		read: async (...args) => (calls.push(["read", ...args]), { ok: true, text: "the list" }),
+		propose: async (...args) => (calls.push(["propose", ...args]), { ok: false, error: "not named" }),
+	};
+	const call = (args: unknown, mode: Mode = "home", given: ConnectionSink | undefined = sink) =>
+		callTool(store, { id: A, project, mode, cwd: project }, "connections", args, undefined, undefined, undefined, undefined, undefined, undefined, undefined, given);
+	const on = { action: "turn_on", name: "github", where: "this_project" };
+	for (const mode of ["plan", "build"] as const) {
+		for (const args of [{}, { changes: [on] }]) assert.equal(error(await call(args, mode)), `connections is for conversations only. This is a ${mode} session.`);
+	}
+	assert.equal(error(await callTool(store, { id: A, project, mode: "home", cwd: project }, "connections", {})), "Lokkit can't reach the connections now.");
+	const refusals: [unknown, string | RegExp][] = [
+		[{ session: B }, /^Unknown argument: session\./],
+		[{ changes: [] }, "changes must be a list of 1 to 8 changes."],
+		[{ changes: Array(9).fill(on) }, "changes must be a list of 1 to 8 changes."],
+		[{ changes: [{ ...on, name: "../x" }] }, /^Change 1: name must be/],
+		[{ changes: [{ ...on, where: "/other/project" }] }, 'Change 1: where must be "this_project" or "all_projects".'],
+		[{ changes: [{ action: "add", name: "weather", where: "this_project", command: "npx weather", variables: [{ name: "KEY", value: "secret" }] }] }, "Change 1: variables must be a list of at most 32 names."],
+	];
+	for (const [args, message] of refusals) {
+		const text = error(await call(args));
+		if (typeof message === "string") assert.equal(text, message);
+		else assert.match(text, message);
+	}
+	assert.deepEqual(calls, [], "a refused argument reaches nothing");
+	assert.equal((await call({})).content[0]!.text, "the list");
+	assert.equal(error(await call({ changes: [on] })), "not named");
+	assert.deepEqual(calls, [["read", A], ["propose", A, [on]]]);
 });

@@ -18,7 +18,7 @@ import {
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, summaryLine, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
 	skillsConfirmation, commandConfirmation, type CommandListResult, type CommandRunResult, type Confirmation, type MessagePart, type SendResult, type StartParts,
-	type AddedServer, type OpenServer, type ServerTrouble, type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Connector, type ConnectorRead, type ListedConnector, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
+	type AddedServer, type OpenServer, type ServerTrouble, type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type ConnectionAction, type ConnectionChange, type ConnectionRequest, type Connector, type ConnectorRead, type ListedConnector, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
 } from "./policy.ts";
 import type { PlannerKind } from "./notify.ts";
 import type { ModelLists, ProposalContext } from "./proposals.ts";
@@ -118,6 +118,12 @@ export interface SessionEvents {
 	 */
 	idle?(owner: number, project: string, id: string, mode: Mode): void;
 }
+
+/** The user message a connection change would come from (ADR-0046). `given`: it already gave a card. */
+export interface ConnectionMessage { userTurns: number; text: string; given: boolean }
+
+/** A connection change waiting on its card: what the user approves, and a digest of what it was worked out from. */
+export interface ConnectionProposal { changes: ConnectionRequest[]; rows: ConnectionChange[]; seen: string }
 
 /** Orders (ADR-0042): the user message an order would come from, read with no await before markOrder. */
 export interface OrderMessage {
@@ -302,6 +308,12 @@ interface Session {
 	/** Orders: the current user message's objects, readable text, one-line words and the planner it started. Never saved. */
 	named: { kind: ObjectKind; id: string }[];
 	messageText: string;
+	/** ADR-0046: the user message (by userTurns) that last gave a connection card; -1 for none. Counted apart from orderTurn. */
+	connectionTurn: number;
+	/** The last refused change shown, by its message, so a second try shows no second line. */
+	connectionRefused: string;
+	/** The connection change on the open card. Held here only: a page and the log get its words. */
+	proposed: (ConnectionProposal & { id: string }) | undefined;
 	said: string;
 	handedTo: string | undefined;
 	/** Orders: resumed with no message, so its first idle is "ready" (SessionEvents.idle). */
@@ -761,6 +773,7 @@ export class Sessions {
 		next.orderTurn = session.orderTurn;
 		next.named = session.named;
 		next.messageText = session.messageText;
+		next.connectionTurn = session.connectionTurn;
 		next.said = session.said;
 		next.handedTo = session.handedTo;
 		if (target.model !== undefined) {
@@ -1191,6 +1204,41 @@ export class Sessions {
 	markOrder(id: string): void {
 		const s = this.#sessions.get(id);
 		if (s) s.orderTurn = s.userTurns;
+	}
+
+	// ── Connection changes from the chat (ADR-0046) ──
+
+	/**
+	 * The user message a connection change would come from, or why there is none: a live conversation in its turn, after
+	 * a message the user sent in the window, in a turn Lokkit didn't start. Synchronous, as orderMessage.
+	 */
+	connectionMessage(id: string): ConnectionMessage | string {
+		const s = this.#sessions.get(id);
+		if (!s || s.mode !== "home") return "Only a conversation can propose a change to the connections.";
+		if (!s.driver || s.ended || !this.#inTurn(s)) return "Lokkit takes a change to the connections only in the turn of the user's message.";
+		if (s.userTurns === 0) return "This conversation has no message from the user yet, so there's no change to propose.";
+		if (s.lokkitTurn === s.userTurns) return "Lokkit started this turn, so it takes no change to the connections. Wait for the user's next message.";
+		return { userTurns: s.userTurns, text: s.messageText, given: s.connectionTurn === s.userTurns };
+	}
+
+	/** Logs, then shows, the card for a change actions.ts has checked, and marks its message. It changes no setting (rule 1). */
+	postConnections(id: string, proposal: ConnectionProposal): boolean {
+		const s = this.#sessions.get(id);
+		const event = chatEvent({ type: "connections", id: `connections-${randomUUID()}`, changes: proposal.rows });
+		if (!s || event?.type !== "connections") return false;
+		s.connectionTurn = s.userTurns;
+		s.proposed = { ...proposal, id: event.id };
+		this.#deliver(s, event);
+		return true;
+	}
+
+	/** The line for a change the user's message didn't name (D3): once for the same one. */
+	postConnectionRefused(id: string, action: ConnectionAction, name: string): void {
+		const s = this.#sessions.get(id);
+		const line = `${s?.userTurns} ${action} ${name}`;
+		if (!s || s.connectionRefused === line) return;
+		s.connectionRefused = line;
+		this.#post(id, { type: "connectionsRefused", id: `connections-${randomUUID()}`, action, name });
 	}
 
 	/** Lokkit's notice in a held session's chat: logged, capped and plain, as every event. Nothing when it isn't held. */
@@ -2124,6 +2172,8 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 		case "email":
 			emails.set(event.id, "waiting");
 			break;
+		case "connections":
+		case "connectionsRefused":
 		case "user":
 		case "notice":
 		case "proposal":
@@ -2136,7 +2186,7 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, named: [], messageText: "", said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: false };
+	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, named: [], messageText: "", connectionTurn: -1, connectionRefused: "", proposed: undefined, said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: false };
 }
 
 /**

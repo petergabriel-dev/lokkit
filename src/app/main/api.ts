@@ -407,6 +407,10 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					},
 					end: (id, input) => ordering.end(session.project, id, input),
 					list: (id) => ordering.list(session.project, id),
+				}, {
+					// connections' sink (ADR-0046), for the calling session's own project: a read, and one card that saves nothing.
+					read: () => actions.readConnections(session.project),
+					propose: (id, changes) => actions.proposeConnections(session.project, id, changes),
 				}),
 			});
 			// Before any window: a session started without the channel would have tools that can't save.

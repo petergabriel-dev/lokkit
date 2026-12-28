@@ -13,6 +13,7 @@
 // ADR-0042: the one other way to start or merge a Build is the user's order. `approveOrdered` and `mergeOrdered` run
 // only for an open order the user's own message gave (orders.ts), with no dialog: the order is the user's yes. Each
 // checks the order is still open just before `builds.start` or `builds.merge`, which re-run every check of their own.
+import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { applyInit, planInit, type InitPlan } from "../../docs/docs.ts";
 import { SPOKE_FILES } from "../../docs/format.ts";
@@ -20,8 +21,8 @@ import type { Builds } from "./builds.ts";
 import type { Git } from "./git.ts";
 import { mergedNotice, startedNotice, type Orders } from "./orders.ts";
 import {
-	approveConfirmation, connectorError, discardConfirmation, docsInitConfirmation, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, serverViews, setupConfirmation, shownError, showsEmail, testConfirmation,
-	type AddedServer, type Cli, type ConnectionResult, type ConnectionScope, type Connector, type ConnectorRow, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult,
+	approveConfirmation, connectionChange, connectorError, discardConfirmation, docsInitConfirmation, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, seen as visible, serverViews, setupConfirmation, shownError, shownName, showsEmail, testConfirmation, unnamedChange,
+	type AddedServer, type Cli, type ConnectionChange, type ConnectionRequest, type ConnectionResult, type ConnectionScope, type Connector, type ConnectorRow, type ListedConnector, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult,
 	type ActionResult, type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DocsInitResult, type DiscardResult, type DismissResult, type MergeResult, type ReviewResult,
 	type RevisionResult, type SessionResult, type SetupCommandResult, type TestCommandResult,
 } from "./policy.ts";
@@ -32,7 +33,7 @@ export interface ActionsOptions {
 	store: Store;
 	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard"
 		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
-	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "connector" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests">;
+	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests">;
 	/** ADR-0042: what's in flight, and stopping an order with its notice. */
 	orders: Pick<Orders, "fly" | "landed" | "acted" | "stop" | "testing" | "tested">;
 	/** Docs setup's reads, and its one commit. */
@@ -91,6 +92,111 @@ function tooMany({ lists, everywhere }: Lists): Refusal | undefined {
 /** A server's whole definition as Lokkit reads it, arguments and all: compared around the dialog, and never shown, logged or sent on. */
 const definition = ({ servers, found }: Now, name: string): unknown =>
 	servers.find((s) => s.name === name) ?? [Object.hasOwn(found.claude, name) ? found.claude[name] : null, found.codex.filter((s) => s.name === name)];
+
+type ConnectorLists = ReturnType<Store["connectorLists"]>;
+const connectorsOf = ({ lists }: ConnectorLists, project: string): readonly Connector[] => lists.find((l) => l.path === project)?.connectors ?? [];
+/** The same lists as names, for places. */
+const connectorNames = ({ everywhere, lists }: ConnectorLists): Lists => ({ everywhere: everywhere.map((c) => c.name), lists: lists.map((l) => ({ path: l.path, names: l.connectors.map((c) => c.name) })) });
+
+/**
+ * The connectors' lists with one off, on in one project, or on in all; or why not. Its address and id are the server's own,
+ * from its last list of the account (`listed`); one already on here keeps those it has, so it can be narrowed when the
+ * account no longer lists it.
+ */
+function placedConnector({ everywhere, lists }: ConnectorLists, project: string, name: string, scope: ConnectionScope, listed: ListedConnector | undefined): Refusal | ConnectorLists {
+	const own = connectorsOf({ everywhere, lists }, project);
+	const forAll = everywhere.find((c) => c.name === name);
+	const here = scope === "all" ? forAll : forAll ?? own.find((c) => c.name === name);
+	if (scope !== "off" && !here && listed?.needsSignIn !== false) {
+		return { error: listed ? `Sign in to ${name} on claude.ai first.` : `Lokkit can't find ${name} in your claude.ai account now.` };
+	}
+	const connector = here ?? (listed && { name, url: listed.url, id: listed.id });
+	const error = connector && scope !== "off" ? connectorError(connector) : undefined;
+	if (error !== undefined) return { error };
+	const without = (list: readonly Connector[]) => list.filter((c) => c.name !== name);
+	const mine = scope === "one" ? [...without(own), connector!] : scope === "off" ? without(own) : [...own];
+	const all = scope === "all" ? [...without(everywhere), connector!] : without(everywhere);
+	const full = mine.length > MAX_CONNECTORS ? "in one project" : all.length > MAX_CONNECTORS ? "for all projects" : undefined;
+	if (full) return { error: `At most ${MAX_CONNECTORS} connectors can be on ${full}. Turn one off first.` };
+	return { everywhere: all, lists: [{ path: project, connectors: mine }, ...lists.filter((l) => l.path !== project)] };
+}
+
+/** What a proposed change would save, and its card's rows. */
+interface Planned { rows: ConnectionChange[]; servers: Now; connectors: ConnectorLists; seen: string }
+
+/**
+ * A proposed list of changes worked out, one after the other, from what is saved now: all of it, or why one can't be done.
+ * Pure. Each row says all that its change does: one that would do more, less or nothing is refused.
+ */
+function planned(project: string, changes: readonly ConnectionRequest[], now: Now, connectorsNow: ConnectorLists, listed: ReadonlyMap<string, ListedConnector | undefined>): Refusal | Planned {
+	let servers = now;
+	let connectors = connectorsNow;
+	const rows: ConnectionChange[] = [];
+	const seen: unknown[] = [];
+	for (const change of changes) {
+		const { action, name } = change;
+		const shown = shownName(name);
+		const isConnector = isConnectorName(name);
+		const all = action === "remove" || change.where === "all_projects";
+		const scope = all ? "all" : "one";
+		const on = places(isConnector ? connectorNames(connectorsNow) : now, name);
+		let view: McpServerView | undefined;
+		if (action === "turn_on") {
+			if (on === "all" || (!all && on.includes(project))) return { error: `${shown} is already on ${on === "all" ? "in all projects" : "in this project"}.` };
+			if (isConnector) {
+				const next = placedConnector(connectors, project, name, scope, listed.get(name));
+				if ("error" in next) return next;
+				connectors = next;
+			} else {
+				view = now.views.find((v) => v.name === name);
+				if (!view) return { error: `Lokkit can't find a server named ${name} now. To add one, pass its command or address.` };
+				const hidden = shownError(view.command, "A command");
+				if (hidden) return { error: `Lokkit can't show what ${name} runs, so it stays off. ${hidden}` };
+				servers = placed(servers, project, name, scope);
+			}
+		} else if (action === "turn_off") {
+			if (!all && on === "all") return { error: `${shown} is on in all projects, so it can't be turned off in this one alone. Ask the user whether to turn it off in all projects.` };
+			if (all ? on.length === 0 : !on.includes(project)) return { error: `${shown} is already off ${all ? "in all projects" : "in this project"}.` };
+			// In all projects means each project's own list too: the switch in Settings would leave those on.
+			if (isConnector) {
+				const without = (list: readonly Connector[]) => list.filter((c) => c.name !== name);
+				connectors = all ? { everywhere: without(connectors.everywhere), lists: connectors.lists.map((l) => ({ ...l, connectors: without(l.connectors) })) } : placedConnector(connectors, project, name, "off", undefined) as ConnectorLists;
+			} else servers = all ? renamedIn(servers, name) : placed(servers, project, name, "off");
+		} else if (isConnector) {
+			return { error: action === "add" ? `${shown} is a claude.ai connector: the user adds it on claude.ai, and Lokkit can then turn it on.` : `${shown} is a claude.ai connector, so Lokkit can't remove it. Turn it off instead.` };
+		} else if (action === "add") {
+			const input = { name, was: null, scope, ..."address" in change ? { url: change.address, token: "" } : { command: change.command, variables: change.variables.map((v) => ({ name: v, value: "" })) } } as const;
+			const bad = serverInputError(input);
+			if (bad) return { error: `Lokkit can't add ${name}. ${bad.error}` };
+			if (now.views.some((v) => v.name === name)) return { error: `There's already a server named ${name}.` };
+			if (servers.servers.length >= MAX_ADDED_SERVERS) return { error: `At most ${MAX_ADDED_SERVERS} servers can be added in Lokkit. Remove one first.` };
+			const address = "url" in input ? serverAddress(input.url, false) : undefined;
+			if (address && "error" in address) return { error: address.error };
+			const server: AddedServer = address ? { name, url: address.url } : { name, command: (input as { command: string }).command.trim(), variables: [...(input as { variables: { name: string; value: string }[] }).variables] };
+			view = serverViews({}, [], [server])[0]!;
+			// Nowhere first: a list may still name a server that is gone, and the row says only where this one is turned on.
+			servers = { ...renamedIn(servers, name), servers: [...servers.servers, server] };
+			// One that needs a key is added and stays off: the user types its value in Settings (D4).
+			if ("url" in server || !server.variables.length) servers = placed(servers, project, name, scope);
+		} else {
+			if (!now.servers.some((s) => s.name === name)) {
+				return { error: now.views.some((v) => v.name === name) ? `${name} is in the user's own agent settings, not added in Lokkit, so only the user can remove it, there. Lokkit can turn it off.` : `There's no server named ${name} added in Lokkit now.` };
+			}
+			servers = renamedIn({ ...servers, servers: servers.servers.filter((s) => s.name !== name) }, name);
+		}
+		const full = tooMany(servers);
+		if (full) return full;
+		rows.push(connectionChange(change, all ? "All projects" : visible(basename(project)), view));
+		const account = listed.get(name);
+		seen.push([on, isConnector ? [account && [account.url, account.id], connectorsNow.everywhere.filter((c) => c.name === name), connectorsNow.lists.flatMap((l) => l.connectors.filter((c) => c.name === name))] : definition(now, name)]);
+	}
+	return { rows, servers, connectors, seen: createHash("sha256").update(JSON.stringify([rows, seen])).digest("hex") };
+}
+
+/** Settings' words for where something is on, and what is wrong with it, as the connections tool answers them. */
+const ON = { off: "off", one: "this_project", all: "all_projects" } as const;
+const SERVER_PROBLEM = { start: "It didn't start. Lokkit tries again with the user's next message.", key: "Lokkit can't read its key. The user can enter it again in Settings." } as const;
+const ONE_CARD = "This message already gave a card. One message gives one: wait for the user's next message.";
 
 export class BuildActions {
 	readonly #o: ActionsOptions;
@@ -524,8 +630,7 @@ export class BuildActions {
 
 	/** Each connector that is on somewhere, seen from one project: its name and where, never its address or id. */
 	#connectorRows(project: string): ConnectorRow[] {
-		const { everywhere, lists } = this.#o.store.connectorLists();
-		const now: Lists = { everywhere: everywhere.map((c) => c.name), lists: lists.map((l) => ({ path: l.path, names: l.connectors.map((c) => c.name) })) };
+		const now = connectorNames(this.#o.store.connectorLists());
 		return [...new Set([...now.everywhere, ...now.lists.flatMap((l) => l.names)])].sort().map((name) => {
 			const on = places(now, name);
 			return {
@@ -535,32 +640,66 @@ export class BuildActions {
 		});
 	}
 
-	/**
-	 * One connector's switch. No choice asks (settings README §5): it runs in conversations only. Its address and id are the
-	 * server's own, from its last list of the account; one already on here keeps those it has, so it can be narrowed when the
-	 * account no longer lists it.
-	 */
+	/** One connector's switch. No choice asks (settings README §5): it runs in conversations only. */
 	async #setConnector(project: string, name: string, scope: ConnectionScope): Promise<ConnectionResult> {
 		const { store, sessions } = this.#o;
 		const listed = scope === "off" ? undefined : await sessions.connector(name);
-		const { everywhere, lists } = store.connectorLists();
-		const own = lists.find((l) => l.path === project)?.connectors ?? [];
-		const forAll = everywhere.find((c) => c.name === name);
-		const here = scope === "all" ? forAll : forAll ?? own.find((c) => c.name === name);
-		if (scope !== "off" && !here && listed?.needsSignIn !== false) {
-			return { ok: false, error: listed ? `Sign in to ${name} on claude.ai first.` : `Lokkit can't find ${name} in your claude.ai account now.` };
-		}
-		const connector = here ?? (listed && { name, url: listed.url, id: listed.id });
-		const error = connector && scope !== "off" ? connectorError(connector) : undefined;
-		if (error !== undefined) return { ok: false, error };
-		const without = (list: readonly Connector[]) => list.filter((c) => c.name !== name);
-		const next = { own: scope === "one" ? [...without(own), connector!] : scope === "off" ? without(own) : own, everywhere: scope === "all" ? [...without(everywhere), connector!] : without(everywhere) };
-		const full = next.own.length > MAX_CONNECTORS ? "in one project" : next.everywhere.length > MAX_CONNECTORS ? "for all projects" : undefined;
-		if (full) return { ok: false, error: `At most ${MAX_CONNECTORS} connectors can be on ${full}. Turn one off first.` };
+		const next = placedConnector(store.connectorLists(), project, name, scope, listed);
+		if ("error" in next) return { ok: false, ...next };
 		// Its own list first: stopped half way, it is where it already was, or nowhere.
-		store.setConnectors(project, next.own);
+		store.setConnectors(project, [...connectorsOf(next, project)]);
 		store.setConnectors(null, next.everywhere);
 		return { ok: true, scope };
+	}
+
+	/**
+	 * What the connections tool answers without arguments (ADR-0046): what Settings shows of this project, in the words
+	 * the tool takes. Never a command or an address, which can hold a key, and never another project's name.
+	 */
+	async readConnections(project: string): Promise<OrderedResult> {
+		const [account, read] = await Promise.all([this.#o.sessions.connectors(), this.connections(project)]);
+		if (!read.ok) return read;
+		const listed = account.ok ? account.connectors : [];
+		const names = [...new Set([...listed, ...read.connectors].map((c) => c.name))].sort();
+		const connectors = names.map((name) => {
+			const mine = listed.find((c) => c.name === name);
+			const problem = mine ? mine.needsSignIn && "The user has to sign in to it on claude.ai." : account.ok && account.account === "account" && "It isn't in the user's claude.ai account now.";
+			return { name, on: ON[read.connectors.find((c) => c.name === name)?.scope ?? "off"], ...(problem ? { problem } : {}) };
+		});
+		const servers = read.servers.map(({ name, scope, own, gone, trouble }) => {
+			const problem = gone ? "Lokkit can't find it now." : trouble && SERVER_PROBLEM[trouble];
+			return { name, on: ON[scope], addedInLokkit: own !== undefined, ...(problem ? { problem } : {}) };
+		});
+		const note = !account.ok ? "Lokkit couldn't read the user's connectors just now, so only those that are on are listed." : account.account !== "account" ? "Claude Code has no claude.ai sign-in, so there are no connectors to turn on." : undefined;
+		return { ok: true, text: JSON.stringify({ connectors, servers, ...(note ? { note } : {}) }, null, 2) };
+	}
+
+	/**
+	 * The connections tool's proposal (rule 1): checked, then shown as one card for the user's click. It saves nothing. The
+	 * turn and the message are checked again after the reads, with nothing between that check and the mark.
+	 */
+	proposeConnections(project: string, id: string, changes: ConnectionRequest[]): Promise<OrderedResult> {
+		return answer<OrderedResult>(async () => {
+			const { store, sessions } = this.#o;
+			const asked = sessions.connectionMessage(id);
+			if (typeof asked === "string") return { ok: false, error: asked };
+			const missing = unnamedChange(asked.text, changes);
+			if (missing) {
+				sessions.postConnectionRefused(id, missing.action, missing.name);
+				return { ok: false, error: `The user's message doesn't name ${shownName(missing.name)}, so Lokkit showed no card. If the user wants this change, ask them to name it in their next message.` };
+			}
+			if (asked.given) return { ok: false, error: ONE_CARD };
+			const listed = new Map<string, ListedConnector | undefined>();
+			for (const { action, name } of changes) if (action === "turn_on" && isConnectorName(name)) listed.set(name, await sessions.connector(name));
+			const plan = planned(project, changes, this.#now(await sessions.userMcpServers()), store.connectorLists(), listed);
+			if ("error" in plan) return { ok: false, error: plan.error };
+			const still = sessions.connectionMessage(id);
+			if (typeof still === "string") return { ok: false, error: still };
+			if (still.userTurns !== asked.userTurns) return { ok: false, error: "The user sent another message meanwhile, so Lokkit showed no card. Read it first." };
+			if (still.given) return { ok: false, error: ONE_CARD };
+			if (!sessions.postConnections(id, { changes, rows: plan.rows, seen: plan.seen })) return { ok: false, error: "Lokkit couldn't show that card." };
+			return { ok: true, text: "Shown. Nothing changes until the user approves it. End your turn." };
+		});
 	}
 
 	/** One server's or connector's switch: off, on in this project, or on in all. The project lists stay as they were under "all". */
@@ -720,7 +859,7 @@ function oneLine(text: string, fallback = "Lokkit couldn't open the planner."): 
 const reasonLine = (text: string) => oneLine(text, "Lokkit couldn't do that");
 
 /** Turns anything thrown into a refusal, so an action always answers. */
-async function answer<R extends ActionResult<object> | SessionResult>(work: () => Promise<R> | R): Promise<R> {
+async function answer<R extends ActionResult<object> | SessionResult | OrderedResult>(work: () => Promise<R> | R): Promise<R> {
 	try {
 		return await work();
 	} catch (error) {

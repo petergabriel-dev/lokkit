@@ -1549,6 +1549,9 @@ export function isConnectorList(value: unknown): value is Connector[] {
 export type ClaudeAccount = "account" | "key" | "none";
 /** A connector the account lists. `needsSignIn` when its service waits for a sign-in on claude.ai. */
 export interface ListedConnector extends Connector { needsSignIn: boolean }
+/** A connector's or server's name as the user reads it. */
+export const shownName = (name: string): string => name.startsWith(CONNECTOR_PREFIX) ? name.slice(CONNECTOR_PREFIX.length) : name;
+
 /** A connector as a page sees it. `showsEmail`: each email it sends waits for the user (rule 1). */
 export interface ConnectorView { name: string; needsSignIn: boolean; showsEmail?: true }
 /** One that is on somewhere, seen from one project; `alsoOn` are the other projects whose own list has it. */
@@ -1737,6 +1740,84 @@ export function serverInputError(input: ServerInput): { error: string; field: Se
 		if (value.includes("\0")) return { error: `Enter a value for ${variable}.`, field: "variables", index };
 	}
 	return undefined;
+}
+
+// --- Changes to the connections that a conversation's agent proposes (ADR-0046, settings README §6) ---
+
+/** One change as the agent asks for it. `variables` are names: the user types their values in Settings. */
+export type ConnectionRequest =
+	| { action: "turn_on" | "turn_off"; name: string; where: "this_project" | "all_projects" }
+	| ({ action: "add"; name: string; where: "this_project" | "all_projects" } & ({ command: string; variables: string[] } | { address: string }))
+	| { action: "remove"; name: string };
+export type ConnectionAction = ConnectionRequest["action"];
+export const MAX_CONNECTION_CHANGES = 8;
+/** One row of the card. Its words are Lokkit's; a name, a command and an address in them show as plain text. */
+export interface ConnectionChange { what: string; where: string; note: string }
+
+/** The `connections` tool's `changes`: the shapes, the names and the sizes. Whether each can be done is checked later (actions.ts). */
+export function connectionRequests(value: unknown): { changes: ConnectionRequest[] } | { error: string } {
+	if (!Array.isArray(value) || value.length < 1 || value.length > MAX_CONNECTION_CHANGES) return { error: `changes must be a list of 1 to ${MAX_CONNECTION_CHANGES} changes.` };
+	const changes: ConnectionRequest[] = [];
+	for (const [i, item] of value.entries()) {
+		const bad = (why: string) => ({ error: `Change ${i + 1}: ${why}` });
+		if (!isRecord(item)) return bad("it must be an object.");
+		const { action, name, where, command, address, variables = [] } = item;
+		const known = ["action", "name", ...(action === "remove" ? [] : ["where"]), ...(action === "add" ? ["command", "address", "variables"] : [])];
+		if (action !== "turn_on" && action !== "turn_off" && action !== "add" && action !== "remove") return bad('action must be "turn_on", "turn_off", "add" or "remove".');
+		const extra = Object.keys(item).filter((key) => !known.includes(key));
+		if (extra.length) return bad(`${action} takes no ${extra.map((key) => JSON.stringify(key.slice(0, 40))).join(", ")}.`);
+		if (!(allowlistable(name) || (isConnectorName(name) && !HIDDEN.test(name)))) return bad("name must be a server's name (letters, numbers, dashes and underscores, at most 64), or a connector's as connections lists it.");
+		// One name twice would make two rows that can't both be read as shown.
+		if (changes.some((c) => c.name === name)) return bad(`${name} is in this list twice. Name each once.`);
+		if (action === "remove") {
+			changes.push({ action, name });
+			continue;
+		}
+		if (where !== "this_project" && where !== "all_projects") return bad('where must be "this_project" or "all_projects".');
+		if (action !== "add") {
+			changes.push({ action, name, where });
+			continue;
+		}
+		if (typeof command === "string" && address === undefined) {
+			if (!Array.isArray(variables) || variables.length > MAX_SERVER_VARIABLES || !variables.every((v) => typeof v === "string")) return bad(`variables must be a list of at most ${MAX_SERVER_VARIABLES} names.`);
+			changes.push({ action, name, where, command, variables });
+		} else if (typeof address === "string" && command === undefined && item.variables === undefined) changes.push({ action, name, where, address });
+		else return bad("add takes either command, with the names of its variables, or address.");
+	}
+	return { changes };
+}
+
+/** Lower case, with only its letters and digits. */
+const lettersOf = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** The first change whose connector or server the user's message doesn't name (D2). A name with no letter or digit is never named. */
+export function unnamedChange(message: string, changes: readonly ConnectionRequest[]): ConnectionRequest | undefined {
+	const said = lettersOf(message);
+	return changes.find(({ name }) => {
+		const letters = lettersOf(shownName(name));
+		return letters === "" || !said.includes(letters);
+	});
+}
+
+/** A change as its row on the card (ApprovalCards.md). `server` is what it runs; none for a connector. */
+export function connectionChange({ action, name }: ConnectionRequest, where: string, server?: McpServerView): ConnectionChange {
+	const shown = shownName(name);
+	const variables = server?.own?.variables.map((v) => v.name) ?? [];
+	const runs = server && (/^https?:\/\//i.test(server.command)
+		? `Connects to ${server.command} in conversations, planners and Builds, with your permissions.`
+		: `Runs ${server.command} in conversations, planners and Builds, outside the sandbox, with your permissions.`);
+	switch (action) {
+		case "turn_on":
+			// The names show as in the dialog: PATH or NODE_OPTIONS can change what it runs.
+			return { what: `Turn on ${shown}`, where, note: runs ? `${runs}${variables.length ? ` It gets ${listed(variables)}.` : ""}` : `All its tools, in conversations only.${showsEmail(name) ? " You see each email before it's sent." : ""}` };
+		case "add":
+			// One that needs a key stays off, so the row doesn't say it is turned on.
+			return variables.length ? { what: `Add ${shown}`, where, note: `${runs} It needs ${listed(variables)}, so it stays off until you add ${variables.length > 1 ? "them" : "it"} in Settings.` } : { what: `Add ${shown} and turn it on`, where, note: runs! };
+		case "turn_off":
+			return { what: `Turn off ${shown}`, where, note: "Agents can't use it from your next message." };
+		case "remove":
+			return { what: `Remove ${shown}`, where, note: "Lokkit also deletes its saved keys." };
+	}
 }
 
 /** "a", "a and b", "a, b and c". */
@@ -2170,6 +2251,10 @@ export type ChatEvent =
 	 * L25: `again`, the files offered again that updated that offer, whose card is already shown.
 	 */
 	| { type: "proposal"; id: string; ui: string; summary: string; offer?: string; again?: string[] }
+	/** A connection change an agent proposed (ADR-0046), waiting for the user's click: what each row says, never a definition. */
+	| { type: "connections"; id: string; changes: ConnectionChange[] }
+	/** One Lokkit refused, since the user's message didn't name `name` (D3). */
+	| { type: "connectionsRefused"; id: string; action: ConnectionAction; name: string }
 	/** `turnEnded` (L20): waiting for an answer to a question whose turn is over, so no turn runs. */
 	| { type: "status"; status: AgentStatus; error?: string; turnEnded?: true }
 	/** The agent's own id for this conversation: Claude's session id or Codex's thread id. */
@@ -2214,7 +2299,7 @@ export function chatText(value: string, max: number, mark = ""): string {
 /** Characters that don't show, or turn the text around. Not a line break, a tab, or what joins and colours an emoji. */
 const UNSEEN = /(?<!\p{Emoji})\uFE0F|(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F])\u200D|\u200D(?!\p{Extended_Pictographic})|(?![\n\t\uFE0F\u200D])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Co}\p{Default_Ignorable_Code_Point}]/gu;
 /** Text with each of those as its code, such as [U+202E]: what the user approves is what they see. */
-const seen = (text: string) => text.replace(/\r\n/g, "\n").replace(UNSEEN, (c) => `[U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`);
+export const seen = (text: string): string => text.replace(/\r\n/g, "\n").replace(UNSEEN, (c) => `[U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`);
 
 /** An email over this many characters, as shown, is declined: nothing the user approves is ever cut. */
 export const MAX_EMAIL = 50_000;
@@ -2386,6 +2471,16 @@ export function chatEvent(value: unknown): ChatEvent | null {
 			if (e.again !== undefined && !(str(e.offer) && Array.isArray(e.again) && e.again.length >= 1 && e.again.length <= 100
 				&& e.again.every((f) => str(f) && f !== "" && Buffer.byteLength(f) <= 4096 && !/[\u0000\r\n]/.test(f)))) return null;
 			return { type: "proposal", id, ui: e.ui, summary: e.summary, ...(str(e.offer) ? { offer: e.offer } : {}), ...(e.again !== undefined ? { again: [...e.again as string[]] } : {}) };
+		case "connections": {
+			// Refused, never cut or cleaned: the user approves exactly what the card shows.
+			if (!id || !Array.isArray(e.changes) || e.changes.length < 1 || e.changes.length > MAX_CONNECTION_CHANGES) return null;
+			const changes = e.changes.map((c) => record(c, ["what", "where", "note"]));
+			if (!changes.every((c) => c && Object.values(c).every((text) => str(text) && text.trim() !== "" && seen(text) === text && !/[\n\t]/.test(text) && text.length <= CHAT_LIMITS.detail))) return null;
+			return { type: "connections", id, changes: changes as unknown as ConnectionChange[] };
+		}
+		case "connectionsRefused":
+			return id && ["turn_on", "turn_off", "add", "remove"].includes(e.action as string) && str(e.name) && e.name !== "" && e.name.length <= 200 && !HIDDEN.test(e.name)
+				? { type: "connectionsRefused", id, action: e.action as ConnectionAction, name: e.name } : null;
 		case "status":
 			if (!AGENT_STATUSES.includes(e.status as AgentStatus) || (e.error !== undefined && !str(e.error))) return null;
 			return { type: "status", status: e.status as AgentStatus, ...(e.status === "waiting" && e.turnEnded === true ? { turnEnded: true as const } : {}), ...(str(e.error) ? { error: chatText(e.error, CHAT_LIMITS.field, "…") } : {}) };
@@ -2402,7 +2497,7 @@ export function chatEvent(value: unknown): ChatEvent | null {
 }
 
 /** The kinds of chat event a conversation's log keeps: deltas, status and conversation ids are never logged. */
-export const LOGGED_EVENTS = ["user", "text", "tool", "question", "settled", "email", "emailed", "notice", "proposal", "command"] as const satisfies readonly ChatEvent["type"][];
+export const LOGGED_EVENTS = ["user", "text", "tool", "question", "settled", "email", "emailed", "notice", "proposal", "connections", "connectionsRefused", "command"] as const satisfies readonly ChatEvent["type"][];
 /** An event a conversation's log keeps. */
 export type LoggedEvent = Extract<ChatEvent, { type: (typeof LOGGED_EVENTS)[number] }>;
 export const isLogged = (event: ChatEvent): event is LoggedEvent => (LOGGED_EVENTS as readonly string[]).includes(event.type);
