@@ -78,6 +78,10 @@ function fakeSdk() {
 				if (!next) throw new Error("no answer");
 				return Object.entries(next).map(([name, status]) => ({ name, status, error: "STDERR-SECRET" }));
 			},
+			reconnectMcpServer: async (name: string) => {
+				fake.calls.push(["reconnectMcpServer", name]);
+				if (name === "gone") throw new Error("no such server");
+			},
 			supportedCommands: async () => {
 				if (!fake.commands) throw new Error("no list");
 				return fake.commands;
@@ -180,6 +184,19 @@ test("the user's servers: whether each started is told until none is still start
 	fake.push(result());
 	await tick();
 	assert.doesNotMatch(JSON.stringify([events, told]), /STDERR-SECRET/, "a server's own error goes nowhere");
+	await session.close();
+});
+
+test("a server that didn't start is asked for again by name, one that can't be included, and then the list is read again", async () => {
+	const told: string[] = [];
+	const { fake, session } = run({ onServer: (name, ok) => void told.push(`${name} ${ok}`), serverWaitMs: 1 }, undefined, { ...INPUT, claudeServers: { github: { command: "/x" }, gone: { command: "/y" } } });
+	fake.servers.push({ github: "failed", gone: "failed" }, { github: "connected", gone: "failed" });
+	for (let i = 0; i < 100 && told.length < 2; i++) await new Promise((r) => setTimeout(r, 2));
+	session.retryServers(["gone", "github"]);
+	for (let i = 0; i < 100 && told.length < 4; i++) await new Promise((r) => setTimeout(r, 2));
+	assert.deepEqual(fake.calls.filter(([name]) => name === "reconnectMcpServer"), [["reconnectMcpServer", "gone"], ["reconnectMcpServer", "github"]]);
+	assert.ok(told.slice(2).includes("github true"), told.join());
+	await session.ready;
 	await session.close();
 });
 

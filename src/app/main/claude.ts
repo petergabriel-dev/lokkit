@@ -49,6 +49,10 @@ export interface DriverSession {
 	 * and end arrive as one `command` row. A refusal runs nothing.
 	 */
 	runCommand(id: string, values: unknown): Promise<CommandResult>;
+	/** Settles once the agent has started and answers: a message sent before that can be lost with it. */
+	readonly ready: Promise<unknown>;
+	/** Asks for these MCP servers again, which didn't start. Nothing waits for them. */
+	retryServers(names: readonly string[]): void;
 	/** Ends the session and its process. */
 	close(): Promise<void>;
 	/** Settles when the session has ended, for whatever reason. */
@@ -143,7 +147,7 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 	let models: ModelOption[] | undefined;
 	let chosen: { model?: string; effort?: string } = { ...(input.model !== undefined ? { model: input.model } : {}), ...(input.effort !== undefined ? { effort: input.effort } : {}) };
 	const reportModels = () => models && emit({ type: "models", models, ...chosen });
-	void Promise.resolve()
+	const ready = Promise.resolve()
 		.then(() => q.supportedModels())
 		.then((list) => {
 			models = list.map((m) => ({ id: m.value, label: m.displayName, efforts: m.supportsEffort ? [...(m.supportedEffortLevels ?? [])] : [] }));
@@ -347,6 +351,10 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 				}
 			}
 			return events;
+		},
+		ready,
+		retryServers(names) {
+			void Promise.allSettled(names.map(async (name) => q.reconnectMcpServer(name))).then(checkServers);
 		},
 		async close() {
 			prompt.end();

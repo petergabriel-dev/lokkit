@@ -648,7 +648,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 
 	// M9c (ADR-0030): the window asks its Home what's next after the user came back. Skipped while a
 	// Build of the project is ready to review, so Lokkit's own turn never holds up its Merge (invariant 4).
-	window("session:what-now", ({ sessions, store }, { owner, project, payload }) => guard((error): WhatNowResult => ({ ok: false, error }), (): WhatNowResult => {
+	window("session:what-now", ({ sessions, store }, { owner, project, payload }) => guard((error): WhatNowResult => ({ ok: false, error }), (): WhatNowResult | Promise<WhatNowResult> => {
 		const id = parseSessionId(payload);
 		if (!id || project === undefined) return { ok: false, error: REFUSED };
 		if (buildViews(store.snapshot(project)).some((b) => b.status === "active" && b.ready)) return { ok: false, error: "Skipped: a Build is ready to review." };

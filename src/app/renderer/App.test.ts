@@ -719,7 +719,8 @@ test("M10b T11: F6 and ⇧F6 do nothing while the WorkerModal is open", () => {
 
 test("M10b T11: Reply sends to a running worker's own session, else resumes it with the text as its first message; the row reads answered; a failure keeps the text", () => {
 	const reply = app.slice(app.indexOf("const replyTo = async (item: WorkItem, text: string)"), app.indexOf("// Drawn once per change"));
-	assert.ok(reply.includes("if (!(await window.lokkit.send(id, text))) return \"Lokkit couldn't send your reply: the session isn't running.\";"));
+	assert.ok(reply.includes("sentResult(await window.lokkit.send(id, text), \"Lokkit couldn't send your reply: the session isn't running.\");"));
+	assert.ok(reply.includes("if (!sent.ok) return sent.error;"));
 	assert.ok(reply.includes("const result = await window.lokkit.resumeThread(id, text);"));
 	// L23: a planner that is asking gets it as the answer to its open cards, never as a message behind them.
 	assert.ok(reply.indexOf('if (item.kind === "planner" && item.state === "asking") {') < reply.indexOf("window.lokkit.send(id, text)"));

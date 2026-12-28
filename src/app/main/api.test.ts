@@ -111,6 +111,8 @@ function setup(t: TestContext, envExtra: (dir: string) => Record<string, string 
 			answer: (question) => question === "ask-1",
 			history: async () => [{ type: "user", id: "earlier", text: "an earlier message" }],
 			setModel: async () => {},
+			ready: Promise.resolve(),
+			retryServers() {},
 			async close() {
 				child.stdin.end();
 				await exited;

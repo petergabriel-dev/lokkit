@@ -197,6 +197,7 @@ export interface SessionOptions {
 
 /** M11b T4: a send with skills or objects that can't go now. Nothing was sent for any of them. */
 export const SEND_GONE = "This conversation isn't running. Nothing was sent.";
+const RESTARTING = "The agent is starting again. Try again in a moment.";
 /** M11c: a command for a session that closed, ended, switched or isn't this window's. */
 export const COMMAND_GONE = "This conversation isn't running. Nothing ran.";
 export const SKILLS_CANCELED = "Canceled. Nothing was sent.";
@@ -304,6 +305,20 @@ interface Session {
 	writing: Map<string, string | undefined>;
 	/** L19: the questions the agent still waits on, so a close can end them in the log. */
 	asked: Set<string>;
+	/** The servers it was launched with (#serversOn's key): names, definitions and encrypted keys, never a key's text. */
+	servers?: string;
+	/** Those of them that didn't start, asked for again at the next message. */
+	failed: Set<string>;
+	/** Codex's own list of servers at the launch. */
+	codexList?: string;
+	/** Its agent is being ended and started again before a message (#freshen): no exit, and no status for the window. */
+	restarting: boolean;
+	/** Why the restarted agent stopped, as it said. */
+	stopped?: string;
+	/** Its agent ended for a restart and no other runs yet: the next message starts one. The window still shows it idle. */
+	gone: boolean;
+	/** A restart for an order's wake failed and was said: none is tried again until the user's next message. */
+	unwakeable: boolean;
 }
 
 type Release = () => void;
@@ -398,7 +413,7 @@ export class Sessions {
 			return { ok: false, error: sent.error };
 		}
 		// M11a: a first message with attachments waits for them to be read; one without is sent as before.
-		if (message !== undefined && !(await this.send(owner, session.id, message, attachments))) {
+		if (message !== undefined && (await this.send(owner, session.id, message, attachments)) !== true) {
 			// The window closed or the agent ended during the launch: nothing was sent, so nothing is saved.
 			await this.close(owner, session.id);
 			return { ok: false, error: "The conversation ended before its first message was sent. Send it again." };
@@ -558,6 +573,11 @@ export class Sessions {
 			if (live.build || live.project !== project) return refuse("That thread isn't a planner in this project.");
 			if (live.owner !== owner) return refuse("The planner is open in another window. Close it there first.");
 			if (!live.driver) return refuse("The planner's session is still starting. Try again in a moment.");
+			if (this.#stale(live)) {
+				const failed = await this.#queue(live, () => this.#freshen(live));
+				if (failed !== undefined) return refuse(failed);
+				if (this.#own(owner, id) !== live || !live.driver) return refuse("The planner closed before it got the message. Try again.");
+			}
 			this.#message(live, PLANNER_FIRST_MESSAGES.planChange, undefined, FIXED);
 			return { ok: true, session: info(live) };
 		}
@@ -699,6 +719,7 @@ export class Sessions {
 		const idle = (): string | undefined => {
 			if (session.build) return "A Build keeps the agent and mode it was approved with.";
 			if (!session.driver) return "This session isn't running.";
+			if (session.restarting) return RESTARTING;
 			if (session.status === "working") return "Wait for the agent to finish its turn, or stop it, then switch.";
 			if (session.status === "waiting") return "Answer the agent's question first, then switch.";
 			return undefined;
@@ -959,12 +980,14 @@ export class Sessions {
 		if (session.build) return refuse("A Build's model and effort are chosen when it's approved.");
 		const driver = session.driver;
 		if (!driver) return refuse("This session isn't running.");
+		if (session.restarting) return refuse(RESTARTING);
 		if (!session.models) return refuse("This session hasn't listed its models yet.");
 		const found = session.models.find((m) => m.id === model);
 		if (!found) return refuse("That model isn't in this session's list.");
 		if (effort !== undefined && !found.efforts.includes(effort)) return refuse(`${found.label} doesn't offer that effort.`);
 		try {
-			await driver.setModel(model, effort);
+			// With no agent, the one the next message starts is launched with it.
+			if (!session.gone) await driver.setModel(model, effort);
 		} catch (error) {
 			return refuse(`The agent didn't take the change: ${error instanceof Error ? error.message : String(error)}`);
 		}
@@ -978,16 +1001,20 @@ export class Sessions {
 	 * The user's message to a session open in this window. False when it isn't running.
 	 * M11a (ADR-0033): `attachments` are paths the window named. They are read here, at send, before
 	 * the message goes: the answer is then a promise. A message sent meanwhile waits behind it, so
-	 * the user's messages reach the agent in the order they were sent.
+	 * the user's messages reach the agent in the order they were sent. One that must wait for a restart
+	 * (#freshen) is a promise too, and answers why it couldn't go: nothing was sent, and the window keeps it.
 	 */
-	send(owner: number, id: string, text: string, attachments?: readonly string[]): boolean | Promise<boolean> {
+	send(owner: number, id: string, text: string, attachments?: readonly string[]): boolean | Promise<boolean | SendResult> {
 		const session = this.#own(owner, id);
 		if (!session?.driver) return false;
-		if (!attachments && !session.sending) {
+		if (!attachments && !session.sending && !this.#stale(session)) {
+			this.#retryServers(session);
 			this.#userMessage(session, text);
 			return true;
 		}
 		return this.#queue(session, async () => {
+			const failed = await this.#freshen(session);
+			if (failed !== undefined) return { ok: false as const, error: failed };
 			const checked = attachments ? await checkAttachments(attachments, session.cli) : undefined;
 			// Closed, ended or switched to the other agent while the files were read: nothing is sent, and the window keeps the draft.
 			if (this.#own(owner, id) !== session || !session.driver) return false;
@@ -1009,6 +1036,8 @@ export class Sessions {
 		if (!session?.driver) return Promise.resolve({ ok: false, error: SEND_GONE });
 		const live = () => this.#own(owner, id) === session && session.driver !== undefined;
 		return this.#queue(session, async (): Promise<SendResult> => {
+			const failed = await this.#freshen(session);
+			if (failed !== undefined) return { ok: false, error: failed };
 			const checked = attachments ? await checkAttachments(attachments, session.cli) : undefined;
 			if (!live()) return { ok: false, error: SEND_GONE };
 			let resolved = await resolveSkills(parts, this.#skillWhere(session));
@@ -1075,6 +1104,7 @@ export class Sessions {
 			session.title = shortTitle(line);
 		}
 		session.userTurns += 1;
+		session.unwakeable = false;
 		// Orders: what this message holds, for this message only.
 		session.named = named;
 		session.messageText = text;
@@ -1110,13 +1140,16 @@ export class Sessions {
 	 * fixed message (HOME_WHAT_NOW): no worker text (invariant 10). It shows and logs as Lokkit's notice,
 	 * never as a user row; it counts no user message, and start_plan waits for the user's next (invariant 1).
 	 */
-	whatNow(owner: number, id: string): WhatNowResult {
+	whatNow(owner: number, id: string): WhatNowResult | Promise<WhatNowResult> {
 		const session = this.#own(owner, id);
 		// M10a: any of the window's own conversations: the one the user landed on.
 		if (!session || session.mode !== "home") return { ok: false, error: "Skipped: that isn't one of this window's conversations." };
 		if (!session.driver || session.ended) return { ok: false, error: "Skipped: the conversation isn't running." };
 		if (session.status !== "idle") return { ok: false, error: "Skipped: the conversation isn't idle." };
 		if (this.#locks.get(session.project)?.action) return { ok: false, error: "Skipped: Lokkit holds the checkout." };
+		// Checked again after a restart: the user may have written meanwhile.
+		if (this.#stale(session)) return this.#queue(session, () => this.#freshen(session)).then((failed) => failed === undefined ? this.whatNow(owner, id) : { ok: false, error: failed });
+		this.#retryServers(session);
 		this.#lokkitMessage(session, HOME_WHAT_NOW, WHAT_NOW_NOTICE);
 		return { ok: true, asked: true };
 	}
@@ -1169,11 +1202,22 @@ export class Sessions {
 	/**
 	 * Wakes a conversation for a due order with Lokkit's fixed message: only a live one, idle, with nothing queued.
 	 * Shown as `notice`, it counts no user message and sets lokkitTurn, so the woken turn can't give an order.
+	 * One whose servers changed starts again first: false now, and its idle has the orders looked at again.
 	 */
-	orderWake(id: string, message: string, notice: string): boolean {
+	orderWake(id: string, text: string, notice: string): boolean {
 		const s = this.#sessions.get(id);
-		if (!s || s.mode !== "home" || !s.driver || s.ended || !this.#commandReady(s)) return false;
-		this.#lokkitMessage(s, message, notice);
+		if (!s || s.mode !== "home" || !s.driver || s.ended || s.unwakeable || !this.#commandReady(s)) return false;
+		if (this.#stale(s)) {
+			void this.#queue(s, () => this.#freshen(s)).then((failed) => {
+				if (this.#sessions.get(id) !== s) return;
+				if (failed === undefined) return this.#options.events.idle?.(s.owner, s.project, id, s.mode);
+				s.unwakeable = true;
+				this.postNotice(id, `Lokkit couldn't tell the conversation about your order. ${failed}`);
+			}).catch((error: unknown) => console.error(`lokkit: couldn't wake a conversation: ${message(error)}`));
+			return false;
+		}
+		this.#retryServers(s);
+		this.#lokkitMessage(s, text, notice);
 		return true;
 	}
 
@@ -1645,6 +1689,76 @@ export class Sessions {
 		for (const found of this.#trouble.values()) found.delete(name);
 	}
 
+	/** The servers a project's sessions run now. `key` is the same while none of it changes: moving one from this project to all doesn't. */
+	#serversOn(project: string): { on: readonly string[]; added: AddedServer[]; key: string } {
+		const on = this.#options.mcpAllowlist?.(project) ?? [];
+		const added = (this.#options.addedServers?.() ?? []).filter((s) => on.includes(s.name));
+		// ponytail: a found server is known by its name; its own agent's file changing isn't noticed until the next launch, as ever.
+		return { on, added, key: JSON.stringify([[...on].sort(), [...added].sort((a, b) => (a.name < b.name ? -1 : 1))]) };
+	}
+
+	/** An idle conversation or planner launched with other servers than it should have now, or whose restart failed. A Build keeps its own until it is resumed. */
+	#stale(session: Session): boolean {
+		if (session.build || !session.driver || session.ended || session.restarting) return false;
+		return session.gone || (session.status === "idle" && !session.stopping && session.commanding === undefined && session.servers !== this.#serversOn(session.project).key);
+	}
+
+	/**
+	 * Before a message to an idle conversation or planner (ADR-0045): one whose servers changed since its launch ends, and
+	 * its agent starts again in the same conversation with the new ones, ready before the message goes. Runs in the send
+	 * queue, so nothing else is sent meanwhile. Not an exit: the window sees "Sending…". Answers why it couldn't start; then
+	 * nothing was sent, and the next message tries again.
+	 */
+	async #freshen(session: Session): Promise<string | undefined> {
+		if (!this.#stale(session)) {
+			this.#retryServers(session);
+			return undefined;
+		}
+		const { id } = session;
+		const held = () => this.#sessions.get(id) === session && !session.ended;
+		const generation = this.#generation(session.owner);
+		try {
+			// Found and signed in before the old agent ends, so a refusal here leaves it running.
+			await this.#prepare(session);
+			if (!held()) return SEND_GONE;
+			// It began a turn of its own, or the change was undone: the message goes in as it is.
+			if (!this.#stale(session)) return undefined;
+			session.restarting = true;
+			// One agent process per session: the old one and all it started are gone first (invariant 5).
+			await this.#terminate(session);
+			session.stopped = undefined;
+			// One with no message of its own yet has nothing to resume: a new one, with the handoff it still holds.
+			const resume = session.messaged && session.handoff === undefined;
+			if (!resume) {
+				session.claudeSessionId = session.cli === "claude" ? randomUUID() : undefined;
+				session.codexThreadId = undefined;
+			}
+			await this.#launch(session, session.mode, resume ? "resume" : "start", generation);
+			await Promise.race([session.driver!.ready, session.exited]);
+			if (session.gone) throw new Error(session.stopped ?? "it ended as it started.");
+			return held() ? undefined : SEND_GONE;
+		} catch (error) {
+			if (!held()) return SEND_GONE;
+			if (session.gone) session.status = "idle";
+			return `Your MCP servers changed, so ${CLI_NAMES[session.cli]} has to start again, and it didn't: ${message(error)}`;
+		} finally {
+			session.restarting = false;
+		}
+	}
+
+	/** At a message: servers that didn't start are asked for again, and nothing waits for them. */
+	#retryServers(session: Session): void {
+		const { driver, codexList } = session;
+		if (!driver || session.failed.size === 0 || session.status !== "idle") return;
+		const names = [...session.failed];
+		if (session.cli === "claude") return driver.retryServers(names);
+		// Codex reads its settings again to do it, and would start a server written there since the launch, with no click of the
+		// user's (rule 2; probed 2026-12-28 on 0.179.0). So only while its list is still the one this session was launched with.
+		void listCodexServers(session.bin, folder(session), this.#options.env).then((now) => {
+			if (session.driver === driver && JSON.stringify(now) === codexList) driver.retryServers(names);
+		}).catch(() => {});
+	}
+
 	/** An added server with its keys read, for the launch about to happen, or undefined when one can't be: it stays out of the session. */
 	async #openServer(server: AddedServer): Promise<OpenServer | undefined> {
 		const read = async (encrypted: string) => {
@@ -1673,19 +1787,20 @@ export class Sessions {
 		this.#preflight(session);
 		const cwd = folder(session);
 		// Row 43: the allowlisted servers each CLI defines at user level. Nothing more runs while the list is empty.
-		const on = this.#options.mcpAllowlist?.(session.project) ?? [];
-		const added = (this.#options.addedServers?.() ?? []).filter((s) => on.includes(s.name));
+		const { on, added, key } = this.#serversOn(session.project);
 		const allowlist = on.filter((name) => !added.some((s) => s.name === name));
 		let codexServers: string[] = [];
 		let codexNames: string[] = [];
 		if (session.cli === "codex") {
 			const listed = await listCodexServers(session.bin, cwd, env);
 			codexServers = listed.names;
+			session.codexList = JSON.stringify(listed);
 			// From Lokkit's run folder, outside every project: the user's own definitions.
 			if (allowlist.length) codexNames = codexAllowed(allowlist, listed.entries, (await listCodexServers(session.bin, dirname(mcp.socket), env)).entries);
 		}
 		const claudeServers = session.cli === "claude" && allowlist.length ? claudeAllowed(allowlist, await readClaudeServers(env)) : {};
 		const trouble = this.#troubleIn(session.project);
+		session.failed.clear();
 		const addedServers: OpenServer[] = [];
 		for (const server of added) {
 			const open = await this.#openServer(server);
@@ -1775,7 +1890,8 @@ export class Sessions {
 				session.codexThreadId = event.id.toLowerCase();
 				if (session.messaged) this.#saveThread(session);
 			}
-			this.#deliver(session, event);
+			if (session.restarting && event.type === "status") session.stopped = event.error ?? session.stopped;
+			else this.#deliver(session, event);
 			if (event.type === "status" && session.mode === "home" && !this.#inTurn(session)) this.#advance(session.project, session);
 			if (event.type === "status" && current() && event.status === "idle" && (idleFrom === "working" || idleFrom === "waiting" || session.resumed)) {
 				session.resumed = false;
@@ -1790,8 +1906,11 @@ export class Sessions {
 			if (!current() || !on.includes(name)) return;
 			if (ok) trouble.delete(name);
 			else trouble.set(name, "start");
+			session.failed[ok ? "delete" : "add"](name);
 		});
 		session.driver = driver;
+		session.gone = false;
+		session.servers = key;
 		this.#tokens.set(token, session);
 		// Every Build launch comes through here, so the window learns it's running at once (row 64).
 		if (session.build) {
@@ -1804,6 +1923,10 @@ export class Sessions {
 		session.ended = false;
 		session.exited = driver.exited.then(() => {
 			this.#tokens.delete(token);
+			if (session.restarting) {
+				session.gone = true;
+				return;
+			}
 			if (session.driver === driver) {
 				session.driver = undefined;
 				session.ended = true;
@@ -1871,7 +1994,7 @@ export class Sessions {
 	// grace period would get the SIGKILL: improbable, since pids would have to wrap around first.
 	async #terminate(session: Session): Promise<void> {
 		const driver = session.driver;
-		if (!driver) return;
+		if (!driver || session.gone) return;
 		const pid = driver.pid;
 		if (pid === undefined) {
 			await driver.close().catch(() => {});
@@ -1934,7 +2057,7 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, named: [], messageText: "", said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set() };
+	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, named: [], messageText: "", said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), failed: new Set(), restarting: false, gone: false, unwakeable: false };
 }
 
 /**

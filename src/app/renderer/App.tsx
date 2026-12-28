@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import type { AgentStatus, AppSettingsView, AuthStatus, BuildView, ChatEvent, Cli, MenuCommand, ModelOption, OfferResult, OpenProjectResult, OrderView, ProjectInfo, ProjectStateView, SessionInfo, SessionResult, SettingsSection } from "../main/policy.ts";
+import type { AgentStatus, AppSettingsView, AuthStatus, BuildView, ChatEvent, Cli, MenuCommand, ModelOption, OfferResult, OpenProjectResult, OrderView, ProjectInfo, ProjectStateView, SendResult, SessionInfo, SessionResult, SettingsSection } from "../main/policy.ts";
 import type { RecentProjects } from "../main/opening.ts";
 import type { CommandName } from "../main/copy.ts";
 import { Agents, type AgentStatuses } from "./Agents.tsx";
@@ -52,6 +52,9 @@ const EMPTY_STATE: ProjectStateView = { threads: [], plans: [], notes: [], build
 function fromAgent(status: AgentStatus | undefined): SessionStatus | null {
 	return status === "starting" || status === "idle" || status === "working" || status === "waiting" ? status : null;
 }
+
+/** What came of a message sent as text: why it couldn't go, when the server says so. */
+const sentResult = (sent: boolean | SendResult, gone: string): SendResult => (typeof sent === "object" ? sent : sent ? { ok: true } : { ok: false, error: gone });
 
 const exitText = (exitCode: number | null) => (exitCode === null ? "Session ended." : `Session ended (exit ${exitCode})`);
 
@@ -361,7 +364,7 @@ export function App() {
 		const message = draftMessage(draft);
 		const gone = "Lokkit couldn't send that message: the session isn't running.";
 		const result = "text" in message
-			? ((await window.lokkit.send(id, messageText(message.text, paths.length), paths)) ? { ok: true as const } : { ok: false as const, error: gone })
+			? sentResult(await window.lokkit.send(id, messageText(message.text, paths.length), paths), gone)
 			: ((await window.lokkit.sendParts(id, message.parts, paths)) || { ok: false as const, error: gone });
 		setSendErrors(({ [id]: _old, ...rest }) => (result.ok ? rest : { ...rest, [id]: result.error }));
 		setUnavailable(({ [id]: _old, ...rest }) => (!result.ok && result.unavailable?.length ? { ...rest, [id]: result.unavailable } : rest));
@@ -1381,7 +1384,10 @@ export function App() {
 				for (const card of item.questions) {
 					if (!(await answer(id, card.id, Object.fromEntries(card.questions.map((q) => [q.question, text]))))) return "Lokkit couldn't send your reply: the planner isn't waiting for that answer any more. Send it again.";
 				}
-			} else if (!(await window.lokkit.send(id, text))) return "Lokkit couldn't send your reply: the session isn't running.";
+			} else {
+				const sent = sentResult(await window.lokkit.send(id, text), "Lokkit couldn't send your reply: the session isn't running.");
+				if (!sent.ok) return sent.error;
+			}
 		} else {
 			const worker = item.kind === "planner" ? "the planner" : "the Build";
 			// L29: one resume at a time, whether Resume or Reply asked for it.

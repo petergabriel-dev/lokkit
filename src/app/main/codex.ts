@@ -109,7 +109,7 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	const write = (message: Json) => {
 		if (!ended && child.stdin.writable) child.stdin.write(`${JSON.stringify(message)}\n`);
 	};
-	const request = (method: string, params: Json) =>
+	const request = (method: string, params?: Json) =>
 		new Promise<Json>((resolve, reject) => {
 			const id = nextId++;
 			calls.set(id, { resolve, reject });
@@ -392,6 +392,11 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		},
 		get exitCode() {
 			return child.exitCode;
+		},
+		ready: opened,
+		retryServers() {
+			// Codex reads its settings again and starts what isn't running; the running ones stay (probed 2026-12-28).
+			void request("config/mcpServer/reload").catch(() => {});
 		},
 		async commands() {
 			await opened;

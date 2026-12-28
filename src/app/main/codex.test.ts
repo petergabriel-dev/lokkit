@@ -130,6 +130,10 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 		})();
 	}
 	if (m.method === "initialized") return;
+	if (m.method === "config/mcpServer/reload") {
+		note("mcpServer/startupStatus/updated", { name: "docs", status: m.params === undefined ? "ready" : "failed", error: null, failureReason: null });
+		return out({ id: m.id, result: {} });
+	}
 	if (m.method === "thread/start" && process.argv.includes("servers")) {
 		// Its servers start while the thread opens: before its id is known.
 		for (const [name, status] of [["weather", "starting"], ["weather", "ready"], ["docs", "failed"], ["slow", "cancelled"]]) note("mcpServer/startupStatus/updated", { name, status, error: "STDERR-SECRET", failureReason: null });
@@ -197,6 +201,10 @@ test("the user's servers: Codex says which started and which didn't, before the 
 	const { events, spawned, session, idle } = run({ addedServers: [{ name: "weather", command: "npx weather", env: { API_KEY: "ADDED-KEY" } }] }, { onServer: (name, ok) => void told.push(`${name} ${ok}`) }, ["servers"]);
 	await idle(1);
 	assert.deepEqual(told, ["weather true", "docs false"]);
+	session.retryServers(["docs"]);
+	for (let i = 0; i < 200 && told.length < 3; i++) await new Promise((r) => setTimeout(r, 5));
+	assert.equal(told[2], "docs true", "one that didn't start is asked for again");
+	await session.ready;
 	assert.doesNotMatch(JSON.stringify([events, spawned, told]), /STDERR-SECRET|ADDED-KEY/);
 	await session.close();
 });

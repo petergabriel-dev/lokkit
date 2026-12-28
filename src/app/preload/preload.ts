@@ -69,7 +69,7 @@ const api = {
 	startParts: (cli: Cli, parts: MessagePart[], from?: { model?: string; effort?: string }, attachments?: readonly string[]): Promise<SessionResult> =>
 		ipcRenderer.invoke("session:start", { cli, parts, ...(from?.model !== undefined ? { model: from.model, ...(from.effort !== undefined ? { effort: from.effort } : {}) } : {}), ...(attachments?.length ? { attachments: [...attachments] } : {}) }),
 	/** The user's message: at most 64 KiB, not only white space. False when main refused it or the session isn't running. */
-	send: (id: string, text: string, attachments?: readonly string[]): Promise<boolean> =>
+	send: (id: string, text: string, attachments?: readonly string[]): Promise<boolean | SendResult> =>
 		ipcRenderer.invoke("session:send", attachments?.length ? { id, text, attachments: [...attachments] } : { id, text }),
 	/** M11a: a dropped or pasted file's path on this Mac, or "" when it has none (a browser image, say). */
 	pathFor,

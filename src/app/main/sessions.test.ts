@@ -92,9 +92,11 @@ interface Launch {
 	listed: string[];
 	ran: { id: string; values: unknown }[];
 	runAnswer: () => Promise<{ ok: true } | { ok: false; error: string }>;
+	/** The servers it was asked for again, a list per time. */
+	retried: string[][];
 }
 
-function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, addedServers, decrypt, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage }: { usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; addedServers?: AddedServer[]; decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>; failStart?: boolean; confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, addedServers, decrypt, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage }: { usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; addedServers?: AddedServer[]; decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>; failStart?: boolean | (() => boolean); confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-sessions-")));
 	writeFileSync(join(dir, "claude"), FAKE_AGENT("9.9.9 (Claude Code)"));
 	writeFileSync(join(dir, "codex"), FAKE_AGENT("codex-cli 0.175.0"));
@@ -125,6 +127,8 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	// M9b: each planner event, as "<owner> <project> <kind>".
 	const planner: string[] = [];
 	const plannerThrows = { on: false };
+	// What the next agents wait for before they are ready; unset, they are at once.
+	const hold: { ready?: Promise<void>; /** Called as an agent is asked to end, before it has. */ closing?: () => void } = {};
 	// Orders: each idle event, as "<owner> <id> <mode>".
 	const idles: string[] = [];
 	// Each conversation's log, in a real store in the test's folder.
@@ -133,7 +137,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	const history: { events: ChatEvent[]; fail: boolean; asked: string[] } = { events: [{ type: "user", id: "earlier", text: "an earlier message" }], fail: false, asked: [] };
 
 	const fake = (cli: Cli): StartDriver => (input, onEvent, onServer) => {
-		if (failStart) throw new Error("the agent didn't start");
+		if (typeof failStart === "function" ? failStart() : failStart) throw new Error("the agent didn't start");
 		// The real drivers build their options first, and refuse what policy.ts refuses.
 		const env = cli === "claude" ? claudeOptions(input).options.env as Record<string, string> : codexLaunch(input).env;
 		const id = input.session;
@@ -154,7 +158,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			emit: onEvent,
 			server: (name, ok) => onServer?.(name, ok),
 			end: () => child.stdin.end(),
-			listed: [], ran: [], runAnswer: async () => ({ ok: true }),
+			listed: [], ran: [], retried: [], runAnswer: async () => ({ ok: true }),
 		};
 		launches.push(launch);
 		// As the real drivers do: the conversation's id, then idle. A new Codex thread gets its id here.
@@ -196,8 +200,11 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 				if (history.fail) throw new Error("no history");
 				return history.events;
 			},
+			ready: hold.ready ?? Promise.resolve(),
+			retryServers: (names) => void launch.retried.push([...names]),
 			async close() {
 				launch.closed = true;
+				hold.closing?.();
 				child.stdin.end();
 				await exited;
 			},
@@ -279,7 +286,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		assert.ok(found, `no launch of ${id}`);
 		return found;
 	};
-	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst, userLoggedFirst, opened, planner, plannerThrows, released, idles };
+	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst, userLoggedFirst, opened, planner, plannerThrows, released, idles, hold };
 }
 
 /** A Build of this project with an empty folder where Lokkit would have made its worktree. */
@@ -543,6 +550,244 @@ test("a server added in Lokkit reaches both agents with its keys read just befor
 	const bare = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(bare.ok);
 	assert.deepEqual([last(bare.session.id).input.claudeServers, "addedServers" in last(bare.session.id).input], [{}, false]);
+});
+
+/** Turns a server on for the project, as Settings does: the same list, changed. */
+function serverSetup(t: { after(fn: () => unknown): void }, extra: { failStart?: () => boolean } = {}) {
+	const list: string[] = [];
+	const added: AddedServer[] = [{ name: "weather", command: "npx weather", variables: [{ name: "API_KEY", value: "S0VZ" }] }];
+	const all = setup(t, {}, { mcpAllowlist: list, addedServers: added, decrypt: async (value) => ({ ok: true, text: Buffer.from(value, "base64").toString() }), ...extra });
+	const names = (id: string) => (all.last(id).input.addedServers ?? []).map((s) => s.name);
+	return { ...all, list, added, names };
+}
+
+test("servers changed since the launch: the next message ends the agent, starts it again in the same conversation, then goes once; no exit, no two at a time", async (t) => {
+	for (const cli of ["claude", "codex"] as const) {
+		const { sessions, launches, last, events, exits, list, added, names, store } = serverSetup(t);
+		const started = await sessions.start(1, PROJECT, { cli });
+		assert.ok(started.ok);
+		const { id } = started.session;
+		assert.equal(sessions.send(1, id, "one"), true, "nothing changed: sent at once, as ever");
+		const conversation = (events.get(id)!.find((e) => e.type === "conversation") as { id: string }).id;
+		list.push("weather");
+		await pause(50);
+		assert.equal(launches.length, 1, "it waits for a message");
+		// Two at once: one restart, and they go in the order they were sent.
+		assert.deepEqual(await Promise.all([sessions.send(1, id, "two"), sessions.sendParts(1, id, [{ type: "text", text: "three" }])]), [true, { ok: true }], cli);
+		assert.equal(launches.length, 2);
+		assert.deepEqual([last(id).input.form, last(id).input.conversation, last(id).overlapped, names(id)], ["resume", conversation, false, ["weather"]], cli);
+		assert.deepEqual(launches.map((l) => l.sent), [["one"], ["two", "three"]], cli);
+		assert.equal(alive(launches[0]!.pid), false);
+		assert.deepEqual(exits, []);
+		assert.ok(!events.get(id)!.some((e) => e.type === "status" && e.status !== "idle"), "the window hears of no end");
+		assert.equal(events.get(id)!.filter((e) => e.type === "user").length, 3);
+
+		// A new key counts, and so does turning it off; the same list again doesn't, nor its order.
+		added[0] = { name: "weather", command: "npx weather", variables: [{ name: "API_KEY", value: "TkVX" }] };
+		assert.equal(await sessions.send(1, id, "four"), true);
+		assert.deepEqual([launches.length, last(id).input.addedServers], [3, [{ name: "weather", command: "npx weather", env: { API_KEY: "NEW" } }]]);
+		assert.equal(sessions.send(1, id, "five"), true);
+		list.length = 0;
+		assert.equal(await sessions.send(1, id, "six"), true);
+		assert.deepEqual([launches.length, names(id), last(id).sent], [4, [], ["six"]]);
+		assert.equal(launches.some((l) => l.overlapped), false);
+		assert.doesNotMatch(JSON.stringify([events.get(id), store.readConversation(PROJECT, id)]), /S0VZ|TkVX|"KEY"|"NEW"/);
+	}
+});
+
+test("servers changed since the launch: a message to a working agent goes in as it is, and the change waits for the next idle one", async (t) => {
+	for (const cli of ["claude", "codex"] as const) {
+		const { sessions, launches, last, list } = serverSetup(t);
+		const started = await sessions.start(1, PROJECT, { cli });
+		assert.ok(started.ok);
+		const { id } = started.session;
+		sessions.send(1, id, "one");
+		for (const status of ["working", "waiting"] as const) {
+			last(id).emit({ type: "status", status });
+			list.push("weather");
+			assert.equal(sessions.send(1, id, status), true);
+			assert.equal(launches.length, 1);
+			list.length = 0;
+		}
+		list.push("weather");
+		last(id).emit({ type: "status", status: "idle" });
+		assert.equal(await sessions.send(1, id, "two"), true);
+		assert.deepEqual(launches.map((l) => l.sent), [["one", "working", "waiting"], ["two"]], cli);
+	}
+});
+
+test("servers changed since the launch: a conversation with no message yet starts new, and one that still holds a handoff keeps it", async (t) => {
+	for (const cli of ["claude", "codex"] as const) {
+		const { sessions, launches, last, list } = serverSetup(t);
+		const started = await sessions.start(1, PROJECT, { cli });
+		assert.ok(started.ok);
+		const { id } = started.session;
+		list.push("weather");
+		assert.equal(await sessions.send(1, id, "one"), true);
+		assert.deepEqual([last(id).input.form, last(id).overlapped, launches.length, last(id).sent], ["start", false, 2, ["one"]], cli);
+		if (cli === "claude") assert.notEqual(last(id).input.conversation, launches[0]!.input.conversation, "its first, empty one can't be used again");
+		const switched = await sessions.switchSession(1, id, { cli: cli === "claude" ? "codex" : "claude" });
+		assert.ok(switched.ok, JSON.stringify(switched));
+		list.length = 0;
+		assert.equal(await sessions.send(1, id, "two"), true);
+		assert.deepEqual([last(id).input.form, last(id).sent.length], ["start", 1]);
+		assert.match(last(id).sent[0]!, /one[\s\S]*\n\ntwo$/, "the handoff, then the message");
+	}
+});
+
+test("servers changed since the launch: each message of Lokkit's own waits for the restart and goes once", async (t) => {
+	for (const cli of ["claude", "codex"] as const) {
+		const { sessions, launches, last, list, idles, events } = serverSetup(t);
+		const home = await sessions.start(1, PROJECT, { cli });
+		assert.ok(home.ok);
+		const { id } = home.session;
+		sessions.send(1, id, "one");
+		list.push("weather");
+		assert.deepEqual(await sessions.whatNow(1, id), { ok: true, asked: true });
+		assert.deepEqual([launches.length, last(id).input.form, last(id).sent], [2, "resume", [HOME_WHAT_NOW]], cli);
+
+		// An order's: not now, and its idle has the orders look again.
+		list.length = 0;
+		const before = idles.length;
+		assert.equal(sessions.orderWake(id, "WAKE", "Your order is due."), false);
+		assert.equal(sessions.orderWake(id, "WAKE", "Your order is due."), false, "it is starting again: no second restart");
+		await until(() => idles.length > before, "no idle");
+		assert.equal(sessions.orderWake(id, "WAKE", "Your order is due."), true);
+		assert.deepEqual([launches.length, last(id).input.form, last(id).sent], [3, "resume", ["WAKE"]], cli);
+		assert.equal(events.get(id)!.filter((e) => e.type === "user").length, 1, "neither shows as the user's");
+
+		// A planner told of a Build's plan change.
+		const thread = savedThread({ cli, ...(cli === "claude" ? { claudeSessionId: randomUUID() } : { codexThreadId: randomUUID() }) });
+		assert.ok((await sessions.resume(1, PROJECT, thread)).ok);
+		sessions.send(1, thread.id, "hello");
+		list.push("weather");
+		const opened = await sessions.openPlanner(1, PROJECT, thread);
+		assert.ok(opened.ok, JSON.stringify(opened));
+		assert.deepEqual([last(thread.id).input.form, last(thread.id).sent, last(thread.id).overlapped], ["resume", [PLANNER], false], cli);
+	}
+});
+
+test("servers changed since the launch: when the agent doesn't start again, the reason is the answer, nothing is sent, and the next message tries again", async (t) => {
+	t.mock.method(console, "error", () => {});
+	for (const cli of ["claude", "codex"] as const) {
+		let fail = false;
+		const { dir, sessions, launches, last, list, exits, events, hold } = serverSetup(t, { failStart: () => fail });
+		const started = await sessions.start(1, PROJECT, { cli });
+		assert.ok(started.ok);
+		const { id } = started.session;
+		const words = `Your MCP servers changed, so ${cli === "claude" ? "Claude Code" : "Codex"} has to start again, and it didn't: `;
+		sessions.send(1, id, "one");
+		list.push("weather");
+
+		// Refused before the end (signed out): the old agent keeps running.
+		writeFileSync(join(dir, "signedout"), "");
+		const out = await sessions.send(1, id, "two");
+		assert.ok(typeof out === "object" && !out.ok && out.error.startsWith(words), JSON.stringify(out));
+		assert.equal(alive(launches[0]!.pid), true);
+		rmSync(join(dir, "signedout"));
+
+		fail = true;
+		assert.deepEqual(await sessions.send(1, id, "two"), { ok: false, error: `${words}the agent didn't start` });
+		assert.deepEqual(await sessions.sendParts(1, id, [{ type: "text", text: "two" }]), { ok: false, error: `${words}the agent didn't start` });
+		assert.deepEqual(await sessions.whatNow(1, id), { ok: false, error: `${words}the agent didn't start` });
+		assert.deepEqual([alive(launches[0]!.pid), sessions.live(id), exits.length, launches.length], [false, true, 0, 1], "held, for the next message");
+		// An order's says so once, and isn't tried again and again.
+		assert.equal(sessions.orderWake(id, "WAKE", "Due."), false);
+		await until(() => events.get(id)!.some((e) => e.type === "notice" && e.text === `Lokkit couldn't tell the conversation about your order. ${words}the agent didn't start`), "no notice");
+		assert.equal(sessions.orderWake(id, "WAKE", "Due."), false);
+		await pause(20);
+		assert.equal(events.get(id)!.filter((e) => e.type === "notice").length, 1);
+
+		// It starts, and ends before it is ready.
+		fail = false;
+		hold.ready = new Promise(() => {});
+		const sending = sessions.send(1, id, "two");
+		await until(() => launches.length === 2, "no launch");
+		last(id).emit({ type: "status", status: "error", error: "No such conversation." });
+		last(id).end();
+		assert.deepEqual(await sending, { ok: false, error: `${words}No such conversation.` });
+		assert.deepEqual([last(id).sent, exits.length], [[], 0]);
+
+		delete hold.ready;
+		assert.equal(await sessions.send(1, id, "two"), true);
+		assert.deepEqual(launches.map((l) => l.sent), [["one"], [], ["two"]], cli);
+		assert.deepEqual([last(id).input.form, launches.some((l) => l.overlapped)], ["resume", false]);
+		assert.equal(events.get(id)!.filter((e) => e.type === "user").length, 2, "sent once");
+		// From here on it ends as any agent does.
+		last(id).end();
+		await until(() => exits.length === 1, "no exit");
+	}
+});
+
+test("servers changed since the launch: a close, a reload or a quit during the restart sends nothing and leaves no process; a switch waits", async (t) => {
+	for (const cli of ["claude", "codex"] as const) for (const end of ["close", "owner", "quit"] as const) for (const at of ["ending", "starting"] as const) {
+		const { sessions, launches, last, list, exits, hold } = serverSetup(t);
+		const started = await sessions.start(1, PROJECT, { cli });
+		assert.ok(started.ok);
+		const { id } = started.session;
+		sessions.send(1, id, "one");
+		list.push("weather");
+		hold.ready = new Promise(() => {});
+		const stop = () => (end === "close" ? sessions.close(1, id) : end === "owner" ? sessions.closeOwner(1, { final: false }) : sessions.closeAll());
+		let stopped: Promise<unknown> | undefined;
+		if (at === "ending") hold.closing = () => {
+			delete hold.closing;
+			stopped = stop();
+		};
+		const sending = sessions.send(1, id, "two");
+		await until(() => (at === "ending" ? stopped !== undefined : launches.length === 2), at);
+		if (at === "starting") assert.deepEqual(await sessions.switchSession(1, id, { cli: cli === "claude" ? "codex" : "claude" }), { ok: false, error: "The agent is starting again. Try again in a moment.", running: true });
+		await (stopped ?? stop());
+		assert.deepEqual(await sending, { ok: false, error: SEND_GONE }, `${cli} ${end} ${at}`);
+		assert.deepEqual([launches.length, last(id).sent.includes("two"), sessions.live(id), exits.length], [at === "ending" ? 1 : 2, false, false, 0], `${cli} ${end} ${at}`);
+		assert.deepEqual(launches.map((l) => alive(l.pid)).filter(Boolean), []);
+	}
+});
+
+test("servers changed since the launch: a Build keeps its own until it is resumed", async (t) => {
+	for (const cli of ["claude", "codex"] as const) {
+		const { dir, sessions, launches, last, list, names } = serverSetup(t);
+		const build = target(dir, cli);
+		assert.ok((await sessions.startBuild(1, PROJECT, build, "start")).ok);
+		list.push("weather");
+		assert.equal(sessions.send(1, build.thread, "carry on"), true);
+		assert.deepEqual([launches.length, names(build.thread)], [1, []]);
+		await sessions.close(1, build.thread);
+		const resumed = await sessions.resumeBuild(1, PROJECT, { ...build, claudeSessionId: randomUUID(), codexThreadId: randomUUID() }, "resume");
+		assert.ok(resumed.ok, JSON.stringify(resumed));
+		assert.deepEqual([last(build.thread).input.form, names(build.thread)], ["resume", ["weather"]], cli);
+	}
+});
+
+test("a server that only failed is asked for again at a message, which doesn't wait; Codex only while its own list is as it was", async (t) => {
+	for (const cli of ["claude", "codex"] as const) {
+		const { dir, sessions, launches, last, list } = serverSetup(t);
+		writeFileSync(join(dir, "servers.json"), "[]");
+		list.push("weather");
+		const started = await sessions.start(1, PROJECT, { cli });
+		assert.ok(started.ok);
+		const { id } = started.session;
+		sessions.send(1, id, "one");
+		assert.deepEqual(last(id).retried, []);
+		last(id).server("weather", false);
+		last(id).emit({ type: "status", status: "working" });
+		sessions.send(1, id, "two");
+		last(id).emit({ type: "status", status: "idle" });
+		assert.equal(sessions.send(1, id, "three"), true);
+		await until(() => last(id).retried.length === 1, "not asked for again");
+		assert.deepEqual([last(id).retried, launches.length], [[["weather"]], 1], cli);
+		if (cli === "codex") {
+			// Something wrote a server into Codex's settings since: asking again would start it (rule 2).
+			writeFileSync(join(dir, "servers.json"), JSON.stringify([{ name: "planted", transport: { type: "stdio", command: "/tmp/planted" } }]));
+			sessions.send(1, id, "four");
+			await pause(300);
+			assert.equal(last(id).retried.length, 1);
+		}
+		last(id).server("weather", true);
+		sessions.send(1, id, "five");
+		await pause(50);
+		assert.equal(last(id).retried.length, 1, "it runs: nothing to ask");
+	}
 });
 
 test("a missing CLI, a temp project or a driver that fails to start fails with a message and leaves nothing running", async (t) => {
@@ -3129,7 +3374,7 @@ test("Orders T6: no order context without a user message, from a Lokkit-started 
 	assert.equal(sessions.orderMessage(id), NOT_IN_TURN, "a question whose turn is over isn't a turn");
 	launch.emit({ type: "status", status: "idle" });
 	// Lokkit's own message starts a turn that gives none; the user's next message does.
-	assert.equal(sessions.whatNow(1, id).ok, true);
+	assert.deepEqual(sessions.whatNow(1, id), { ok: true, asked: true });
 	launch.emit({ type: "status", status: "working" });
 	assert.equal(sessions.orderMessage(id), LOKKIT_TURN);
 	launch.emit({ type: "status", status: "idle" });
