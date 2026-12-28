@@ -921,3 +921,204 @@ test("usage: a missing SDK method, a malformed answer, an error, an early exit, 
 	assert.deepEqual(await before.result, failed);
 	assert.equal(before.seen.child, undefined, "an abort that came first starts nothing");
 });
+
+// ── Emails (rule 1): made-up tools named as Gmail's, and a fake query. Nothing is sent. ──
+
+const MAIL: AgentInput = { ...INPUT, addedServers: [{ name: "claude_ai_Gmail", command: "fake-mail", env: {} }] };
+const SEND = "mcp__claude_ai_Gmail__send_message";
+type Decision = { behavior: string; message?: string; updatedInput?: unknown };
+
+function mailbox(input: AgentInput = MAIL) {
+	const made = run({}, undefined, input);
+	let calls = 0;
+	return {
+		...made,
+		/** The agent calls a tool; its answer, once there is one, is in `decided`. */
+		call(tool: string, toolInput: Record<string, unknown>, { signal = new AbortController().signal, agentID }: { signal?: AbortSignal; agentID?: string } = {}) {
+			const toolUseID = `toolu_${++calls}`;
+			const asked = { toolUseID, decided: undefined as Decision | undefined };
+			void (made.fake.options.canUseTool(tool, toolInput, { signal, toolUseID, ...(agentID ? { agentID } : {}) }) as Promise<Decision>).then((d) => (asked.decided = d));
+			return asked;
+		},
+		cards: () => made.events.filter((e) => e.type === "email"),
+		ends: () => made.events.flatMap((e) => (e.type === "emailed" ? [[e.id, e.state, ...(e.reason ? [e.reason] : [])]] : [])),
+		notices: () => made.events.flatMap((e) => (e.type === "notice" ? [e.text] : [])),
+	};
+}
+
+test("invariant 1: an email waits for the user, with every field; Send allows that exact call once, and it is Sending until its tool answers", async () => {
+	const { fake, events, session, call, cards, ends } = mailbox();
+	assert.deepEqual(fake.options.settings.permissions, { ask: [SEND, "mcp__claude_ai_Gmail__reply", "mcp__claude_ai_Gmail__forward"] });
+	session.send("Tell Ana.");
+	await tick();
+	const input = { to: ["ana@example.com"], cc: "cy@example.com", bcc: "di@example.com", subject: "Lunch", body: "Hi", htmlBody: "<p>Hi</p>", attachments: ["a.pdf"], sendAt: { hour: 9 } };
+	const copy = structuredClone(input);
+	const asked = call(SEND, input);
+	await tick();
+	const [card] = cards();
+	assert.deepEqual(card, {
+		type: "email", id: "L-email-2", kind: "send", body: "Hi", html: "<p>Hi</p>",
+		fields: [{ label: "To", value: "ana@example.com" }, { label: "Cc", value: "cy@example.com" }, { label: "Bcc", value: "di@example.com" }, { label: "Subject", value: "Lunch" }, { label: "Attachments", value: "a.pdf" }, { label: "sendAt", value: '{"hour":9}' }],
+	});
+	assert.equal(statuses(events).at(-1), "waiting");
+	assert.equal(asked.decided, undefined, "nothing goes out before the click");
+	session.send("And Bo.");
+	await tick();
+	assert.equal(asked.decided, undefined, "a message is no click");
+	assert.equal(session.answerEmail!("L-email-99", true), false);
+	assert.equal(session.answer("L-email-2", { q: "a" }), false, "an answer to a question is no click");
+	assert.equal(session.answerEmail!("L-email-2", true), true);
+	assert.deepEqual(ends(), [["L-email-2", "sending"]], "said before the tool can run");
+	await tick();
+	assert.deepEqual(asked.decided, { behavior: "allow", updatedInput: copy }, "the input unchanged");
+	assert.equal(statuses(events).at(-1), "working");
+	for (const send of [true, false]) assert.equal(session.answerEmail!("L-email-2", send), false, "a second click is refused");
+	fake.push(toolResult(asked.toolUseID, "Sent."));
+	await tick();
+	assert.deepEqual(ends(), [["L-email-2", "sending"], ["L-email-2", "sent"]]);
+	await session.close();
+	assert.equal(ends().length, 2, "its end is final");
+});
+
+test("invariant 1: Don't send denies the call and says so to the agent; a tool that refuses is Not sent with its reason, and one cut off is unknown", async () => {
+	const { fake, session, call, ends, cards } = mailbox();
+	session.send("Tell Ana.");
+	const no = call("mcp__claude_ai_Gmail__reply", { messageId: "m1", body: "Yes" });
+	await tick();
+	assert.deepEqual(cards()[0], { type: "email", id: "L-email-2", kind: "reply", fields: [{ label: "messageId", value: "m1" }], body: "Yes" }, "no recipient given: no To");
+	assert.equal(session.answerEmail!("L-email-2", false), true);
+	assert.equal(session.answerEmail!("L-email-2", true), false, "answered once");
+	await tick();
+	assert.deepEqual(no.decided, { behavior: "deny", message: "The user chose not to send this email. Ask what to change." });
+	fake.push(toolResult(no.toolUseID, "The user chose not to send this email.", true));
+	const said = async (text: string) => {
+		const one = call("mcp__claude_ai_Gmail__forward", { messageId: "m1", to: "a@b.c" });
+		await tick();
+		const { id } = cards().at(-1) as { id: string };
+		session.answerEmail!(id, true);
+		fake.push(toolResult(one.toolUseID, text, true));
+		await tick();
+		return ends().at(-1)!.slice(1);
+	};
+	assert.deepEqual(await said("No such address."), ["notSent", "No such address."]);
+	for (const lost of ["MCP error -32001: Request timed out", "MCP error -32000: Connection closed"]) assert.deepEqual(await said(lost), ["unknown"], lost);
+	assert.deepEqual(ends()[0], ["L-email-2", "notSent"]);
+	await session.close();
+});
+
+test("invariant 1: a saved draft, an email too long to show, any other tool, and an email in a planner or a Build are declined with a notice and no card", async () => {
+	const { session, call, cards, notices, ends } = mailbox();
+	session.send("Send it.");
+	const draft = call(SEND, { draftId: "d1" });
+	const long = call(SEND, { to: "a@b.c", body: "x".repeat(50_001) });
+	const other = call("mcp__claude_ai_Gmail__delete_label", { id: "x" });
+	await tick();
+	assert.equal(draft.decided?.message, "Lokkit can't show the user this draft, so it wasn't sent. Call the tool again with the whole email instead.");
+	assert.match(long.decided!.message!, /too long for Lokkit to show the user whole, so it wasn't sent/);
+	assert.deepEqual([draft, long, other].map((c) => c.decided?.behavior), ["deny", "deny", "deny"]);
+	assert.deepEqual(notices().slice(0, 2), ["Lokkit didn't send an email: it was a saved draft, and Lokkit can't show you its text.", "Lokkit didn't send an email: it's too long to show you whole."]);
+	assert.match(notices()[2]!, /delete_label; Lokkit doesn't approve tools one by one/);
+	assert.deepEqual([cards(), ends()], [[], []]);
+	await session.close();
+	for (const mode of ["plan", "build"] as const) {
+		const worker = mailbox({ ...MAIL, mode });
+		assert.equal(worker.fake.options.settings.permissions.ask.length, 3, "the rule still stops it");
+		const asked = worker.call(SEND, { to: "a@b.c", body: "Hi" });
+		await tick();
+		assert.equal(asked.decided?.behavior, "deny", mode);
+		assert.deepEqual(worker.cards(), []);
+		await worker.session.close();
+	}
+});
+
+test("invariant 1: Stop, close, a session that ends and a call Claude withdraws send nothing; an email cut off after Send is unknown", async () => {
+	const waiting = async (box = mailbox()) => {
+		box.session.send("Tell Ana.");
+		const asked = box.call(SEND, { to: "a@b.c", body: "Hi" });
+		await tick();
+		return { ...box, asked, id: (box.cards()[0] as { id: string }).id };
+	};
+	// `close` is also what a switch of agent and quitting do to the old session (sessions.ts).
+	for (const [how, end] of [["stop", (b) => b.session.stop()], ["close", (b) => b.session.close()], ["exit", async (b) => (b.fake.push(null), b.session.exited)], ["crash", async (b) => (b.fake.push(new Error("gone")), b.session.exited)]] as [string, (b: Awaited<ReturnType<typeof waiting>>) => Promise<void>][]) {
+		const box = await waiting();
+		await end(box);
+		await tick();
+		assert.equal(box.asked.decided?.behavior, "deny", how);
+		assert.deepEqual(box.ends(), [[box.id, "notSent"]], how);
+		assert.equal(box.session.answerEmail!(box.id, true), false, `${how}: a late click sends nothing`);
+		assert.equal(box.asked.decided?.behavior, "deny");
+
+		const sent = await waiting();
+		sent.session.answerEmail!(sent.id, true);
+		await end(sent);
+		if (how === "stop") sent.fake.push(toolResult(sent.asked.toolUseID, "Interrupted by user", true), result({ subtype: "error_during_execution", is_error: true }));
+		await tick();
+		assert.deepEqual(sent.ends(), [[sent.id, "sending"], [sent.id, "unknown"]], `${how} after Send`);
+		await sent.session.close();
+	}
+	// Stopped after Send, but the tool had answered: sent.
+	const done = await waiting();
+	done.session.answerEmail!(done.id, true);
+	await done.session.stop();
+	done.fake.push(toolResult(done.asked.toolUseID, "Sent."), result({ subtype: "error_during_execution", is_error: true }));
+	await tick();
+	assert.deepEqual(done.ends().at(-1), [done.id, "sent"]);
+	// And one asked for while the turn is being stopped never shows.
+	await done.session.close();
+	const late = await waiting();
+	await late.session.stop();
+	const after = late.call(SEND, { to: "a@b.c" });
+	await tick();
+	assert.deepEqual([after.decided?.behavior, late.cards().length], ["deny", 1]);
+	await late.session.close();
+	const gone = new AbortController();
+	const box = mailbox();
+	box.session.send("Tell Ana.");
+	const asked = box.call(SEND, { to: "a@b.c" }, { signal: gone.signal });
+	await tick();
+	gone.abort();
+	await tick();
+	assert.deepEqual([asked.decided?.behavior, box.ends().at(-1)?.[1], statuses(box.events).at(-1)], ["deny", "notSent", "working"]);
+	const already = box.call(SEND, { to: "a@b.c" }, { signal: gone.signal });
+	await tick();
+	assert.deepEqual([already.decided?.behavior, box.cards().length], ["deny", 1]);
+	await box.session.close();
+});
+
+test("invariant 1: two emails at once are two cards, each with its own click; a subagent's waits too, also after the turn has ended, and its own result ends it", async () => {
+	const { fake, events, session, call, cards, ends } = mailbox();
+	session.send("Tell both.");
+	const one = call(SEND, { to: "one@example.com" });
+	const two = call(SEND, { to: "two@example.com" }, { agentID: "sub-1" });
+	await tick();
+	const [a, b] = cards().map((c) => (c as { id: string }).id);
+	session.answerEmail!(b!, true);
+	await tick();
+	assert.deepEqual([one.decided, two.decided?.behavior, statuses(events).at(-1)], [undefined, "allow", "waiting"], "the other still waits");
+	session.answerEmail!(a!, false);
+	await tick();
+	assert.deepEqual([one.decided?.behavior, statuses(events).at(-1)], ["deny", "working"]);
+	const sub = toolResult(two.toolUseID, [{ type: "text", text: "Sent." }]);
+	sub.parent_tool_use_id = "toolu_task" as never;
+	fake.push(sub);
+	await tick();
+	assert.deepEqual(ends(), [[b, "sending"], [a, "notSent"], [b, "sent"]]);
+	// With a question open too, an email's click leaves the conversation waiting.
+	void fake.options.canUseTool("AskUserQuestion", { questions: [{ question: "Q?", header: "", options: [{ label: "A", description: "" }] }] }, { signal: new AbortController().signal, toolUseID: "q" });
+	call(SEND, { to: "four@example.com" });
+	await tick();
+	session.answerEmail!((cards().at(-1) as { id: string }).id, false);
+	assert.equal(statuses(events).at(-1), "waiting");
+	session.answer((events.findLast((e) => e.type === "question") as { id: string }).id, { "Q?": "A" });
+	assert.equal(statuses(events).at(-1), "working");
+	// A subagent in the background asks as the turn ends: it still reads as waiting, and Stop sends nothing.
+	const back = call(SEND, { to: "three@example.com" }, { agentID: "sub-2" });
+	await tick();
+	fake.push(result());
+	await tick();
+	assert.deepEqual(events.filter((e) => e.type === "status").at(-1), { type: "status", status: "waiting", turnEnded: true });
+	await session.stop();
+	await tick();
+	assert.deepEqual([back.decided?.behavior, statuses(events).at(-1), fake.interrupts], ["deny", "idle", 0]);
+	await session.close();
+});

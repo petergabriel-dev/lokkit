@@ -110,6 +110,8 @@ export interface SessionEvents {
 	 * question ("asks"), or a turn ended ("replied"). From Lokkit's status, never the agent's text.
 	 */
 	planner?(owner: number, project: string, kind: PlannerKind): void;
+	/** A conversation shows a card that waits for the user's click: an email. Once while any of its cards waits. */
+	approval?(owner: number, project: string): void;
 	/**
 	 * Orders (ADR-0042): a session's turn ended with its agent idle, or a resumed conversation's agent is ready and
 	 * idle. Once each. orders.ts looks then for what is due.
@@ -305,6 +307,8 @@ interface Session {
 	writing: Map<string, string | undefined>;
 	/** L19: the questions the agent still waits on, so a close can end them in the log. */
 	asked: Set<string>;
+	/** The emails with no end yet: waiting for the user's click, or sent and not answered for. A close ends them in the log. */
+	emails: Map<string, "waiting" | "sending">;
 	/** The servers it was launched with (#serversOn's key): names, definitions and encrypted keys, never a key's text. */
 	servers?: string;
 	/** Those of them that didn't start, asked for again at the next message. */
@@ -721,6 +725,7 @@ export class Sessions {
 			if (!session.driver) return "This session isn't running.";
 			if (session.restarting) return RESTARTING;
 			if (session.status === "working") return "Wait for the agent to finish its turn, or stop it, then switch.";
+			if ([...session.emails.values()].includes("waiting")) return "Answer the email first: Send or Don't send. Then switch.";
 			if (session.status === "waiting") return "Answer the agent's question first, then switch.";
 			return undefined;
 		};
@@ -1300,6 +1305,11 @@ export class Sessions {
 		return this.#own(owner, id)?.driver?.answer(questionId, answers) ?? false;
 	}
 
+	/** The user's Send or Don't send for the email on the card `emailId`. False when no such card is waiting. */
+	answerEmail(owner: number, id: string, emailId: string, send: boolean): boolean {
+		return this.#own(owner, id)?.driver?.answerEmail?.(emailId, send) ?? false;
+	}
+
 	/** The conversation of a session open in this window, from its log; null when it isn't running. */
 	async history(owner: number, id: string): Promise<LoggedEvent[] | null> {
 		const session = this.#own(owner, id);
@@ -1317,6 +1327,7 @@ export class Sessions {
 		// M11c: nothing the agent sends from here on is logged, so a running command's row ends now.
 		if (session.commandRow) this.#deliver(session, { ...session.commandRow, state: "failed", error: COMMAND_REFUSALS.ended_during });
 		for (const question of [...session.asked]) this.#deliver(session, { type: "settled", id: question, how: "withdrawn" });
+		for (const [email, state] of [...session.emails]) this.#deliver(session, { type: "emailed", id: email, state: state === "sending" ? "unknown" : "notSent" });
 		this.#sessions.delete(id);
 		this.#advance(session.project, session);
 		const done = this.#terminate(session);
@@ -1874,6 +1885,14 @@ export class Sessions {
 					}
 				}
 			}
+			// Told once while any waits: two at once are one thing to look at.
+			if (event.type === "email" && current() && ![...session.emails.values()].includes("waiting")) {
+				try {
+					events.approval?.(session.owner, session.project);
+				} catch (error) {
+					console.error(`lokkit: couldn't report a waiting conversation: ${error instanceof Error ? error.message : String(error)}`);
+				}
+			}
 			if (event.type === "command" && current()) {
 				session.commandRow = event.state === "running" ? event : undefined;
 				if (event.state !== "running" && session.commanding) session.commanding = "ended";
@@ -2025,7 +2044,7 @@ const FIXED: SendExtras = { attachments: [], images: [], note: "", fixed: true }
  * the reply's text when it's whole. So the text says which row it goes before. Nothing waits: the row is logged at once.
  */
 function placed(session: Session, event: ChatEvent): ChatEvent {
-	const { writing, asked } = session;
+	const { writing, asked, emails } = session;
 	switch (event.type) {
 		case "delta":
 			if (!writing.has(event.id)) writing.set(event.id, undefined);
@@ -2045,6 +2064,13 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 		case "question":
 			asked.add(event.id);
 			break;
+		case "emailed":
+			if (event.state === "sending") emails.set(event.id, "sending");
+			else emails.delete(event.id);
+			return event;
+		case "email":
+			emails.set(event.id, "waiting");
+			break;
 		case "user":
 		case "notice":
 		case "proposal":
@@ -2057,7 +2083,7 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, named: [], messageText: "", said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), failed: new Set(), restarting: false, gone: false, unwakeable: false };
+	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, named: [], messageText: "", said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: false };
 }
 
 /**

@@ -758,7 +758,7 @@ export const REFUSED = "Lokkit refused that request.";
  * channels. The Electron process checks the sender; the server checks the payload (`api.ts`).
  */
 export const WINDOW_METHODS = [
-	"session:start", "session:close", "session:send", "session:stop", "session:answer", "session:history", "session:set-model", "session:switch", "session:plan-handoff", "session:what-now",
+	"session:start", "session:close", "session:send", "session:stop", "session:answer", "email:answer", "session:history", "session:set-model", "session:switch", "session:plan-handoff", "session:what-now",
 	"auth:status", "auth:login", "auth:cancel", "state:get",
 	// How much of an agent's plan limits is left. A read, and no tool reaches it.
 	"usage:get",
@@ -792,6 +792,7 @@ export function refused(method: WindowMethod): unknown {
 		case "session:close":
 		case "session:send":
 		case "session:answer":
+		case "email:answer":
 		case "checkout:cancel-wait":
 		case "auth:cancel":
 			return false;
@@ -1809,6 +1810,45 @@ export const MAX_HANDOFF_BYTES = 64 * 1024;
 /** Built-in Claude plugins that register tools at runtime despite strictMcpConfig (M0 CD2, row 28). */
 const CLAUDE_SETTINGS = { disableAllHooks: true, enabledPlugins: Object.fromEntries(CLAUDE_TOOL_PLUGINS.map((id) => [id, false])), sandbox: { enabled: false } };
 
+/** The server part of its tools' full names, as Claude Code makes it from the server's name. */
+const toolServer = (name: string) => {
+	const plain = name.replace(/[^a-zA-Z0-9_-]/g, "_");
+	return name.startsWith("claude.ai ") ? plain.replace(/_+/g, "_").replace(/^_|_$/g, "") : plain;
+};
+
+export type EmailKind = "send" | "reply" | "forward";
+/** The tools that send an email, by that part of their names (rule 1): the user sees each message first. */
+const EMAIL_TOOLS: Readonly<Record<string, Readonly<Record<string, EmailKind>>>> = {
+	claude_ai_Gmail: { send_message: "send", reply: "reply", forward: "forward" },
+};
+/** Claude Code numbers a second connector of one name: "claude.ai Gmail (2)" is claude_ai_Gmail_2. */
+const emailTools = (server: string): Readonly<Record<string, EmailKind>> => {
+	const name = server.replace(/_\d+$/, "");
+	return Object.hasOwn(EMAIL_TOOLS, name) ? EMAIL_TOOLS[name]! : {};
+};
+
+/**
+ * The sending tools of a launch's servers, by their full names. An ask rule holds in bypassPermissions too: these calls
+ * wait in claude.ts's canUseTool, a subagent's included. Two servers whose tools would have the same names are refused:
+ * a rule, or a card, for one would be the other's.
+ */
+export function askRules(names: readonly string[]): string[] {
+	const servers = new Map<string, string>();
+	for (const name of names) {
+		const taken = servers.get(toolServer(name));
+		if (taken !== undefined) throw new Error(`Claude Code can't tell the tools of ${taken} and ${name} apart, so Lokkit won't start it with both. Turn one off in Settings.`);
+		servers.set(toolServer(name), name);
+	}
+	return [...servers.keys()].flatMap((server) => Object.keys(emailTools(server)).map((tool) => `mcp__${server}__${tool}`));
+}
+
+/** What a tool, by its full name, does with an email; undefined for one that sends none. */
+export function emailTool(tool: string): EmailKind | undefined {
+	const [, server = "", name = ""] = /^mcp__(.+?)__(.+)$/.exec(tool) ?? [];
+	const tools = emailTools(server);
+	return Object.hasOwn(tools, name) ? tools[name] : undefined;
+}
+
 /** The checks both agents' options share; returns the session's environment. */
 function checkAgentInput(input: AgentInput): Record<string, string> {
 	const { mode, form, cwd, bin, prompt, session, dataDir } = input;
@@ -1843,6 +1883,8 @@ export function claudeOptions(input: AgentInput): { options: Record<string, unkn
 	if (!plainPath(pluginDir)) throw new Error("a Claude session needs Lokkit's plugin folder: an absolute path without *, ?, [, ], { or }");
 	if (!launchable([...Object.keys(claudeServers), ...addedServers.map((s) => s.name)])) throw new Error("the MCP servers that are on must be at most 32 different names, never lokkit");
 	if (input.codexServers !== undefined || input.codexAllowed !== undefined) throw new Error("a Claude session carries no Codex servers");
+	const mcpServers: Record<string, unknown> = { ...claudeServers, ...Object.fromEntries(addedServers.map((s) => [s.name, openServer(s).claude])), [MCP_SERVER]: { type: "stdio", command: mcp.command, args: [...mcp.args], env: { ...mcp.env } } };
+	const ask = askRules(Object.keys(mcpServers));
 	return {
 		profile: sandboxProfile([dataDir]),
 		options: {
@@ -1853,10 +1895,10 @@ export function claudeOptions(input: AgentInput): { options: Record<string, unkn
 			allowDangerouslySkipPermissions: true,
 			// `//` starts an absolute path in a permission rule; an Edit rule covers every file-editing tool (live check 10.1).
 			disallowedTools: [`Edit(/${dataDir}/**)`],
-			settings: CLAUDE_SETTINGS,
+			settings: { ...CLAUDE_SETTINGS, ...(ask.length ? { permissions: { ask } } : {}) },
 			settingsDelivery: "initialize",
 			strictMcpConfig: true,
-			mcpServers: { ...claudeServers, ...Object.fromEntries(addedServers.map((s) => [s.name, openServer(s).claude])), [MCP_SERVER]: { type: "stdio", command: mcp.command, args: [...mcp.args], env: { ...mcp.env } } },
+			mcpServers,
 			mcpServersDelivery: "initialize",
 			plugins: [{ type: "local", path: pluginDir }],
 			systemPrompt: { type: "preset", preset: "claude_code", append: prompt },
@@ -2016,6 +2058,12 @@ export interface ChatQuestion {
 export type QuestionEnd = "answered" | "chat" | "stopped" | "withdrawn";
 export const QUESTION_ENDS: readonly QuestionEnd[] = ["answered", "chat", "stopped", "withdrawn"];
 
+/** An email's end, or its place on the way there: `unknown`, cut off after Send, so Lokkit can't tell. */
+export type EmailState = "sending" | "sent" | "notSent" | "unknown";
+const EMAIL_STATES: readonly EmailState[] = ["sending", "sent", "notSent", "unknown"];
+/** An email as its card shows it: every field of the call, each as text. `html` is the source, never drawn. */
+export interface EmailCard { kind: EmailKind; fields: { label: string; value: string }[]; body: string; html?: string }
+
 export type ChatEvent =
 	/** The user's message, as sent. M11a: with what they attached, as the server read it; the text may then be empty. */
 	| { type: "user"; id: string; text: string; attachments?: Attachment[] }
@@ -2035,6 +2083,10 @@ export type ChatEvent =
 	/** How the question `id` ended (L19), from the driver that held it: never inferred from a later message. */
 	| { type: "settled"; id: string; how: "answered"; answers: Record<string, string> }
 	| { type: "settled"; id: string; how: Exclude<QuestionEnd, "answered"> }
+	/** An email the agent wants to send, waiting for the user's click. No `To` field: Gmail picks the recipients. */
+	| ({ type: "email"; id: string } & EmailCard)
+	/** What became of the email `id`: `sending` is the user's Send, the rest are its end. `reason`: why it wasn't sent, as its tool says. */
+	| { type: "emailed"; id: string; state: EmailState; reason?: string }
 	/** `plan`: the plan this session just saved, which the window draws from the store in the notice's place. */
 	| { type: "notice"; id: string; level: "info" | "error"; text: string; plan?: string }
 	/** M11c: an agent command Lokkit ran natively, opened or updated by id: its name, state, output (plain text) and why it failed. */
@@ -2083,6 +2135,53 @@ export function chatText(value: string, max: number, mark = ""): string {
 	const room = max - Buffer.byteLength(mark, "utf8");
 	return Buffer.from(clean, "utf8").subarray(0, room).toString("utf8").replace(/�+$/, "") + mark;
 }
+
+/** Characters that don't show, or turn the text around. Not a line break, a tab, or what joins and colours an emoji. */
+const UNSEEN = /(?<!\p{Emoji})\uFE0F|(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F])\u200D|\u200D(?!\p{Extended_Pictographic})|(?![\n\t\uFE0F\u200D])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Co}\p{Default_Ignorable_Code_Point}]/gu;
+/** Text with each of those as its code, such as [U+202E]: what the user approves is what they see. */
+const seen = (text: string) => text.replace(/\r\n/g, "\n").replace(UNSEEN, (c) => `[U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`);
+
+/** An email over this many characters, as shown, is declined: nothing the user approves is ever cut. */
+export const MAX_EMAIL = 50_000;
+const MAX_EMAIL_FIELDS = 64;
+const EMAIL_LABELS: Readonly<Record<string, string>> = { to: "To", cc: "Cc", bcc: "Bcc", subject: "Subject", attachments: "Attachments" };
+/** An email Lokkit can't show whole: the chat's notice, and what the agent is told. */
+const DRAFT_EMAIL = {
+	notice: "Lokkit didn't send an email: it was a saved draft, and Lokkit can't show you its text.",
+	message: "Lokkit can't show the user this draft, so it wasn't sent. Call the tool again with the whole email instead.",
+};
+export const LONG_EMAIL = {
+	notice: "Lokkit didn't send an email: it's too long to show you whole.",
+	message: `This email is too long for Lokkit to show the user whole, so it wasn't sent. Make it shorter than ${MAX_EMAIL.toLocaleString("en-US")} characters in all, then call the tool again.`,
+};
+
+/** A sending tool's input as its card: every field it has, one Lokkit doesn't know included, or why there's no card. */
+export function emailCard(kind: EmailKind, input: Readonly<Record<string, unknown>>): { card: EmailCard } | { refused: { notice: string; message: string } } {
+	if (input.draftId !== undefined) return { refused: DRAFT_EMAIL };
+	const filled = (value: unknown): value is string => str(value) && value.trim() !== "";
+	const text = (value: unknown) => seen(filled(value) ? value : JSON.stringify(value));
+	const message = kind === "forward" ? "forwardText" : "body";
+	const fields: EmailCard["fields"] = [];
+	for (const [key, label] of Object.entries(EMAIL_LABELS)) {
+		const value = input[key];
+		// Nobody and nothing: as if it weren't there. An empty subject shows as one.
+		const none = value === undefined || (key !== "subject" && (value === null || (str(value) && !filled(value)) || (Array.isArray(value) && value.length === 0)));
+		if (!none) fields.push({ label, value: Array.isArray(value) && value.every(filled) ? seen(value.join(", ")) : text(value) });
+	}
+	const html = filled(input.htmlBody) ? seen(input.htmlBody) : undefined;
+	for (const [key, value] of Object.entries(input)) {
+		if (Object.hasOwn(EMAIL_LABELS, key) || key === message || value === undefined || (key === "htmlBody" && html !== undefined)) continue;
+		// A name that isn't plain, or reads as one of Lokkit's own labels, shows in quotes: it can't pass for one.
+		const plain = /^[a-z]\w*$/i.test(key) && !Object.hasOwn(EMAIL_LABELS, key.toLowerCase());
+		fields.push({ label: plain ? key : seen(JSON.stringify(key)), value: text(value) });
+	}
+	const body = input[message];
+	const card = { kind, fields, body: body === undefined ? "" : str(body) ? seen(body) : text(body), ...(html !== undefined ? { html } : {}) };
+	return emailFits(card) ? { card } : { refused: LONG_EMAIL };
+}
+
+const emailFits = ({ fields, body, html = "" }: EmailCard) =>
+	fields.length <= MAX_EMAIL_FIELDS && fields.reduce((sum, { label, value }) => sum + label.length + value.length, body.length + html.length) <= MAX_EMAIL;
 
 /** One line of at most 200 characters, ending in an ellipsis when cut. */
 export function summaryLine(value: string): string {
@@ -2179,6 +2278,18 @@ export function chatEvent(value: unknown): ChatEvent | null {
 			const answers = chatAnswers(e.answers);
 			return answers ? { type: "settled", id, how: "answered", answers } : null;
 		}
+		case "email": {
+			// Refused, never cut or cleaned: the user approves exactly what the card shows.
+			const shown = (value: unknown): value is string => str(value) && seen(value) === value;
+			if (!id || !["send", "reply", "forward"].includes(e.kind as string) || !Array.isArray(e.fields) || !shown(e.body) || (e.html !== undefined && !shown(e.html))) return null;
+			const fields = e.fields.map((f) => record(f, ["label", "value"]));
+			if (!fields.every((f) => f && shown(f.label) && shown(f.value))) return null;
+			const card: EmailCard = { kind: e.kind as EmailKind, fields: fields as EmailCard["fields"], body: e.body, ...(e.html !== undefined ? { html: e.html as string } : {}) };
+			return emailFits(card) ? { type: "email", id, ...card } : null;
+		}
+		case "emailed":
+			if (!id || !EMAIL_STATES.includes(e.state as EmailState) || (e.reason !== undefined && !str(e.reason))) return null;
+			return { type: "emailed", id, state: e.state as EmailState, ...(e.state === "notSent" && str(e.reason) && e.reason.trim() ? { reason: chatText(seen(e.reason.trim()), CHAT_LIMITS.field, "…") } : {}) };
 		case "command": {
 			if (!id || !str(e.name) || !/^[a-z][a-z0-9-]{0,31}$/.test(e.name) || !COMMAND_STATES.includes(e.state as CommandState)) return null;
 			if ((e.detail !== undefined && !str(e.detail)) || (e.error !== undefined && !str(e.error))) return null;
@@ -2216,7 +2327,7 @@ export function chatEvent(value: unknown): ChatEvent | null {
 }
 
 /** The kinds of chat event a conversation's log keeps: deltas, status and conversation ids are never logged. */
-export const LOGGED_EVENTS = ["user", "text", "tool", "question", "settled", "notice", "proposal", "command"] as const satisfies readonly ChatEvent["type"][];
+export const LOGGED_EVENTS = ["user", "text", "tool", "question", "settled", "email", "emailed", "notice", "proposal", "command"] as const satisfies readonly ChatEvent["type"][];
 /** An event a conversation's log keeps. */
 export type LoggedEvent = Extract<ChatEvent, { type: (typeof LOGGED_EVENTS)[number] }>;
 export const isLogged = (event: ChatEvent): event is LoggedEvent => (LOGGED_EVENTS as readonly string[]).includes(event.type);
@@ -2638,6 +2749,13 @@ export function parseAnswer(value: unknown): { id: string; questionId: string; a
 	if (entries.length === 0 || entries.length > CHAT_LIMITS.questions) return null;
 	if (!entries.every(([key, answer]) => isUserText(key) && Buffer.byteLength(key, "utf8") <= CHAT_LIMITS.field && isUserText(answer))) return null;
 	return { id: r.id, questionId: r.questionId, answers: Object.fromEntries(entries) as Record<string, string> };
+}
+
+/** `email:answer`: `{ id, emailId, send }`: the session, the card and yes or no. Never a field of the email. */
+export function parseEmailAnswer(value: unknown): { id: string; emailId: string; send: boolean } | null {
+	const r = record(value, ["id", "emailId", "send"]);
+	if (!r || !isSessionId(r.id) || !str(r.emailId) || !CHAT_ID.test(r.emailId) || typeof r.send !== "boolean") return null;
+	return { id: r.id, emailId: r.emailId, send: r.send };
 }
 
 /** `auth:status`: `{ cli }`, or `{ cli, again: true }` for Check again, which may read the login shell's PATH again. */

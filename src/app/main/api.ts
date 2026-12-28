@@ -17,7 +17,7 @@ import { Git, GitError, type Where } from "./git.ts";
 import { notificationBody, plannerBody, type NotifyEvent, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
-	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
+	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseEmailAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
 	KEY_NOT_SAVED, KEY_UNREADABLE, parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type AppSettingsResult, type AppSettingsView, type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
@@ -321,6 +321,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					opened: (owner, session) => peer.emit("session:opened", { owner, session }),
 					// M9b: a planner asks or replied, as Lokkit's own words (ADR-0019). Electron shows it only for an open project.
 					planner: (_owner, project, kind) => notify(project, kind, plannerBody(basename(project), kind)),
+					// A card waits for the user's click: likewise.
+					approval: (_owner, project) => notify(project, "approval", plannerBody(basename(project), "approval")),
 				},
 				// Each conversation's log (ADR-0024): written only here, by the store.
 				log: store,
@@ -644,6 +646,12 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	window("session:answer", ({ sessions }, { owner, payload }) => guard(() => false, () => {
 		const request = parseAnswer(payload);
 		return request ? sessions.answer(owner, request.id, request.questionId, request.answers) : false;
+	}));
+
+	// The one click that sends an email (rules 1 and 10): the card's id and yes or no, for the exact call the driver holds.
+	window("email:answer", ({ sessions }, { owner, payload }) => guard(() => false, () => {
+		const request = parseEmailAnswer(payload);
+		return request ? sessions.answerEmail(owner, request.id, request.emailId, request.send) : false;
 	}));
 
 	// M9c (ADR-0030): the window asks its Home what's next after the user came back. Skipped while a

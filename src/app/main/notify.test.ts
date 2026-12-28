@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { notificationBody, Notifier, NOTIFY_TITLE, NOTIFY_WORDS, plannerBody, PLANNER_WORDS, SWITCH_OF, type NotifyCalls, type NotifyKind } from "./notify.ts";
+import { notificationBody, Notifier, NOTIFY_TITLE, NOTIFY_WORDS, CONVERSATION_WORDS, plannerBody, PLANNER_WORDS, SWITCH_OF, type NotifyCalls, type NotifyKind } from "./notify.ts";
 import { NOTIFY_SWITCHES } from "./policy.ts";
 
 test("each kind's text: the folder name, the plan title in quotes, and Lokkit's own words", () => {
@@ -23,6 +23,7 @@ test("M9b T3: a planner's two bodies are the folder name and Lokkit's words only
 	assert.equal(plannerBody("app", "asks"), "app: a planner is asking you something");
 	assert.equal(plannerBody("app", "replied"), "app: a planner replied");
 	assert.equal(plannerBody("my\napp\u0007", "replied"), "my app : a planner replied");
+	assert.equal(plannerBody("app", "approval"), "app: a conversation is waiting for your approval", "never the card's own words");
 });
 
 test("invariant 10: the title is cut to 80 characters and control characters are stripped", () => {
@@ -75,10 +76,10 @@ test("nothing while a window is focused; otherwise a banner, a bounce, and a bad
 });
 
 test("every kind has a switch: what needs the user, a ready Build, a planner's reply, and an ordered merge", () => {
-	assert.deepEqual(Object.keys(SWITCH_OF).sort(), [...Object.keys(NOTIFY_WORDS), ...Object.keys(PLANNER_WORDS)].sort());
+	assert.deepEqual(Object.keys(SWITCH_OF).sort(), [...Object.keys(NOTIFY_WORDS), ...Object.keys(PLANNER_WORDS), ...Object.keys(CONVERSATION_WORDS)].sort());
 	const covers = (name: string) => Object.entries(SWITCH_OF).filter(([, of]) => of === name).map(([kind]) => kind).sort();
 	assert.deepEqual(Object.fromEntries(NOTIFY_SWITCHES.map((name) => [name, covers(name)])), {
-		needs: ["asks", "needsUser", "orderStopped", "orderWaits", "planChange", "revision", "stopped"], ready: ["ready"], plan: ["replied"], merged: ["orderMerged"],
+		needs: ["approval", "asks", "needsUser", "orderStopped", "orderWaits", "planChange", "revision", "stopped"], ready: ["ready"], plan: ["replied"], merged: ["orderMerged"],
 	});
 });
 

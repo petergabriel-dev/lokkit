@@ -109,6 +109,7 @@ function setup(t: TestContext, envExtra: (dir: string) => Record<string, string 
 				launch.stops += 1;
 			},
 			answer: (question) => question === "ask-1",
+			answerEmail: (email, send) => email === "e1" && send,
 			history: async () => [{ type: "user", id: "earlier", text: "an earlier message" }],
 			setModel: async () => {},
 			ready: Promise.resolve(),
@@ -205,7 +206,7 @@ test("api: bad payloads and bad params are refused with each method's refusal, a
 	const { userData, electron, call, launches } = setup(t);
 	await electron.request("init", { userData });
 	const bad = { bogus: 1 };
-	for (const method of ["session:start", "session:close", "session:send", "session:answer", "session:history", "auth:status", "auth:login", "auth:cancel", "usage:get"] as const) {
+	for (const method of ["session:start", "session:close", "session:send", "session:answer", "email:answer", "session:history", "auth:status", "auth:login", "auth:cancel", "usage:get"] as const) {
 		assert.deepEqual(await call(method, 1, bad), refused(method), method);
 	}
 	assert.equal(await call("session:stop", 1, bad), undefined);
@@ -241,6 +242,9 @@ test("api: a session's methods reach its owner's session, and its events carry t
 	assert.equal(await call("session:stop", 7, { id }), undefined);
 	assert.equal(launches[0]!.stops, 1);
 	assert.equal(await call("session:answer", 7, { id, questionId: "ask-1", answers: { q: "a" } }), true);
+	assert.equal(await call("email:answer", 7, { id, emailId: "e1", send: true }), true);
+	assert.equal(await call("email:answer", 8, { id, emailId: "e1", send: true }), false, "another window's");
+	assert.equal(await call("email:answer", 7, { id, emailId: "e1", send: true, to: "x@y.z" }), false, "nothing of the email comes from a page");
 	// History comes from the conversation's log, which holds what the window was sent: the start's message first (M10a).
 	assert.deepEqual(await call("session:history", 7, { id }), [{ type: "user", id: "user-1", text: "hi" }, { type: "user", id: "user-2", text: "hello" }]);
 	assert.equal(await call("session:close", 7, { id }), true);

@@ -33,20 +33,24 @@ export const PLANNER_WORDS: Readonly<Record<PlannerKind, string>> = {
 	replied: "a planner replied",
 };
 
+/** A conversation has a card that waits for the user's click. The words never quote the card. */
+export type ConversationKind = "approval";
+export const CONVERSATION_WORDS: Readonly<Record<ConversationKind, string>> = { approval: "a conversation is waiting for your approval" };
+
 /** The switch in Settings → Notifications that covers each event. */
-export const SWITCH_OF: Readonly<Record<NotifyKind | PlannerKind, NotifySwitch>> = {
-	needsUser: "needs", stopped: "needs", planChange: "needs", revision: "needs", orderStopped: "needs", orderWaits: "needs", asks: "needs",
+export const SWITCH_OF: Readonly<Record<NotifyEvent["kind"], NotifySwitch>> = {
+	approval: "needs", needsUser: "needs", stopped: "needs", planChange: "needs", revision: "needs", orderStopped: "needs", orderWaits: "needs", asks: "needs",
 	ready: "ready",
 	replied: "plan",
 	orderMerged: "merged",
 };
 
 /** What the server's `notify` event carries: main decides whether it shows. */
-export interface NotifyEvent { project: string; kind: NotifyKind | PlannerKind; body: string }
+export interface NotifyEvent { project: string; kind: NotifyKind | PlannerKind | ConversationKind; body: string }
 
 /** `<project folder name>: <words>`: only Lokkit's words, never the question, the reply or the thread's title (invariant 10). */
-export function plannerBody(folder: string, kind: PlannerKind): string {
-	return `${plain(folder)}: ${PLANNER_WORDS[kind]}`;
+export function plannerBody(folder: string, kind: PlannerKind | ConversationKind): string {
+	return `${plain(folder)}: ${{ ...PLANNER_WORDS, ...CONVERSATION_WORDS }[kind]}`;
 }
 
 /** `<project folder name>: “<plan title>” <words>`, as one plain line. */

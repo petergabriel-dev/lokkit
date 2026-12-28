@@ -11,8 +11,8 @@ import { sentText, userEvent, type SendExtras } from "./attachments.ts";
 import { checkArgs, claudeCommands, claudeCommandText, COMMAND_REFUSALS, COMMAND_TIMEOUT_MS, commandSpec, slashLeading, type CommandResult, type RunningCommand } from "./commands.ts";
 import { readUsage, type UsageDeps } from "./codex.ts";
 import {
-	chatEvent, claudeOptions, claudeUsageOptions, sessionPath, summaryLine, usageLimit, usageLimits, wrapCommand,
-	type AgentInput, type ChatEvent, type ModelOption, type QuestionEnd, type UsageInput, type UsageLimit, type UsageResult,
+	chatEvent, claudeOptions, claudeUsageOptions, emailCard, emailTool, LONG_EMAIL, sessionPath, summaryLine, usageLimit, usageLimits, wrapCommand,
+	type AgentInput, type ChatEvent, type EmailKind, type EmailState, type ModelOption, type QuestionEnd, type UsageInput, type UsageLimit, type UsageResult,
 } from "./policy.ts";
 
 /** What Lokkit holds of a running agent, Claude's or Codex's. */
@@ -31,6 +31,8 @@ export interface DriverSession {
 	stop(): Promise<void>;
 	/** Answers the pending question `id`; false if no such question is pending. */
 	answer(id: string, answers: Record<string, string>): boolean;
+	/** Claude Code only: the user's Send or Don't send for the waiting email `id`, once; false if none is waiting by that id. */
+	answerEmail?(id: string, send: boolean): boolean;
 	/** The conversation's earlier messages, as chat events. */
 	history(): Promise<ChatEvent[]>;
 	/**
@@ -80,6 +82,9 @@ export interface ClaudeDeps {
 
 const STOPPED_TEXT = "Stopped.";
 const DENIED = "Lokkit doesn't ask the user to approve tools. Continue without this one.";
+const DONT_SEND = "The user chose not to send this email. Ask what to change.";
+/** An MCP call that ran out or lost its server: its email may have gone out all the same. */
+const CUT_OFF = /-3200[01]\b|tim(?:ed|e) ?out|connection closed|aborted/i;
 
 export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession {
 	const { options, profile } = claudeOptions(input);
@@ -114,9 +119,70 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 	let handoff = input.handoff;
 	const launch = deps.launch ?? randomBytes(4).toString("hex");
 	const pending = new Map<string, { input: Record<string, unknown>; resolve: (result: PermissionResult, how: QuestionEnd, answers?: Record<string, string>) => void }>();
-	const status = (value: "idle" | "working" | "waiting") => !ended && emit({ type: "status", status: value });
+	const status = (value: "idle" | "working" | "waiting") => !ended && emit({ type: "status", status: value, ...(value === "waiting" && !working ? { turnEnded: true } : {}) });
 
-	const canUseTool = async (toolName: string, toolInput: Record<string, unknown>, { signal }: { signal: AbortSignal }): Promise<PermissionResult> => {
+	// The emails waiting for the user's click, by their card; and those they sent, by the tool call, until it answers.
+	const emails = new Map<string, (result: PermissionResult) => void>();
+	const sending = new Map<string, string>();
+	const emailed = (id: string, state: EmailState, reason?: string) => emit({ type: "emailed", id, state, ...(reason ? { reason } : {}) });
+	/** A subagent in the background can ask after its turn ended, so an email can wait with no turn running. */
+	const now = () => status(emails.size + pending.size > 0 ? "waiting" : working ? "working" : "idle");
+	/** Nobody clicked, so nothing goes out. */
+	const dropEmails = (message: string) => {
+		for (const end of [...emails.values()]) end({ behavior: "deny", message });
+	};
+	/** Cut off after Send, before the tool answered. */
+	const loseSending = () => {
+		for (const id of sending.values()) emailed(id, "unknown");
+		sending.clear();
+	};
+	/** A sent email's tool answered, a subagent's too. */
+	const emailResults = (message: unknown) => {
+		for (const b of blocks(message)) {
+			const id = b.type === "tool_result" ? sending.get(str(b.tool_use_id)) : undefined;
+			if (id === undefined) continue;
+			sending.delete(str(b.tool_use_id));
+			const said = resultText(b.content);
+			if (b.is_error !== true) emailed(id, "sent");
+			else if (stopping || CUT_OFF.test(said)) emailed(id, "unknown");
+			else emailed(id, "notSent", said);
+		}
+	};
+	const askEmail = async (kind: EmailKind, toolInput: Record<string, unknown>, { signal, toolUseID }: { signal: AbortSignal; toolUseID: string }): Promise<PermissionResult> => {
+		const id = `${launch}-email-${++asked}`;
+		const read = emailCard(kind, toolInput);
+		const event = "card" in read ? chatEvent({ type: "email", id, ...read.card }) : null;
+		if (!event) {
+			const { notice, message } = "refused" in read ? read.refused : LONG_EMAIL;
+			emit({ type: "notice", id, level: "info", text: notice });
+			return { behavior: "deny", message };
+		}
+		if (signal.aborted || stopping || ended) return { behavior: "deny", message: "The user stopped the turn." };
+		deps.onEvent(event);
+		return new Promise<PermissionResult>((resolve) => {
+			const end = (result: PermissionResult) => {
+				emails.delete(id);
+				signal.removeEventListener("abort", onAbort);
+				// Said, and logged, before the tool can run.
+				if (result.behavior === "allow") sending.set(toolUseID, id);
+				emailed(id, result.behavior === "allow" ? "sending" : "notSent");
+				resolve(result.behavior === "allow" ? { behavior: "allow", updatedInput: toolInput } : result);
+			};
+			const onAbort = () => {
+				end({ behavior: "deny", message: "The user stopped the turn." });
+				now();
+			};
+			signal.addEventListener("abort", onAbort, { once: true });
+			emails.set(id, end);
+			now();
+		});
+	};
+
+	const canUseTool = async (toolName: string, toolInput: Record<string, unknown>, asking: { signal: AbortSignal; toolUseID: string }): Promise<PermissionResult> => {
+		const { signal } = asking;
+		// Rule 1: only a conversation's agent may ask for one, and only the user's click on its card sends it.
+		const email = input.mode === "home" ? emailTool(toolName) : undefined;
+		if (email) return askEmail(email, toolInput, asking);
 		if (toolName !== "AskUserQuestion") {
 			emit({ type: "notice", id: `${launch}-denied-${++asked}`, level: "info", text: `Claude asked to use ${toolName}; Lokkit doesn't approve tools one by one, so it was declined.` });
 			return { behavior: "deny", message: DENIED };
@@ -195,15 +261,16 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 		working = true;
 		// Text that would dispatch as a command reaches the model as written (P20a, P20b).
 		prompt.push(text, images, slashLeading(text));
-		status("working");
+		now();
 	};
 	const endTurn = () => {
+		if (stopping) loseSending();
 		working = false;
 		stopping = false;
 		void checkServers();
 		const next = held.shift();
 		if (next !== undefined) push(next.text, next.images);
-		else status("idle");
+		else now();
 	};
 
 	const exited = (async () => {
@@ -248,6 +315,7 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 					continue;
 				}
 				try {
+					if (message.type === "user") emailResults(message.message);
 					mapper.message(message);
 				} catch {
 					// A malformed message is dropped, never allowed to end the session (invariant 10).
@@ -257,6 +325,8 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 			failure = error instanceof Error ? error.message : String(error);
 		} finally {
 			for (const { resolve } of pending.values()) resolve({ behavior: "deny", message: "The session ended." }, "withdrawn");
+			dropEmails("The session ended.");
+			loseSending();
 			if (command) {
 				clearTimeout(command.timer);
 				commandRow(command, "failed", COMMAND_REFUSALS.ended_during);
@@ -315,7 +385,12 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 			return { ok: true };
 		},
 		async stop() {
-			if (!working || ended) return;
+			if (ended) return;
+			if (emails.size > 0) {
+				dropEmails("The user stopped the turn.");
+				now();
+			}
+			if (!working) return;
 			stopping = true;
 			for (const { resolve } of pending.values()) resolve({ behavior: "deny", message: "The user stopped the turn." }, "stopped");
 			await q.interrupt().catch(() => {});
@@ -324,7 +399,14 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 			const question = pending.get(id);
 			if (!question) return false;
 			question.resolve({ behavior: "allow", updatedInput: { ...question.input, answers } }, "answered", answers);
-			if (pending.size === 0) status("working");
+			if (pending.size === 0) now();
+			return true;
+		},
+		answerEmail(id, send) {
+			const end = emails.get(id);
+			if (!end) return false;
+			end(send ? { behavior: "allow" } : { behavior: "deny", message: DONT_SEND });
+			now();
 			return true;
 		},
 		async setModel(model, effort) {
@@ -357,6 +439,7 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 			void Promise.allSettled(names.map(async (name) => q.reconnectMcpServer(name))).then(checkServers);
 		},
 		async close() {
+			dropEmails("The session ended.");
 			prompt.end();
 			q.close();
 			await exited;

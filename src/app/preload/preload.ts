@@ -81,6 +81,8 @@ const api = {
 	stop: (id: string): void => ipcRenderer.send("session:stop", { id }),
 	/** Answers the agent's question `questionId`, keyed by question text. False when it was refused. */
 	answer: (id: string, questionId: string, answers: Record<string, string>): Promise<boolean> => ipcRenderer.invoke("session:answer", { id, questionId, answers }),
+	/** Send or Don't send, for the email on the card `emailId`: only yes or no, never the email. False when none is waiting by that id. */
+	answerEmail: (id: string, emailId: string, send: boolean): Promise<boolean> => ipcRenderer.invoke("email:answer", { id, emailId, send }),
 	/** M9c: asks this tab's Home what's next, after the user came back. A skip is a refusal saying why. */
 	whatNow: (id: string): Promise<WhatNowResult> => ipcRenderer.invoke("session:what-now", { id }),
 	/** A running session's earlier messages, as chat events; null when it isn't running here. */

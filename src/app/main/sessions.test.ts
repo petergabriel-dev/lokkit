@@ -78,6 +78,8 @@ interface Launch {
 	instructed: string[];
 	stops: number;
 	answers: { id: string; answers: Record<string, string> }[];
+	/** Each email click it was given. */
+	emails: [string, boolean][];
 	closed: boolean;
 	done: boolean;
 	/** Another process of the same session was still running when this one started. */
@@ -126,6 +128,8 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	const released: string[] = [];
 	// M9b: each planner event, as "<owner> <project> <kind>".
 	const planner: string[] = [];
+	/** Each "waiting for your approval", as "<owner> <project>". */
+	const approvals: string[] = [];
 	const plannerThrows = { on: false };
 	// What the next agents wait for before they are ready; unset, they are at once.
 	const hold: { ready?: Promise<void>; /** Called as an agent is asked to end, before it has. */ closing?: () => void } = {};
@@ -153,7 +157,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			child.on("error", () => resolve());
 		});
 		const launch: Launch = {
-			cli, input, token: input.mcp.env.LOKKIT_TOKEN!, pid: child.pid!, sent: [], extras: [], models: [], instructed: [], stops: 0, answers: [], closed: false, done: false,
+			cli, input, token: input.mcp.env.LOKKIT_TOKEN!, pid: child.pid!, sent: [], extras: [], models: [], instructed: [], stops: 0, answers: [], emails: [], closed: false, done: false,
 			overlapped: launches.some((l) => l.input.session === id && !l.done),
 			emit: onEvent,
 			server: (name, ok) => onServer?.(name, ok),
@@ -191,6 +195,10 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			answer(question, answers) {
 				launch.answers.push({ id: question, answers });
 				return question === "ask-1";
+			},
+			answerEmail(email, send) {
+				launch.emails.push([email, send]);
+				return email === "e1";
 			},
 			async setModel(model, effort) {
 				launch.models.push([model, effort]);
@@ -244,6 +252,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 				if (plannerThrows.on) throw new Error("boom");
 				planner.push(`${owner} ${project} ${kind}`);
 			},
+			approval: (owner, project) => approvals.push(`${owner} ${project}`),
 			idle: (owner, _project, id, mode) => idles.push(`${owner} ${id} ${mode}`),
 		},
 		log: store,
@@ -286,7 +295,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		assert.ok(found, `no launch of ${id}`);
 		return found;
 	};
-	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst, userLoggedFirst, opened, planner, plannerThrows, released, idles, hold };
+	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst, userLoggedFirst, opened, planner, plannerThrows, approvals, released, idles, hold };
 }
 
 /** A Build of this project with an empty folder where Lokkit would have made its worktree. */
@@ -3147,6 +3156,47 @@ test("L19: a question's end is logged by its id before the window gets it, and a
 	assert.deepEqual(ends().map((e) => [e.id, e.how]), [["q1", "answered"], ["q2", "chat"]], "a message by itself ends no question");
 	await sessions.close(1, id);
 	assert.deepEqual(ends().map((e) => [e.id, e.how]), [["q1", "answered"], ["q2", "chat"], ["q3", "withdrawn"]]);
+});
+
+test("invariant 1: an email's click reaches only the owner window's session; a switch waits for it, and a close or a quit ends each card in the log, never as sent", async (t) => {
+	const { sessions, last, store, approvals } = setup(t);
+	const open = async () => {
+		const result = await sessions.start(1, PROJECT, { cli: "claude" });
+		assert.ok(result.ok);
+		sessions.send(1, result.session.id, "Tell Ana");
+		return result.session.id;
+	};
+	const email = (id: string): ChatEvent => ({ type: "email", id, kind: "send", fields: [{ label: "To", value: "a@b.c" }], body: "Hi" });
+	const ends = (id: string) => store.readConversation(PROJECT, id).flatMap((e) => (e.type === "emailed" ? [[e.id, e.state]] : []));
+	const id = await open();
+	const agent = last(id);
+	agent.emit({ type: "status", status: "working" });
+	agent.emit({ type: "delta", id: "a1", text: "I'll write" });
+	for (const event of [email("e1"), { type: "status", status: "waiting" }, email("e2"), { type: "text", id: "a1", text: "I'll write to Ana." }] as ChatEvent[]) agent.emit(event);
+	assert.deepEqual(approvals, [`1 ${PROJECT}`], "two at once are told once");
+	assert.deepEqual(store.readConversation(PROJECT, id).filter((e) => e.type === "email" || e.type === "text"), [email("e1"), email("e2"), { type: "text", id: "a1", text: "I'll write to Ana.", before: "e1" }]);
+
+	assert.equal(sessions.answerEmail(2, id, "e1", true), false, "another window");
+	assert.equal(sessions.answerEmail(1, id, "e9", true), false, "no such card");
+	assert.equal(sessions.answerEmail(1, id, "e1", true), true);
+	assert.deepEqual(agent.emails, [["e9", true], ["e1", true]]);
+	const switched = await sessions.switchSession(1, id, { cli: "codex" });
+	assert.deepEqual([switched.ok, !switched.ok && switched.error], [false, "Answer the email first: Send or Don't send. Then switch."]);
+	assert.equal(agent.closed, false, "the card still waits");
+
+	agent.emit({ type: "emailed", id: "e1", state: "sending" });
+	agent.emit(email("e3"));
+	agent.emit({ type: "emailed", id: "e3", state: "sending" });
+	agent.emit({ type: "emailed", id: "e3", state: "sent" });
+	await sessions.close(1, id);
+	assert.deepEqual(ends(id), [["e1", "sending"], ["e3", "sending"], ["e3", "sent"], ["e1", "unknown"], ["e2", "notSent"]]);
+	assert.equal(sessions.answerEmail(1, id, "e2", true), false);
+
+	const other = await open();
+	last(other).emit(email("e4"));
+	assert.equal(approvals.length, 2);
+	await sessions.closeAll();
+	assert.deepEqual([ends(other), last(other).closed], [[["e4", "notSent"]], true]);
 });
 
 test("L24: a conversation's saved time is its own last message or turn's end: not a delta, a resume, a switch, a model, a close, a quit or its planner's work", async (t) => {

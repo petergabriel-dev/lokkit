@@ -17,7 +17,7 @@ import {
 	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
-	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, sessionPath, summaryLine, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, claudeUsageOptions, codexUsageLaunch, usageLimit, usageLimits, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
+	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, sessionPath, summaryLine, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, claudeUsageOptions, codexUsageLaunch, usageLimit, usageLimits, isModelList, modelList, parseAnswer, parseEmailAnswer, askRules, emailCard, emailTool, MAX_EMAIL, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
 	commandConfirmation, parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation,
 } from "./policy.ts";
 import { validatePlanDocsTags } from "./plans.ts";
@@ -957,6 +957,15 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		assert.ok(!main.includes(`"${channel}"`), `${channel} is named in main.ts only through WINDOW_METHODS`);
 	}
 	assert.ok(api.includes("const path = store.savedPath(request.key) ?? (project !== undefined && projectKey(project) === request.key ? project : undefined);"));
+	// The email card's click: the session, the card and yes or no, for the driver that holds the call. Main names it only through WINDOW_METHODS.
+	{
+		const at = api.indexOf('window("email:answer"');
+		assert.ok(at > 0 && api.indexOf('window("email:answer"', at + 1) === -1, "email:answer is handled once");
+		const body = api.slice(at, api.indexOf("\n\t}));", at));
+		assert.ok(body.includes("parseEmailAnswer(payload)") && body.includes("sessions.answerEmail(owner, request.id, request.emailId, request.send) : false"), body);
+		assert.ok(!main.includes('"email:answer"') && !read("main/tools.ts").includes("answerEmail"), "no tool sends one");
+		assert.ok(read("preload/preload.ts").includes('answerEmail: (id: string, emailId: string, send: boolean): Promise<boolean> => ipcRenderer.invoke("email:answer", { id, emailId, send }),'));
+	}
 	// ADR-0042: order:cancel checks its payload, and cancels only an order of the window's own project; main names it only through WINDOW_METHODS.
 	{
 		const at = api.indexOf('window("order:cancel"');
@@ -1518,13 +1527,13 @@ test("M8a: refused(method) is each window request's refusal from before the serv
 	// M11c T5: commands:list and commands:run, and the five snippets:* requests. Onboarding: auth:cancel and git:check. The Usage panel: usage:get.
 	// Settings (ADR-0043): five settings:* requests, in place of defaults:set, setup-command:set, mcp-servers:get and mcp-servers:set.
 	// settings.json: settings:get and settings:set. The test command: settings:test-command.
-	assert.equal(WINDOW_METHODS.length, 58);
-	assert.equal(new Set(WINDOW_METHODS).size, 58);
+	assert.equal(WINDOW_METHODS.length, 59);
+	assert.equal(new Set(WINDOW_METHODS).size, 59);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
 	const special: Record<string, unknown> = {
-		"session:close": false, "session:send": false, "session:answer": false, "session:history": null, "thread:log": null, "checkout:cancel-wait": false, "auth:cancel": false,
+		"session:close": false, "session:send": false, "session:answer": false, "email:answer": false, "session:history": null, "thread:log": null, "checkout:cancel-wait": false, "auth:cancel": false,
 		"auth:status": { signedIn: false }, "auth:login": { signedIn: false, error: REFUSED }, "state:get": { ...EMPTY_PROJECT_STATE, error: REFUSED },
 	};
 	for (const method of WINDOW_METHODS) assert.deepEqual(refused(method), method in special ? special[method] : { ok: false, error: REFUSED }, method);
@@ -1751,7 +1760,7 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
 	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list and T3 object:snapshot, reads;
 	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; the Usage panel usage:get, a read; settings:*, by a project's key, and the whole app's settings:get and settings:set; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 58);
+	assert.equal(WINDOW_METHODS.length, 59);
 	assert.ok(!WINDOW_METHODS.some((m) => /(^|[:-])mode($|[:-])|switch-to/.test(m)), "no mode request (set-model is the model picker)");
 });
 
@@ -2220,6 +2229,105 @@ test("M11c T7: File → Save as Snippet… (⌥⌘S) follows Attach Files…, a 
 	const attach = main.indexOf('{ label: "Attach Files…"');
 	const save = main.indexOf('{ label: "Save as Snippet…", accelerator: "Alt+CmdOrCtrl+S", click: toFocused({ type: "save-snippet" }) }');
 	assert.ok(attach > 0 && save > attach, "after Attach Files…");
+});
+
+const GMAIL_ASK = ["mcp__claude_ai_Gmail__send_message", "mcp__claude_ai_Gmail__reply", "mcp__claude_ai_Gmail__forward"];
+
+test("invariant 1: a launch with a server whose tools are named as Gmail's always has the ask rule for its sending tools, in every mode and form, and no other launch has one", () => {
+	const run = { command: "mail-mcp", env: {} };
+	const settings = (extra: Partial<AgentInput>, mode: Mode = "home", form: Form = "start") => claudeOptions(claudeAgent(mode, form, extra)).options.settings as { permissions?: unknown };
+	const plain = settings({});
+	assert.equal(plain.permissions, undefined);
+	for (const mode of LAUNCH_MODES) for (const form of FORMS) {
+		for (const extra of [{ addedServers: [{ name: "claude_ai_Gmail", ...run }] }, { claudeServers: { "claude_ai_Gmail": { type: "stdio", command: "mail-mcp" } } }]) {
+			assert.deepEqual(settings(extra, mode, form), { ...plain, permissions: { ask: GMAIL_ASK } }, `${mode} ${form}`);
+		}
+	}
+	// A second connector of the same name, as Claude Code numbers it.
+	assert.deepEqual(settings({ addedServers: [{ name: "claude_ai_Gmail_2", ...run }] }).permissions, { ask: GMAIL_ASK.map((name) => name.replace("Gmail", "Gmail_2")) });
+	for (const name of ["gmail", "claude_ai_Gmail2", "claude_ai_Google_Drive"]) assert.equal(settings({ addedServers: [{ name, ...run }] }).permissions, undefined, name);
+	// The rule and the card agree on every name; no other tool of the server is one.
+	assert.deepEqual(GMAIL_ASK.map(emailTool), ["send", "reply", "forward"]);
+	assert.equal(emailTool("mcp__claude_ai_Gmail_2__reply"), "reply");
+	for (const other of ["mcp__claude_ai_Gmail__search_threads", "mcp__claude_ai_Gmail__toString", "mcp__toString__send_message", "mcp__gmail__send_message", "send_message", "Bash", ""]) assert.equal(emailTool(other), undefined, other);
+	// Codex takes no connector, and has no such rule: its own servers never carry this prefix's promise.
+	assert.ok(!JSON.stringify(codexLaunch(codexAgent("home", "start"))).includes("claude_ai_"));
+});
+
+test("two servers whose tools would have the same names never start together", () => {
+	assert.throws(() => askRules(["lokkit", "claude_ai_Gmail", "claude.ai Gmail"]), /can't tell the tools of claude_ai_Gmail and claude\.ai Gmail apart, so Lokkit won't start it with both/);
+	assert.throws(() => askRules(["claude.ai My  Mail", "claude.ai My Mail"]), /apart/);
+	assert.deepEqual(askRules(["lokkit", "claude.ai Gmail", "claude.ai Gmail (2)", "claude_ai_Drive"]), [...GMAIL_ASK, ...GMAIL_ASK.map((name) => name.replace("Gmail", "Gmail_2"))]);
+	assert.ok(readFileSync(join(REPO, "src/app/main/policy.ts"), "utf8").includes("const ask = askRules(Object.keys(mcpServers));"), "every server of the launch, however it got there");
+});
+
+test("an email's card has every field of the call: Lokkit's labels, an unknown one by its name, a value that isn't text as JSON, and hidden characters as their code", () => {
+	const card = (kind: "send" | "reply" | "forward", input: Record<string, unknown>) => {
+		const read = emailCard(kind, input);
+		assert.ok("card" in read, JSON.stringify(read));
+		// What the driver sends is what the page and the log get, unchanged.
+		assert.deepEqual(chatEvent({ type: "email", id: "e", ...read.card }), { type: "email", id: "e", ...read.card });
+		return read.card;
+	};
+	assert.deepEqual(card("send", {
+		includeSignature: false, body: "Hi Ana,\n\tsee you.\r\nP", to: ["ana@example.com", "Bo <bo@example.com>"], cc: "cy@example.com", bcc: ["di@example.com"], subject: "Lunch",
+		attachments: [{ name: "a.pdf", size: 3 }], htmlBody: "<p onclick=\"x()\">Hi</p>", replyThreadId: "t1", sendAt: null, note: "",
+	}), {
+		kind: "send", body: "Hi Ana,\n\tsee you.\nP", html: "<p onclick=\"x()\">Hi</p>",
+		fields: [
+			{ label: "To", value: "ana@example.com, Bo <bo@example.com>" }, { label: "Cc", value: "cy@example.com" }, { label: "Bcc", value: "di@example.com" }, { label: "Subject", value: "Lunch" },
+			{ label: "Attachments", value: '[{"name":"a.pdf","size":3}]' }, { label: "includeSignature", value: "false" }, { label: "replyThreadId", value: "t1" }, { label: "sendAt", value: "null" }, { label: "note", value: '""' },
+		],
+	});
+	// No recipient: no To, so the card says that Gmail picks them. Nobody is nobody, however it's written.
+	for (const to of [undefined, null, "", "  ", []]) assert.deepEqual(card("reply", { messageId: "m1", ...(to === undefined ? {} : { to }), replyAll: true, body: "Yes" }).fields, [{ label: "messageId", value: "m1" }, { label: "replyAll", value: "true" }]);
+	// A forward's message is its own text; a body it doesn't take still shows.
+	assert.deepEqual(card("forward", { messageId: "m1", to: "a@b.c", forwardText: "FYI", body: "x" }), { kind: "forward", body: "FYI", fields: [{ label: "To", value: "a@b.c" }, { label: "messageId", value: "m1" }, { label: "body", value: "x" }] });
+	assert.equal(card("send", { to: "a@b.c" }).body, "");
+	// Values of the wrong shape show whole, and a name can't pass for one of Lokkit's.
+	assert.deepEqual(card("send", { to: { group: "all" }, subject: "", body: 5, To: "safe@example.com", "a\u202Eb": 1, htmlBody: ["<p>"] }), {
+		kind: "send", body: "5",
+		fields: [{ label: "To", value: '{"group":"all"}' }, { label: "Subject", value: '""' }, { label: '"To"', value: "safe@example.com" }, { label: '"a[U+202E]b"', value: "1" }, { label: "htmlBody", value: '["<p>"]' }],
+	});
+	// Hidden and text-direction characters, a lone surrogate and a stray joiner; an emoji stays whole.
+	const hidden = card("send", { to: ["a\u200B@b.c", "x"], subject: "\u202Egnp.exe", body: "a\u0000\u2028\uFEFF\uD800\u3164b \u2764\uFE0F \u{1F469}\u200D\u{1F469} a\u200Db\uFE0F" });
+	assert.deepEqual([hidden.fields[0]!.value, hidden.fields[1]!.value], ["a[U+200B]@b.c, x", "[U+202E]gnp.exe"]);
+	assert.equal(hidden.body, "a[U+0000][U+2028][U+FEFF][U+D800][U+3164]b \u2764\uFE0F \u{1F469}\u200D\u{1F469} a[U+200D]b[U+FE0F]");
+});
+
+test("an email that can't be shown whole has no card: a saved draft, one over 50,000 characters as shown, or one with too many fields", () => {
+	const refusal = (input: Record<string, unknown>) => {
+		const read = emailCard("send", input);
+		assert.ok("refused" in read);
+		return read.refused;
+	};
+	for (const draftId of ["d1", "", null]) assert.equal(refusal({ draftId, to: "a@b.c", body: "x" }).message, "Lokkit can't show the user this draft, so it wasn't sent. Call the tool again with the whole email instead.");
+	assert.match(refusal({ draftId: "d1" }).notice, /saved draft/);
+	const most = MAX_EMAIL - "To".length - "a@b.c".length;
+	assert.ok("card" in emailCard("send", { to: "a@b.c", body: "x".repeat(most) }), "exactly the limit passes, whole");
+	for (const input of [{ to: "a@b.c", body: "x".repeat(most + 1) }, { to: "a@b.c", body: "x", htmlBody: "y".repeat(MAX_EMAIL) }, { body: "\u200B".repeat(MAX_EMAIL / 5) }, Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`f${i}`, 1]))]) {
+		assert.match(refusal(input).notice, /too long to show you whole/);
+	}
+});
+
+test("chatEvent refuses an email it would have to change, and keeps only a known end with the reason it wasn't sent", () => {
+	const email = { type: "email", id: "e", kind: "send", fields: [{ label: "To", value: "a@b.c" }], body: "Hi" };
+	assert.deepEqual(chatEvent(email), email);
+	for (const bad of [
+		{ ...email, id: "a b" }, { ...email, kind: "draft" }, { ...email, body: undefined }, { ...email, body: "a\u202Eb" }, { ...email, body: "x".repeat(MAX_EMAIL) }, { ...email, html: 1 }, { ...email, html: "\u200B" },
+		{ ...email, fields: undefined }, { ...email, fields: [{ label: "To" }] }, { ...email, fields: [{ label: "To", value: 1 }] }, { ...email, fields: [{ label: "To", value: "a", more: 1 }] }, { ...email, fields: [null] }, { ...email, fields: [{ label: "To", value: "\u0007" }] },
+	]) assert.equal(chatEvent(bad), null, JSON.stringify(bad).slice(0, 80));
+	for (const state of ["sending", "sent", "unknown"]) assert.deepEqual(chatEvent({ type: "emailed", id: "e", state, reason: "x" }), { type: "emailed", id: "e", state });
+	assert.deepEqual(chatEvent({ type: "emailed", id: "e", state: "notSent", reason: " No such\u202E address. " }), { type: "emailed", id: "e", state: "notSent", reason: "No such[U+202E] address." });
+	for (const bad of [{ type: "emailed", id: "e" }, { type: "emailed", id: "e", state: "waiting" }, { type: "emailed", state: "sent" }, { type: "emailed", id: "e", state: "notSent", reason: 1 }]) assert.equal(chatEvent(bad), null);
+	assert.ok(LOGGED_EVENTS.includes("email") && LOGGED_EVENTS.includes("emailed"));
+});
+
+test("invariant 10: email:answer carries the session, the card and yes or no, and nothing of the email", () => {
+	const good = { id: UUID, emailId: "L-email-2", send: true };
+	assert.deepEqual(parseEmailAnswer(good), good);
+	assert.deepEqual(parseEmailAnswer({ ...good, send: false }), { ...good, send: false });
+	for (const bad of [null, {}, { id: UUID, emailId: "e" }, { ...good, id: "x" }, { ...good, emailId: "a b" }, { ...good, send: "yes" }, { ...good, send: 1 }, { ...good, to: "x@y.z" }, { ...good, input: {} }]) assert.equal(parseEmailAnswer(bad), null, JSON.stringify(bad));
 });
 
 test("L3, L19: chatEvent keeps a text's place and a question's end, exact and capped, and refuses a malformed end", () => {
