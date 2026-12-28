@@ -52,8 +52,6 @@ const api = {
 			cli, message, ...(from?.model !== undefined ? { model: from.model, ...(from.effort !== undefined ? { effort: from.effort } : {}) } : {}),
 			...(attachments?.length ? { attachments: [...attachments] } : {}),
 		}),
-	/** Opens the Switch… button's native menu for a session's agent and mode (M8b); a choice comes back as a menu command. */
-	showSwitchMenu: (cli: "claude" | "codex", mode: "plan" | "home"): void => ipcRenderer.send("menu:switch", { cli, mode }),
 	switchSession: (id: string, target: { cli: "claude" | "codex"; model?: string; effort?: string }): Promise<SessionResult> =>
 		ipcRenderer.invoke("session:switch", {
 			id, cli: target.cli, ...(target.model !== undefined ? { model: target.model } : {}), ...(target.model !== undefined && target.effort !== undefined ? { effort: target.effort } : {}),

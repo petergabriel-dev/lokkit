@@ -27,7 +27,7 @@ test("worker window: one header row: the badge, the title, the state in words (a
 	assert.match(html, /^<dialog class="dialog worker-modal" data-kind="planner" aria-labelledby="([^"]+)-title"><header class="worker-head"><span class="mode-word">Planner<\/span><h2 id="\1-title" class="worker-title">Shape &lt;the&gt; cap<\/h2><span class="worker-state">Asking you<\/span><div class="worker-tools">/);
 	assert.deepEqual(buttons(html), ["[ellipsis] Details and actions", "[x] Close", "Chat", "Plan", "Notes"]);
 	assert.match(render(modal.WorkerModal, { ...base, attention: true, children: null }), /<span class="worker-state" data-attention="true">Asking you<\/span>/);
-	assert.doesNotMatch(html, /worker-count|worker-from|worker-line/);
+	assert.doesNotMatch(html, /worker-count/);
 	assert.match(html, /<div class="worker-panel" role="tabpanel"[^>]*><p>panel<\/p><\/div><\/dialog>$/);
 	// Closed: no panel content.
 	assert.match(render(modal.WorkerModal, { ...base, open: false, children: createElement("p", null, "panel") }), /role="tabpanel"[^>]*><\/div>/);
@@ -262,7 +262,7 @@ test("M10b T10: Review in the modal: two panes in WorkerBody, no intro or summar
 	assert.match(html, /^<div class="worker-body"><div class="worker-scroll"><div class="worker-split worker-split-review review" data-mode="build" role="group" aria-label="Review: Plan"><section class="review-list" tabindex="0" aria-label="Finished tasks">/);
 	assert.match(html, /<section class="review-changes" tabindex="0" aria-label="Changes">/);
 	assert.match(html, /<\/div><\/div><div class="worker-foot"><div class="worker-bar">/, "the decision in the bar");
-	assert.doesNotMatch(html, /review-intro|review-summary|lokkit\/b1/, "the branch is in \"…\"");
+	assert.doesNotMatch(html, /lokkit\/b1/, "the branch is in \"…\"");
 	assert.deepEqual(buttons(html), ["Request changes…", "Merge…"]);
 	assert.doesNotMatch(html, /Back to conversation|panel-header/);
 	assert.match(html, /<button type="button" class="button button-small button-primary" aria-busy="false">Merge…<\/button>/, "Merge… enabled once the review allows it");

@@ -10,7 +10,7 @@ import { Composer, Transcript, type ComposerAttachments, type ComposerMentions, 
 import type { ComposerAction } from "./attach.ts";
 import { draftPlain, hasRefs, type Draft } from "./draft.ts";
 import type { OfferProps } from "./Offer.tsx";
-import { CHECKOUT_LABELS, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
+import { CHECKOUT_LABELS, CLI_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
 
 /** A tab's state: the agent's own (idle, working, waiting) while it runs, else Lokkit's. */
 export type SessionStatus = "starting" | "idle" | "working" | "waiting" | "exited" | "switching" | "error";
@@ -181,52 +181,6 @@ export interface SessionView {
 	switchingTo?: string;
 	/** M10a: a planner's conversation, the one that started it. */
 	startedBy?: string;
-}
-
-interface PickerProps {
-	models: ModelOption[] | undefined;
-	model?: string;
-	effort?: string;
-	disabled: boolean;
-	reason?: string;
-	onChange(model: string, effort: string | undefined): void;
-}
-
-/**
- * The model and effort selects in a session's header (M8b, SessionPanel.md "SessionPicker"). Native
- * selects showing the saved choice: a refused change leaves them on it. Labels are agent-written and
- * render as text only (invariant 10).
- */
-export function SessionPicker({ models, model, effort, disabled, reason, onChange }: PickerProps) {
-	const chosen = models?.find((m) => m.id === model);
-	const efforts = chosen?.efforts ?? [];
-	const level = effort !== undefined && efforts.includes(effort) ? effort : undefined;
-	const off = disabled || !models || models.length === 0;
-	return (
-		<>
-			<label className="picker">
-				<span className="picker-label">Model</span>
-				<select className="picker-select" value={chosen ? chosen.id : ""} disabled={off} title={disabled ? reason : undefined}
-					onChange={(e) => {
-						const next = models?.find((m) => m.id === e.target.value);
-						if (next) onChange(next.id, level !== undefined && next.efforts.includes(level) ? level : undefined);
-					}}>
-					{!models ? <option value="" disabled>Models…</option> : !chosen && <option value="" disabled>Agent default</option>}
-					{models?.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-				</select>
-			</label>
-			{chosen && efforts.length > 0 && (
-				<label className="picker">
-					<span className="picker-label">Effort</span>
-					<select className="picker-select" value={level ?? ""} disabled={off} title={disabled ? reason : undefined}
-						onChange={(e) => onChange(chosen.id, e.target.value)}>
-						{level === undefined && <option value="" disabled>Model default</option>}
-						{efforts.map((value) => <option key={value} value={value}>{value}</option>)}
-					</select>
-				</label>
-			)}
-		</>
-	);
 }
 
 /** A CLI's login in this window: its lines, and how it ended. */
@@ -408,8 +362,6 @@ interface Props extends PlanChangeActions {
 	/** Stops the agent's current turn. */
 	onStop(id: string): void;
 	onAnswer(id: string, questionId: string, answers: Record<string, string>): void;
-	/** Opens the Switch… native menu for this session (M8b). */
-	onSwitchMenu?(key: string): void;
 	/** Changes the session's model and effort from its next turn (M8b). */
 	onSetModel?(key: string, model: string, effort: string | undefined): void;
 	/** M8c: both agents' saved model lists, for proposal cards' labels. */
@@ -434,9 +386,6 @@ interface Props extends PlanChangeActions {
 	onDismissProposal?(key: string, cardId: string): void;
 	/** A Build session's Build. */
 	build?: PanelBuild;
-	/** Stop Build: ends the session, by its key. The Build stays, paused. */
-	onStopBuild?(key: string): void;
-	onReview?(buildId: string): void;
 	/** This CLI's login in this window, if one ran. */
 	login?: LoginView;
 	onSignIn(cli: Cli): void;
@@ -463,7 +412,7 @@ export function headerName(name: string): string {
 }
 
 export function SessionPanel({ checking,
-	session, label: name, active, rows, hidden, questionErrors, sendError, onEdited, onSend, onStop, onAnswer, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
+	session, label: name, active, rows, hidden, questionErrors, sendError, onEdited, onSend, onStop, onAnswer, onSetModel, build,
 	savedModels, connected, missing, resume, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers, plans,
 	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, objects, actions, snippets, commands, onSaveSnippet, onField, drop, inWindow = false, ...planActions
 }: Props) {
@@ -506,14 +455,7 @@ export function SessionPanel({ checking,
 		? session.notice
 		: session.signedOut && session.status === "error"
 			? (login?.busy ? "waiting for sign-in…" : "not signed in")
-		: build
-			// A Build restarts for a plan change; one whose session ended is paused, not over.
-			? {
-				starting: "starting…",
-				idle: build.status === "active" && build.planChange ? "plan change" : build.ready ? "Ready to review" : "",
-				working: "working…", waiting: "waiting for you", exited: "paused", switching: "restarting…", error: "failed",
-			}[session.status]
-			: { starting: "starting…", idle: "", working: "working…", waiting: "waiting for you", exited: "ended", switching: `switching to ${session.switchingTo ?? "another agent"}…`, error: "failed" }[session.status];
+		: { starting: "starting…", idle: "", working: "working…", waiting: "waiting for you", exited: "ended", switching: `switching to ${session.switchingTo ?? "another agent"}…`, error: "failed" }[session.status];
 	// D15: the window's state already says working, waiting, ready, ended or failed; this line says only what it doesn't.
 	const quiet = running && noticeShown && session.notice
 		? session.notice
@@ -529,54 +471,25 @@ export function SessionPanel({ checking,
 	const warn = session.expectedVersion !== undefined && session.version !== session.expectedVersion;
 	const chatStatus = agentStatus(session.status);
 	const { id } = session;
-	// A Build's model and effort were chosen at approval: header text, never a select (SessionPicker spec).
-	const buildChoice = build && session.model !== undefined
-		? [session.models?.find((m) => m.id === session.model)?.label ?? session.model, ...(session.effort !== undefined ? [session.effort] : [])].map((part) => ` · ${part}`).join("")
-		: "";
-
 	return (
 		<main className={inWindow ? "panel panel-window" : "panel"} data-mode={session.mode} id={`panel-${session.key}`} hidden={!active} aria-label={name} {...drop}>
+			{/* A conversation's header; a worker's details are in the window's "…" (inWindow). */}
 			{!inWindow && <div className="panel-header">
-				{/* Only the limits shrink; the CLI and mode never do, and the progress, state and buttons wrap to a second line when they don't fit (row 51, MF11). */}
+				{/* Only the limits shrink; the name never does, and the state and buttons wrap to a second line when they don't fit (row 51, MF11). */}
 				<span className="panel-what">
-					{conversation ? (
-						// The composer's picker names the agent; without one (ended, failed), or without a name, the header does.
-						<span className="panel-who">
-							{title !== undefined && <span className="panel-name">{headerName(title)}</span>}
-							{(title === undefined || session.status === "exited" || session.status === "error") && <>{title !== undefined && " · "}{label}{session.version ? ` ${session.version}` : ""}</>}
-						</span>
-					) : (
-						<span className="panel-who">{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span></span>
-					)}
+					{/* The composer's picker names the agent; without one (ended, failed), or without a name, the header does. */}
+					<span className="panel-who">
+						{title !== undefined && <span className="panel-name">{headerName(title)}</span>}
+						{(title === undefined || session.status === "exited" || session.status === "error") && <>{title !== undefined && " · "}{label}{session.version ? ` ${session.version}` : ""}</>}
+					</span>
 					<span className="panel-limits">{` · ${MODE_LIMITS[session.mode]}`}</span>
 				</span>
 				<span className="panel-state">
-					{buildChoice && <span className="panel-choice">{buildChoice}</span>}
-					{build && <span className="panel-progress">{` · ${build.done}/${build.total}`}</span>}
 					<span className="panel-status" aria-live="polite">
 						{status && ` · ${status}`}
 						{conversation && checkout && <> · <span className="panel-checkout">{CHECKOUT_LABELS[checkout]}</span></>}
 					</span>
 					{conversation && onTogglePlans && <PlansToggle shown={plansShown ?? false} onToggle={onTogglePlans} />}
-					{build && onReview && <button type="button" className="button button-small" disabled={starting} onClick={() => onReview(build.id)}>Review</button>}
-					{build && onStopBuild && (
-						// Once the session has ended, the Build is already paused: closing it shows Resume.
-						<button type="button" className="button button-small" disabled={starting} onClick={() => onStopBuild(session.key)}>
-							{session.status === "exited" || session.status === "error" ? "Close" : "Stop Build"}
-						</button>
-					)}
-					{!build && !conversation && onSetModel && session.status !== "error" && session.status !== "exited" && (
-						<SessionPicker models={session.models} model={session.model} effort={session.effort}
-							disabled={session.status !== "idle"} reason={session.status === "working" || session.status === "waiting" ? "Wait for the turn to end." : "Wait for the session to start."}
-							onChange={(model, effort) => onSetModel(session.key, model, effort)} />
-					)}
-					{/* M8b: last in the group. A native menu of the valid targets; enabled only while the session is idle. */}
-					{!build && !conversation && session.mode !== "build" && onSwitchMenu && session.status !== "error" && session.status !== "exited" && (
-						<button type="button" className="button button-small" aria-haspopup="menu"
-							disabled={session.status !== "idle"} aria-busy={switching && session.switchingTo !== undefined} onClick={() => onSwitchMenu(session.key)}>
-							{switching && session.switchingTo ? "Switching…" : "Switch…"}
-						</button>
-					)}
 				</span>
 			</div>}
 			{warn && (

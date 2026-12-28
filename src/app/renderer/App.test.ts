@@ -140,14 +140,12 @@ test("agent picker: a float pane beside its button that never leaves the window,
 	assert.match(reduced, /\.agent-pane,[\s\S]*?\{\s*background: var\(--surface-solid-raised\);/);
 });
 
-test("the panel header shows the CLI and mode in full: only the limits shorten, and the state wraps first", () => {
-	for (const who of [
-		'<span className="panel-who">{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span></span>',
-	]) assert.ok(panel.includes(who), who);
+test("a conversation's header shows its name or agent in full: only the limits shorten, and the state wraps first", () => {
+	assert.ok(panel.includes('{title !== undefined && <span className="panel-name">{headerName(title)}</span>}'));
 	assert.equal(panel.split('<span className="panel-limits">').length - 1, 1, "the header puts the limits in their own element");
 	const what = rule(".panel-header > .panel-what");
 	assert.match(what, /min-width: auto;/, "its narrowest is its content's narrowest");
-	assert.match(what, /overflow: visible;/, "clipping would let it shrink past the mode word");
+	assert.match(what, /overflow: visible;/, "clipping would let it shrink past the name");
 	assert.match(rule(".panel-who"), /flex: none;/);
 	assert.match(rule(".panel-limits"), /width: 0;[\s\S]*min-width: 0;[\s\S]*text-overflow: ellipsis;/, "the limits add nothing to the narrowest width and end in an ellipsis");
 	assert.match(rule(".panel-state"), /flex: none;[\s\S]*flex-wrap: wrap;[\s\S]*max-width: 100%;/);
@@ -166,7 +164,7 @@ test("the cap: Approve Build is disabled while capped, described by the reason, 
 	assert.ok(pane.includes("disabled={off || plan.taskCount === 0 || cli === undefined}"), "disabled while capped, natively");
 	assert.ok(pane.includes("aria-describedby={capped ? `${ids}-cap` : undefined}"), "the reason is the button's description");
 	assert.ok(pane.includes("const cap = capped && <p id={`${ids}-cap`} className=\"muted plan-cap\">{buildCap}</p>;"), "visible text, rendered only when capped");
-	assert.ok(pane.includes('const approvable = !readOnly && plan.status === "draft" && !revisionFor && onApprove !== undefined;'), "only where Approve Build shows, never in the library");
+	assert.ok(read("./WorkerPlan.tsx").includes('return canApprove ? "approve" : undefined;'), "only where Approve Build shows, never in the library");
 	assert.match(rule(".plan-cap"), /margin: var\(--space-1\) 0 var\(--space-2\);/);
 });
 
@@ -234,33 +232,11 @@ test("invariant 10, M7 task 17: hostile agent text stays text in every chat comp
 	assert.ok(read("./Chat.tsx").includes('{open && <pre className="chat-code">{output || "No output."}</pre>}'));
 });
 
-test("M8b T6: SessionPicker shows the saved model and effort, its loading, empty and disabled states, and a Build's choice as text", async () => {
+test("M8b T6, worker window: no header selects; a planner's model is in its message box, a Build's in \"…\"", async () => {
 	const { render } = await import("./render.ts");
-	const { SessionPanel, SessionPicker } = await import("./SessionPanel.tsx");
+	const { SessionPanel } = await import("./SessionPanel.tsx");
 	const noop = () => {};
 	const models = [{ id: "opus", label: "Opus 5.5", efforts: ["low", "high"] }, { id: "haiku", label: "Haiku 4.5", efforts: [] }];
-
-	// With effort levels: both selects, each with a visible label, on the saved choice.
-	const both = render(SessionPicker, { models, model: "opus", effort: "high", disabled: false, onChange: noop });
-	assert.match(both, /<label class="picker"><span class="picker-label">Model<\/span><select class="picker-select"><option value="opus" selected="">Opus 5.5<\/option><option value="haiku">Haiku 4\.5<\/option><\/select><\/label>/);
-	assert.match(both, /<span class="picker-label">Effort<\/span><select class="picker-select"><option value="low">low<\/option><option value="high" selected="">high<\/option><\/select>/);
-	// No effort saved: the model's default shows, and isn't a choice to send.
-	assert.match(render(SessionPicker, { models, model: "opus", disabled: false, onChange: noop }), /<option value="" disabled="" selected="">Model default<\/option>/);
-	// Without effort levels: no Effort select.
-	assert.doesNotMatch(render(SessionPicker, { models, model: "haiku", disabled: false, onChange: noop }), /Effort/);
-	// No choice saved: the agent's default, and no Effort select until a model is chosen.
-	const unset = render(SessionPicker, { models, disabled: false, onChange: noop });
-	assert.match(unset, /<select class="picker-select"><option value="" disabled="" selected="">Agent default<\/option><option value="opus">/);
-	assert.doesNotMatch(unset, /Effort/);
-	// Loading: one disabled option until the agent reports its list. Empty: Agent default, disabled.
-	assert.match(render(SessionPicker, { models: undefined, disabled: false, onChange: noop }), /<select class="picker-select" disabled=""><option value="" disabled="" selected="">Models…<\/option><\/select>/);
-	assert.match(render(SessionPicker, { models: [], disabled: false, onChange: noop }), /<select class="picker-select" disabled=""><option value="" disabled="" selected="">Agent default<\/option><\/select>/);
-	// Disabled while the agent works, with the reason as the title.
-	assert.match(render(SessionPicker, { models, model: "opus", effort: "low", disabled: true, reason: "Wait for the turn to end.", onChange: noop }), /<select class="picker-select" disabled="" title="Wait for the turn to end\.">/);
-	// Model labels are agent-written: text only (invariant 10).
-	const hostile = render(SessionPicker, { models: [{ id: "x", label: "<img src=x onerror=alert(1)>", efforts: [] }], model: "x", disabled: false, onChange: noop });
-	assert.match(hostile, /&lt;img src=x onerror=alert\(1\)&gt;/);
-	assert.doesNotMatch(hostile, /<img/);
 
 	// In the worker window: no header selects. A planner's model is in its message box's bare picker; a Build's is
 	// text in "…" Agent, and its message box has no picker.
@@ -271,7 +247,7 @@ test("M8b T6: SessionPicker shows the saved model and effort, its loading, empty
 	assert.match(live, /aria-label="Agent, model and effort: Claude Code · Opus 5\.5 · high"/);
 	const build = { id: "b-000000000001", done: 1, total: 3, ready: false, status: "active" as const };
 	const building = render(SessionPanel, { ...props, session: { ...session, mode: "build" as const }, build });
-	assert.doesNotMatch(building, /<select|agent-picker|panel-choice/);
+	assert.doesNotMatch(building, /<select|agent-picker/);
 	const agent = app.slice(app.indexOf("const agentWords = (thread: string)"), app.indexOf("const detailsOf"));
 	assert.ok(agent.includes("(session?.models ?? state.models?.[cli])?.find((m) => m.id === model)?.label ?? model"), "the model's label, else its id");
 	assert.ok(agent.includes("...(effort !== undefined ? [effort] : [])"), "the agent's default: nothing");
@@ -289,13 +265,13 @@ test("M8b T6: App sends a choice with setModel, announces what the server answer
 	assert.ok(app.includes("const said = result.session.model !== session.model ? `Model: ${label}` : `Effort: ${result.session.effort ?? \"model default\"}`;"));
 });
 
-test("M8b T6: SessionPicker's selects are the small controls' size, at most 16ch, with the focus ring and existing tokens only", () => {
+test("M8b T6: the native selects (.picker-select) are the small controls' size, at most 16ch, with the focus ring and existing tokens only", () => {
 	const select = rule(".picker-select");
 	// M10d: the Composer's picker: clear, a hairline, --size-button high.
 	for (const line of ["max-width: 16ch;", "height: var(--size-button);", "border: 1px solid var(--glass-stroke);", "border-radius: var(--radius-md);", "text-overflow: ellipsis;"]) assert.ok(select.includes(line), line);
 	assert.match(rule(".picker-select:focus-visible"), /outline: 2px solid var\(--focus\);\s*outline-offset: 2px;/);
 	assert.match(rule(".picker-label"), /font: var\(--type-caption\);\s*color: var\(--ink-muted\);/);
-	assert.doesNotMatch(`${select}${rule(".picker")}${rule(".picker-label")}`, /#[0-9a-f]{3,6}\b/i, "no colour outside tokens.css");
+	assert.doesNotMatch(`${select}${rule(".picker-label")}`, /#[0-9a-f]{3,6}\b/i, "no colour outside tokens.css");
 	assert.ok(!panel.includes("style="), "no style attribute");
 });
 
@@ -307,12 +283,12 @@ const picks = (html: string): [string, "off"?] => {
 
 test("M8c T7: the planner's suggestion prefills the picker and shows one line with Lokkit's label; a stale one prefills nothing", async () => {
 	const { render: draw } = await import("./render.ts");
-	const { PlanDetail } = await import("./PlansPane.tsx");
+	const { ApproveBuild } = await import("./PlansPane.tsx");
 	const noop = () => {};
-	const render = (props: object) => draw(PlanDetail, props as never);
+	const render = (props: object) => draw(ApproveBuild, props as never);
 	const plan = { id: "p-0123456789ab", thread: "t1", title: "Plan", status: "draft" as const, sha256: "a".repeat(64), bytes: 10, taskCount: 1, createdAt: "2026-12-16T00:00:00.000Z" };
 	const models = { codex: [{ id: "gpt-a", label: "GPT A", efforts: [] }, { id: "gpt-b", label: "GPT B", efforts: ["medium", "high"] }] };
-	const props = { plans: [plan], builds: [], threadName: () => "Codex · Plan", onOpen: noop, onClear: async () => undefined, onRestore: async () => undefined, onApprove: noop, agent: "codex" as const, models };
+	const props = { connected: [], onApprove: noop, agent: "codex" as const, models };
 	const asked = (extra: object) => ({ ...props, plan: { ...plan, buildRequest: { cli: "codex", at: "x", ...extra } } });
 
 	const shown = render(asked({ model: "gpt-b", effort: "high" }));
@@ -337,22 +313,20 @@ test("M8c T7: the planner's suggestion prefills the picker and shows one line wi
 
 test("M8b T8: above Approve Build, Build with and the picker, on the plan's agent and its default", async () => {
 	const { render } = await import("./render.ts");
-	const { PlanDetail } = await import("./PlansPane.tsx");
+	const { ApproveBuild } = await import("./PlansPane.tsx");
 	const noop = () => {};
 	const plan = { id: "p-0123456789ab", thread: "t1", title: "Add the picker", status: "draft" as const, sha256: "a".repeat(64), bytes: 10, taskCount: 2, createdAt: "2026-12-15T00:00:00.000Z" };
 	const models = { codex: [{ id: "gpt-b", label: "GPT B", efforts: ["medium", "high"] }] };
-	const props = { plan, plans: [plan], builds: [], threadName: () => "Codex · Plan", onOpen: noop, onClear: async () => undefined, onRestore: async () => undefined, onApprove: noop, agent: "codex" as const, models };
+	const props = { plan, connected: [], onApprove: noop, agent: "codex" as const, models };
 
-	const listed = render(PlanDetail, props);
+	const listed = render(ApproveBuild, props);
 	assert.match(listed, /<div class="plan-choice"><span class="picker-label" id="([^"]+)">Build with<\/span><button type="button" class="button agent-picker"[^>]* aria-label="Agent, model and effort: Codex · Default" aria-describedby="\1">/);
 	assert.ok(listed.indexOf("plan-choice") < listed.indexOf("Approve Build"), "the picker comes before the button");
 	assert.doesNotMatch(listed, /<select/);
 	// Off while approving and at the Build cap, as Approve Build is.
-	assert.deepEqual(picks(render(PlanDetail, { ...props, approving: plan.id })), ["Codex · Default", "off"]);
-	assert.deepEqual(picks(render(PlanDetail, { ...props, buildCap: "Three Builds are open." })), ["Codex · Default", "off"]);
-	// A revision for a Build, a plan already built, and no Approve: no picker.
-	assert.doesNotMatch(render(PlanDetail, { ...props, plan: { ...plan, status: "active" as const } }), /plan-choice/);
-	assert.doesNotMatch(render(PlanDetail, { ...props, onApprove: undefined }), /plan-choice/);
+	assert.deepEqual(picks(render(ApproveBuild, { ...props, approving: plan.id })), ["Codex · Default", "off"]);
+	assert.deepEqual(picks(render(ApproveBuild, { ...props, buildCap: "Three Builds are open." })), ["Codex · Default", "off"]);
+	// A revision for a Build, a plan already built, and no Approve: no picker (planBarKind, in WorkerModal.test.ts).
 
 	// The choice goes with the approval, and App passes it on.
 	const pane = read("./PlansPane.tsx");
@@ -364,7 +338,7 @@ test("M8b T8: above Approve Build, Build with and the picker, on the plan's agen
 
 test("M9b T6: ApproveBuild's picker: signed-in agents plus the requested one, starting on the request; each state", async () => {
 	const { render } = await import("./render.ts");
-	const { ApproveBuild, PlanDetail } = await import("./PlansPane.tsx");
+	const { ApproveBuild } = await import("./PlansPane.tsx");
 	const noop = () => {};
 	const plan = { id: "p-0123456789ab", thread: "t1", title: "Add the picker", status: "draft" as const, sha256: "a".repeat(64), bytes: 10, taskCount: 2, createdAt: "2026-12-15T00:00:00.000Z" };
 	const models = { codex: [{ id: "gpt-b", label: "GPT B", efforts: ["high"] }], claude: [{ id: "opus", label: "Opus", efforts: [] }] };
@@ -397,10 +371,6 @@ test("M9b T6: ApproveBuild's picker: signed-in agents plus the requested one, st
 	assert.match(render(ApproveBuild, { ...props, plan: { ...props.plan, taskCount: 0 } }), /<button type="button" class="button button-small button-primary" disabled="" aria-busy="false" title="This plan has no tasks to build\.">Approve Build/);
 	// Error: the refusal as an alert.
 	assert.match(render(ApproveBuild, { ...props, error: "That model isn't in Codex's list." }), /<p class="error" role="alert">That model isn&#x27;t in Codex&#x27;s list\.<\/p>/);
-	// The Plans pane draws it with Clear on its line, and passes the signed-in agents.
-	const detail = render(PlanDetail, { ...props, plans: [props.plan], builds: [], threadName: () => "Codex · Plan", onOpen: noop, onClear: async () => undefined, onRestore: async () => undefined });
-	assert.match(detail, /Approve Build…<\/button><button type="button" class="button button-small" aria-busy="false">Clear<\/button><\/p>/);
-	assert.deepEqual(picks(detail), ["Codex · GPT B · high"]);
 	const pane = read("./PlansPane.tsx");
 	// M10b: the WorkerModal's Plan tab approves; the library never does.
 	assert.ok(app.includes("onApprove={(planId, choice) => void approveBuild(planId, choice, false)}"));
@@ -746,8 +716,7 @@ test("M10b T11: a worker never takes the centre: rows open the WorkerModal on th
 	assert.ok(app.includes('current.current.sessions.some((s) => s.id === id && s.status !== "exited" && s.status !== "error")) return;'));
 	assert.ok(app.includes('{sessions.filter((session) => session.mode === "home").map((session) => panelFor(session, session.key === activeKey))}'));
 	assert.ok(app.includes('const list = current.current.sessions.filter((s) => s.mode === "home");'), "next and previous cycle conversations only");
-	// The worker's own panel and its review buttons lead into the modal.
-	assert.ok(app.includes('onReview={(id) => openWorker({ kind: "build", build: id }, "review")}'));
+	// A Build's revision leads into the modal.
 	assert.ok(app.includes('onReadRevision: () => openWorker({ kind: "build", build: build.id }, "tasks"),'));
 	// One modal: the WorkerModal, closed by Close or Esc back to the conversation where it was.
 	assert.equal((app.match(/<WorkerModal /g) ?? []).length, 1);
@@ -1127,11 +1096,11 @@ test("M10a T14: a conversation's header shows its name and limits, its agent onc
 	const { SessionPanel, headerName } = await import("./SessionPanel.tsx");
 	const noop = () => {};
 	const session = { key: "s1", id: "c1", cli: "codex" as const, mode: "home" as const, status: "idle" as const, version: "0.175.0", expectedVersion: "0.175.0" };
-	const props = { session, label: "Importer", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop, onSignIn: noop, onCheckSignIn: noop, onSwitchMenu: noop, onSetModel: noop, name: "Importer\u0007" };
+	const props = { session, label: "Importer", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop, onSignIn: noop, onCheckSignIn: noop, onSetModel: noop, name: "Importer\u0007" };
 	const free = render(SessionPanel, props);
 	// "<name> · limits", no mode chip; the name as plain text. The picker names the agent (D10).
 	assert.match(free, /<span class="panel-who"><span class="panel-name">Importer <\/span><\/span><span class="panel-limits"> · full access: claims the checkout before editing; you commit<\/span>/);
-	assert.doesNotMatch(free, /mode-word|panel-checkout|Switch…/);
+	assert.doesNotMatch(free, /mode-word|panel-checkout/);
 	// The header's selects moved to the composer: the only selects are the composer's picker.
 	assert.doesNotMatch(free.slice(0, free.indexOf("chat-transcript")), /<select/);
 	const holds = render(SessionPanel, { ...props, checkout: "holds" });
@@ -1146,10 +1115,10 @@ test("M10a T14: a conversation's header shows its name and limits, its agent onc
 	// At most 60 characters, on one line.
 	assert.equal(headerName("x".repeat(80)), `${"x".repeat(59)}…`);
 	assert.equal(headerName("a\nb"), "a b");
-	// A planner's panel in the window has no header: no mode chip, selects, Switch… or chip; its agent, version and
+	// A planner's panel in the window has no header: no mode chip, selects or chip; its agent, version and
 	// limits are in "…".
 	const planner = render(SessionPanel, { ...props, session: { ...session, mode: "plan" as const }, checkout: "holds", inWindow: true });
-	assert.doesNotMatch(planner, /panel-header|panel-who|mode-word|picker-select|Switch…|panel-checkout|Write to this conversation|full access/);
+	assert.doesNotMatch(planner, /panel-header|panel-who|mode-word|picker-select|panel-checkout|Write to this conversation|full access/);
 	assert.ok(app.includes("details: detailsOf(conversationTitle(record?.startedBy ?? session?.startedBy), thread, { access: MODE_LIMITS.plan }),"));
 	// The window passes each conversation its name and its checkout from the list's row.
 	assert.ok(app.includes('{...(row && session.mode === "home" ? { name: conversationName(row), ...(row.checkout ? { checkout: row.checkout } : {}) } : {})}'));
@@ -1369,7 +1338,7 @@ test("the library: groups with their counts, each plan's state and conversation,
 	assert.match(overlay, /^<aside class="pane" data-overlay="true" aria-label="Plans and notes" tabindex="-1"><div class="pane-head"><h2 class="pane-title">Plans and notes<\/h2><button type="button" class="button button-quiet button-icon">\[x\] Hide plans and notes<\/button><\/div>/);
 	const pane = read("./PlansPane.tsx");
 	assert.ok(pane.includes('if (id !== undefined && threads.get(state.plans.find((p) => p.id === id)?.thread ?? "")?.mode === "plan") return onOpenPlan(id);'), "a planner's plan opens its WorkerModal");
-	assert.ok(pane.includes("onClear={noop} onRestore={noop} readOnly />"), "a plan without a planner reads in place, read-only");
+	assert.ok(pane.includes("<PlanDetail key={plan.id} plan={plan} plans={state.plans} builds={state.builds} threadName={threadName} onOpen="), "a plan without a planner reads in place, read-only");
 	assert.ok(app.includes('if (plan) openWorker({ kind: "planner", thread: plan.thread, plan: plan.id }, "plan");'));
 	assert.ok(app.includes('onOpenBuild={(buildId) => openWorker({ kind: "build", build: buildId })}'));
 	assert.ok(app.includes("const needingPlans = useMemo(() => plansNeedingYou(allWork, answered, state), [allWork, answered, state]);"), "from what the conversations' counts count");

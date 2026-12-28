@@ -132,7 +132,6 @@ export function PlansPane({ state, needing, conversation, onOpenPlan, onOpenBuil
 		event.preventDefault();
 		close();
 	};
-	const noop = async () => undefined;
 
 	return (
 		<aside ref={pane} className="pane" data-overlay={overlay || undefined} aria-label="Plans and notes" tabIndex={-1} onKeyDown={onKeyDown}>
@@ -143,7 +142,7 @@ export function PlansPane({ state, needing, conversation, onOpenPlan, onOpenBuil
 			<div className="pane-body" ref={scroller}>
 				{state.error && <p className="error pane-message" role="alert">{state.error}</p>}
 				{plan
-					? <PlanDetail key={plan.id} plan={plan} plans={state.plans} builds={state.builds} threadName={threadName} onOpen={(id) => (id === undefined ? closePlan() : openPlan(id))} onClear={noop} onRestore={noop} readOnly />
+					? <PlanDetail key={plan.id} plan={plan} plans={state.plans} builds={state.builds} threadName={threadName} onOpen={(id) => (id === undefined ? closePlan() : openPlan(id))} />
 					: (
 						<>
 							{state.docsMissing && (
@@ -279,8 +278,6 @@ export interface ApproveBuildProps {
 	/** Why no Build can start: the project's open Builds are at the cap. Main counts them (M6). */
 	buildCap?: string;
 	onApprove(planId: string, choice: BuildChoice): void;
-	/** More actions on Approve Build's line: the Plans pane's Clear. */
-	children?: ReactNode;
 	/** The worker window's bar: the cap's reason, the planner's suggestion and errors above one line of "Build with", the picker and the button. */
 	bar?: boolean;
 }
@@ -320,7 +317,7 @@ export function approveChoice({ plan, agent, models, connected, picked, choice }
  * pane and in Home's card. It only sends the request: main checks the choice against the agent's saved
  * list and confirms with the user in a native dialog that names them (invariants 1 and 10).
  */
-export function ApproveBuild({ plan, agent, models, connected, approving, error, buildCap, onApprove, children, bar = false }: ApproveBuildProps) {
+export function ApproveBuild({ plan, agent, models, connected, approving, error, buildCap, onApprove, bar = false }: ApproveBuildProps) {
 	const ids = useId();
 	const [picked, setPicked] = useState<Cli>();
 	const [choice, setChoice] = useState<{ model?: string; effort?: string }>();
@@ -354,7 +351,7 @@ export function ApproveBuild({ plan, agent, models, connected, approving, error,
 				{cap}
 				{note}
 				{failed}
-				<div className="worker-bar-line">{label}{picker}<span className="worker-bar-acts">{children}{button}</span></div>
+				<div className="worker-bar-line">{label}{picker}<span className="worker-bar-acts">{button}</span></div>
 			</div>
 		);
 	}
@@ -368,7 +365,6 @@ export function ApproveBuild({ plan, agent, models, connected, approving, error,
 			</div>
 			<p className="plan-actions">
 				{button}
-				{children}
 			</p>
 			{cap}
 			{failed}
@@ -382,39 +378,19 @@ export interface PlanDetailProps {
 	builds: BuildView[];
 	threadName(id: string): string;
 	onOpen(id: string | undefined): void;
-	onClear(id: string): Promise<string | undefined>;
-	onRestore(id: string): Promise<string | undefined>;
-	onApprove?(planId: string, choice: BuildChoice): void;
-	onApproveRevision?(buildId: string, planId: string): void;
-	/** The agent that would build it: the planner's request, or the planner's own (as builds.ts reads it). */
-	agent?: Cli;
-	/** The agents signed in, for the picker (M9b). */
-	connected?: readonly Cli[];
-	/** Each agent's last reported model list, from the project state (M8b). */
-	models?: ProjectStateView["models"];
-	/** The plan whose Build is starting, or the revision being approved, if any. */
-	approving?: string;
-	approveError?: string;
-	/** Why no Build can start: the project's open Builds are at the cap. Main counts them (M6). */
-	buildCap?: string;
-	/** M10b: in the WorkerModal's Plan tab: no "← Plans", and Clear reads "Clear draft". */
-	inModal?: boolean;
-	/** M10b: in the library: no action at all (no Approve, Clear, Restore or revision). */
-	readOnly?: boolean;
 }
 
-export function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, onRestore, onApprove, onApproveRevision, approving, approveError, buildCap, agent, models, connected = [], inModal = false, readOnly = false }: PlanDetailProps) {
+/**
+ * M10b: a plan in the library, read-only: its status, lineage, changes, warnings, tasks and text. No action here: Approve
+ * Build…, Approve revision…, Clear draft and Restore are in the planner's window (WorkerPlan).
+ */
+export function PlanDetail({ plan, plans, builds, threadName, onOpen }: PlanDetailProps) {
 	const build = buildOf(builds, plan);
-	// A draft the planner saved as a Build's revision: approving it switches that Build, not starts one.
+	// A draft the planner saved as a Build's revision: its changes show first, as they are what the user approves.
 	const revisionFor = revisionOf(builds, plan);
-	// Approve Build, with its agent, model and effort (M9b): on a draft that isn't a revision.
-	const approvable = !readOnly && plan.status === "draft" && !revisionFor && onApprove !== undefined;
 	const [body, setBody] = useState<PlanResult>();
 	const [diff, setDiff] = useState<DiffResult>();
-	// A revision opens with its changes shown: they are what the user approves.
 	const [showChanges, setShowChanges] = useState(revisionFor !== undefined);
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string>();
 
 	// A plan's text never changes after it's saved, so it's read once per plan.
 	useEffect(() => {
@@ -435,30 +411,10 @@ export function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, o
 	}, [showChanges, diff, plan.id]);
 
 	const title = (id: string) => plans.find((p) => p.id === id)?.title ?? id;
-	const change = async (action: (id: string) => Promise<string | undefined>) => {
-		setBusy(true);
-		setError(undefined);
-		try {
-			setError(await action(plan.id));
-		} finally {
-			setBusy(false);
-		}
-	};
-
-	// Restore or Clear: on Approve Build's line when it shows.
-	const clear = plan.status === "cleared" ? (
-		<button type="button" className="button button-small" disabled={busy} aria-busy={busy} onClick={() => void change(onRestore)}>Restore</button>
-	) : (
-		// A plan that's being built, or was built, stays: its Build's history points at it.
-		<button type="button" className="button button-small" disabled={busy || plan.status !== "draft" || approving === plan.id} aria-busy={busy}
-			title={plan.status === "draft" ? undefined : "A plan that is being built, or was built, can't be cleared."} onClick={() => void change(onClear)}>
-			{inModal ? "Clear draft" : "Clear"}
-		</button>
-	);
 
 	return (
 		<div className="plan">
-			{!inModal && <button type="button" className="button button-small" data-back onClick={() => onOpen(undefined)}>← Plans</button>}
+			<button type="button" className="button button-small" data-back onClick={() => onOpen(undefined)}>← Plans</button>
 			<h2 className="plan-title">{plan.title}</h2>
 			<p className="muted plan-meta"><PlanStatus plan={plan} builds={builds} /> · saved {when(plan.createdAt)} · {threadName(plan.thread)}</p>
 			{build && <p className="plan-progress">{build.done} of {build.total} tasks done</p>}
@@ -468,25 +424,6 @@ export function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, o
 					{plan.replacedBy && <button type="button" className="pane-link" onClick={() => onOpen(plan.replacedBy)}>Replaced by {title(plan.replacedBy)}</button>}
 				</p>
 			)}
-			{readOnly ? null : approvable ? (
-				<ApproveBuild plan={plan} agent={agent} models={models} connected={connected} approving={approving} error={approveError} buildCap={buildCap} onApprove={onApprove!}>
-					{clear}
-				</ApproveBuild>
-			) : (
-				<>
-					<p className="plan-actions">
-						{revisionFor && onApproveRevision && (
-							<button type="button" className="button button-small" disabled={approving !== undefined} aria-busy={approving === plan.id || undefined}
-								onClick={() => onApproveRevision(revisionFor.id, plan.id)}>
-								{approving === plan.id ? "Approving…" : "Approve revision…"}
-							</button>
-						)}
-						{clear}
-					</p>
-					{approveError && plan.status === "draft" && <p className="error" role="alert">{approveError}</p>}
-				</>
-			)}
-			{error && <p className="error" role="alert">{error}</p>}
 			{plan.basedOn && (
 				<>
 					<button type="button" className="pane-link" aria-pressed={showChanges} onClick={() => setShowChanges((v) => !v)}>

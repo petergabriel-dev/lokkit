@@ -206,3 +206,7 @@ Approved by Peter as written (2026-12-27); none has a picture. If one looks crow
 - **Accessibility:** both panes of a split tab are labelled regions; "New", "Removed", "done" and "being built" are words; VoiceOver names on every icon button; room for the focus ring at the edges of each scroller (L32).
 - **Agent text** (invariant 10): plan text, reasons, task titles and notes are React text or `AgentText`; no raw HTML, no `style` attribute.
 - **Verification viewports:** 900×600 and 1440×900 (the window's smallest and a common desktop size; 375 and 768 px don't apply), in light, dark and Reduce transparency.
+
+### Cleanup (2026-12-28)
+
+Worker window plan, task 12. Removed: the old two-line header's rules (`.worker-header`, `.worker-heading`, `.worker-line`, `.worker-from`, `.worker-actions`, `.worker-revision`, `.worker-pad`) and the `HeaderBuild` type; `BuildActions` and `PlannerActions` are only the "…" pane's action lists. `BuildTasks`' Kept, Added and Removed lists and `TaskList` were already gone with `WorkerPlan`.

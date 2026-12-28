@@ -1662,36 +1662,6 @@ body {
 	background: var(--build-tint);
 }
 
-.worker-header {
-	display: flex;
-	align-items: flex-start;
-	gap: var(--space-3);
-	padding: var(--space-6) var(--space-6) var(--space-3);
-}
-
-.worker-heading {
-	flex: 1;
-	min-width: 0;
-}
-
-.worker-line {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--space-2);
-	margin: 0;
-	font: var(--type-caption);
-	font-weight: 400;
-}
-
-.worker-from {
-	min-width: 0;
-	overflow: hidden;
-	color: var(--ink-muted);
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
 /* One row: the badge, the title (which shrinks first), the state, then the tools, which never wrap. */
 .worker-head {
 	display: flex;
@@ -1814,13 +1784,6 @@ body {
 	outline-offset: -2px;
 }
 
-.worker-actions {
-	display: flex;
-	flex: none;
-	align-items: center;
-	gap: var(--space-2);
-}
-
 .worker-others {
 	position: relative;
 }
@@ -1901,15 +1864,6 @@ body {
 	box-shadow: inset 0 -2px 0 var(--ink);
 }
 
-/* L32: a control scrolled to for its focus stops short of the edge, so its ring (2 px, offset 2 px) shows whole. A text
-   field is scrolled to by its caret's line, so its padding counts too. */
-.worker-scroll,
-.review-body {
-	scroll-padding: var(--space-4);
-	/* The note's second line, its padding and its ring sit below the caret's line. */
-	scroll-padding-bottom: calc(var(--space-8) + var(--space-1));
-}
-
 /* No longer the scroller: each tab's WorkerBody scrolls, and a split tab each pane by itself. The container the split
    tabs' side widths read. */
 .worker-panel {
@@ -1928,19 +1882,6 @@ body {
 	padding: var(--space-3) var(--space-6);
 }
 
-/* M10b: the review as the Build's Review tab: its intro line, then the commits scrolling with the panel. */
-.review-intro {
-	margin: 0;
-	padding: var(--space-3) var(--space-6) 0;
-	color: var(--ink-muted);
-}
-
-.worker-revision {
-	margin-bottom: var(--space-4);
-	padding-bottom: var(--space-3);
-	border-bottom: 1px solid var(--glass-stroke);
-}
-
 /* A tab's content (WorkerBody): its scrolling area, then the bar, which stays in view. The bar has no height cap and
    no scroll of its own: a percentage cap would still apply (traps). */
 .worker-body {
@@ -1950,12 +1891,17 @@ body {
 	min-height: 0;
 }
 
+/* L32: a control scrolled to for its focus stops short of the edge, so its ring (2 px, offset 2 px) shows whole. A text
+   field is scrolled to by its caret's line, so its padding counts too. */
 .worker-scroll {
 	display: flex;
 	flex: 1;
 	flex-direction: column;
 	min-height: 0;
 	overflow-y: auto;
+	scroll-padding: var(--space-4);
+	/* The note's second line, its padding and its ring sit below the caret's line. */
+	scroll-padding-bottom: calc(var(--space-8) + var(--space-1));
 }
 
 .worker-foot {
@@ -2039,10 +1985,6 @@ body {
 }
 
 /* The Plan and Notes tabs: the library's plan detail and notes, padded as the panel. */
-.worker-pad {
-	padding: var(--space-3) var(--space-6) var(--space-6);
-}
-
 .worker-log {
 	display: flex;
 	flex: 1;
@@ -2728,8 +2670,7 @@ body {
 	text-overflow: ellipsis;
 }
 
-/* A Build's progress and state: never cut off by the CLI, mode and limits before them. */
-.panel-progress,
+/* A conversation's state: never cut off by the name and limits before it. */
 .panel-status {
 	flex: none;
 	white-space: pre;
@@ -2745,14 +2686,8 @@ body {
 	border-radius: var(--radius-pill);
 }
 
-/* M8b: SessionPicker, the model and effort selects. Native selects at the small controls' height,
-   border and radius; each at most 16ch, its options carrying the full label. */
-.picker {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--space-1);
-}
-
+/* M8b: a native select's label and the select, at the small controls' height, border and radius; each at most 16ch,
+   its options carrying the full label (DefaultsDialog, Approve Build…'s "Build with", a proposal's "Plan with"). */
 .picker-label {
 	font: var(--type-caption);
 	color: var(--ink-muted);
@@ -2786,12 +2721,6 @@ body {
 
 .picker-select:disabled {
 	color: var(--ink-muted);
-}
-
-/* A Build's model and effort, chosen at approval: text, as the progress. */
-.panel-choice {
-	flex: none;
-	white-space: pre;
 }
 
 /* M10d: what needs the user, as the attention Alert. */
@@ -3539,38 +3468,6 @@ body {
 	font: var(--type-title);
 }
 
-.review-body {
-	display: flex;
-	flex: 1;
-	flex-direction: column;
-	gap: var(--space-3);
-	min-height: 0;
-	padding: var(--space-3) var(--space-6);
-	overflow-y: auto;
-	overflow-wrap: anywhere;
-}
-
-/* How the Build would merge: wraps under the title, never cut off. */
-.review-summary {
-	flex: none;
-	margin: 0;
-	padding: var(--space-2) var(--space-6);
-	overflow-wrap: anywhere;
-	font: var(--type-caption);
-	font-weight: 400;
-	color: var(--ink-muted);
-	border-bottom: 1px solid var(--glass-stroke);
-}
-
-.review-body p,
-.review-body h2 {
-	margin: 0;
-}
-
-.review-body h2 {
-	font: var(--type-body-strong);
-}
-
 .review-error {
 	white-space: pre-wrap;
 	color: var(--danger);
@@ -3587,43 +3484,6 @@ body {
 
 .review-warning {
 	margin: 0;
-}
-
-/* One box per commit. M10d: inset glass. */
-.review-commit {
-	display: flex;
-	flex-direction: column;
-	gap: var(--space-1);
-	padding: var(--space-3) var(--space-4);
-	border: 1px solid var(--glass-stroke);
-	border-radius: var(--radius-lg);
-}
-
-/* A commit's title is its button: folded, only this line shows. */
-.review-commit-toggle {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto auto;
-	gap: var(--space-3);
-	align-items: baseline;
-	width: 100%;
-	min-height: var(--size-control);
-	padding: 0;
-	font: inherit;
-	text-align: left;
-	color: inherit;
-	background: none;
-	border: 0;
-	border-radius: var(--radius-sm);
-}
-
-.review-commit-toggle:focus-visible {
-	outline: 2px solid var(--focus);
-	outline-offset: 2px;
-}
-
-.review-commit-show {
-	font: var(--type-caption);
-	color: var(--ink-muted);
 }
 
 .review-sha,
@@ -3661,22 +3521,6 @@ body {
 	outline-offset: 2px;
 }
 
-/* L43: under the commits at its full height; the Review tab scrolls as a whole. */
-.review-actions {
-	display: flex;
-	flex: none;
-	flex-direction: column;
-	gap: var(--space-2);
-	padding: var(--space-3) var(--space-6) var(--space-6);
-	border-top: 1px solid var(--glass-stroke);
-}
-
-.review-field {
-	display: flex;
-	flex-direction: column;
-	gap: var(--space-1);
-}
-
 /* The strong field. */
 .review-note {
 	box-sizing: border-box;
@@ -3689,12 +3533,6 @@ body {
 	border: 1px solid var(--control-stroke);
 	border-radius: var(--radius-sm);
 	resize: vertical;
-}
-
-.review-buttons {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--space-2);
 }
 
 /* M10a: a merge or docs setup that waits for the checkout: a title and a line stacked, its Cancel under them,

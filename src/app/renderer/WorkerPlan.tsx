@@ -2,13 +2,13 @@
 // the plan's whole saved text on the left, never cut or folded (D16), and one list of its tasks on the right. The
 // text is agent text: it goes through AgentText only (invariant 10), and it is exactly the saved body (invariant 9).
 import { useEffect, useState } from "react";
-import type { BuildView, DiffResult, PlanResult } from "../main/policy.ts";
+import type { BuildView, Cli, DiffResult, PlanResult, ProjectStateView } from "../main/policy.ts";
 import type { PlanTask } from "../main/plans.ts";
 import type { PlanRecord } from "../main/store.ts";
 import { Icon } from "./Icon.tsx";
 import { planStatus } from "./labels.ts";
 import { PlanText } from "./PlanCard.tsx";
-import { ApproveBuild, buildOf, Changes, type PlanDetailProps } from "./PlansPane.tsx";
+import { ApproveBuild, buildOf, Changes, type BuildChoice } from "./PlansPane.tsx";
 import { revisionOf } from "./work.ts";
 
 /** A plan read with getPlan. */
@@ -140,7 +140,24 @@ export function WorkerPlan({ body, plan, plans, builds, ticks, working = false, 
 	);
 }
 
-export type PlanBarProps = Pick<PlanDetailProps, "plan" | "builds" | "onRestore" | "onApprove" | "onApproveRevision" | "agent" | "connected" | "models" | "approving" | "approveError" | "buildCap">;
+export interface PlanBarProps {
+	plan: PlanRecord;
+	builds: BuildView[];
+	onRestore(id: string): Promise<string | undefined>;
+	onApprove?(planId: string, choice: BuildChoice): void;
+	onApproveRevision?(buildId: string, planId: string): void;
+	/** The agent that would build it: the planner's request, or the planner's own (as builds.ts reads it). */
+	agent?: Cli;
+	/** The agents signed in, for the picker (M9b). */
+	connected?: readonly Cli[];
+	/** Each agent's last reported model list, from the project state (M8b). */
+	models?: ProjectStateView["models"];
+	/** The plan whose Build is starting, or the revision being approved, if any. */
+	approving?: string;
+	approveError?: string;
+	/** Why no Build can start: the project's open Builds are at the cap. Main counts them (M6). */
+	buildCap?: string;
+}
 
 /** A planner's Plan bar for the plan it shows: Approve Build… on a draft, Approve revision… on a Build's revision, Restore when cleared, else none. */
 export function planBarKind(plan: PlanRecord, builds: readonly BuildView[], canApprove: boolean): "approve" | "revision" | "restore" | undefined {

@@ -651,13 +651,6 @@ export function App() {
 		}
 	}
 
-	/** The Switch… button: main shows the native menu of this session's valid targets. */
-	function showSwitchMenu(key: string) {
-		const session = current.current.sessions.find((s) => s.key === key);
-		if (!session?.id || session.mode === "build" || session.status !== "idle") return;
-		window.lokkit.showSwitchMenu(session.cli, session.mode);
-	}
-
 	async function closeSession(key: string) {
 		const { sessions: list, activeKey: active } = current.current;
 		const index = list.findIndex((s) => s.key === key);
@@ -1506,11 +1499,11 @@ export function App() {
 				attachments={attachmentsFor(session.key)} drop={dropFor(session.key)}
 				{...(session.id ? { mentions: mentionsFor(session.id) } : {})}
 				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
-				onSwitchMenu={showSwitchMenu} onSetModel={(key, model, effort) => void setModel(key, model, effort)}
+				onSetModel={(key, model, effort) => void setModel(key, model, effort)}
 				savedModels={state.models} connected={connected} missing={missing} {...(session.id && !build ? resumeFor(session, session.id) : {})} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
 				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps} plans={renderPlan}
 				onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}
-				build={build} onStopBuild={(key) => void closeSession(key)} onReview={(id) => openWorker({ kind: "build", build: id }, "review")}
+				build={build}
 				login={logins[session.cli]} checking={checking} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
 				{...(build ? planActions(build) : {})} {...(homeWork && session.key === host?.key ? { work: homeWork } : {})}
 				{...(session.mode === "home" ? { plansShown: plansOpen, onTogglePlans: () => setPlansOpen((open) => !open) } : {})} />

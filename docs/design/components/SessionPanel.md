@@ -224,6 +224,8 @@ The panel's error state when the agent's CLI reports it isn't signed in. Frozen 
 
 ## M8b: SessionPicker
 
+*Removed on 2026-12-28 (worker window cleanup, [below](#cleanup-2026-12-28)). The DefaultsDialog keeps its own selects (`.picker-select`, `.picker-label`).*
+
 
 ### SessionPicker
 
@@ -470,3 +472,7 @@ Frozen in the worker window plan (`p-e0c76082914d`), task 2 (2026-12-27), for ta
 - **Motion:** none new.
 - **Accessibility:** the quiet line is `aria-live="polite"`; the stop button's name and tooltip are "Stop this turn"; the picker keeps AgentPicker's roles and keyboard.
 - **Verification viewports:** 900×600 and 1440×900, in light, dark and Reduce transparency.
+
+### Cleanup (2026-12-28)
+
+Worker window plan, task 12. Removed because nothing used them once the window had no panel header: `SessionPicker`, the panel header's choice and progress (`.panel-choice`, `.panel-progress`), its Review, Stop Build and Switch… buttons, the `onStopBuild`, `onReview` and `onSwitchMenu` props, and the page's `showSwitchMenu` (App and the preload). Main's `menu:switch` handler stays, unused by the page. `onSetModel` stays for the planner's bare picker; `.picker-label` and `.picker-select` stay for the DefaultsDialog and Approve Build.

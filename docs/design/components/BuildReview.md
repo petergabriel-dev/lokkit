@@ -275,3 +275,7 @@ Return after a refresh never reaches Merge. Refused offers keep L25, L37 and L45
 - **Reduce transparency:** the picked and hovered rows keep `--float-selected` and `--float-hover`, on the modal's `--surface-solid-raised` (measured in `tokens.test.ts`); the text box → `--surface-solid`; every new glass selector joins the block.
 - **Agent text** (invariant 10): titles, paths, diffs and reasons are React text only.
 - **Verification viewports:** 900×600 and 1440×900, in light, dark and Reduce transparency.
+
+### Cleanup (2026-12-28)
+
+Worker window plan, task 12. Removed with the single-column Review: `.review-body`, `.review-intro`, `.review-summary`, `.review-commit*`, `.review-actions`, `.review-field` and `.review-buttons`. `.review-diff` stays: it is still the setup command's output block in the setup notice.

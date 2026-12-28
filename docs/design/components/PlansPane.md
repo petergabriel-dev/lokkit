@@ -378,3 +378,7 @@ Frozen in the worker window plan (`p-e0c76082914d`), task 2 (2026-12-27), for ta
 - **Motion:** none new.
 - **Accessibility:** the buttons keep their words; a native confirmation follows Approve Build…, Approve revision… and Discard; the bar's text is plain.
 - **Verification viewports:** 900×600 and 1440×900, in light, dark and Reduce transparency.
+
+### Cleanup (2026-12-28)
+
+Worker window plan, task 12. `PlanDetail` is only the Plans pane's read-only view: its window path (`inModal`), its Approve Build, Clear and Restore, and their props are removed, and "← Plans" always shows. `ApproveBuild` loses its `children` slot (the Plans pane's Clear was its only user); `PlanCard`, the work row and the window's Plan bar keep it.

@@ -256,7 +256,6 @@ export function buildEndedLine(status: BuildView["status"]): string {
 	return status === "merged" ? "This Build was merged." : status === "discarded" ? "This Build was discarded." : "This Build is paused. Resume it to continue.";
 }
 
-type HeaderBuild = Pick<BuildView, "status" | "live">;
 type BuildBusy = "stop" | "resume" | "discard";
 
 /** An action row in "…": a busy one reads busy; while any runs the others are off, by `aria-disabled` so focus stays. */
@@ -275,7 +274,7 @@ function Act({ label, busyLabel, busy, off, danger, run }: { label: string; busy
  * changes (in every outcome, so a second Return never reaches Merge) or a refusal → "…", with the pane closed.
  */
 export function BuildActions({ build, busy, error, refresh, onStop, onDiscard }: {
-	build: HeaderBuild; busy?: BuildBusy; error?: string; refresh?: { busy: boolean; onRefresh(): void }; onStop(): void; onDiscard(): void;
+	build: Pick<BuildView, "status" | "live">; busy?: BuildBusy; error?: string; refresh?: { busy: boolean; onRefresh(): void }; onStop(): void; onDiscard(): void;
 }) {
 	const refreshing = refresh?.busy === true;
 	const refreshed = useRef(false);
