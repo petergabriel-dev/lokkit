@@ -13,6 +13,7 @@
 // ("ok,ok" without it); window.lk.usage is what the next read finds.
 // Orders: window.lk.orders(phase, extra) gives the header conversation a finished Build, a Build request and its closed
 // planner, each with an order in that phase (OrderLine.md's table), and sends them; extra changes each order.
+import { snippetsApi } from "./store.ts";
 import type { McpServerView, AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
 import type { RecentProjects } from "../../../src/app/main/opening.ts";
 import type { ChatEvent, OpenProjectResult, OrderPhase, OrderView, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
@@ -328,7 +329,8 @@ function fixture() {
 		send: () => true,
 		answer: () => true,
 		listSkills: () => ({ ok: true, skills: [] }),
-		listSnippets: () => ({ ok: true, folder: "/data/snippets", snippets: [], skipped: [] }),
+		// The same as Lokkit's, on store.ts.
+		listSnippets: snippetsApi.list, readSnippet: snippetsApi.read, createSnippet: snippetsApi.create, saveSnippet: snippetsApi.save, removeSnippet: snippetsApi.remove, revealSnippets: snippetsApi.reveal,
 		listCommands: () => ({ ok: true, idle: true, commands: [] }),
 		searchFiles: () => ({ ok: true, more: false, hits: [] }),
 		pickAttachments: () => [],

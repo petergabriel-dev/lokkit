@@ -3,18 +3,9 @@
 // from the list. Every change names the revision Lokkit read, and the server refuses a stale one: Lokkit
 // never overwrites a change it didn't read. Snippets are the user's text, shown as plain text (invariant 10).
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import type { SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved } from "../main/policy.ts";
+import type { SnippetListResult } from "../main/policy.ts";
+import type { SnippetsApi } from "./Settings.tsx";
 import { changedOutside, cleanName, copyName, deletedOutside, discardQuestion, nameError, SNIPPET_HELP, SNIPPETS_EMPTY, textError } from "./snippetForm.ts";
-
-/** What the dialog asks of the server; `window.lokkit` gives each. */
-export interface SnippetsApi {
-	list(): Promise<SnippetListResult>;
-	read(name: string): Promise<SnippetRead>;
-	create(name: string, text: string): Promise<SnippetSaved>;
-	save(name: string, revision: string, text: string, newName?: string): Promise<SnippetSaved>;
-	remove(name: string, revision: string): Promise<SnippetRemoved>;
-	reveal(): Promise<{ ok: true } | { ok: false; error: string }>;
-}
 
 export interface SnippetsDialogProps {
 	open: boolean;

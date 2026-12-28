@@ -4,15 +4,17 @@ import { test } from "node:test";
 import { SETTINGS_SECTIONS } from "../main/policy.ts";
 import { iconWords, render } from "./render.ts";
 
-const { AWAY_ERROR, CommandPart, DefaultsSection, lastSection, parseAway, rememberSection, Segmented, Settings } = await import("./Settings.tsx");
+const { AWAY_ERROR, CommandPart, DefaultsSection, lastSection, parseAway, rememberSection, Segmented, Settings, SnippetsSection } = await import("./Settings.tsx");
 
 const nothing = () => {};
 type Props = Parameters<typeof Settings>[0];
+const SNIPPETS = Object.fromEntries(["list", "read", "create", "save", "remove", "reveal"].map((name) => [name, async () => ({ ok: false, error: "" })])) as unknown as Props["snippets"];
 const PROJECTS = [{ key: "a", name: "tidepool", path: "~/tidepool" }, { key: "b", name: "ledger", path: "~/ledger" }];
 const draw = (more: Partial<Props> = {}) => iconWords(render(Settings, {
 	section: "agents", projects: PROJECTS, projectKey: "a", onSection: nothing, onProject: nothing, onClose: nothing,
 	agents: { agents: { claude: { signedIn: true, version: "2.1.346" }, codex: { signedIn: false } }, logins: {}, onSignIn: nothing, onCancel: nothing, onCheckAgain: nothing, onCopy: async () => true },
 	project: { getConnections: async () => ({ ok: false, error: "" }), setConnection: async () => ({ ok: false, error: "" }), projectSettings: async () => ({ ok: false, error: "" }), setDefaults: async () => ({ ok: false, error: "" }), setSetupCommand: async () => ({ ok: false, error: "" }) },
+	snippets: SNIPPETS, hold: { current: null },
 	...more,
 } as Props));
 const words = (html: string) => html.replace(/<[^>]*>/g, "|").replace(/\|+/g, "|");
@@ -24,13 +26,13 @@ test("the page: a named list of sections beside a main named by its one h1, and 
 	assert.match(html, /<main class="pane settings-main" aria-labelledby="settings-title"><header class="settings-head"><h1 id="settings-title">Agents<\/h1><span class="settings-everywhere">For all projects<\/span>/);
 	assert.equal(html.split("<h1").length, 2);
 	assert.match(html, />\[x\] Close settings<\/button>/);
-	assert.deepEqual(rows(html), ["[Agents]", "Connections", "Defaults", "Builds"]);
+	assert.deepEqual(rows(html), ["[Agents]", "Connections", "Defaults", "Builds", "Snippets"]);
 	assert.doesNotMatch(html, /style=/);
 });
 
 test("D14: with no saved project the project sections aren't listed, and one asked for falls back to the first", () => {
-	assert.deepEqual(rows(draw({ section: "defaults", projects: [] })), ["[Agents]"]);
-	assert.deepEqual(rows(draw({ section: "defaults", projects: undefined })), ["Agents", "Connections", "[Defaults]", "Builds"], "not while the list is being read");
+	assert.deepEqual(rows(draw({ section: "defaults", projects: [] })), ["[Agents]", "Snippets"]);
+	assert.deepEqual(rows(draw({ section: "defaults", projects: undefined })), ["Agents", "Connections", "[Defaults]", "Builds", "Snippets"], "not while the list is being read");
 });
 
 test("a project section: the Project select, two of one name told apart by their folders; Loading…, or why the list wasn't read", () => {
@@ -79,6 +81,16 @@ test("Builds: the setup command's words, its field and its own Save…, off whil
 	assert.ok(app.includes("project={window.lokkit}"));
 });
 
+test("Snippets: for all projects; the list while it loads, and Save as Snippet…'s text in a new one", () => {
+	const html = draw({ section: "snippets" });
+	assert.ok(words(html).includes("|Snippets|For all projects|") && words(html).includes("|Your snippets|Short texts you can insert from / in any message.|[plus]New snippet|Loading…|"));
+	const form = iconWords(render(SnippetsSection, { snippets: SNIPPETS, initialText: "Ship it", hold: { current: null } }));
+	assert.equal(words(form), "|All snippets|Name|Names use letters, numbers, spaces, dots, dashes and underscores.|Text|Ship it|Save|");
+	assert.match(form, /<form class="settings-snippet" aria-label="New snippet">/);
+	assert.match(form, /<button type="submit" class="button button-primary" aria-disabled="true">Save<\/button>/, "no name yet, and not said before it's touched");
+	assert.doesNotMatch(form, /aria-invalid|role="alert"/);
+});
+
 test("Agents: the approved words, Welcome's own rows, and Check again", () => {
 	assert.ok(words(draw()).includes("|Your agents|You need one to send a message.|Check again|Claude Code|2.1.346|Signed in|Codex|Not signed in|Sign in…|Agents have full access to your Mac|They run as you, and can change any file or run any command without asking first. Only Lokkit&#x27;s own data is protected.|"));
 	const checking = draw({ agents: { agents: {}, logins: {}, onSignIn: nothing, onCancel: nothing, onCheckAgain: nothing, onCopy: async () => true } });
@@ -121,5 +133,5 @@ test("Settings' rules: tokens only, two panes at the sidebar's width, a column t
 	assert.doesNotMatch(block, /#[0-9a-f]{3,8}\b|rgb|hsl|animation|transform/i);
 	const [solid, still] = ["@media (prefers-reduced-transparency: reduce)", "@media (prefers-reduced-motion: reduce)"].map((at) => css.indexOf(at));
 	assert.match(css.slice(solid, still), /\.settings-nav-row\[aria-current\],[^}]*\{\s*background: var\(--surface-solid-raised\);/);
-	assert.match(css.slice(still), /\.settings-nav-row,\s*\.segmented > button,[^}]*\{\s*transition: none;/);
+	assert.match(css.slice(still), /\.settings-nav-row,\s*\.settings-open > button,\s*\.segmented > button,[^}]*\{\s*transition: none;/);
 });

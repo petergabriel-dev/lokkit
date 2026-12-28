@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import type { Cli, ConnectionScope, DefaultsResult, McpAllowlistResult, McpServersResult, ProjectSettingsResult, SettingsSection, SetupCommandResult } from "../main/policy.ts";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import type { Cli, ConnectionScope, DefaultsResult, McpAllowlistResult, McpServersResult, ProjectSettingsResult, SettingsSection, SetupCommandResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved } from "../main/policy.ts";
 import type { RecentProject } from "../main/store.ts";
 import { AgentList, type AgentListProps } from "./Agents.tsx";
-import { IconButton } from "./Icon.tsx";
+import { Icon, IconButton } from "./Icon.tsx";
 import { ConnectionsSection } from "./SettingsConnections.tsx";
 import { agentOption, AWAY_MINUTES, CLIS, isAwayMinutes } from "./labels.ts";
+import { changedOutside, cleanName, copyName, deletedOutside, discardQuestion, nameError, SNIPPET_HELP, SNIPPETS_EMPTY, textError } from "./snippetForm.ts";
 
 /** The sections there are, in order (Settings.md). `project`: it shows one project's settings, so it needs a saved one (D14). */
 const SECTIONS: readonly { id: SettingsSection; label: string; project?: boolean }[] = [
@@ -12,6 +13,7 @@ const SECTIONS: readonly { id: SettingsSection; label: string; project?: boolean
 	{ id: "connections", label: "Connections", project: true },
 	{ id: "defaults", label: "Defaults", project: true },
 	{ id: "builds", label: "Builds", project: true },
+	{ id: "snippets", label: "Snippets" },
 ];
 
 /** The section used last, for the next time Settings opens in any tab. */
@@ -35,6 +37,25 @@ export interface ProjectSettingsApi {
 	setConnection(key: string, name: string, scope: ConnectionScope): Promise<McpAllowlistResult>;
 }
 
+/** The user's snippets: by name and the revision the page read, never a path. */
+export interface SnippetsApi {
+	list(): Promise<SnippetListResult>;
+	read(name: string): Promise<SnippetRead>;
+	create(name: string, text: string): Promise<SnippetSaved>;
+	save(name: string, revision: string, text: string, newName?: string): Promise<SnippetSaved>;
+	/** Lokkit asks before it deletes. */
+	remove(name: string, revision: string): Promise<SnippetRemoved>;
+	reveal(): Promise<{ ok: true } | { ok: false; error: string }>;
+}
+
+/** What is open on the page, and may hold something typed. */
+export interface SettingsHold {
+	/** Runs `then` at once, or once the user discards what isn't saved. */
+	leave(then: () => void): void;
+	/** Escape's innermost thing: closes it, or asks. False when only the page is open. */
+	escape(): boolean;
+}
+
 export interface SettingsProps {
 	/** What was asked for; when it isn't listed, the first section shows. */
 	section: SettingsSection;
@@ -47,21 +68,29 @@ export interface SettingsProps {
 	onClose(): void;
 	agents: Omit<AgentListProps, "rest">;
 	project: ProjectSettingsApi;
+	snippets: SnippetsApi;
+	/** Save as Snippet: opens a new snippet with this text. */
+	snippetText?: string;
+	/** Set by the page while something is open on it: whoever closes the page or changes the section asks it first. */
+	hold: RefObject<SettingsHold | null>;
 }
 
 /** The Settings page (Settings.md): it covers the project, which stays mounted and running behind it. */
-export function Settings({ section, projects, error, projectKey, onSection, onProject, onClose, agents, project }: SettingsProps) {
+export function Settings({ section, projects, error, projectKey, onSection, onProject, onClose, agents, project, snippets, snippetText, hold }: SettingsProps) {
 	const nav = useRef<HTMLElement>(null);
 	const listed = SECTIONS.filter((s) => !s.project || !projects || projects.length > 0);
 	const shown = listed.find((s) => s.id === section) ?? listed[0]!;
 
-	useEffect(() => nav.current?.querySelector<HTMLElement>("[aria-current]")?.focus(), []);
-	// Whatever is open on the page takes Escape first and says so: a dialog, a menu, an open snippet.
+	// Unless what it opened on has the focus already, as a new snippet's Name does.
+	useEffect(() => {
+		if (!document.activeElement?.closest(".settings")) nav.current?.querySelector<HTMLElement>("[aria-current]")?.focus();
+	}, []);
+	// Whatever is open on the page takes Escape first: a dialog, a menu (which says so), or what `hold` stands for.
 	const close = useRef(onClose);
 	close.current = onClose;
 	useEffect(() => {
 		const onKey = (event: globalThis.KeyboardEvent) => {
-			if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing && !document.querySelector("dialog[open]")) close.current();
+			if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing && !document.querySelector("dialog[open]") && !hold.current?.escape()) close.current();
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
@@ -74,7 +103,7 @@ export function Settings({ section, projects, error, projectKey, onSection, onPr
 				<ul>
 					{listed.map((s) => (
 						<li key={s.id}>
-							<button type="button" className="settings-nav-row" aria-current={s === shown ? "page" : undefined} onClick={() => onSection(s.id)}>{s.label}</button>
+							<button type="button" className="settings-nav-row" aria-current={s === shown ? "page" : undefined} onClick={() => (s === shown ? hold.current?.escape() : onSection(s.id))}>{s.label}</button>
 						</li>
 					))}
 				</ul>
@@ -96,6 +125,7 @@ export function Settings({ section, projects, error, projectKey, onSection, onPr
 				<div className="settings-body" key={shown.project ? `${shown.id}:${projectKey}` : shown.id}>
 					<div className="settings-column">
 						{shown.id === "agents" && <AgentsSection {...agents} />}
+						{shown.id === "snippets" && <SnippetsSection snippets={snippets} initialText={snippetText} hold={hold} />}
 						{shown.project && (projectKey === undefined ? <Unread error={error} /> : shown.id === "connections" ? <ConnectionsSection projectKey={projectKey} api={project} />
 							: <ProjectSection section={shown.id as "defaults" | "builds"} projectKey={projectKey} api={project} agents={agents.agents} />)}
 					</div>
@@ -331,6 +361,279 @@ export function CommandPart({ title, about, help, placeholder, value, onSave }: 
 				<button type="submit" className="button button-primary" aria-disabled={off} aria-busy={saving || undefined}>{saving ? "Saving…" : "Save…"}</button>
 			</form>
 		</Part>
+	);
+}
+
+interface Editing {
+	/** The saved snippet's name and revision; undefined for a new one. */
+	saved?: { name: string; revision: string; text: string };
+	name: string;
+	text: string;
+	/** The text a new snippet opened with: leaving it unchanged loses nothing. */
+	initial: string;
+}
+
+const newSnippet = (text = ""): Editing => ({ name: "", text, initial: text });
+const exists = (error: string) => /^A snippet named .+ already exists\.$/.test(error);
+const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+
+/**
+ * The user's snippets: the list, then one snippet in its place. Every change names the revision Lokkit read, and the
+ * server refuses a stale one: a change made elsewhere is never overwritten. Snippets are plain text (invariant 10).
+ */
+export function SnippetsSection({ snippets, initialText, hold }: { snippets: SnippetsApi; initialText?: string; hold: SettingsProps["hold"] }) {
+	const [list, setList] = useState<Extract<SnippetListResult, { ok: true }>>();
+	const [listError, setListError] = useState<string>();
+	const [editing, setEditing] = useState<Editing | undefined>(initialText === undefined ? undefined : newSnippet(initialText));
+	const [touched, setTouched] = useState({ name: false, text: false });
+	const [nameTaken, setNameTaken] = useState<string>();
+	const [error, setError] = useState<string>();
+	const [conflict, setConflict] = useState<{ kind: "changed" | "deleted"; name: string }>();
+	/** What was about to happen when the unsaved changes stopped it. */
+	const [guard, setGuard] = useState<() => void>();
+	const [busy, setBusy] = useState(false);
+	const [saving, setSaving] = useState(false);
+	// The field an editor opens on, or goes to once the button used is gone; any other change leaves the focus alone (L5).
+	const [focusOn, setFocusOn] = useState<{ field: "name" | "text" } | undefined>(initialText === undefined ? undefined : { field: "name" });
+	/** Set on the way back to the list: the row to focus, or "" for the first. Opening the section leaves the focus where it is. */
+	const backTo = useRef<string>(undefined);
+	const part = useRef<HTMLDivElement>(null);
+	const nameField = useRef<HTMLInputElement>(null);
+	const textField = useRef<HTMLTextAreaElement>(null);
+	const copy = useRef<HTMLButtonElement>(null);
+	const keep = useRef<HTMLButtonElement>(null);
+	/** Where the focus was when the question came: Keep Editing gives it back. */
+	const guardFrom = useRef<Element | null>(null);
+	const ids = useId();
+
+	const dirty = editing !== undefined && (editing.saved
+		? cleanName(editing.name) !== editing.saved.name || editing.text !== editing.saved.text
+		: editing.name.trim() !== "" || editing.text !== editing.initial);
+
+	const loadList = async (why?: string) => {
+		setList(undefined);
+		setListError(undefined);
+		const result = await snippets.list().catch(() => ({ ok: false as const, error: "Lokkit couldn't list your snippets." }));
+		if (result.ok) setList({ ...result, snippets: result.snippets.toSorted(byName) });
+		setListError(result.ok ? why : result.error);
+	};
+	const showList = (row = "") => {
+		backTo.current = row;
+		edit(undefined);
+		void loadList();
+	};
+	const edit = (next: Editing | undefined, field?: "name" | "text") => {
+		setEditing(next);
+		if (field) setFocusOn({ field });
+		setTouched({ name: false, text: false });
+		setNameTaken(undefined);
+		setError(undefined);
+		setConflict(undefined);
+		setGuard(undefined);
+	};
+	useEffect(() => {
+		if (initialText === undefined) void loadList();
+	}, []);
+
+	useEffect(() => {
+		if (focusOn) (focusOn.field === "name" ? nameField : textField).current?.focus();
+	}, [focusOn]);
+	useEffect(() => {
+		if (!list || backTo.current === undefined) return;
+		const find = (selector: string) => part.current?.querySelector<HTMLElement>(selector);
+		const row = find(`[data-snippet="${CSS.escape(backTo.current)}"]`) ?? find("[data-snippet]") ?? find("button");
+		backTo.current = undefined;
+		row?.focus();
+	}, [list]);
+	useEffect(() => {
+		if (guard) keep.current?.focus();
+	}, [guard]);
+
+	const leave = (then: () => void) => {
+		if (!dirty) return then();
+		if (!guard) guardFrom.current = document.activeElement;
+		setGuard(() => then);
+	};
+	const keepEditing = () => {
+		setGuard(undefined);
+		(guardFrom.current instanceof HTMLElement && guardFrom.current !== document.body ? guardFrom.current : textField.current)?.focus();
+	};
+	const back = () => leave(() => showList(editing?.saved?.name));
+	const escape = () => {
+		if (!editing) return false;
+		if (guard) keepEditing();
+		else if (!busy) back();
+		return true;
+	};
+	useEffect(() => {
+		hold.current = { leave, escape };
+	});
+	useEffect(() => () => void (hold.current = null), []);
+
+	/** One request at a time. While it runs a button does nothing but keeps its focus, so it's never `disabled` (L5). */
+	const working = async (work: () => Promise<void>, failed: string) => {
+		if (busy) return;
+		setBusy(true);
+		setError(undefined);
+		try {
+			await work();
+		} catch {
+			setError(failed);
+		} finally {
+			setBusy(false);
+		}
+	};
+	const open = (name: string) => working(async () => {
+		const result = await snippets.read(name);
+		if (!result.ok) return void await loadList(result.error);
+		savedAs(result.name, result.revision, result.text, "name");
+	}, "Lokkit couldn't read that snippet.");
+	/** The editor now shows a saved snippet: the one just opened, created or saved. */
+	const savedAs = (name: string, revision: string, text: string, field?: "name" | "text") => edit({ saved: { name, revision, text }, name, text, initial: text }, field);
+	/** A stale save, rename or delete: the file changed or went since it was read. */
+	const conflicted = async (name: string) => {
+		const now = await snippets.read(name).catch(() => undefined);
+		setConflict({ kind: now?.ok ? "changed" : "deleted", name });
+	};
+
+	const canSave = editing !== undefined && !busy && nameError(editing.name) === undefined && textError(editing.text) === undefined && (!editing.saved || dirty);
+	const save = async (event: FormEvent) => {
+		event.preventDefault();
+		if (!canSave) return;
+		const name = cleanName(editing.name);
+		const { text, saved } = editing;
+		setSaving(true);
+		setNameTaken(undefined);
+		await working(async () => {
+			const result = saved ? await snippets.save(saved.name, saved.revision, text, name !== saved.name ? name : undefined) : await snippets.create(name, text);
+			if (result.ok) savedAs(result.name, result.revision, text);
+			else if (result.conflict && saved) await conflicted(saved.name);
+			else (exists(result.error) ? setNameTaken : setError)(result.error);
+		}, "Lokkit couldn't save the snippet.");
+		setSaving(false);
+	};
+	const reload = () => conflict && working(async () => {
+		const result = await snippets.read(conflict.name);
+		if (result.ok) return savedAs(result.name, result.revision, result.text, "text");
+		// Gone meanwhile: there's nothing to reload, so its button goes too.
+		copy.current?.focus();
+		setConflict({ kind: "deleted", name: conflict.name });
+	}, "Lokkit couldn't read that snippet.");
+	// Your text as a new snippet, "<name> copy", "<name> copy 2"…: never over another file.
+	const saveCopy = () => conflict && editing && working(async () => {
+		const listed = await snippets.list();
+		const taken = new Set(listed.ok ? listed.snippets.map((s) => s.name) : []);
+		for (let tries = 0; tries < 20; tries++) {
+			const name = copyName(conflict.name, taken);
+			const result = await snippets.create(name, editing.text);
+			if (result.ok) return savedAs(result.name, result.revision, editing.text, "text");
+			if (!exists(result.error)) return setError(result.error);
+			taken.add(name);
+		}
+		setError("Lokkit couldn't find a free name for the copy.");
+	}, "Lokkit couldn't save the copy.");
+	// Confirmed natively, at the revision shown; a Cancel changes nothing.
+	const remove = () => editing?.saved && working(async () => {
+		const { name, revision } = editing.saved!;
+		const result = await snippets.remove(name, revision);
+		if (result.ok) showList();
+		else if (result.conflict) await conflicted(name);
+		else if (!result.canceled) setError(result.error);
+	}, "Lokkit couldn't delete the snippet.");
+	const reveal = async () => {
+		const result = await snippets.reveal().catch(() => ({ ok: false as const, error: "Finder couldn't open the snippets folder." }));
+		setListError(result.ok ? undefined : result.error);
+	};
+	const off = { "aria-disabled": busy || undefined };
+
+	if (!editing) return (
+		<div className="settings-column" ref={part} aria-busy={(!list && !listError) || undefined}>
+			{(listError ?? error) && <p className="error" role="alert">{listError ?? error}</p>}
+			<Part title="Your snippets" about="Short texts you can insert from / in any message." action={
+				<button type="button" className="button" {...off} onClick={() => !busy && edit(newSnippet(), "name")}><Icon name="plus" size="line" />New snippet</button>
+			}>
+				{!list ? !listError && <p className="muted" role="status">Loading…</p>
+					: list.snippets.length === 0 ? <div className="settings-empty"><p>{SNIPPETS_EMPTY}</p></div>
+					: (
+						<ul>
+							{list.snippets.map((item) => (
+								<li key={item.name} className="settings-open">
+									<button type="button" className="settings-row" data-snippet={item.name} {...off} onClick={() => void open(item.name)}>
+										<span className="settings-row-name"><span title={item.name}>{item.name}</span><span className="visually-hidden">, </span><span>{item.start}</span></span>
+										<Icon name="chevron-right" />
+									</button>
+								</li>
+							))}
+						</ul>
+					)}
+				{list && (
+					<div className="settings-folder">
+						<code>{list.folder}</code>
+						<button type="button" className="button button-quiet" onClick={() => void reveal()}>Show in Finder</button>
+					</div>
+				)}
+			</Part>
+			{list && list.skipped.length > 0 && (
+				<Part title="Not loaded">
+					<ul>{list.skipped.map((skip) => <li key={skip.file} className="settings-row"><div className="settings-row-name"><p title={skip.file}>{skip.file}</p><p className="settings-row-line">{skip.reason}</p></div></li>)}</ul>
+				</Part>
+			)}
+		</div>
+	);
+
+	const nameProblem = (touched.name || editing.saved ? nameError(editing.name) : undefined) ?? nameTaken;
+	const textProblem = touched.text || editing.saved || editing.text !== "" ? textError(editing.text) : undefined;
+	return (
+		<form className="settings-snippet" aria-label={editing.saved?.name ?? "New snippet"} aria-busy={saving || undefined} onSubmit={(event) => void save(event)}>
+			<button type="button" className="button button-quiet settings-back" {...off} onClick={() => !busy && back()}>All snippets</button>
+			{conflict && (
+				<div className="dialog-warning snippets-conflict" role="alert">
+					<p>{conflict.kind === "changed" ? changedOutside(conflict.name) : deletedOutside(conflict.name)}</p>
+					<div className="snippets-conflict-actions">
+						{conflict.kind === "changed" && <button type="button" className="button" {...off} onClick={() => void reload()}>Reload</button>}
+						<button ref={copy} type="button" className="button" {...off} onClick={() => void saveCopy()}>Save a Copy</button>
+					</div>
+				</div>
+			)}
+			<label className="dialog-field">
+				Name
+				<input ref={nameField} type="text" name="snippetName" autoComplete="off" className="dialog-input" value={editing.name} readOnly={busy} spellCheck={false} autoCapitalize="off" autoCorrect="off"
+					aria-invalid={nameProblem ? true : undefined} aria-describedby={nameProblem ? `${ids}-help ${ids}-name` : `${ids}-help`}
+					onChange={(event) => {
+						setEditing({ ...editing, name: event.target.value });
+						setTouched((t) => ({ ...t, name: true }));
+						setNameTaken(undefined);
+					}} />
+				<span id={`${ids}-help`}>{SNIPPET_HELP}</span>
+			</label>
+			{nameProblem && <p id={`${ids}-name`} className="error">{nameProblem}</p>}
+			<label className="dialog-field">
+				Text
+				<textarea ref={textField} name="snippetText" rows={8} autoComplete="off" className="dialog-input" value={editing.text} readOnly={busy}
+					aria-invalid={textProblem ? true : undefined} aria-describedby={textProblem ? `${ids}-text` : undefined}
+					onChange={(event) => {
+						setEditing({ ...editing, text: event.target.value });
+						setTouched((t) => ({ ...t, text: true }));
+					}} />
+			</label>
+			{textProblem && <p id={`${ids}-text`} className="error">{textProblem}</p>}
+			{error && <p className="error" role="alert">{error}</p>}
+			{guard ? (
+				<div className="settings-actions">
+					<p role="alert">{discardQuestion(editing.saved?.name ?? (cleanName(editing.name) || "this snippet"))}</p>
+					<button ref={keep} type="button" className="button" onClick={keepEditing}>Keep Editing</button>
+					<button type="button" className="button" onClick={() => {
+						setGuard(undefined);
+						guard();
+					}}>Discard</button>
+				</div>
+			) : (
+				<div className="settings-actions">
+					<button type="submit" className="button button-primary" aria-disabled={!canSave} aria-busy={saving || undefined}>{saving ? "Saving…" : "Save"}</button>
+					{editing.saved && <button type="button" className="button button-danger" {...off} onClick={() => void remove()}>Delete…</button>}
+				</div>
+			)}
+		</form>
 	);
 }
 

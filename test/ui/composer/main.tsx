@@ -6,7 +6,8 @@ import { createRoot } from "react-dom/client";
 import type { ObjectKind } from "../../../src/app/main/policy.ts";
 import { AppHarness, install, installStrip, OverlayHarness, StripHarness } from "./app.tsx";
 import { Composer, editStep, Transcript, type FieldHandle } from "../../../src/app/renderer/Chat.tsx";
-import { SnippetsDialog, type SnippetsApi } from "../../../src/app/renderer/SnippetsDialog.tsx";
+import { SnippetsDialog } from "../../../src/app/renderer/SnippetsDialog.tsx";
+import { snippetsApi } from "./store.ts";
 import { SetupCommandDialog } from "../../../src/app/renderer/SetupCommandDialog.tsx";
 import type { Draft } from "../../../src/app/renderer/draft.ts";
 
@@ -108,60 +109,9 @@ function Gallery() {
 		</div>
 	);
 }
-// M11c T7: `?dialog` puts the SnippetsDialog over a Composer holding a draft with pills, on an in-memory
-// store: window.store (name → text and revision) changes "outside Lokkit"; window.confirmDelete answers the
-// native dialog; window.menu("snippets" | "save-snippet") stands in for the File menu.
-let tick = 0;
-const store = new Map<string, { text: string; revision: string }>([["standup", { text: "Yesterday:\nToday:", revision: "r0".padEnd(32, "0") }]]);
-page.store = store;
-page.bump = (name: string, text: string) => store.set(name, { text, revision: `r${++tick}`.padEnd(32, "0") });
-page.confirmDelete = true;
-page.revealed = 0;
-page.asked = [];
-const fold = (name: string) => name.toLocaleLowerCase();
-const taken = (name: string, except?: string) => [...store.keys()].some((n) => fold(n) === fold(name) && n !== except);
-const api: SnippetsApi = {
-	list: async () => ({ ok: true, folder: "/Users/me/Library/Application Support/Lokkit/snippets", snippets: [...store].map(([name, s]) => ({ name, revision: s.revision, size: s.text.length })), skipped: [{ file: "notes.md~", reason: "Its name has characters Lokkit doesn't use." }] }),
-	read: async (name) => {
-		const s = store.get(name);
-		return s ? { ok: true, name, revision: s.revision, text: s.text } : { ok: false, error: `${name} was deleted outside Lokkit.`, conflict: true };
-	},
-	create: async (name, text) => {
-		if (taken(name)) return { ok: false, error: `A snippet named ${name} already exists.` };
-		const revision = `r${++tick}`.padEnd(32, "0");
-		store.set(name, { text, revision });
-		return { ok: true, name, revision };
-	},
-	save: async (name, revision, text, newName) => {
-		const s = store.get(name);
-		if (!s) return { ok: false, error: `${name} was deleted outside Lokkit.`, conflict: true };
-		if (s.revision !== revision) return { ok: false, error: `${name} changed outside Lokkit.`, conflict: true };
-		const to = newName ?? name;
-		if (newName && taken(newName, name)) return { ok: false, error: `A snippet named ${newName} already exists.` };
-		store.delete(name);
-		const next = `r${++tick}`.padEnd(32, "0");
-		store.set(to, { text, revision: next });
-		return { ok: true, name: to, revision: next };
-	},
-	remove: async (name, revision) => {
-		page.asked.push(name);
-		const s = store.get(name);
-		if (!s || s.revision !== revision) return { ok: false, error: `${name} changed outside Lokkit.`, conflict: true };
-		if (!page.confirmDelete) return { ok: false, error: "Canceled. Nothing was deleted.", canceled: true };
-		store.delete(name);
-		return { ok: true };
-	},
-	reveal: async () => {
-		page.revealed += 1;
-		return { ok: true };
-	},
-};
-// L5: window.storeDelay holds each request this long, so what's shown while it runs can be checked.
-page.storeDelay = 0;
-const slowApi = Object.fromEntries(Object.entries(api).map(([name, call]) => [name, async (...args: unknown[]) => {
-	if (page.storeDelay) await new Promise((resolve) => setTimeout(resolve, page.storeDelay));
-	return (call as (...args: unknown[]) => unknown)(...args);
-}])) as unknown as SnippetsApi;
+// M11c T7: `?dialog` puts the SnippetsDialog over a Composer holding a draft with pills, on store.ts;
+// window.menu("snippets" | "save-snippet") stands in for the File menu.
+if (params.has("dialog")) page.store.set("standup", { text: "Yesterday:\nToday:", revision: "r0".padEnd(32, "0") });
 function DialogHarness() {
 	const [draft, setDraft] = useState<Draft>(seed);
 	const [ui, setUi] = useState<{ open: boolean; text?: string; request: number }>({ open: false, request: 0 });
@@ -173,7 +123,7 @@ function DialogHarness() {
 		<>
 			<Composer agent="Claude Code" status="idle" draft={draft} onDraft={setDraft} fieldRef={field} onStop={() => {}} onSend={() => {}}
 				onSaveSnippet={(text) => setUi((now) => ({ open: true, text, request: now.request + 1 }))} />
-			<SnippetsDialog open={ui.open} {...(ui.text !== undefined ? { initialText: ui.text } : {})} request={ui.request} snippets={slowApi} onClose={() => setUi((now) => ({ open: false, request: now.request }))} />
+			<SnippetsDialog open={ui.open} {...(ui.text !== undefined ? { initialText: ui.text } : {})} request={ui.request} snippets={snippetsApi} onClose={() => setUi((now) => ({ open: false, request: now.request }))} />
 		</>
 	);
 }

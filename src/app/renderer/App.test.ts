@@ -936,18 +936,22 @@ test("Settings: opens over the mounted project or open screen at the last sectio
 	assert.ok(app.includes("if (!project) return <>{settingsPage}<OpenProject "), "and over Open a project");
 	assert.match(read("./app.css"), /\.settings ~ \.open-project,\s*\.settings ~ \.first-run \{\s*display: none;/);
 	const open = app.slice(app.indexOf("function showSection("), app.indexOf("const withoutSending ="));
-	const order = ['if (document.querySelector("dialog[open]:not(.worker-modal)")) return;', "if (current.current.modal) flushSync(() => setModal(undefined));", "settingsFrom.current = document.activeElement;", "showSection(asked ?? lastSection());"];
+	const order = ['if (document.querySelector("dialog[open]:not(.worker-modal)")) return;', "if (current.current.modal) flushSync(() => setModal(undefined));", "settingsFrom.current = document.activeElement;", "showSection(asked ?? lastSection(), snippet);"];
 	assert.deepEqual(order.map((line) => open.indexOf(line)).toSorted((a, b) => a - b), order.map((line) => open.indexOf(line)));
 	assert.ok(order.every((line) => open.includes(line)));
 	assert.ok(open.includes("rememberSection(section);"));
 	assert.ok(open.includes("(settingsFrom.current as HTMLElement | null)?.focus({ preventScroll: true });"), "the focus goes back, without moving the page");
-	assert.ok(app.includes("onSection={showSection}"));
+	// What isn't saved on the page is asked about first, however the page is left.
+	assert.ok(app.includes("const leaving = (then: () => void) => (settingsHold.current ? settingsHold.current.leave(then) : then());"));
+	assert.ok(app.includes("const closeSettings = () => leaving(() => setSettings(undefined));"));
+	assert.ok(app.includes("onSection={(section) => leaving(() => showSection(section))}") && app.includes("onClose={closeSettings}"));
+	assert.equal(app.match(/setSettings\(undefined\)/g)?.length, 2, "nothing closes it another way");
 	// Commands: the gear toggles, a tab's click closes, ⌘W does nothing, and any other shows the project first.
 	const command = app.slice(app.indexOf("function onCommand(command: MenuCommand) {"), app.indexOf("switch (command.type) {"));
-	assert.ok(command.includes('if (command.type === "settings") return current.current.settings && !command.section ? setSettings(undefined) : openSettings(command.section);'));
-	assert.ok(command.includes('if (command.type === "close-settings") return setSettings(undefined);'));
+	assert.ok(command.includes('if (command.type === "settings") return current.current.settings && !command.section ? closeSettings() : leaving(() => openSettings(command.section));'));
+	assert.ok(command.includes('if (command.type === "close-settings") return closeSettings();'));
 	assert.ok(command.includes('if (command.type === "close-session") return;'));
-	assert.ok(command.includes('if (command.type !== "undo" && command.type !== "redo" && command.type !== "returned") flushSync(() => setSettings(undefined));'));
+	assert.ok(command.includes('if (command.type !== "undo" && command.type !== "redo" && command.type !== "returned") return leaving(() => {'));
 	// Invariant 1: a sign-in or a check made there never sends the kept draft.
 	const without = app.slice(app.indexOf("const withoutSending ="), app.indexOf("// Check again, after installing"));
 	assert.ok(without.indexOf("sendAfterSignIn.current = null;") > 0 && without.indexOf("sendAfterSignIn.current = null;") < without.indexOf("act(cli);"));
@@ -1647,9 +1651,9 @@ test("M11b T7: the / list's actions open the menu's own UI and send nothing; a w
 	assert.ok(app.includes("snapshot: (kind, id) => window.lokkit.snapshot(kind, id)"));
 });
 
-test("M11c review: with no project, Snippets… and Save as Snippet… say to open one first, and open no dialog later", () => {
-	assert.ok(app.includes('case "snippets": return current.current.project ? setSnippetsUi('));
-	assert.ok(app.includes(': setError("Open a project first, then open your snippets.");'));
+test("M11c review: with no project, Snippets… and Save as Snippet… say to open one first, and open nothing later", () => {
+	assert.ok(app.includes('case "snippets": return current.current.project ? openSettings("snippets") :'));
+	assert.ok(app.includes('setError("Open a project first, then open your snippets.");'));
 	assert.ok(app.includes('case "save-snippet": {\n\t\t\t\tif (!current.current.project) return setError("Open a project first, then save a snippet.");'));
 });
 

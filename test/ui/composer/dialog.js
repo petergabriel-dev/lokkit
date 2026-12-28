@@ -86,7 +86,7 @@ async page => {
   check("list title", await title(), "Snippets");
   check("rows sorted", await rows(), "From draft|standup");
   check("first row focused", await focused(), "From draft");
-  check("folder", await page.evaluate(() => document.querySelector(".snippets-folder .snippets-path")?.textContent), "Saved in /Users/me/Library/Application Support/Lokkit/snippets");
+  check("folder", await page.evaluate(() => document.querySelector(".snippets-folder .snippets-path")?.textContent), "Saved in ~/Library/Application Support/Lokkit/snippets");
   check("not loaded", await page.evaluate(() => document.querySelector(".snippets-skipped")?.textContent), "notes.md~ Its name has characters Lokkit doesn't use.");
   await button("Show in Finder").click();
   await wait();

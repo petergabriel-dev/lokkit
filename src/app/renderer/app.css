@@ -1838,6 +1838,69 @@ fieldset.settings-part {
 	font: var(--type-code);
 }
 
+/* One snippet. */
+.settings-snippet {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-3);
+}
+
+.settings-back {
+	justify-self: start;
+	margin-left: calc(-1 * var(--space-3));
+}
+
+/* Names and text are the user's words, not code. */
+.settings-snippet .dialog-input {
+	font: var(--type-body);
+}
+
+/* Eight lines, then it grows with its text to --size-composer-max and scrolls. */
+.settings-snippet textarea {
+	min-height: 8lh;
+	max-height: var(--size-composer-max);
+	padding: var(--space-1) var(--space-2);
+	field-sizing: content;
+	resize: none;
+	overflow-y: auto;
+}
+
+/* What is asked, or the main button, at the left; what undoes at the right. */
+.settings-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.settings-actions > p {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.settings-actions > .button-danger {
+	margin-left: auto;
+}
+
+.settings-folder {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-4);
+}
+
+.settings-folder > code {
+	min-width: 0;
+	font: var(--type-code-caption);
+	color: var(--ink-muted);
+	overflow-wrap: anywhere;
+}
+
+.settings-folder > .button {
+	flex: none;
+}
+
 /* A list: an inset pane whose rows are split by hairlines. */
 .settings-part > ul {
 	border: 1px solid var(--glass-stroke);
@@ -1877,6 +1940,52 @@ fieldset.settings-part {
 .settings-row-line {
 	font: var(--type-detail);
 	color: var(--ink-muted);
+}
+
+/* A row that opens something: the whole row is the button. */
+.settings-part > ul > .settings-open {
+	padding: 0;
+}
+
+.settings-open > button {
+	box-sizing: border-box;
+	width: 100%;
+	min-height: var(--size-setting-row);
+	padding: var(--space-2) var(--space-4);
+	color: var(--ink);
+	text-align: left;
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-lg);
+	transition: background-color var(--duration-fade) var(--ease-out);
+}
+
+.settings-open > button:hover,
+.settings-open > button:active {
+	background: var(--float-hover);
+}
+
+.settings-open > button:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
+}
+
+.settings-open > button > .icon {
+	color: var(--ink-muted);
+}
+
+.settings-open .settings-row-name > span:not(.visually-hidden) {
+	display: block;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--type-detail);
+	color: var(--ink-muted);
+}
+
+.settings-open .settings-row-name > span:first-child {
+	font: var(--type-body-strong);
+	color: var(--ink);
 }
 
 /* Where a server came from, then its command, cut where the row ends. */
@@ -5572,6 +5681,8 @@ button.preview-line:active {
 	}
 
 	.settings .dialog-input,
+	.settings-open > button:hover,
+	.settings-open > button:active,
 	.settings-nav-row:hover,
 	.settings-nav-row:active {
 		background: var(--surface-solid-raised);
@@ -5590,6 +5701,7 @@ button.preview-line:active {
 	.suggestion,
 	.thread-item,
 	.settings-nav-row,
+	.settings-open > button,
 	.segmented > button,
 	.thread-close,
 	.usage-summary,

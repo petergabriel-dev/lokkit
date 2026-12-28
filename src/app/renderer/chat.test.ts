@@ -1320,8 +1320,8 @@ test("L6, L7: a command's end is said in Lokkit's words, never at the pick; one 
 	assert.deepEqual(withHistory(chatFrom([event, { ...event, id: "b" }]), live).rows.map((r) => r.kind === "command" && [r.id, r.replayed]), [["a", true], ["b", undefined]]);
 });
 
-test("L5: no control of the snippets dialog is ever `disabled`, which would drop the focus", () => {
-	const source = readFileSync(new URL("./SnippetsDialog.tsx", import.meta.url), "utf8");
+test("L5: no control of the Snippets section is ever `disabled`, which would drop the focus", () => {
+	const source = readFileSync(new URL("./Settings.tsx", import.meta.url), "utf8").split("export function SnippetsSection")[1]!.split("export interface SegmentedProps")[0]!;
 	assert.doesNotMatch(source, /[^-]disabled=/);
 	assert.equal(source.match(/readOnly=\{busy\}/g)?.length, 2);
 });

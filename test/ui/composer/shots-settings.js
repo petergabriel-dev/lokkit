@@ -10,6 +10,14 @@ async page => {
   const index = page.url().split("?")[0];
   const menu = (command) => page.evaluate((command) => window.lk.menu(command), command);
   const button = (name) => page.getByRole("button", { name, exact: true });
+  const text = page.getByRole("textbox", { name: "Text", exact: true });
+  const SNIPPETS = [["test first", "Write a failing test before the fix, and show me that it fails."], ["small steps", "Work in small steps. After each one, run the tests and tell me what passed."],
+    ["review", "Review this change for bugs first, then for clarity.\nList each finding with its file and line.\nSay so if there's nothing to fix."], ["handoff summary", "Summarize what changed, what's left and what you'd check first. Keep it under ten lines."],
+    ["a-name-as-long-as-lokkit-allows-it-to-be-which-is-64-characters", "x".repeat(200)]];
+  const openSnippet = async (name) => {
+    await page.evaluate((all) => { for (const [name, text] of all) window.bump(name, text); }, SNIPPETS);
+    await button("Agents").click(); await button("Snippets").click(); await page.locator(`[data-snippet="${name}"]`).click(); await wait();
+  };
   // Each state: its name, the fixture's query, the section, and what to do there.
   const states = [
     ["agents", "signedout=codex", "agents"],
@@ -19,6 +27,12 @@ async page => {
     ["connections-failed", "", "connections", async () => { await page.evaluate(() => { window.lk.answers.getConnections = { ok: false, error: "Codex didn't answer." }; }); await button("Agents").click(); await button("Connections").click(); }],
     ["defaults", "", "defaults"],
     ["builds", "", "builds"],
+    ["snippets", "", "snippets", async () => { await page.evaluate((all) => { for (const [name, text] of all) window.bump(name, text); }, SNIPPETS); await button("Agents").click(); await button("Snippets").click(); }],
+    ["snippets-none", "", "snippets"],
+    ["snippet", "", "snippets", () => openSnippet("review")],
+    ["snippet-new", "", "snippets", () => button("New snippet").click()],
+    ["snippet-guard", "", "snippets", async () => { await openSnippet("review"); await text.fill("Mine"); await button("Close settings").click(); }],
+    ["snippet-conflict", "", "snippets", async () => { await openSnippet("review"); await text.fill("Mine"); await page.evaluate(() => window.bump("review", "Theirs")); await button("Save").click(); }],
   ];
   for (const [name, query, section, act] of states) {
     const wide = [];

@@ -182,7 +182,7 @@ const api = {
 	listCommands: (id: string): Promise<CommandListResult> => ipcRenderer.invoke("commands:list", { id }),
 	/** M11c: runs one of them natively, once; the server checks the session, its state and the arguments again. */
 	runCommand: (id: string, command: string, args: Record<string, string>): Promise<CommandRunResult> => ipcRenderer.invoke("commands:run", { id, command, args: { ...args } }),
-	/** M11c: the user's snippets: names, revisions and sizes, and the files not loaded. */
+	/** M11c: the user's snippets: names, revisions, sizes and how each starts, and the files not loaded. */
 	listSnippets: (): Promise<SnippetListResult> => ipcRenderer.invoke("snippets:list"),
 	/** M11c: one snippet's text, read fresh, with its revision. */
 	readSnippet: (name: string): Promise<SnippetRead> => ipcRenderer.invoke("snippets:read", { name }),

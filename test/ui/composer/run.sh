@@ -47,9 +47,10 @@ matrix library "?app"
 matrix window "?app&window"
 # Chat previews: every row kind closed, opened, wrapped and copied (app.tsx PREVIEWS).
 matrix previews "?app&previews"
-# Settings, over a project and over the open screen (Settings.md), and its screenshots in out/ui-composer/shots.
+# Settings, over a project and over the open screen (Settings.md), its screenshots in out/ui-composer/shots, and its snippets.
 matrix settings "?app"
 matrix shots-settings "?app"
+matrix settings-snippets "?app"
 # Project tabs: the strip and the overlay, each alone on fixtures (app.tsx).
 matrix strip "?strip"
 matrix overlay "?overlay"

@@ -18,9 +18,8 @@ import { focusPlans, PlansPane, PLANS_WIDE, plansVisible, type BuildChoice, type
 import { isSuggestion, planAlone, type GitView } from "./SessionPanel.tsx";
 import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
-import { SnippetsDialog, type SnippetsApi } from "./SnippetsDialog.tsx";
 import { DefaultsDialog } from "./DefaultsDialog.tsx";
-import { lastSection, rememberSection, Settings, type DefaultsValue } from "./Settings.tsx";
+import { lastSection, rememberSection, Settings, type DefaultsValue, type SettingsHold, type SnippetsApi } from "./Settings.tsx";
 import { checkoutWait, CLI_LABELS, CLIS, conversationName, MODE_LIMITS, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
@@ -139,14 +138,13 @@ export function App() {
 	const [settingUp, setSettingUp] = useState(false);
 	// Settings covers the project or the open screen the same way; undefined while it's closed. The saved projects, read
 	// each time it opens, and what had the focus, which gets it back.
-	const [settings, setSettings] = useState<{ section: SettingsSection; project?: string }>();
+	const [settings, setSettings] = useState<{ section: SettingsSection; project?: string; snippet?: string }>();
+	/** What is open on the page and may not be saved: asked before the page closes or changes. */
+	const settingsHold = useRef<SettingsHold>(null);
 	const [saved, setSaved] = useState<RecentProjects>();
 	const settingsFrom = useRef<Element>(null);
-	// M11c: each conversation Composer's field, by session key, for the File menu's Save as Snippet…; and the
-	// SnippetsDialog: open, the text it opens with (Save as Snippet), a request count (a new one while open),
-	// and the Composer it came from, which gets focus back.
+	// M11c: each conversation Composer's field, by session key, for the File menu's Save as Snippet….
 	const fields = useRef(new Map<string, FieldHandle>());
-	const [snippetsUi, setSnippetsUi] = useState<{ open: boolean; text?: string; request: number; from?: string }>({ open: false, request: 0 });
 	const [focusStart, setFocusStart] = useState(0);
 	const selectedOnOpen = useRef<string | null>(null);
 	const [said, setSaid] = useState("");
@@ -377,20 +375,15 @@ export function App() {
 
 	/** M11b: the skills the agent of a session, or the one picked for the bare composer, can use. */
 	const skillsFor = (target: { cli: Cli } | { id: string }, cli: Cli): ComposerSkills => ({ agent: CLI_LABELS[cli], list: () => window.lokkit.listSkills(target) });
-	/** M11c: the SnippetsDialog's requests: by name and revision, never a path; a delete is confirmed natively by the server. */
+	/** M11c: Settings' Snippets section's requests: by name and revision, never a path; a delete is confirmed natively by the server. */
 	const snippetsApi: SnippetsApi = {
 		list: () => window.lokkit.listSnippets(), read: (name) => window.lokkit.readSnippet(name), create: (name, text) => window.lokkit.createSnippet(name, text),
 		save: (name, revision, text, newName) => window.lokkit.saveSnippet(name, revision, text, newName), remove: (name, revision) => window.lokkit.removeSnippet(name, revision),
 		reveal: () => window.lokkit.revealSnippets(),
 	};
 	const fieldOf = (key: string): FieldHandle | null => (key === START_KEY ? startField.current : fields.current.get(key) ?? null);
-	/** Save as Snippet: the editor with that Composer's text only; its draft stays as it was. */
-	const saveAsSnippet = (key: string, text: string) => setSnippetsUi((now) => ({ open: true, text, request: now.request + 1, from: key }));
-	const closeSnippets = () => {
-		const from = snippetsUi.from;
-		setSnippetsUi((now) => ({ open: false, request: now.request }));
-		if (from) requestAnimationFrame(() => fieldOf(from)?.focus());
-	};
+	/** Save as Snippet: a new snippet with that Composer's text only; its draft stays as it was. */
+	const saveAsSnippet = (text: string) => openSettings("snippets", text);
 	/** M11c: the Composer File → Save as Snippet… reads: the WorkerModal's worker, else the centre's conversation, else the bare composer. */
 	function snippetTarget(): string {
 		return openWorkerSession()?.key ?? current.current.activeKey ?? START_KEY;
@@ -608,17 +601,20 @@ export function App() {
 		for (const cli of CLIS) if (!current.current.agents[cli]?.signedIn) void checkSignIn(cli, true);
 	}
 
-	function showSection(section: SettingsSection) {
+	function showSection(section: SettingsSection, snippet?: string) {
 		rememberSection(section);
-		setSettings((now) => ({ ...now, section }));
+		setSettings((now) => ({ section, ...(now?.project !== undefined ? { project: now.project } : {}), ...(snippet !== undefined ? { snippet } : {}) }));
 	}
+	/** Runs `then` at once, or once the user discards what isn't saved on the page. */
+	const leaving = (then: () => void) => (settingsHold.current ? settingsHold.current.leave(then) : then());
+	const closeSettings = () => leaving(() => setSettings(undefined));
 
 	/** The page every setting is on, at the section `asked` for or the one used last. A dialog left open in the hidden app would block the page. */
-	function openSettings(asked?: SettingsSection) {
+	function openSettings(asked?: SettingsSection, snippet?: string) {
 		if (document.querySelector("dialog[open]:not(.worker-modal)")) return;
 		if (current.current.modal) flushSync(() => setModal(undefined));
 		if (!current.current.settings) settingsFrom.current = document.activeElement;
-		showSection(asked ?? lastSection());
+		showSection(asked ?? lastSection(), snippet);
 		void window.lokkit.recentProjects().then(setSaved);
 	}
 	useLayoutEffect(() => {
@@ -1126,12 +1122,15 @@ export function App() {
 		// A menu command leaves Welcome and agents first: a dialog opened in the hidden app would block the page and show
 		// nothing. "returned" isn't one: it's Lokkit's own word that the user is back, as from signing in in the browser.
 		if (current.current.settingUp && command.type !== "undo" && command.type !== "redo" && command.type !== "returned") flushSync(() => setSettingUp(false));
-		if (command.type === "settings") return current.current.settings && !command.section ? setSettings(undefined) : openSettings(command.section);
-		if (command.type === "close-settings") return setSettings(undefined);
+		if (command.type === "settings") return current.current.settings && !command.section ? closeSettings() : leaving(() => openSettings(command.section));
+		if (command.type === "close-settings") return closeSettings();
 		if (current.current.settings) {
 			if (command.type === "close-session") return;
 			// As above: the others act on the app, which has to show first.
-			if (command.type !== "undo" && command.type !== "redo" && command.type !== "returned") flushSync(() => setSettings(undefined));
+			if (command.type !== "undo" && command.type !== "redo" && command.type !== "returned") return leaving(() => {
+				flushSync(() => setSettings(undefined));
+				commands.current(command);
+			});
 		}
 		// L28: the Session menu acts on what the user sees: the open worker, never the conversation hidden behind it.
 		const active = current.current.modal ? openWorkerSession()?.key : current.current.activeKey;
@@ -1163,11 +1162,11 @@ export function App() {
 			case "defaults": return current.current.project ? setDefaultsOpen(true) : setError("Open a project first, then set its defaults.");
 			case "returned": return onReturned(command.awayMs);
 			case "docs-init": return void initDocs();
-			case "snippets": return current.current.project ? setSnippetsUi((now) => ({ open: true, request: now.request + 1 })) : setError("Open a project first, then open your snippets.");
+			case "snippets": return current.current.project ? openSettings("snippets") : setError("Open a project first, then open your snippets.");
 			case "save-snippet": {
 				if (!current.current.project) return setError("Open a project first, then save a snippet.");
 				const key = snippetTarget();
-				return saveAsSnippet(key, fieldOf(key)?.snippetText() ?? "");
+				return saveAsSnippet(fieldOf(key)?.snippetText() ?? "");
 			}
 			case "attach": {
 				if (!current.current.project) return setError("Open a project first, then attach files.");
@@ -1490,9 +1489,9 @@ export function App() {
 	};
 	const settingsPage = settings && (
 		<Settings section={settings.section} projects={saved?.error !== undefined && !saved.projects.length ? undefined : saved?.projects} error={saved?.error} projectKey={settings.project ?? saved?.selected ?? saved?.projects[0]?.key}
-			project={window.lokkit}
-			onSection={showSection}
-			onProject={(key) => setSettings((now) => now && { ...now, project: key })} onClose={() => setSettings(undefined)}
+			project={window.lokkit} snippets={snippetsApi} snippetText={settings.snippet} hold={settingsHold}
+			onSection={(section) => leaving(() => showSection(section))}
+			onProject={(key) => setSettings((now) => now && { ...now, project: key })} onClose={closeSettings}
 			agents={{ ...agentSetup, onSignIn: withoutSending(agentSetup.onSignIn), onCheckAgain: withoutSending(agentSetup.onCheckAgain) }} />
 	);
 	if (!project) return <>{settingsPage}<OpenProject recents={recents ?? { projects: [] }} busy={opening} setup={agentSetup}
@@ -1565,7 +1564,7 @@ export function App() {
 				{...(session.id ? { skills: skillsFor({ id: session.id }, session.cli), ...(unavailable[session.id] ? { unavailable: unavailable[session.id] } : {}) } : {})}
 				objects={objects} actions={actionsFor(session.key, session.mode !== "home" || build !== undefined)}
 				snippets={snippets} {...(session.id ? { commands: commandsFor(session.id, session.cli, session.mode !== "home" || build !== undefined) } : {})}
-				{...(session.mode === "home" && build === undefined ? { onSaveSnippet: (text: string) => saveAsSnippet(session.key, text) } : {})}
+				{...(session.mode === "home" && build === undefined ? { onSaveSnippet: saveAsSnippet } : {})}
 				onField={(handle) => (handle ? fields.current.set(session.key, handle) : fields.current.delete(session.key))}
 				attachments={attachmentsFor(session.key)} drop={dropFor(session.key)}
 				{...(session.id ? { mentions: mentionsFor(session.id) } : {})}
@@ -1734,7 +1733,7 @@ export function App() {
 						{...(git.view && !git.hidden ? { git: git.view } : {})} gitBusy={git.busy} onGitCheck={() => void checkGit(true)} onGitHide={() => setGit((g) => ({ ...g, hidden: true }))}
 						onOpenTop={() => void openProject(PICKING, () => window.lokkit.openTopFolder())} onCopy={agentSetup.onCopy}
 						attachments={attachmentsFor(START_KEY)} mentions={mentionsFor()} skills={skillsFor({ cli: choice.cli }, choice.cli)}
-						objects={objects} actions={actionsFor(START_KEY, false)} snippets={snippets} onSaveSnippet={(text) => saveAsSnippet(START_KEY, text)}
+						objects={objects} actions={actionsFor(START_KEY, false)} snippets={snippets} onSaveSnippet={saveAsSnippet}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
 						{...(start.signIn ? { signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
 							{...otherAgent(start.signIn)} onSwitchAgent={switchStartAgent} /> } : {})} />
@@ -1756,7 +1755,6 @@ export function App() {
 				onTab={openWorkerTab} onClose={() => setModal(undefined)}>
 				{workerModal?.panel}
 			</WorkerModal>
-			<SnippetsDialog open={snippetsUi.open} {...(snippetsUi.text !== undefined ? { initialText: snippetsUi.text } : {})} request={snippetsUi.request} snippets={snippetsApi} onClose={closeSnippets} />
 			<SetupCommandDialog open={setup.open} value={state.setupCommand ?? ""} error={setup.error} onSave={saveSetupCommand} onClose={() => setSetup({ open: false })} />
 			<DefaultsDialog open={defaultsOpen} defaults={state.defaults ?? {}} lists={state.models ?? {}} connected={connected} missing={missing} checking={checking} onSave={saveDefaults} onClose={() => setDefaultsOpen(false)} />
 			<McpServersDialog open={mcp.open} servers={mcp.servers} allowed={mcp.allowed} error={mcp.error} onSave={saveMcpAllowlist} onClose={() => setMcp({ open: false, allowed: [] })} />

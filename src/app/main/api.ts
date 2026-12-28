@@ -28,7 +28,7 @@ import { Peer, type Port } from "./rpc.ts";
 import { readLoginPath, Sessions, type ReadUsage, type StartDriver, type TokenSession } from "./sessions.ts";
 import { findSkills, skillHit } from "./skills.ts";
 import { Snippets } from "./snippets.ts";
-import { buildViews, conversationOf, foreignRef, objectSnapshot, projectKey, Store, StoreError, type ProjectState } from "./store.ts";
+import { buildViews, conversationOf, foreignRef, objectSnapshot, projectKey, shownPath, Store, StoreError, type ProjectState } from "./store.ts";
 import { callTool } from "./tools.ts";
 
 export interface ServeOptions {
@@ -561,7 +561,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	// never a path. A stale revision is a conflict that changes nothing (snippets.ts).
 	window("snippets:list", ({ snippets }, { payload }) => guard<SnippetListResult>((error) => ({ ok: false, error }), async () => {
 		if (payload !== undefined) return refused("snippets:list") as SnippetListResult;
-		return { ok: true, ...(await snippets.list()) };
+		const listed = await snippets.list();
+		return { ok: true, ...listed, folder: shownPath(listed.folder, homedir()) };
 	}));
 
 	window("snippets:read", ({ snippets }, { payload }) => guard<SnippetRead>((error) => ({ ok: false, error }), () => {

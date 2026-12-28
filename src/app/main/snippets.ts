@@ -13,6 +13,8 @@ export const SNIPPET_LIMITS = { name: 64, body: 64 * 1024, files: 1000 } as cons
 /** Where a deleted snippet's file goes, inside the snippets folder. */
 export const DELETED_FOLDER = ".deleted";
 const EXT = ".md";
+/** More than a row of Settings' list shows. */
+const START_CHARS = 200;
 
 export interface SnippetMeta {
 	name: string;
@@ -20,6 +22,8 @@ export interface SnippetMeta {
 	revision: string;
 	/** The body's size in UTF-8 bytes. */
 	size: number;
+	/** How its text starts, on one line: Settings' list shows it. */
+	start: string;
 }
 /** A file in the folder Lokkit didn't load, and why, in Lokkit's words. */
 export interface SnippetSkip {
@@ -111,7 +115,7 @@ export class Snippets {
 		this.folder = folder;
 	}
 
-	/** Every snippet's name, revision and size, by name; and the files Lokkit didn't load, with why. */
+	/** Every snippet's name, revision, size and start, by name; and the files Lokkit didn't load, with why. */
 	async list(): Promise<SnippetList> {
 		const out: SnippetList = { folder: this.folder, snippets: [], skipped: [] };
 		const ready = await this.#ready();
@@ -147,7 +151,7 @@ export class Snippets {
 				continue;
 			}
 			seen.set(fold(named.name), named.name);
-			out.snippets.push({ name: named.name, revision: read.revision, size: read.size });
+			out.snippets.push({ name: named.name, revision: read.revision, size: read.size, start: read.text.trimStart().slice(0, START_CHARS).replace(/\s+/g, " ").trimEnd() });
 		}
 		out.snippets.sort((a, b) => a.name.localeCompare(b.name, "en-US", { sensitivity: "base" }));
 		return out;

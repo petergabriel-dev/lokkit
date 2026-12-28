@@ -187,7 +187,7 @@ async page => {
   check("a project that can't be read says why", await alerts(), ["Lokkit no longer has that project saved."]);
   await load("open=none"); await menu({ type: "close-settings" });
   await toggle("defaults"); await wait();
-  check("with no saved project, only what's for all projects", await page.locator(".settings-nav-row").allTextContents(), ["Agents"]);
+  check("with no saved project, only what's for all projects", await page.locator(".settings-nav-row").allTextContents(), ["Agents", "Snippets"]);
   } catch (error) {
     check(`the script ran to its end (${String(error).slice(0, 300)})`, "threw", "no error");
   }

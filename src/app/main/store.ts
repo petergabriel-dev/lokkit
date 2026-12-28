@@ -1493,12 +1493,15 @@ export class Store {
 
 const isProjectPath = (value: unknown): value is string => typeof value === "string" && isAbsolute(value) && !value.includes("\0");
 
+/** A path as people write it: "~" for the home folder. */
+export const shownPath = (path: string, home: string) => (path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path);
+
 function recentProject({ key, path, state, lastActiveAt }: SavedProject, home: string): RecentProject {
 	const conversations = (state?.threads ?? []).filter((t) => t.mode === "home")
 		.sort((a, b) => a.lastActiveAt < b.lastActiveAt ? 1 : a.lastActiveAt > b.lastActiveAt ? -1 : 0)
 		.slice(0, MAX_RECENT_CONVERSATIONS).map((t) => ({ id: t.id, name: conversationName(t), lastActiveAt: t.lastActiveAt }));
 	return {
-		key, name: basename(path) || path, path: path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path, missing: !existsSync(path),
+		key, name: basename(path) || path, path: shownPath(path, home), missing: !existsSync(path),
 		...(lastActiveAt !== undefined ? { lastActiveAt } : {}), ready: state ? buildViews(state).filter((b) => b.ready).length : 0, conversations,
 	};
 }
