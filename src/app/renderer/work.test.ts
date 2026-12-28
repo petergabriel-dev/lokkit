@@ -1,12 +1,12 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import type { BuildView, ChatRow, ProjectStateView } from "../main/policy.ts";
+import type { BuildView, ChatEvent, ChatRow, ProjectStateView } from "../main/policy.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { applyChatEvent, chatFrom, EMPTY_CHAT, withHistory, type ChatState } from "./chat.ts";
 import { buildWords, when } from "./labels.ts";
 import type { SessionView } from "./SessionPanel.tsx";
-import { canOpen, canReply, gatherWork, groupPlans, interleave, isAnswered, pruneAnswered, needsCount, needsYou, notesByPlan, NO_WORK, othersNeedingYou, pendingQuestions, plainWords, placeWork, planConversation, plansNeedingYou, replyPreview, TAB_COUNT_CAP, tabReport, workAnnouncement, workByConversation, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
+import { canOpen, canReply, gatherWork, groupPlans, interleave, isAnswered, pruneAnswered, needsCount, needsYou, notesByPlan, NO_WORK, othersNeedingYou, pendingQuestions, plainWords, placeWork, planConversation, plansNeedingYou, replyPreview, TAB_COUNT_CAP, tabReport, withCards, workAnnouncement, workByConversation, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
 
 const chat = (...rows: ChatRow[]): ChatState => ({ rows, hidden: 0 });
 const user = (id: string): ChatRow => ({ kind: "user", id, text: id });
@@ -917,4 +917,11 @@ test("Orders T14: an answered row asks again when its order waits or stops; anno
 test("tab report: Lokkit running a Build's tests for an order counts as work, with no agent's mark; no other phase does", () => {
 	const line = (phase: "tests" | "checks") => tabReport([], {}, [], false, false, [{ id: "r", phase, build: false, merge: true, conversation: "Tide alerts", conversationId: "c1", said: "merge it" }]);
 	assert.deepEqual([line("tests").working, line("tests").agents, line("checks").working], [true, [], false]);
+});
+
+test("a conversation's own cards that wait for a click count on its row, beside its workers', until they're answered", () => {
+	const mail = (id: string): ChatEvent => ({ type: "email", id, kind: "send", fields: [], body: "" });
+	const chats = { a: chatFrom([mail("e1"), mail("e2"), { type: "emailed", id: "e2", state: "sending" }]), b: chatFrom([]) };
+	assert.deepEqual(withCards({ a: 2, c: 1 }, chats), { a: 3, c: 1 });
+	assert.deepEqual(withCards({}, chats), { a: 1 });
 });

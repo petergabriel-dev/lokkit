@@ -70,6 +70,16 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 			if (!row || row.answers !== undefined) return state;
 			return replace(state, at, { kind: "question", id: row.id, questions: row.questions, ...(event.how === "answered" ? { answers: event.answers } : event.how === "stopped" ? { withdrawn: true as const } : { ended: event.how }) });
 		}
+		case "email": {
+			const { type: _, id, ...card } = event;
+			return append(state, { kind: "email", id, card, state: "waiting" });
+		}
+		case "emailed": {
+			const at = find(state.rows, "email", event.id);
+			if (at === -1) return state;
+			const { kind, id, card } = state.rows[at] as Extract<ChatRow, { kind: "email" }>;
+			return replace(state, at, { kind, id, card, state: event.state, ...(event.reason ? { reason: event.reason } : {}) });
+		}
 		case "notice": {
 			// A Stop withdraws the turn's unanswered questions: their cards take no answer (row 77).
 			const stopped = event.level === "info" && event.text === STOPPED_NOTICE;
@@ -119,16 +129,22 @@ export function settleProposals(state: ChatState): ChatState {
 /** A question the agent still waits on: no answer, and no other end on record (L19). */
 export const isOpenQuestion = (r: ChatRow): r is Extract<ChatRow, { kind: "question" }> => r.kind === "question" && r.answers === undefined && !r.withdrawn && !r.ended;
 
-/** L35: the user's messages sent while a question of the agent's is open, by id: they wait behind it, and aren't its answer. */
-export function waitingMessages(rows: readonly ChatRow[]): ReadonlySet<string> {
-	const asked = rows.findIndex(isOpenQuestion);
-	return new Set(asked === -1 ? [] : rows.slice(asked).flatMap((r) => (r.kind === "user" ? [r.id] : [])));
+/** L35: the user's messages sent while a question of the agent's, or an email, is open, by id, with what they wait for: they aren't its answer. */
+export function waitingMessages(rows: readonly ChatRow[]): ReadonlyMap<string, "question" | "email"> {
+	const asked = rows.findIndex((r) => isOpenQuestion(r) || (r.kind === "email" && r.state === "waiting"));
+	const behind = rows[asked]?.kind === "email" ? "email" : "question";
+	return new Map(asked === -1 ? [] : rows.slice(asked).flatMap((r) => (r.kind === "user" ? [[r.id, behind] as const] : [])));
 }
 
-/** L19: a saved transcript's questions with no end on record take no answer, and don't claim how they ended. The same state when there's none. */
+/**
+ * L19: a saved transcript's questions with no end on record take no answer, and don't claim how they ended. An email's
+ * Send is logged before its tool runs: with none it wasn't sent, and with no end after it nobody can tell. The same
+ * state when there's none.
+ */
 export function closeQuestions(state: ChatState): ChatState {
-	if (!state.rows.some(isOpenQuestion)) return state;
-	return { rows: state.rows.map((r) => (isOpenQuestion(r) ? { ...r, ended: "unknown" as const } : r)), hidden: state.hidden };
+	const open = (r: ChatRow) => isOpenQuestion(r) || (r.kind === "email" && (r.state === "waiting" || r.state === "sending"));
+	if (!state.rows.some(open)) return state;
+	return { rows: state.rows.map((r) => (!open(r) ? r : r.kind === "email" ? { ...r, state: r.state === "waiting" ? "notSent" as const : "unknown" as const } : { ...r, ended: "unknown" as const } as ChatRow)), hidden: state.hidden };
 }
 
 /** A saved transcript, read-only: its rows from its log, with every question ended (L19). */

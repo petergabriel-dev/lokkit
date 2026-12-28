@@ -14,6 +14,7 @@ import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, endsStopped, MAX_
 const render: typeof draw = (component, props) => iconWords(draw(component, props));
 
 const { AgentText, AttachmentPills, Composer, MentionList, SentMessage, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, answeredPick, questionAnswers, toolIcon, Transcript } = await import("./Chat.tsx");
+const { EmailCard, emailTitle } = await import("./ApprovalCards.tsx");
 const { isSuggestion, planAlone, StartConversation, SUGGESTIONS } = await import("./SessionPanel.tsx");
 const noop = () => {};
 
@@ -391,6 +392,61 @@ test("L35: a message sent while a question is open says it waits, until that que
 	assert.equal(count([...sent, { type: "settled", id: "q", how: "answered", answers: { "Which colour?": "Blue" } }]), 0);
 	assert.equal(count(sent, "ended"), 0);
 	assert.equal(count(sent, "waiting", true), 0, "saved");
+});
+
+const mail = (id: string, extra: Partial<Extract<ChatEvent, { type: "email" }>> = {}): ChatEvent => ({ type: "email", id, kind: "reply", fields: [{ label: "To", value: "ana@example.com, bo@example.com" }, { label: "Subject", value: "Lunch" }, { label: "replyAll", value: "true" }], body: "Hi Ana,\n\n<b>See</b> you at https://example.com", ...extra });
+
+test("EmailCard: each state and ending, with every field as plain text, and buttons only while it waits", () => {
+	const show = (events: ChatEvent[], onEmail: (() => Promise<unknown>) | null = async () => {}, status: "waiting" | "working" | "ended" = "waiting", extra = {}) =>
+		render(Transcript, { rows: chatFrom(events).rows, mode: "home", status, onAnswer: noop, ...(onEmail ? { onEmail } : {}), ...extra });
+	const waiting = show([mail("e1")]);
+	assert.match(waiting, /<section class="approval-card" aria-label="Email to send" data-waiting="true"><div class="approval-head" tabindex="-1"><span class="approval-badge">Email<\/span><span class="approval-title">Reply to ana@example\.com\?<\/span><span class="approval-end" role="status"><\/span>/);
+	assert.match(waiting, /<dl class="email-fields"><div><dt>To<\/dt><dd>ana@example\.com, bo@example\.com<\/dd><\/div><div><dt>Subject<\/dt><dd>Lunch<\/dd><\/div><div><dt>replyAll<\/dt><dd>true<\/dd><\/div><\/dl>/);
+	assert.match(waiting, /&lt;b&gt;See&lt;\/b&gt; you at https:\/\/example\.com/, "never markup");
+	assert.doesNotMatch(waiting, /<a |<b>/, "never a link");
+	assert.match(waiting, /<button type="button" class="button button-primary">Send<\/button><button type="button" class="button button-quiet">Don&#x27;t send<\/button>/);
+	for (const [state, words] of [["sending", "Sending…"], ["sent", "Sent"], ["notSent", "Not sent"], ["unknown", "Lokkit can&#x27;t tell if it was sent. Check Gmail."]] as const) {
+		const html = show([mail("e1"), { type: "emailed", id: "e1", state }], undefined, "working");
+		assert.ok(html.includes(`<span class="approval-title">Reply to ana@example.com</span><span class="approval-end" role="status">${words}</span>`), state);
+		assert.doesNotMatch(html, /<button|data-waiting/, state);
+	}
+	const refused = show([mail("e1"), { type: "emailed", id: "e1", state: "sending" }, { type: "emailed", id: "e1", state: "notSent", reason: "No <such> address." }]);
+	assert.match(refused, /Not sent<\/span>[^]*<p class="email-body">No &lt;such&gt; address\.<\/p>/);
+	// Two at once, each its own; an end for one Lokkit doesn't show changes nothing.
+	const two = [mail("e1"), mail("e2"), { type: "emailed", id: "e1", state: "sent" }, { type: "emailed", id: "e9", state: "sent" }] as ChatEvent[];
+	assert.deepEqual(chatFrom(two).rows.map((r) => r.kind === "email" && r.state), ["sent", "waiting"]);
+	assert.equal(show(two).split(">Send<").length, 2);
+	const error = show([mail("e1")], undefined, "waiting", { questionErrors: { e1: "Lokkit couldn't send your answer: the agent isn't waiting for it." } });
+	assert.match(error, />Don&#x27;t send<\/button><\/div><p class="approval-error" role="alert">Lokkit couldn&#x27;t send your answer/);
+	// Drawn where nothing can answer it: a record.
+	assert.doesNotMatch(show([mail("e1")], null), /<button/);
+});
+
+test("EmailCard: its titles, no recipient, a forward, and the HTML source as text", () => {
+	const title = (extra: Partial<Extract<ChatEvent, { type: "email" }>>) => {
+		const [row] = chatFrom([mail("e", extra)]).rows;
+		assert.ok(row?.kind === "email");
+		return emailTitle(row.card, true);
+	};
+	const to = (value: string) => [{ label: "To", value }];
+	assert.deepEqual([title({ kind: "send" }), title({ kind: "send", fields: [] })], ["Send this email?", "Send this email?"]);
+	assert.deepEqual([title({ fields: to('"Reis, Ana" <ana@example.com>, bo@example.com') }), title({ fields: [] })], ['Reply to "Reis, Ana" <ana@example.com>?', "Send this reply?"]);
+	assert.deepEqual([title({ kind: "forward", fields: to("ana@example.com") }), title({ kind: "forward", fields: [{ label: '"To"', value: "x@example.com" }] })], ["Forward to ana@example.com?", "Forward this email?"], "only Lokkit's own To counts");
+	const html = render(EmailCard, { row: chatFrom([mail("e", { kind: "forward", fields: [], body: "", html: "<img src=x onerror=y>" })]).rows[0] as never });
+	assert.match(html, /Gmail picks the recipients from the conversation\.<\/p><p class="email-note">The original message and its attachments go with it\.<\/p><p class="email-note">HTML source<\/p><pre class="email-html">&lt;img src=x onerror=y&gt;<\/pre>/);
+	assert.doesNotMatch(render(EmailCard, { row: chatFrom([mail("e")]).rows[0] as never }), /Gmail picks|original message|HTML source/);
+});
+
+test("EmailCard: replayed from the log it has no buttons, and never claims an email went out that Lokkit can't vouch for", () => {
+	const events: ChatEvent[] = [mail("a"), mail("b"), { type: "emailed", id: "b", state: "sending" }, mail("c"), { type: "emailed", id: "c", state: "sending" }, { type: "emailed", id: "c", state: "sent" }, mail("d"), { type: "emailed", id: "d", state: "notSent", reason: "No." }];
+	const states = (rows: readonly ChatRow[]) => rows.map((r) => (r.kind === "email" ? r.state : r.kind));
+	assert.deepEqual(states(savedChat(events).rows), ["notSent", "unknown", "sent", "notSent"]);
+	const live = chatFrom([mail("n")]);
+	assert.deepEqual(states(withHistory(chatFrom(events), live).rows), ["notSent", "unknown", "sent", "notSent", "waiting"], "a resumed conversation's own card still waits");
+	assert.doesNotMatch(render(Transcript, { rows: savedChat(events).rows, mode: "home", status: "ended", onAnswer: noop }), /<button/);
+	// L35, for an email.
+	const behind = render(Transcript, { rows: chatFrom([mail("e"), { type: "user", id: "u", text: "Make it shorter" }]).rows, mode: "home", status: "waiting", onAnswer: noop, onEmail: async () => {} });
+	assert.match(behind, /Make it shorter<p class="chat-muted chat-waits">This message waits for your answer to the email above\./);
 });
 
 test("row 77: a withdrawn QuestionCard is greyed with Not answered: stopped and no Submit; the tab announces Agent stopped, not Agent replied", () => {

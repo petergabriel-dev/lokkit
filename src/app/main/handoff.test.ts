@@ -153,3 +153,14 @@ test("L19: a question's row says how it ended, once, and nothing when the log do
 	]);
 	assert.deepEqual(rows.map((r) => r.text), ["q1? [A] (answered: A)", "q2? [A] (answered in the user's next message)", "q3? [A] (not answered: stopped)", "q4? [A] (not answered)", "q5? [A]"]);
 });
+
+test("an email's row holds its fields, its message and its state, and only Lokkit's own end says it went out", () => {
+	const mail = (id: string, kind: "send" | "reply" | "forward" = "send"): LoggedEvent => ({ type: "email", id, kind, fields: [{ label: "To", value: "Ana (sent) <a@b.c>" }], body: "Hi", ...(kind === "forward" ? { html: "<p>" } : {}) });
+	const texts = (...events: LoggedEvent[]) => conversationRows(events).map((r) => [r.kind, r.text]);
+	assert.deepEqual(texts(mail("e1"), mail("e2", "reply"), { type: "emailed", id: "e2", state: "sending" }, { type: "emailed", id: "e2", state: "sent" }, mail("e3", "forward"), { type: "emailed", id: "e3", state: "unknown" }, { type: "emailed", id: "e9", state: "sent" }, { type: "text", id: "a", text: "Here it is.", before: "e1" }), [
+		["agent", "Here it is."],
+		["email", "New email (not sent: the user hadn't answered)\nTo: Ana (sent) <a@b.c>\nHi"],
+		["email", "Email reply (sent)\nTo: Ana (sent) <a@b.c>\nHi"],
+		["email", "Forwarded email (the user chose Send; whether it went out isn't known)\nTo: Ana (sent) <a@b.c>\nHi\n<p>"],
+	]);
+});

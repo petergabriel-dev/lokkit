@@ -370,6 +370,11 @@ function fixture() {
 		close: (id: string) => open.delete(id),
 		send: () => true,
 		answer: () => true,
+		// As the driver: the card's own events, before the answer. A script says what the tool answered.
+		answerEmail: (id: string, emailId: string, send: boolean) => {
+			lk.emit(id, { type: "emailed", id: emailId, state: send ? "sending" : "notSent" });
+			return true;
+		},
 		listSkills: () => ({ ok: true, skills: [] }),
 		// The same as Lokkit's, on store.ts.
 		listSnippets: snippetsApi.list, readSnippet: snippetsApi.read, createSnippet: snippetsApi.create, saveSnippet: snippetsApi.save, removeSnippet: snippetsApi.remove, revealSnippets: snippetsApi.reveal,

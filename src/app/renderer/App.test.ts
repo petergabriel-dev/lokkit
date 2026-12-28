@@ -738,7 +738,7 @@ test("M10b T11: Reply sends to a running worker's own session, else resumes it w
 test("M10b T11: counts come from every conversation into the list and the modal's others; an ended conversation shows its log and its live rows", () => {
 	assert.ok(app.includes("const allWork = useMemo(() => (allWorkRef.current = workByConversation(sessions, chats, state, allWorkRef.current)), [sessions, chats, state]);"));
 	assert.ok(app.includes("const needs = useMemo(() => Object.fromEntries(Object.entries(allWork).map(([c, list]) => [c, needsCount(list, answered)])), [allWork, answered]);"));
-	assert.ok(app.includes("const rows = threadRows(sessions, state, started.current, needs);"));
+	assert.ok(app.includes("const rows = threadRows(sessions, state, started.current, withCards(needs, chats));"));
 	assert.ok(app.includes("othersNeedingYou(allWork, answered, openKey)"));
 	assert.ok(app.includes("useEffect(() => setAnswered((all) => pruneAnswered(all, Object.values(allWork).flat())), [allWork]);"));
 	// The ended conversation: its log from thread:log, its rows after the log's last row.

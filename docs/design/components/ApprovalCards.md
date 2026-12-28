@@ -16,7 +16,7 @@ Two cards in a conversation that wait for one click, and two lines beside them: 
 - **Motion:** none.
 - **Accessibility:** a `section` with the name given below. Its arrival is announced as a question's is; the focus isn't taken. When the buttons go, the focus moves to the card's head (`tabindex="-1"`), never to the page.
 - **Replayed** (a saved transcript, or a card whose session has ended): how it ended, and no buttons.
-- **Needs you:** while a card waits, the conversation's status is `waiting`, and the tab and the row say "Needs you".
+- **Needs you:** while a card waits, the conversation's status is `waiting`, and the tab says "Needs you" and the conversation's row "1 needs you".
 - **Reduce transparency:** the card stays clear on the solid column; the badge keeps its border.
 
 ## EmailCard (step 5)
@@ -52,6 +52,7 @@ A `section` named "Email to send", badge "Email".
 - **An answer that couldn't be delivered** (not drawn): the reason under the buttons, `--danger`, `role="alert"`, and the buttons come back.
 - **Declined without a card** (not drawn), as Lokkit's notices: "Lokkit didn't send an email: it was a saved draft, and Lokkit can't show you its text." and "Lokkit didn't send an email: it's too long to show you whole."
 - **Limits:** an email over 50,000 characters is declined. Nothing is ever cut.
+- **A message sent while it waits** (not drawn) waits behind it, as behind a question, and says under it: "This message waits for your answer to the email above."
 - **What it promises:** these sending tools of this connector, and no more. An agent with a terminal could send email another way.
 
 ## ConnectionCard (step 6)

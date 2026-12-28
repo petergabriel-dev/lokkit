@@ -2113,6 +2113,8 @@ export type ChatRow =
 	 * by the agent, or, in a saved transcript, not on record. With any of them the card takes no answer.
 	 */
 	| { kind: "question"; id: string; questions: ChatQuestion[]; answers?: Record<string, string>; withdrawn?: true; ended?: "chat" | "withdrawn" | "unknown" }
+	/** An email the agent wants to send, and what became of it; it takes the user's click only while it waits. */
+	| { kind: "email"; id: string; card: EmailCard; state: "waiting" | EmailState; reason?: string }
 	| { kind: "notice"; id: string; level: "info" | "error"; text: string; plan?: string }
 	/** M11c: an agent command Lokkit ran: Lokkit's row, never the user's message. */
 	/** `replayed` (L6): from the log of a run before this one, so its end is never announced. */

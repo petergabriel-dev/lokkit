@@ -4941,6 +4941,140 @@ button.preview-line:active {
 	display: block;
 }
 
+/* The cards that wait for one click (docs/design/components/ApprovalCards.md): the column's full width, an --attention
+   edge and badge while they wait. Everything inside is agent text, shown whole: it wraps anywhere, and no line's
+   direction reaches another. */
+.approval-card {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-2);
+	box-sizing: border-box;
+	padding: var(--space-3);
+	color: var(--ink);
+	overflow-wrap: anywhere;
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+}
+
+.approval-card[data-waiting] {
+	border-color: var(--attention);
+}
+
+.approval-head,
+.approval-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1) var(--space-2);
+}
+
+.approval-head {
+	border-radius: var(--radius-sm);
+}
+
+.approval-head:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.approval-badge {
+	flex: none;
+	box-sizing: border-box;
+	padding: calc(var(--space-1) / 2) var(--space-2);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+	background: var(--glass-fill);
+	border-radius: var(--radius-pill);
+}
+
+.approval-card[data-waiting] .approval-badge {
+	color: var(--attention);
+	background: var(--attention-tint);
+}
+
+.approval-title {
+	min-width: 0;
+	font: var(--type-body-strong);
+	unicode-bidi: isolate;
+}
+
+.approval-end {
+	font: var(--type-caption);
+	font-weight: 400;
+	color: var(--ink-muted);
+}
+
+.approval-end:empty {
+	display: none;
+}
+
+.approval-content {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-2);
+	padding: var(--space-2) 0 0;
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.approval-actions {
+	padding-top: var(--space-2);
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.approval-error {
+	margin: 0;
+	color: var(--danger);
+}
+
+.email-fields {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: calc(var(--space-1) / 2);
+	margin: 0;
+}
+
+/* A label wider than --size-mail-label keeps its own width; one that leaves its value no room sits above it. */
+.email-fields > div {
+	display: flex;
+	flex-wrap: wrap;
+	column-gap: var(--space-2);
+}
+
+.email-fields dt {
+	box-sizing: border-box;
+	min-width: var(--size-mail-label);
+	max-width: 100%;
+	color: var(--ink-muted);
+}
+
+.email-fields dd {
+	flex: 1 1 24ch;
+	min-width: 0;
+	margin: 0;
+	font: var(--type-body-strong);
+}
+
+.email-fields dd,
+.email-body,
+.email-html {
+	white-space: pre-wrap;
+	unicode-bidi: plaintext;
+}
+
+.email-note,
+.email-body,
+.email-html {
+	margin: 0;
+}
+
+.email-note {
+	color: var(--ink-muted);
+}
+
+.email-html {
+	font: var(--type-code);
+}
+
 /* M9b: Home's work rows (Chat.md "WorkRow", "ApproveBuildCard"): Lokkit's own rows in the transcript, inset glass
    (above), the kind a Badge in Planner's or Build's colours. One line, its height from the card's padding and its
    --size-button buttons: the chip, the title (it shrinks to 12ch, with an ellipsis), the state, then the buttons,

@@ -374,6 +374,16 @@ export function pruneAnswered(answered: Answered, items: Iterable<WorkItem>): An
 	return next ?? answered;
 }
 
+/** Each conversation's count with its own cards that wait for the user's click, for the list: the tab counts such a conversation by its status. */
+export const withCards = (needs: Readonly<Record<string, number>>, chats: Readonly<Record<string, ChatState>>): Record<string, number> => {
+	const all = { ...needs };
+	for (const [id, chat] of Object.entries(chats)) {
+		const cards = chat.rows.filter((r) => r.kind === "email" && r.state === "waiting").length;
+		if (cards) all[id] = (all[id] ?? 0) + cards;
+	}
+	return all;
+};
+
 /** M10b: a conversation's count in the list: its rows that need the user and that they haven't answered. */
 export const needsCount = (items: readonly WorkItem[], answered: Answered): number =>
 	items.reduce((n, item) => (needsYou(item) && !isAnswered(item, answered) ? n + 1 : n), 0);

@@ -20,6 +20,7 @@ import { when } from "./labels.ts";
 import { Block, CodePreview, Following, ToolPreview, useOpened } from "./Preview.tsx";
 import { linesOf } from "./previewText.ts";
 import { snippetSource } from "./snippetForm.ts";
+import { EmailCard, type EmailCardProps } from "./ApprovalCards.tsx";
 import { endsStopped, waitingMessages } from "./chat.ts";
 import { Icon, IconButton, type IconName } from "./Icon.tsx";
 import { OfferAgain, OfferSlot, offerAnnouncement, offerState, type OfferProps } from "./Offer.tsx";
@@ -65,7 +66,9 @@ export interface TranscriptProps {
 	mode: Mode;
 	status: AgentStatus;
 	onAnswer(id: string, answers: Record<string, string>): void;
-	/** Why an answer was refused, by question id. */
+	/** Send or Don't send, for an email's card. Without it, emails are records. */
+	onEmail?: EmailCardProps["onAnswer"];
+	/** Why an answer was refused, by question or email id. */
 	questionErrors?: Readonly<Record<string, string>>;
 	/** M8c: proposal cards. Without onProposal, cards are records. */
 	cards?: ProposalProps;
@@ -115,7 +118,7 @@ export interface ProposalProps {
 	onDismiss(cardId: string): void;
 }
 
-export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionErrors = NO_ERRORS, cards, work, offers, thumbs, plans, sent = 0 }: TranscriptProps) {
+export function Transcript({ rows, hidden = 0, mode, status, onAnswer, onEmail, questionErrors = NO_ERRORS, cards, work, offers, thumbs, plans, sent = 0 }: TranscriptProps) {
 	const scroller = useRef<HTMLDivElement>(null);
 	// L11: whether the view follows its last row: a state, not a measurement. Only the user's own scrolling up stops it.
 	const following = useRef(true);
@@ -214,9 +217,9 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 
 	// L35: a message sent while a question is open waits behind it: said under it, and once in the status region.
 	const waits = useMemo(() => waitingMessages(status === "waiting" ? rows : []), [rows, status]);
-	const lastWait = [...waits].at(-1);
+	const [lastWait, waitsFor] = [...waits].at(-1) ?? [];
 	useEffect(() => {
-		if (lastWait !== undefined) setAnnouncement(MESSAGE_WAITS);
+		if (waitsFor !== undefined) setAnnouncement(messageWaits(waitsFor));
 	}, [lastWait]);
 
 	// M9b: a work row's change, said once in Lokkit's words.
@@ -315,8 +318,8 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 					// draws no box (display: contents); the marker finds the row by it.
 					<div key={`work:${entry.item.key}`} className="chat-work" data-work={entry.item.key}>{drawn.get(entry.item.key)}</div>
 				) : (
-					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} onAnswer={onAnswer} error={entry.row.kind === "question" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} offers={offers} thumbs={thumbs} plans={plans} onSized={pin}
-						{...(waits.has(entry.row.id) ? { waits: true } : {})}
+					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} onAnswer={onAnswer} {...(onEmail ? { onEmail } : {})} error={entry.row.kind === "question" || entry.row.kind === "email" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} offers={offers} thumbs={thumbs} plans={plans} onSized={pin}
+						{...(waits.has(entry.row.id) ? { waits: waits.get(entry.row.id)! } : {})}
 						{...(entry.row.kind === "proposal" && entry.row.offer && cardRows.get(entry.row.offer) !== entry.row.id ? { repeat: true } : {})} />
 				))}
 				{status === "working" && <p className="chat-row chat-muted">working…</p>}
@@ -333,12 +336,12 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 	);
 }
 
-function Row({ row, onAnswer, error, status, cards, offers, thumbs, plans, onSized, repeat, waits }: { plans?: TranscriptPlans; onSized(): void; repeat?: true; waits?: true; row: ChatRow; onAnswer: TranscriptProps["onAnswer"]; error?: string; status: AgentStatus; cards?: ProposalProps; offers?: OfferProps; thumbs?: Thumbs }) {
+function Row({ row, onAnswer, onEmail, error, status, cards, offers, thumbs, plans, onSized, repeat, waits }: { plans?: TranscriptPlans; onSized(): void; repeat?: true; waits?: "question" | "email"; row: ChatRow; onAnswer: TranscriptProps["onAnswer"]; onEmail?: EmailCardProps["onAnswer"]; error?: string; status: AgentStatus; cards?: ProposalProps; offers?: OfferProps; thumbs?: Thumbs }) {
 	switch (row.kind) {
 		case "user":
 			return row.attachments?.length
 				? <SentMessage text={row.text} attachments={row.attachments} {...(thumbs ? { thumbs } : {})} {...(waits ? { waits } : {})} />
-				: <div className="chat-row chat-user">{row.text}{waits && <MessageWaits />}</div>;
+				: <div className="chat-row chat-user">{row.text}{waits && <MessageWaits behind={waits} />}</div>;
 		case "agent":
 			return (
 				<div className="chat-row chat-agent">
@@ -355,6 +358,8 @@ function Row({ row, onAnswer, error, status, cards, offers, thumbs, plans, onSiz
 					<QuestionCard id={row.id} questions={row.questions} answers={row.answers} withdrawn={row.withdrawn === true} {...(row.ended ? { ended: row.ended } : {})} onAnswer={onAnswer} error={error} />
 				</div>
 			);
+		case "email":
+			return <div className="chat-row"><EmailCard row={row} {...(onEmail ? { onAnswer: onEmail } : {})} {...(error ? { error } : {})} /></div>;
 		case "proposal":
 			// M10c: a commit offer's card reads the offer's saved state, in live and saved transcripts alike.
 			// L25: a repeat points to it; one drawn before repeats were told apart names no files, so its summary stands.
@@ -382,8 +387,8 @@ function Row({ row, onAnswer, error, status, cards, offers, thumbs, plans, onSiz
 	}
 }
 
-const MESSAGE_WAITS = "This message waits for your answer to the question above.";
-const MessageWaits = () => <p className="chat-muted chat-waits">{MESSAGE_WAITS}</p>;
+const messageWaits = (behind: "question" | "email") => `This message waits for your answer to the ${behind} above.`;
+const MessageWaits = ({ behind }: { behind: "question" | "email" }) => <p className="chat-muted chat-waits">{messageWaits(behind)}</p>;
 
 export { toolIcon } from "./Preview.tsx";
 
@@ -491,7 +496,7 @@ function ThumbImage({ src, size, alt }: { src: string; size: "pill" | "preview";
  * its text, if any, then its pills, read-only. An image pill is a button that shows the preview under
  * the row; one that was gone at send, or whose file is gone now, reads "missing" and is text.
  */
-export function SentMessage({ text, attachments, thumbs, open: initial, waits }: { text: string; attachments: readonly Attachment[]; thumbs?: Thumbs; open?: string; waits?: true }) {
+export function SentMessage({ text, attachments, thumbs, open: initial, waits }: { text: string; attachments: readonly Attachment[]; thumbs?: Thumbs; open?: string; waits?: "question" | "email" }) {
 	const [open, setOpen] = useState<string | undefined>(initial);
 	const shown = attachments.find((a) => a.path === open && a.kind === "image" && !a.missing);
 	return (
@@ -508,7 +513,7 @@ export function SentMessage({ text, attachments, thumbs, open: initial, waits }:
 					<Thumb path={shown.path} size="preview" alt={baseName(shown.path)} thumbs={thumbs} />
 				</div>
 			)}
-			{waits && <MessageWaits />}
+			{waits && <MessageWaits behind={waits} />}
 		</div>
 	);
 }

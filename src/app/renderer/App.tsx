@@ -21,7 +21,7 @@ import { checkoutWait, CLI_LABELS, CLIS, conversationName, MODE_LIMITS, threadLa
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
 import {
-	gatherWork, needsCount, needsYou, NO_WORK, othersNeedingYou, placeWork, plansNeedingYou, pruneAnswered, returnAction, savedLabel, tabReport, workAnnouncement, workByConversation, workItems,
+	gatherWork, needsCount, needsYou, NO_WORK, othersNeedingYou, placeWork, plansNeedingYou, pruneAnswered, returnAction, savedLabel, tabReport, withCards, workAnnouncement, workByConversation, workItems,
 	isAnswered as isAnsweredIn, type Answered, type WorkerTab, type WorkItem, type WorkPlacement,
 } from "./work.ts";
 import { WorkRow, workStateWords } from "./Work.tsx";
@@ -428,6 +428,16 @@ export function App() {
 			return { ...all, [id]: accepted ? rest : { ...rest, [questionId]: "Lokkit couldn't send your answer: the agent isn't waiting for it." } };
 		});
 		return accepted;
+	}
+
+	/** The one click that sends an email, or doesn't: its card's id and yes or no. The card then follows Lokkit's own events. */
+	async function answerEmail(id: string, emailId: string, send: boolean): Promise<void> {
+		const say = (error?: string) => setQuestionErrors((all) => {
+			const { [emailId]: _old, ...rest } = all[id] ?? {};
+			return { ...all, [id]: error ? { ...rest, [emailId]: error } : rest };
+		});
+		say();
+		if (!(await window.lokkit.answerEmail(id, emailId, send).catch(() => false))) say("Lokkit couldn't send your answer: the agent isn't waiting for it.");
 	}
 
 	/** Reads the open screen's list; one that can't be read again keeps the last one shown, with the reason. */
@@ -1464,7 +1474,7 @@ export function App() {
 		onOpen={() => void openProject()} onOpenRecent={(key, conversation) => void openProject(conversation ?? key, () => window.lokkit.openRecent(key), conversation)}
 		onLocate={(key) => void openProject(key, () => window.lokkit.locateProject(key))} onDrop={dropProject} onWelcome={setWelcome} /></>;
 
-	const rows = threadRows(sessions, state, started.current, needs);
+	const rows = threadRows(sessions, state, started.current, withCards(needs, chats));
 	const activeRow = rows.find((row) => row.id === activeKey);
 	const past = activeRow && !activeRow.live ? activeRow : undefined;
 	// What the Usage panel counts one model's limits for: the conversation in view, or the new one's choice.
@@ -1532,7 +1542,7 @@ export function App() {
 				onField={(handle) => (handle ? fields.current.set(session.key, handle) : fields.current.delete(session.key))}
 				attachments={attachmentsFor(session.key)} drop={dropFor(session.key)}
 				{...(session.id ? { mentions: mentionsFor(session.id) } : {})}
-				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
+				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)} onEmail={answerEmail}
 				onSetModel={(key, model, effort) => void setModel(key, model, effort)}
 				savedModels={state.models} connected={connected} missing={missing} {...(session.id && !build ? resumeFor(session, session.id) : {})} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
 				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps} plans={renderPlan}
