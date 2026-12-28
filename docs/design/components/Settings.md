@@ -225,7 +225,7 @@ macOS draws them. Cancel is the default and the Escape button. The text is built
 | Test command (step 3) | Save this test command? · Remove the test command? | ‹command›, then "Lokkit runs it in a Build's worktree, outside any sandbox, before a merge you ordered ahead." · "Before a merge you ordered ahead, the agent picks the tests to run." | Save · Remove |
 | Delete a snippet | Delete the snippet ‹name›? | Lokkit keeps its file in the snippets folder's .deleted folder. | Delete |
 
-Until step 4 a server's switch asks with today's words (`mcpConfirmation`).
+A server's dialog also lists its variables' names under the command, when it has some.
 
 ## Text and trust (invariant 10)
 

@@ -1220,3 +1220,28 @@
 - **What goes wrong:** `quiet` is saved as one list. A second switch clicked before the first is saved sends a list made from the old value, and undoes the first.
 - **What to do:** queue the saves, and build each from the last answer, as `NotificationsSection` and `DefaultsSection` in `src/app/renderer/Settings.tsx` do.
 - **Source:** `test/ui/composer/settings.js` ("two switched before the first saved: both are kept").
+
+### `safeStorage` ties keys to the app's signature
+
+- **What goes wrong** (expected, not seen yet): Electron's `safeStorage` keeps its encryption key in the login keychain, and macOS ties access to the app's signature. Lokkit's builds are ad-hoc signed, and an ad-hoc signature changes with every build, so after an update macOS may ask for the password, or Lokkit may not be able to read what it encrypted before. `npm start` runs as Electron, not as Lokkit, so its keys are apart.
+- **What was checked:** Lokkit's side, with a fake `safeStorage`: not available, unreadable and working (2026-12-28). **Not checked:** the keychain prompt, `npm start` and the packaged app before and after an update. They are in checklist §37.
+- **What to do:** never treat a key that can't be read as a crash or as empty: the server stays out, and its row asks for the key again (`KEY_UNREADABLE`). Use only the async calls; the older ones block the main process, and Electron plans to remove them in 46.
+- **Source:** `src/app/main/policy.ts` (`encryptSecret`, `decryptSecret`); `src/app/main/api.test.ts` ("rule 6: …"); `scripts/package.ts`; [ADR-0045](decisions/ADR-0045-servers-are-on-per-project-or-for-all-and-their-keys-are-encrypted.md).
+
+### Codex's reload starts servers written into its settings since the launch
+
+- **What goes wrong:** `config/mcpServer/reload` reads Codex's settings again. It keeps what the thread turned off and restarts only what isn't running, but it also starts a server added to `config.toml` after the thread started. Something other than the user could have written it, and rule 2 allows no server without the user's click.
+- **What to do:** before a reload, list Codex's servers for the session's folder again (`listCodexServers`), and reload only if the list is the one from the launch (`#retryServers` in `sessions.ts`). Otherwise skip the retry; the next launch turns the new one off by name.
+- **Source:** probed offline on Codex 0.179.0 (2026-12-28), not on 0.175.0; `src/app/main/sessions.test.ts` ("a server that only failed is asked for again at a message, which doesn't wait; Codex only while its own list is as it was").
+
+### A session can hold an agent that has already ended
+
+- **What goes wrong:** while an agent is started again for changed servers, and after that failed, a session has a `driver` whose process is gone. Its pid may belong to something else by then, and `driver` being set no longer means an agent runs.
+- **What to do:** `#terminate` does nothing for a session that is `gone`. Anything new that sends to an agent goes through `#queue` and `#freshen` first, and anything that calls the driver while `restarting` refuses (`RESTARTING`).
+- **Source:** `src/app/main/sessions.test.ts` ("servers changed since the launch: when the agent doesn't start again, …", "…: a close, a reload or a quit during the restart …").
+
+### A field focused a frame late takes what is typed
+
+- **What goes wrong:** a new row's field focused in `requestAnimationFrame` gets the focus after the user, or a test, has moved on, and a key meant for "Value" lands in "Variable name", in plain sight.
+- **What to do:** focus as the field mounts (`autoFocus`), or in the same event for one that is there already.
+- **Source:** `test/ui/composer/shots-settings.js` (`server-add-key`); `ServerForm` in `src/app/renderer/SettingsConnections.tsx`.
