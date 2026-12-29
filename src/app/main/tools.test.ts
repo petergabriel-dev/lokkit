@@ -57,7 +57,7 @@ test("invariant 1: agents get exactly these twenty-nine tools, each with a handl
 	assert.deepEqual([props("request_build"), props("get_build"), props("task_done"), props("changes_done"), props("needs_user"), props("propose_plan_change"), props("propose"), props("start_plan"), props("get_work"), props("read_conversation"),
 		props("take_order"), props("approve_build"), props("merge_build"), props("send_back"), props("stop_order"), props("connections"), props("order_several"), props("ask_about_piece")],
 		[["cli", "effort", "model", "plan"], [], ["summary", "task"], ["summary"], ["reason"], ["proposal", "reason"], ["ui"], ["cli", "effort", "model"], ["plan"], ["offset", "row", "thread"],
-			["plan", "planner", "what"], ["plan"], ["checked", "group", "note", "plan", "tests"], ["note", "plan"], ["group", "piece", "plan", "planner", "reason", "why"], ["changes"], ["feature", "pieces", "what"], ["group", "options", "plan", "question", "reason"]]);
+			["plan", "planner", "what"], ["plan"], ["checked", "group", "note", "plan", "tests"], ["note", "plan"], ["group", "piece", "plan", "planner", "reason", "why"], ["changes"], ["feature", "group", "pieces", "what"], ["group", "options", "plan", "question", "reason"]]);
 	for (const name of ["take_order", "approve_build", "merge_build", "send_back", "stop_order", "connections", "order_several", "ask_about_piece"]) assert.match(TOOLS.find((tool) => tool.name === name)!.description, /^Conversations only\./, name);
 });
 
@@ -1237,7 +1237,11 @@ test("Orders T9: every argument is checked before the sink, which gets the calli
 		["order_several", { what: "plan", pieces: [NEW] }, "pieces must be a list of 2 to 8."],
 		["order_several", { what: "plan", pieces: Array(9).fill(NEW) }, "pieces must be a list of 2 to 8."],
 		["order_several", { what: "plan", pieces: "two" }, "pieces must be a list of 2 to 8."],
-		["order_several", { what: "plan", pieces: [NEW, NEW], group: "g-0123456789ab" }, /^Unknown argument: group\./],
+		["order_several", { what: "plan" }, "pieces must be a list of 2 to 8."],
+		["order_several", { what: "plan", pieces: [NEW, NEW], group: "g-0123456789ab" }, /^To go on with a feature, pass only what and its group/],
+		["order_several", { what: "plan", feature: { title: "trip planner", name: "trip-planner" }, group: "g-0123456789ab" }, /^To go on with a feature, pass only what and its group/],
+		["order_several", { group: "g-0123456789ab" }, "Missing argument: what."],
+		...["g-1", "../g-0123456789ab", 1, null].map((group): [string, unknown, RegExp] => ["order_several", { what: "plan", group }, /^group must be the id get_work gives/]),
 		["order_several", { what: "plan", pieces: [NEW, { title: "x" }] }, "Missing argument: line."],
 		["order_several", { what: "plan", pieces: [NEW, "x"] }, "Arguments must be an object."],
 		["order_several", { what: "plan", pieces: [NEW, { ...NEW, title: "x".repeat(81) }] }, "title must be one line of 1 to 80 characters."],
@@ -1277,6 +1281,7 @@ test("Orders T9: every argument is checked before the sink, which gets the calli
 	await call("stop_order", { planner: B, why: "problem", reason: "The plan leaves a question open" });
 	await call("order_several", { what: "plan_build_and_merge", pieces: [NEW, { ...NEW, plan: P }, { ...NEW, planner: B.toUpperCase() }] });
 	await call("order_several", { what: "plan", feature: TRIP, pieces: [NEW, { ...NEW, after: [] }, { ...NEW, after: [1, 2] }] });
+	await call("order_several", { what: "plan_build_and_merge", group: "g-0123456789ab" });
 	await call("stop_order", { group: "g-0123456789ab", why: "user", reason: "Never mind" });
 	await call("stop_order", { group: "g-0123456789ab", piece: 2, why: "user", reason: "Never mind" });
 	await call("ask_about_piece", ASK);
@@ -1291,6 +1296,7 @@ test("Orders T9: every argument is checked before the sink, which gets the calli
 		["end", A, { planner: B, why: "problem", reason: "The plan leaves a question open" }],
 		["several", A, { what: "plan_build_and_merge", pieces: [NEW, { ...NEW, plan: P }, { ...NEW, planner: B }] }],
 		["several", A, { what: "plan", feature: TRIP, pieces: [NEW, { ...NEW, after: [] }, { ...NEW, after: [1, 2] }] }],
+		["several", A, { what: "plan_build_and_merge", group: "g-0123456789ab" }],
 		["end", A, { group: "g-0123456789ab", why: "user", reason: "Never mind" }],
 		["end", A, { group: "g-0123456789ab", piece: 2, why: "user", reason: "Never mind" }],
 		["ask", A, ASK],
@@ -1366,6 +1372,39 @@ test("get_work lists the conversation's open orders for several pieces, each pie
 	assert.equal((await pieces())[0].state, "merged");
 	store.cancelGroup(project, id);
 	assert.equal("groups" in await work(A), false);
+});
+
+test("get_work lists the conversation's large features that aren't merged, also ended ones, with what each piece waits for; once merged one is gone", async (t) => {
+	const { store, project, session } = setup(t);
+	conversations(store, project);
+	planner(store, project, B);
+	planner(store, project, C);
+	const { sink } = orderSink(store, project);
+	const work = async (id = A) => json(await callTool(store, session(id, "home"), "get_work", {}, undefined, undefined, undefined, workSink([]), undefined, undefined, sink)).groups;
+	const id = "g-00000000000a";
+	const line = "What it does";
+	const feature = { title: "trip planner", branch: "trip-planner", baseSha: "a".repeat(40), worktree: `/worktrees/key/${id}`, gitDir: `/work/app/.git/worktrees/${id}` };
+	store.takeGroup(project, { id, conversation: A, said: "build it", build: true, merge: true, baseBranch: "main", feature, pieces: [{ title: "One", line }, { title: "Two", line, after: [1] }] });
+	const thread = (x: string) => store.snapshot(project).threads.find((y) => y.id === x)!;
+	const lands = (n: number, by: string, sha: string) => {
+		store.startPiece(project, id, n, thread(by));
+		const plan = store.savePlan(project, by, `${TWO_TASKS}\n\nPiece ${n}.`).plan.id;
+		const { build } = store.createBuild(project, { id: `b-${String(n).repeat(12)}`, plan, cli: "codex", baseBranch: "trip-planner", baseSha: "a".repeat(40), worktree: `/worktrees/key/b-${String(n).repeat(12)}`, gitDir: `/g/${n}` });
+		store.finishMerge(project, build.id, sha);
+	};
+	lands(1, B, "b".repeat(40));
+	const about = { title: "trip planner", branch: "trip-planner" };
+	assert.deepEqual((await work())[0].feature, { ...about, open: true, state: "pieces at work" });
+	store.cancelGroup(project, id);
+	const [ended] = await work();
+	assert.deepEqual([ended.group, ended.what, ended.branch, ended.feature], [id, "plan_build_and_merge", "main", { ...about, open: false, state: "not merged, and no order is open" }]);
+	assert.deepEqual(ended.pieces.map((p: { state: string; after?: number[] }) => [p.state, p.after]), [["merged", undefined], ["not started", [1]]]);
+	assert.equal(await work(D), undefined, "another conversation's");
+	store.goOnFeature(project, id, { said: "finish it", build: true, merge: true });
+	lands(2, C, "c".repeat(40));
+	assert.deepEqual((await work())[0].feature, { ...about, open: true, state: "every piece is merged", from: "main", head: "c".repeat(40), folder: feature.worktree, conflicts: [] });
+	store.finishFeature(project, id, "d".repeat(40));
+	assert.equal(await work(), undefined);
 });
 
 test("get_plan gives a piece's planner what to change after the user's answer, as data, until it saves a new version; nobody else and no other plan", async (t) => {

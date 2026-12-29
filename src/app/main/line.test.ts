@@ -11,7 +11,7 @@ import { BuildActions, type ActionsOptions } from "./actions.ts";
 import { Builds } from "./builds.ts";
 import { Git } from "./git.ts";
 import { fixKey, line } from "./line.ts";
-import { answerNotice, NOT_ITS_TURN, Orders, UNDECIDED, type Advanced } from "./orders.ts";
+import { type GoOnInput, answerNotice, NOT_ITS_TURN, Orders, UNDECIDED, type Advanced } from "./orders.ts";
 import { FEATURE_READY, FEATURE_READY_TESTED, FEATURE_STUCK, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, worktreesRoot, type SessionResult } from "./policy.ts";
 import type { OrderMessage } from "./sessions.ts";
 import { lastRecorded, Store, type BuildRecord, type GroupInput, type OrderRecord, type ProjectState, type ThreadRecord } from "./store.ts";
@@ -268,6 +268,15 @@ async function harness(t: TestContext) {
 		assert.ok(taken.ok, JSON.stringify(taken));
 		return taken.order;
 	};
+	/** The user's message orders that this large feature goes on, and the turn ends. */
+	const goOn = async (group: string, what: GoOnInput["what"] = "plan_build_and_merge", said = "Finish it") => {
+		live.set(H, "working");
+		messages.set(H, { owner: OWNER, project, userTurns: 1, named: [], text: said, said } as unknown as OrderMessage);
+		const answer = await lokkit.actions.orderSeveral(H, { what, group });
+		messages.delete(H);
+		idle(H);
+		return answer;
+	};
 	/** A started Build of a new plan by the conversation, its agent at work, and the order to merge it when it's done. */
 	const begin = async (title: string, conversation = H, order = true): Promise<Work> => {
 		const planner = `${String(store.snapshot(project).threads.length).padStart(8, "0")}-4444-4444-8444-444444444444`;
@@ -364,7 +373,7 @@ async function harness(t: TestContext) {
 		Object.assign(lokkit, make());
 	};
 	live.set(H, "idle");
-	return { base, project, raw, put, store, lokkit, gits, live, wakes, told, notices, kicks, planners, ended, pushed, notified, group, draft, pieceOf, control, idle, close, release, say, begin, record, orderOf, finish, resolve, advance, phase, phases, until, asked, approve, merged, why, card, stands, main, show, restart };
+	return { base, project, raw, put, store, lokkit, gits, live, wakes, told, notices, kicks, planners, ended, pushed, notified, group, draft, pieceOf, control, idle, close, release, say, goOn, begin, record, orderOf, finish, resolve, advance, phase, phases, until, asked, approve, merged, why, card, stands, main, show, restart };
 }
 type Line = Awaited<ReturnType<typeof harness>>;
 const both = (own: string) => ({ "shared.txt": `one\n${own}\nthree\n` });
@@ -1876,7 +1885,7 @@ test("invariants 1 and 4: a whole feature is checked, tested by the conversation
 	const head = await w.checks();
 	assert.deepEqual([w.wakes.filter((x) => x.message === FEATURE_READY).length, w.begun().length], [1, 2]);
 	const read = await callTool(w.store, { id: H, project: w.project, mode: "home", cwd: w.project }, "get_work", {}, undefined, undefined, undefined, { live: () => [] });
-	assert.deepEqual(JSON.parse(read.content[0]!.text).groups[0].feature, { title: "trip planner", branch: "trip-planner", state: "every piece is merged", head, folder: w.worktree, conflicts: [] });
+	assert.deepEqual(JSON.parse(read.content[0]!.text).groups[0].feature, { title: "trip planner", branch: "trip-planner", open: true, state: "every piece is merged", from: "main", head, folder: w.worktree, conflicts: [] });
 	// Only its own conversation, at that commit, with tests that passed.
 	for (const [answer, error] of [
 		[await w.call(head, "passed", G), /There's no open order/], [await w.call(w.before[0]!), /isn't the feature's last commit/],
@@ -2197,4 +2206,104 @@ test("a whole feature the user merged themselves while it waited counts as merge
 	assert.equal(merged, `Merged “Trip planner” into main as ${byHand.slice(0, 7)} on your order.`);
 	assert.match(left!, /^“Trip planner” is merged, but Lokkit couldn't remove its folder \(.+\)/);
 	assert.ok(existsSync(w.worktree));
+});
+
+/** The whole is asked about, merged as one commit, and nothing of the feature is left. */
+async function takenToMain(f: Awaited<ReturnType<typeof featured>>, files: string[], asks = 1) {
+	const ready = () => f.wakes.filter((w) => w.message === FEATURE_READY).length;
+	await f.until(() => ready() === asks && f.live.get(H) === "working" && !f.lokkit.orders.busy(f.id), () => `asked about the whole: ${JSON.stringify([f.at(), f.notices.slice(-3)])}`);
+	assert.ok((await f.lokkit.actions.mergeWhole(OWNER, f.project, H, f.id, { checked: f.at().feature!.head, tests: "passed", note: "" })).ok);
+	f.idle(H);
+	await f.until(() => f.at().state === "done" && !f.lokkit.orders.busy(f.id), () => `merged: ${JSON.stringify(f.at())}`);
+	assert.deepEqual([(await f.raw(f.project, "ls-tree", "--name-only", "main")).split("\n"), await f.raw(f.project, "rev-list", "--count", "--first-parent", "main"), f.store.snapshot(f.project).groups!.length], [[...files, "shared.txt"].sort(), "2", 1]);
+}
+
+test("a canceled feature goes on with the same pieces and no new card: canceled before the first plan", async (t) => {
+	const f = await featured(t, [[], [1]]);
+	await f.started(1);
+	assert.deepEqual(f.lokkit.orders.cancel(f.project, f.id), { ok: true });
+	assert.match((await f.goOn("g-0123456789ff") as { error: string }).error, /no large feature with that group/);
+	assert.equal(f.at().state, "canceled");
+	assert.ok((await f.goOn(f.id)).ok);
+	assert.equal(f.notices.at(-1)!.text, "Order: go on with “Trip planner”. From your message: “Finish it”");
+	assert.match((await f.goOn(f.id) as { error: string }).error, /still open/);
+	await f.started(1);
+	await f.lands(await f.build(1));
+	await f.started(1, 2);
+	await f.lands(await f.build(2));
+	await takenToMain(f, ["trips.txt", "map.txt"]);
+	assert.match((await f.goOn(f.id) as { error: string }).error, /already merged/);
+});
+
+test("a canceled feature goes on with one piece merged, one asked about and one at work: the merged one stays, and what was asked is asked again at the same commit", async (t) => {
+	const f = await featured(t, [[], [1], [1]]);
+	await f.started(1);
+	const first = await f.lands(await f.build(1));
+	await f.started(1, 2, 3);
+	const [two, three] = [await f.build(2), await f.build(3)];
+	await f.finish(two, { "map.txt": "Map\n" });
+	const head = await f.asked(two);
+	assert.deepEqual(f.lokkit.orders.cancel(f.project, f.id), { ok: true });
+	f.idle(H);
+	// A Build at work keeps running, and nobody merges it.
+	await f.finish(three, { "share.txt": "Share\n" });
+	const asks = f.wakes.length;
+	await new Promise((r) => setTimeout(r, 40));
+	assert.deepEqual([f.wakes.length, f.at().feature!.head], [asks, first]);
+	assert.ok((await f.goOn(f.id)).ok);
+	assert.equal(await f.asked(two), head);
+	assert.equal(f.wakes.length, asks + 1);
+	await f.approve(two);
+	await f.merged(two);
+	await f.asked(three);
+	await f.approve(three);
+	await f.merged(three);
+	assert.equal(f.planners.length, 3, "nothing is planned twice");
+	await takenToMain(f, ["trips.txt", "map.txt", "share.txt"]);
+});
+
+test("a feature canceled with every piece in, while the whole is checked, is asked about again at the same commit; canceled during its tests, it can't go on until they ended", async (t) => {
+	const f = await featured(t, [[], []]);
+	await f.started(1, 2);
+	const [one, two] = [await f.build(1), await f.build(2)];
+	await f.lands(one);
+	await f.lands(two);
+	await f.until(() => f.wakes.at(-1)?.message === FEATURE_READY && f.live.get(H) === "working", "asked about the whole");
+	const { head } = f.at().feature!;
+	assert.deepEqual(f.lokkit.orders.cancel(f.project, f.id), { ok: true });
+	f.idle(H);
+	assert.ok((await f.goOn(f.id)).ok);
+	await f.until(() => f.wakes.filter((w) => w.message === FEATURE_READY).length === 2 && !f.lokkit.orders.busy(f.id), "asked again");
+	assert.equal(f.at().feature!.head, head);
+	f.store.setTestCommand(f.project, "sleep 30");
+	assert.ok((await f.lokkit.actions.mergeWhole(OWNER, f.project, H, f.id, { checked: head, tests: "none", note: "" })).ok);
+	assert.deepEqual(f.lokkit.orders.cancel(f.project, f.id), { ok: true });
+	assert.deepEqual(await f.goOn(f.id), { ok: false, error: "Lokkit is still ending what it did for that feature. Try again in a moment." });
+	await f.until(() => !f.lokkit.orders.busy(f.id), "ended");
+	assert.equal(f.at().state, "canceled");
+	f.store.setTestCommand(f.project, "");
+	assert.ok((await f.goOn(f.id)).ok);
+	assert.equal(f.at().hold, undefined);
+	await takenToMain(f, ["trips.txt", "map.txt"], 3);
+});
+
+test("a feature ordered as plans, then as Builds, then to merge goes on with what is there", async (t) => {
+	const f = await featured(t, [[], []], { build: false, merge: false });
+	await f.started(1, 2);
+	const plans = [f.plans(1), f.plans(2)];
+	await f.until(() => f.at().state === "done", () => JSON.stringify(f.at()));
+	assert.ok((await f.goOn(f.id, "plan_and_build", "Build them")).ok);
+	const works = [await f.approved(plans[0]!, "Trips"), await f.approved(plans[1]!, "Map")];
+	assert.equal(f.planners.length, 2);
+	await f.until(() => f.at().state === "done", () => JSON.stringify(f.at()));
+	await f.finish(works[0]!, { "trips.txt": "Trips\n" });
+	await f.finish(works[1]!, { "map.txt": "Map\n" });
+	await f.untouched();
+	assert.ok((await f.goOn(f.id, "plan_build_and_merge", "Merge the trip planner")).ok);
+	for (const work of works) {
+		await f.asked(work);
+		await f.approve(work);
+		await f.merged(work);
+	}
+	await takenToMain(f, ["trips.txt", "map.txt"]);
 });

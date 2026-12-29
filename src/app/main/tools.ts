@@ -7,11 +7,11 @@ import { TOOL_NAMES } from "../../mcp/tools.ts";
 import type { Builds } from "./builds.ts";
 import { conversationRows, type ConversationRow } from "./handoff.ts";
 import { checkPlan, diffPlans, type PlanEdit, type PlanTask } from "./plans.ts";
-import { SPLIT_IS_NEW, type AskInput, type EndInput, type SeveralInput } from "./orders.ts";
+import { SPLIT_IS_NEW, type AskInput, type EndInput, type GoOnInput, type SeveralInput } from "./orders.ts";
 import { BUILD_STATE_WORDS, buildState } from "../renderer/labels.ts";
 import { connectionRequests, FEATURE_BRANCH, GROUP_ID, isAfter, MAX_FEATURE_TITLE, WORK_TURN, type AgentStatus, type Cli, type ConnectionRequest, type Mode, type SessionResult } from "./policy.ts";
 import { againSummary, offerSummary, parseProposal, proposalOptions, type ProposalContext } from "./proposals.ts";
-import { buildViews, conversationOf, isHeld, lastRecorded, MAX_CHANGE_NOTE, MAX_HOLD_OPTIONS, MAX_HOLD_QUESTION, MAX_HOLD_REASON, MAX_NEEDS_USER, MAX_OPTION_LABEL, MAX_OPTION_NOTE, MAX_PLAN_CHANGE_PROPOSAL, MAX_PIECE_LINE, MAX_PIECE_TITLE, MAX_PIECES, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, MIN_PIECES, openPieces, pieceFinished, pieceOf, planView, startOf, StoreError, titlesOf, type BuildRecord, type FeatureGroup, type GroupRecord, type OrderRecord, type PieceRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker, type WorkEvent, workEvents, workSince } from "./store.ts";
+import { buildViews, conversationOf, isHeld, lastRecorded, MAX_CHANGE_NOTE, MAX_HOLD_OPTIONS, MAX_HOLD_QUESTION, MAX_HOLD_REASON, MAX_NEEDS_USER, MAX_OPTION_LABEL, MAX_OPTION_NOTE, MAX_PLAN_CHANGE_PROPOSAL, MAX_PIECE_LINE, MAX_PIECE_TITLE, MAX_PIECES, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, MIN_PIECES, notInMain, openPieces, pieceFinished, pieceOf, planView, startOf, StoreError, titlesOf, type BuildRecord, type FeatureGroup, type GroupRecord, type OrderRecord, type PieceRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker, type WorkEvent, workEvents, workSince } from "./store.ts";
 
 export interface ToolSession {
 	/** The Lokkit session id, which is also its thread id. */
@@ -103,7 +103,7 @@ export interface OrderSink {
 	/** ADR-0048: a wrong fix of a conflict goes back to the Build, under the caller's own open order given ahead. */
 	sendBack(sessionId: string, plan: string, note: string): Promise<OrderAnswer>;
 	/** ADR-0049: one order for several pieces of work, from the user's message in this turn. */
-	several(sessionId: string, input: SeveralInput): Promise<OrderAnswer>;
+	several(sessionId: string, input: SeveralInput | GoOnInput): Promise<OrderAnswer>;
 	/** ADR-0049: a question for the user about one piece of the caller's own open order. It gives no order. */
 	ask(sessionId: string, input: AskInput): OrderAnswer;
 	end(sessionId: string, input: EndInput): OrderAnswer;
@@ -436,8 +436,8 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		// Only what still stands as it did when Lokkit sent the message: a later event is news of its own.
 		const news = !changed ? [] : workEvents(state).filter((e) => e.owner === id && changed.some((c) => c.plan === e.plan && c.key === e.key));
 		const mark = (match: (event: WorkEvent) => boolean) => news.some(match) ? { changed: true } : {};
-		// ADR-0049: the conversation's open orders for several pieces.
-		const groups = (state.groups ?? []).filter((g) => g.conversation === id && g.state === "open").reverse();
+		// ADR-0049: the conversation's open orders for several pieces. ADR-0050: and its large features that can go on.
+		const groups = (state.groups ?? []).filter((g) => g.conversation === id && (g.state === "open" || notInMain(g))).reverse();
 		const more = [open, planners, requested, drafts].some((list) => list.length > WORK_CAP);
 		return ok({
 			builds: open.slice(0, WORK_CAP).map((b) => ({
@@ -506,13 +506,17 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		return answered(sink(orders).take(id, { what: args.what, ...target }));
 	},
 
-	// ADR-0049: one order for several pieces, from the user's message in this turn. actions.ts reads the branch, orders.ts checks and records.
+	// ADR-0049: one order for several pieces, from the user's message in this turn. actions.ts reads the branch, orders.ts checks and records. With `group` alone, a large feature goes on.
 	async order_several(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, orders) {
-		const args = parse(raw, ["what", "pieces"], ["feature"]);
+		const args = parse(raw, ["what"], ["pieces", "feature", "group"]);
 		if (mode !== "home") throw new ArgumentError(`order_several is for conversations only. This is a ${mode} session.`);
 		const { what, pieces } = args;
 		const feature = args.feature === undefined ? undefined : featureOf(args.feature);
 		if (what !== "plan" && what !== "plan_and_build" && what !== "plan_build_and_merge") throw new ArgumentError('what must be "plan", "plan_and_build" or "plan_build_and_merge".');
+		if (args.group !== undefined) {
+			if (pieces !== undefined || feature) throw new ArgumentError("To go on with a feature, pass only what and its group: it keeps its pieces. Different pieces need a new split.");
+			return answered(await sink(orders).several(id, { what, group: groupTarget({ group: args.group }).group }));
+		}
 		if (!Array.isArray(pieces) || pieces.length < MIN_PIECES || pieces.length > MAX_PIECES) throw new ArgumentError(`pieces must be a list of ${MIN_PIECES} to ${MAX_PIECES}.`);
 		return answered(await sink(orders).several(id, { what, ...(feature ? { feature } : {}), pieces: pieces.map((piece: unknown, i) => {
 			const p = parse(piece, ["title", "line"], ["planner", "plan", "after"]);
@@ -683,7 +687,7 @@ function groupView(state: ProjectState, group: GroupRecord, words: (build: Retur
 			const build = order?.buildId !== undefined ? buildViews(state).find((b) => b.id === order.buildId) : undefined;
 			const held = isHeld(piece);
 			return {
-				piece: i + 1, title: piece.title, line: piece.line,
+				piece: i + 1, title: piece.title, line: piece.line, ...(piece.after?.length ? { after: piece.after } : {}),
 				state: piece.dropped ? "left out" : pieceFinished(state, group, piece) ? (group.merge ? "merged" : group.build ? "built" : "planned")
 					: held ? "waits for the user" : build ? words(build) : plan !== undefined ? "plan saved" : planner !== undefined ? "planning" : "not started",
 				...(planner !== undefined ? { planner } : {}), ...(plan !== undefined ? { plan } : {}), ...(build ? { build: build.thread } : {}),
@@ -701,7 +705,7 @@ function holdView({ hold }: Pick<PieceRecord, "hold">) {
 	};
 }
 
-/** A large feature as a whole (ADR-0050): its own branch, what the user was asked and said about it, and, once every piece is in, what a check of it reads. */
+/** A large feature as a whole (ADR-0050): its own branch, whether its order is still open, what the user was asked and said about it, and, once every piece is in, what a check of it reads. */
 function featureDetail(state: ProjectState, group: FeatureGroup) {
 	const { title, branch, head, worktree } = group.feature;
 	const all = group.pieces.every((p) => p.dropped || pieceFinished(state, group, p));
@@ -709,7 +713,10 @@ function featureDetail(state: ProjectState, group: FeatureGroup) {
 		const build = state.builds.find((b) => b.id === state.orders?.find((o) => o.id === piece.order)?.buildId);
 		return build?.followUps.flatMap(({ commit, update }) => update?.branch !== undefined && update.files.length ? [{ commit, piece: piece.title, files: update.files }] : []) ?? [];
 	});
-	return { title, branch, state: isHeld(group) ? "waits for the user" : all ? "every piece is merged" : "pieces at work", ...(all && group.merge ? { head, folder: worktree, conflicts } : {}), ...holdView(group) };
+	const open = group.state === "open";
+	const stands = !open ? "not merged, and no order is open" : isHeld(group) ? "waits for the user" : all && group.merge ? "every piece is merged" : "pieces at work";
+	// `from`: the branch it goes into, which is in it, so git diff from...head has the feature's own changes only.
+	return { title, branch, open, state: stands, ...(all && group.merge ? { from: group.baseBranch, head, folder: worktree, conflicts } : {}), ...holdView(group) };
 }
 
 /** The same for the one plan get_work was asked about: which piece it is, and what the user was asked and said. */

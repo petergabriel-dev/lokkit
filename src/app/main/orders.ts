@@ -33,7 +33,7 @@ export interface OrderSessions {
 }
 
 export interface OrdersOptions {
-	store: Pick<Store, "snapshot" | "takeOrder" | "endOrder" | "takeGroup" | "leaveOutPiece" | "cancelGroup" | "holdPiece" | "answerPiece" | "clearHold" | "holdFeature" | "answerFeature" | "clearFeatureHold" | "hasConversation" | "tracker" | "markTold" | "recordStop" | "clearStop">;
+	store: Pick<Store, "snapshot" | "takeOrder" | "endOrder" | "takeGroup" | "leaveOutPiece" | "cancelGroup" | "holdPiece" | "answerPiece" | "clearHold" | "holdFeature" | "answerFeature" | "clearFeatureHold" | "goOnFeature" | "hasConversation" | "tracker" | "markTold" | "recordStop" | "clearStop">;
 	sessions: OrderSessions;
 	now?: () => Date;
 	/** A notification: an order merged its Build, or stopped, or a piece of one waits for the user. Lokkit's words only, never the reason. */
@@ -78,6 +78,11 @@ export interface SeveralInput {
 	/** A piece with neither planner nor plan is new. `after`: the pieces of the same feature it needs, by number. */
 	pieces: readonly { title: string; line: string; planner?: string; plan?: string; after?: readonly number[] }[];
 }
+/** order_several with only `group` (ADR-0050): a large feature that isn't in main goes on, with the pieces it has. */
+export interface GoOnInput {
+	what: SeveralWhat;
+	group: string;
+}
 /** ask_about_piece (ADR-0049): why the piece with this plan, or a whole large feature (`group`), can't go on, and what the user can choose. */
 export type AskInput = ({ plan: string } | { group: string }) & {
 	reason: string;
@@ -115,6 +120,8 @@ export const groupNotice = ({ build, merge, pieces, said }: Pick<GroupRecord, "b
 /** The same for a large feature whose split the user approved (Chat.md, "One large feature"). */
 export const featureNotice = ({ build, merge, pieces, said }: Pick<GroupRecord, "build" | "merge" | "pieces" | "said">): string =>
 	`Order: ${merge ? "plan, build and merge" : build ? "plan and build" : "plan"} these ${pieces.length} pieces. From your message: “${said}”`;
+/** A feature that was canceled, or not merged, goes on. */
+export const goOnNotice = (title: string, said: string): string => `Order: go on with “${featureTitle(title)}”. From your message: “${said}”`;
 /** `others`: another piece is still at work. */
 export const leftOutNotice = (title: string, others: boolean) => `“${title}” is left out of the order.${others ? " The others go on." : ""}`;
 
@@ -370,23 +377,60 @@ export class Orders {
 		} catch (error) {
 			return { ok: false, error: describe(error) };
 		}
-		this.#projects.add(message.project);
-		sessions.markOrder(sessionId, true);
-		// The user already spoke of them: no summary of the same thing, should the order end without it.
-		const status = this.#statuses(message.project);
-		for (const order of state.orders ?? []) {
-			if (order.group !== group.id) continue;
-			this.#open.add(order.id);
-			const due = this.#due(message.project, state, order, status);
-			if (due) this.#covered(message.project, sessionId, due.key);
-		}
+		this.#recorded(message.project, sessionId, state, group);
 		sessions.postNotice(sessionId, groupNotice(group));
 		const next = merge ? "plans them, builds them and merges them one at a time" : build ? "plans them and builds each one when its plan is saved" : "gives each one its own planner";
 		return { ok: true, group, text: `Lokkit recorded the order for ${group.pieces.length} pieces. Lokkit ${next}, and messages you when a piece needs you. The user sees every piece above the message box. Say in a line what you ordered, then end your turn.` };
 	}
 
+	/** The user's message gave this order for several pieces: it's used up. */
+	#recorded(project: string, sessionId: string, state: ProjectState, group: GroupRecord): void {
+		this.#projects.add(project);
+		this.#o.sessions.markOrder(sessionId, true);
+		// The user already spoke of them: no summary of the same thing, should the order end without it.
+		const status = this.#statuses(project);
+		for (const order of state.orders ?? []) {
+			if (order.group !== group.id || order.state !== "open") continue;
+			this.#open.add(order.id);
+			const due = this.#due(project, state, order, status);
+			if (due) this.#covered(project, sessionId, due.key);
+		}
+	}
+
+	/**
+	 * order_several with only `group` (ADR-0050): the user's current message orders that a feature of this conversation,
+	 * canceled or ordered without merging, goes on from its branch with the same pieces. The user approved that split once,
+	 * so there is no card; the store's change starts what is next.
+	 */
+	goOn(sessionId: string, input: GoOnInput, turn: number): { ok: true; group: GroupRecord; text: string } | { ok: false; error: string } {
+		const { store, sessions } = this.#o;
+		const asked = this.#asked(sessionId, input, turn);
+		if ("error" in asked) return { ok: false, error: asked.error };
+		const { message: { project, said }, build, merge } = asked;
+		let group: GroupRecord;
+		let state: ProjectState;
+		try {
+			const before = store.snapshot(project).groups?.find((g) => g.id === input.group && g.conversation === sessionId);
+			if (!before?.feature) return { ok: false, error: "This conversation has no large feature with that group. get_work lists the ones that aren't merged." };
+			// What the canceled order had begun ends first: it must not go on under the new one.
+			if (this.atWork(before)) return { ok: false, error: "Lokkit is still ending what it did for that feature. Try again in a moment." };
+			group = store.goOnFeature(project, before.id, { said, build, merge });
+			state = store.snapshot(project);
+		} catch (error) {
+			return { ok: false, error: describe(error) };
+		}
+		// What the conversation was asked under the old order, it's asked again under this one.
+		for (const order of state.orders ?? []) if (order.group === group.id && order.state === "open") this.#forget(state, order);
+		this.#askAgain(sessionId, group.id, wholeKey(group.feature!.head));
+		this.#recorded(project, sessionId, state, group);
+		const title = group.feature!.title;
+		sessions.postNotice(sessionId, goOnNotice(title, said));
+		const next = merge ? `plans, builds and merges what is left, then merges the whole into ${group.baseBranch}` : build ? "plans and builds what is left" : "plans what is left";
+		return { ok: true, group, text: `Lokkit recorded the order to go on with “${featureTitle(title)}”, with the same pieces. Lokkit ${next}, and messages you when a piece needs you. The user sees every piece above the message box. Say in a line what you ordered, then end your turn.` };
+	}
+
 	/** The user's current message, still the one in `turn`, and what it ordered for every piece. */
-	#asked(sessionId: string, { what }: SeveralInput, turn: number): { message: OrderMessage; build: boolean; merge: boolean } | { error: string } {
+	#asked(sessionId: string, { what }: Pick<SeveralInput, "what">, turn: number): { message: OrderMessage; build: boolean; merge: boolean } | { error: string } {
 		const message = this.#o.sessions.orderMessage(sessionId);
 		if (typeof message === "string") return { error: message };
 		if (message.userTurns !== turn) return { error: "The user sent another message meanwhile, so Lokkit recorded nothing. Read it first." };
