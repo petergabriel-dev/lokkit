@@ -3629,3 +3629,53 @@ Start the server in a second Terminal window: `<node> <repo>/test/fakes/mcp-serv
 | LN12 | Open Review of a Build with a fixed conflict, at both sizes, in light and in dark. | One row, Brought up to date with ‹branch›, with none of the other Build's commits, and only what was changed by hand ([BuildReview](../design/components/BuildReview.md)). | Not run. |
 | LN13 | Do LN2 with VoiceOver. | Each new phase is read once. Cancel order and the Review rows work with the keyboard. | Not run. |
 | LN14 | Look at both with Reduce transparency on, then with Reduce motion on. | Readable on solid surfaces. With Reduce motion the loader stands still. | Not run. |
+
+## 40. Several features from one message
+
+- **Purpose:** check on a Mac, with the real app and agents, what the Build of plan `p-5544a65368e4` checked only with fake agents, real git and a browser on fixtures ([ADR-0049](../engineering/decisions/ADR-0049-one-order-can-cover-several-pieces-of-work.md)).
+- **When:** before that Build merges, from its worktree. **Run §38 and §39 first:** this part uses the same messages and the same line, so a fault there shows up here in up to eight places at once. **Not run yet.**
+- **Written:** 2026-12-29.
+- **Rules:** §14's. SF2 to SF12 once with Claude Code and once with Codex. No step uses Gmail or another connector.
+- **Data:** never your own data folder or a real project: a scratch repository, and Lokkit started from Terminal.app with its own `--user-data-dir` ([dev-workflow](../engineering/dev-workflow.md), "A separate test copy"). Quit it before you delete that folder.
+- **Cost:** each feature is a planner, a Build and at least two turns of the conversation, on your plan with that agent. Use small features.
+
+### 40.1 The app's own checks
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| SF1 | In Terminal.app, outside any agent's session, in the worktree: `npm test`, then `npm run typecheck`. | 0 failures and nothing skipped. In the Build's own session five tests fail, because sandboxes can't nest (§37.1, ST1), and four are skipped. | Not run. |
+
+### 40.2 From one message to the branch
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| SF2 | In the scratch project, send one message that names three small, separate features and ends "build these and merge each one when it's ready". Then write nothing. | One notice, Order: plan, build and merge 3 features. The card shows three planners, then three Builds. They merge one at a time. `git log --graph` shows all three. The card goes, and the rows come back. | Not run. |
+| SF3 | During SF2, open each planner's window. | Each plans only its own feature. None plans or counts on another's code. | Not run. |
+| SF4 | Have three finished Builds that change the same line, with no order. Send "merge all of these". | One planner is started for none of them. They merge one at a time, each conflict is fixed in the chat of the Build that wrote the code, and the conversation checks each fix. The line has all three sides. | Not run. |
+| SF5 | Send one message that names one feature only, and one that names a feature too large for one plan. | The first starts one planner and no card. For the second the agent says that it is too large and suggests what to plan first. | Not run. |
+
+### 40.3 One gets stuck
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| SF6 | Order three features of which two contradict each other, such as the same button in red and in blue. | The card asks you once, with choices. The third feature goes ahead. After your answer the planner saves its plan again, and it builds. | Not run. |
+| SF7 | Set a test command that fails for one of three features. | That one isn't merged, and the output is in the chat. The conversation finds the cause and asks on the card. The others merge. After your answer its Build corrects it, the tests run again, and it merges last. | Not run. |
+| SF8 | In SF7, answer "merge it anyway". | It isn't merged while its tests fail. The Merge button in Review still works. | Not run. |
+
+### 40.4 Closing, quitting and canceling
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| SF9 | Close the conversation while its planners and Builds work. Open it again in the same run of Lokkit. | While it is closed, no new planner or Build starts and nothing merges. One notification says that it waits. Once it's open, it goes on. | Not run. |
+| SF10 | Quit Lokkit while one feature is planned, one is built and one is checked. Start it again and wait a minute. Then open the conversation. | Nothing starts before you open it. Then the check goes on by itself. A planner or Build that was cut off reads Paused, and goes on once you open it. No feature gets a second planner, and none is merged twice. | Not run. |
+| SF11 | Press Cancel order while one feature is merged, one is in the line and one is built. | Nothing more starts or merges. What is merged stays, the Build that runs goes on, and its rows are back. | Not run. |
+| SF12 | Change a tracked file in the project folder during the check, and leave it uncommitted. Then commit it and press Try again. | The card says that the folder has changes that aren't committed. Nothing is merged and no feature needs you. After Try again it goes on. | Not run. |
+
+### 40.5 Eight at once, and how it looks and reads
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| SF13 | Order eight very small features. In Activity Monitor, note the memory of Lokkit and its agents at the start, with three at work, and once all are merged. | Never more than three planned or built at once; the others say Starts when another is done. Write down the three numbers. Idle planners stay open after their plans are saved: note how many. | Not run. |
+| SF14 | Look at the card with three and with eight features, one of them asking, at 900×600 and 1440×900, each in light and in dark. | As in [GroupCard](../design/components/GroupCard.md). It starts folded at 900×600. The message box is always whole, and the rows scroll inside the card. | Not run. |
+| SF15 | Look at both sizes with Reduce transparency on, then with Reduce motion on. | Readable on solid surfaces. With Reduce motion the loader and the chevron stand still. | Not run. |
+| SF16 | Do SF6 with the keyboard only, then with VoiceOver. | Every row, option and button can be reached and has a name. VoiceOver says once that a feature merged or needs you, and nothing for the other steps. The focus never moves by itself. | Not run. |

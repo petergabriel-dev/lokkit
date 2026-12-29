@@ -28,6 +28,8 @@ readWhen: touching Home (the home mode, home.md, StartHome, the pinned row), Ses
 
 - **Amended on 2026-12-27 by [ADR-0042](ADR-0042-the-orchestrator-approves-and-merges-on-the-users-order.md)**: a conversation approves and merges on the user's order.
 
+- **Amended on 2026-12-29 by [ADR-0049](ADR-0049-one-order-can-cover-several-pieces-of-work.md):** when one message orders several pieces, Lokkit starts one planner for each. `start_plan` still starts one for each message.
+
 ## Why
 
 - The user asked for one surface: discuss with a coordinator, let it make small edits itself, and hand the agreed work to planning without changing windows or modes by hand, while still clicking only Approve Build and Merge. Recorded in the M9 discussion and the approved M9a plan (`m9a-home`).

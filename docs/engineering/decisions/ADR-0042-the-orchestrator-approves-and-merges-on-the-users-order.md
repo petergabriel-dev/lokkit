@@ -48,6 +48,7 @@ readWhen: touching orders.ts, the four order tools (take_order, approve_build, m
   - D12: the same for the plan's half: "is checking the plan before it builds".
 
 - **Amended on 2026-12-29 by [ADR-0048](ADR-0048-builds-ordered-ahead-merge-one-at-a-time.md):** orders given ahead merge one at a time, a conflict goes to the Build in place of stopping the order, and `send_back` returns a wrong fix.
+- **Amended on 2026-12-29 by [ADR-0049](ADR-0049-one-order-can-cover-several-pieces-of-work.md):** one order can cover several pieces, each with an order of its own that a problem holds and doesn't stop. A conversation closed and opened again in one run is asked again.
 
 ## Why
 

@@ -22,6 +22,8 @@ readWhen: touching line.ts, Orders.look, the order phases, actions.ts' advance, 
 - **What doesn't change:** "merge it" on a finished Build, the Merge button and an order to build only.
 - **Decided by the user (2026-12-29):** two corrections at most, what still stops the order, version 10 for this part, and the wording of rules 1, 4 and 5.
 
+- **Amended on 2026-12-29 by [ADR-0049](ADR-0049-one-order-can-cover-several-pieces-of-work.md):** a problem holds one piece in place of stopping its order, a held piece has no place in the line, and the user's answer allows two more corrections.
+
 ## Why
 
 - Two Builds that change the same lines used to end in a stopped order and a conflict for the user to resolve outside Lokkit.

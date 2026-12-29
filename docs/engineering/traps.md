@@ -463,11 +463,23 @@
 - **What to do:** record a stop only where Lokkit hears an exit it didn't ask for (`Orders.buildStopped`, from `notifyBuild`).
 - **Source:** `orders.test.ts` "told: a stop is one that happened by itself: not while the Build's agent runs, not once it is done or waits, and one that runs again takes it back".
 
-### A conversation closed by the user isn't woken again for the same order until Lokkit restarts
+### A save during a status event acts before the turn's end is reported
 
-- **What goes wrong:** `Orders.exited` forgets which orders a conversation was woken for, so that opening it wakes it again. A close by the user sends no `exit` event, so nothing is forgotten. An order the conversation was woken for before the close stays open, and reopening it in the same run of Lokkit doesn't wake it again. No summary replaces it, because the order counts as having said it.
-- **What to do:** open. It was so before ADR-0047, which left orders as they were. Until it is fixed, restart Lokkit and open the conversation, or tell it to go on. A fix would call `orders.exited` for a close too.
-- **Source:** seen on 2026-12-29 with fake agents over the real server; no test keeps it. `sessions.ts` (`events.exit` only while the session is current), `orders.ts` `exited`. The restart does work: `api.test.ts` "told: Lokkit started again from disk wakes a reopened conversation for its open order, and tells nothing old".
+- **What goes wrong:** `sessions.ts` sets a session to idle, and only later in the same event reports that its turn ended. A store write in between calls `Orders.look`, which finds an idle conversation and sends it the next question. The end that is reported after it then counts as "decided nothing" about that question: a single order stopped at once, and a piece used up its one repeat.
+- **What to do:** save last in that handler (`turnOver` in `onEvent`), and write nothing between the new status and `events.idle`.
+- **Source:** `api.test.ts` "an order that comes due while its conversation is in a turn is asked about once that turn ends, and that turn's end decides nothing about it".
+
+### After a restart, `Orders` knows no project until it first looks at one
+
+- **What goes wrong:** `Orders.moved` tells the windows of a status change in the projects it knows, and right after a start it knows none. The status of the first session to open comes before that project's first look, so a card went on saying "Waits until you open ‹conversation›" while the conversation was open.
+- **What to do:** the first look at a project sends its state. Do the same in anything else that keeps its projects in memory.
+- **Source:** `api.test.ts` "several, end to end: Lokkit ends during a planner's start, an update, …" (its last step, where only the user's answer is awaited).
+
+### A plan saved in the turn that ordered it stops a single order
+
+- **What goes wrong:** "build it when it's planned" is taken while the planner works. If the plan is saved before that same turn of the conversation ends, the order is due at the turn's end, and it stops with "The conversation ended its turn without deciding", though nobody asked it. Only `givenAhead` orders, which merge a Build, are spared (`#turnEnded` in `orders.ts`). A piece of an order for several is asked about again and goes on.
+- **What to do:** open. It was so before ADR-0049, which left single orders as they were. Planners rarely finish within that turn. Until it is fixed, give the order again.
+- **Source:** seen on 2026-12-29 with fake agents over the real server; no test keeps it.
 
 ### Files the tests write can stop the merge they passed for
 

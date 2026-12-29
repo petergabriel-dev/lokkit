@@ -27,6 +27,8 @@ readWhen: touching Orders.look, #tellWork, #covered, workNotice, buildStopped or
 - **The agent changes no files.** The message asks it not to, and Lokkit refuses the claim. An agent still has full access ([ADR-0022](ADR-0022-full-access-except-lokkits-app-data-folder.md)).
 - **A Build was checked.** The message asks the agent to say so when it hasn't.
 
+- **Amended on 2026-12-29 by [ADR-0049](ADR-0049-one-order-can-cover-several-pieces-of-work.md):** a piece's saved plan or finished Build isn't told as finished while its order is open, also while it waits for a place.
+
 ## Why
 
 - Peter's handoff for several Builds asked for this as its first part: work that finishes or gets stuck shouldn't wait until the user asks.
