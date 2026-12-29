@@ -1119,3 +1119,36 @@ Frozen in the Part 3 plan (`p-5544a65368e4`), task 2 (2026-12-29), from the hand
 - **States:** default a muted paragraph; hover, focus-visible, active and disabled none; loading none; empty no notice; error the existing error notice.
 - **Tokens, layout, motion, accessibility:** as "Lokkit tells the conversation" above. No motion, no new token.
 - **Verification viewports:** 900 × 600 and 1440 × 900, in light, dark and Reduce transparency.
+
+## One large feature (2026-12-30)
+
+Frozen in the Part 4 plan (`p-68f5f6ae6495`), task 2 (2026-12-30), from the handoff's sections 7.1 and 7.4 ([`reference/several-builds/images/`](../reference/several-builds/images/), `01-split` to `07-on-main`). Everything not named here stays as above.
+
+### Transcript: the split card
+
+- A waiting split is a [SplitCard](ApprovalCards.md#splitcard-2026-12-30) in the transcript, where its event came. Its replies go out as the message box's do. While it waits, the tab says "Needs you" and the conversation's row "1 needs you".
+- A replayed card says how it ended and has no buttons.
+
+### Transcript: the feature's notices
+
+- **File path:** `src/app/renderer/Chat.tsx` (`Transcript`), unchanged. **Base component:** the plain notice. **Design delta (redesign):** none; only the messages are new.
+- **Variants** (‹Title› is the feature's title with a capital first letter, ‹branch› its branch, ‹base› the branch it goes into):
+
+  | When | Notice |
+  |---|---|
+  | The split is approved | Order: plan, build and merge these ‹n› pieces. From your message: “‹said›” |
+  | the same, to plan and build | Order: plan and build these ‹n› pieces. From your message: “‹said›” |
+  | the same, to plan only | Order: plan these ‹n› pieces. From your message: “‹said›” |
+  | A canceled feature goes on, or one is now to be merged | Order: go on with “‹Title›”. From your message: “‹said›” |
+  | A piece is merged | Merged “‹piece›” into ‹branch› as ‹sha7›. |
+  | A merged piece is opened again for a conflict | ‹base› and “‹Title›” changed the same files, so “‹piece›” is fixing that. |
+  | The tests failed on the whole | The tests failed, so “‹Title›” wasn't merged. |
+  | Any other hold of the whole | “‹Title›” can't go into ‹base›: ‹reason› |
+  | The user answered about the whole | You answered “‹Title›”: ‹answer› |
+  | The feature is merged | Merged “‹Title›” into ‹base› as ‹sha7› on your order. |
+  | Files in the feature's folder that Lokkit didn't write | Files changed in the folder of “‹Title›”, which only Lokkit changes: ‹file› and N more. Lokkit put them aside with git stash. |
+
+  - One such file: "‹file›." with no "and N more". The other notices of a piece are those of [Several features](#several-features-2026-12-29).
+- **Notifications:** a held piece and the held feature say that they need the user. The merge of the whole says it once. A piece that merges into the feature's branch sends none.
+- **States, tokens, layout, motion, accessibility:** as "Several features" above. No new token.
+- **Verification viewports:** 900 × 600 and 1440 × 900, in light, dark and Reduce transparency.

@@ -172,3 +172,16 @@ Frozen in the Part 3 plan (`p-5544a65368e4`), task 2 (2026-12-29), from the hand
 - **Motion:** `--duration-spin` for the existing loader, none under `prefers-reduced-motion`.
 - **Accessibility:** `role="status"` as today, the state in words. Question and reason are plain React text (invariant 10).
 - **Verification viewports:** 900 × 600 and 1440 × 900.
+
+## A piece of a large feature (2026-12-30)
+
+Frozen in the Part 4 plan (`p-68f5f6ae6495`), task 2 (2026-12-30). For the task "Show a large feature on the group card and in a piece's window".
+
+- **File path:** `src/app/renderer/OrderLine.tsx`. **Base component:** reuse OrderLine.
+- **Design delta (redesign):** the base branch → the feature's branch, wherever a piece's line names ‹branch›; every visual property unchanged. Main sends that branch in `OrderView.branch`; the component's props stay.
+- **No line for the whole feature:** its last steps are on the [GroupCard](GroupCard.md#one-large-feature-2026-12-30) only.
+- **A merged piece that fixes something** has the phases of any piece: `conflict` while its Build fixes ("Fixing a conflict before it merges"), then `line`, `behind`, `checks` and `tests`.
+- **A piece that waits for another** has no planner and no window, so it has no line.
+- **States:** default, hover, focus-visible, active, loading, empty and error as for a piece of a larger order; disabled none.
+- **Tokens, layout, motion, accessibility:** unchanged. A branch has at most 40 characters and wraps with the words.
+- **Verification viewports:** 900 × 600 and 1440 × 900.

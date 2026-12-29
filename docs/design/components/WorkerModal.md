@@ -235,3 +235,21 @@ Frozen in the Part 3 plan (`p-5544a65368e4`), task 2 (2026-12-29). The window of
 - **"‹n› others need you"** counts and lists the other pieces that need the user, as rows do ([Chat](Chat.md#several-features-2026-12-29)).
 - **Tokens, motion:** none new.
 - **Verification viewports:** 900 × 600 and 1440 × 900, light and dark.
+
+## A piece of a large feature (2026-12-30)
+
+Frozen in the Part 4 plan (`p-68f5f6ae6495`), task 2 (2026-12-30). For the task "Show a large feature on the group card and in a piece's window". The window of a planner or a Build that is one piece of a large feature ([GroupCard](GroupCard.md#one-large-feature-2026-12-30)). Everything not named here stays as above.
+
+- **File path:** `src/app/renderer/WorkerModal.tsx`, `OrderLine.tsx`, `BuildReview.tsx`, `labels.ts`. **Base component:** reuse all three.
+- **Design delta (redesign):** the "…" details: nothing → the row "Merges into"; the order line and Review's bar: the base branch → the feature's branch. Every visual property unchanged: only words.
+- **Props/types:** `WorkerDetails` gains `mergesInto?: string`.
+- **"Merges into":** the feature's branch, the last row of the details' `dl`. A long branch (40 characters) wraps anywhere. Anything that isn't a piece of a feature has no such row.
+- **Opened from** its row on the card: on Review when its Build is finished, on Chat otherwise and once it is merged. A piece that waits for another has no window.
+- **The order line** names the feature's branch ([OrderLine](OrderLine.md#a-piece-of-a-large-feature-2026-12-30)).
+- **A Build discarded here** isn't left out by itself: the card asks whether to finish the feature without it.
+- **"‹n› others need you":** a question about the whole feature stands there for its conversation. A piece without a planner has the kind "Piece", for separate features too, so that it isn't mistaken for the card's badge "Feature".
+- **Variants:** a piece of a feature; anything else.
+- **States:** default, hover, focus-visible, active, disabled, loading, empty and error as today.
+- **Tokens, motion:** unchanged.
+- **Accessibility:** the row is a term and its value in the same `dl`.
+- **Verification viewports:** 900 × 600 and 1440 × 900.

@@ -1,6 +1,6 @@
 # GroupCard
 
-One order for several features, above the message box: every feature (a *piece*) with its state, the questions that need the user, and Cancel order. Frozen in the Part 3 plan (`p-5544a65368e4`), task 2 (2026-12-29), for the tasks "Send each group's state to the window" and "Show the group card above the message box". From the handoff's sections 7.2 to 7.4 and its pictures in [`reference/several-builds/images/`](../reference/several-builds/images/): `10-separate-features` is this card. `05`, `14`, `16`, `17`, `18` and `19` show parts of one large feature, so their "Feature" badge, feature branch and "Starts after 1" are not built. Adds one token, `--size-group-list`.
+One order for several pieces of work, above the message box: separate features, or the parts of one large feature. Every *piece* with its state, the questions that need the user, and Cancel order. Frozen in the Part 3 plan (`p-5544a65368e4`), task 2 (2026-12-29), for the tasks "Send each group's state to the window" and "Show the group card above the message box". From the handoff's sections 7.2 to 7.4 and its pictures in [`reference/several-builds/images/`](../reference/several-builds/images/): `10-separate-features` is this card for separate features. The others show one large feature: what differs is in [One large feature](#one-large-feature-2026-12-30), and everything not named there is as here. Adds one token, `--size-group-list`.
 
 ## Where
 
@@ -14,7 +14,7 @@ One order for several features, above the message box: every feature (a *piece*)
 - "‹n› separate features" (`--type-body-strong`, `--ink`), n being every piece ordered.
 - "‹done› of ‹n› merged" (`--type-caption`, `--ink-muted`), n being the pieces not left out. "built" in place of "merged" for an order to plan and build: it counts Builds with every task committed. "planned" for an order to plan only.
 - One [IconButton](Icon.md) at the end, `chevron-down`, named "Show less" when open and "Show all ‹n›" when folded; the chevron points up when open.
-- No badge.
+- No badge for separate features.
 
 ## The rows
 
@@ -129,4 +129,78 @@ The card's last line, in [OrderLine](OrderLine.md#look)'s look, with the user's 
 - **Layout per breakpoint:** one column at every width, as wide as the message box. At 900 × 600 it starts folded.
 - **Motion:** the chevron turns in `--duration-fade` on a click, and the loader in `--duration-spin`. Under `prefers-reduced-motion` both stand still. The card opens, changes and goes without a transition.
 - **No `style` attribute.**
+- **Verification viewports:** 900 × 600, 900 × 701 and 1440 × 900 (a desktop window, no phone layout), in light, dark, Reduce transparency and Reduce motion.
+
+## One large feature (2026-12-30)
+
+Frozen in the Part 4 plan (`p-68f5f6ae6495`), task 2 (2026-12-30), for the task "Show a large feature on the group card and in a piece's window". From the handoff's section 7.2 and the pictures `02-shared-base`, `03-side-by-side`, `04-merge-line`, `05-stuck`, `06-all-merged`, `07-on-main` (the card is gone), `13`, `14`, `16` to `20`. A feature's pieces merge into its own branch, and the branch goes into the base branch once. "Not drawn" marks a state no picture shows; its words are frozen here.
+
+### Head
+
+- The badge "Feature", then the feature's title with a capital first letter ("Trip planner"), then "2 of 4 merged".
+- **The badge:** `--ink-muted` on `--order-fill`, `--radius-pill`, `--type-caption`, padded as every Badge, `--space-2` before the title.
+- The title is cut with "…" before the count is.
+
+### Rows
+
+Every state of the table above, with ‹branch› the feature's branch, and these differences:
+
+| `state` | When | Mark | Words | Under it |
+|---|---|---|---|---|
+| `after` | it waits for other pieces to be in the feature | its number | Starts after 1 (Starts after 1 and 2; Starts after 1, 2 and 3) | |
+| `conflict`, a merged piece opened again | it fixes a conflict with the base branch | `loader-circle`, turning | Fixing a conflict | In src/trips/trip.ts |
+| `fixing`, a merged piece opened again | the conversation sent it back | `loader-circle`, turning | Fixing it | |
+| `needs`, discarded (not drawn) | the user discarded its Build | `circle-alert` | Needs you | You discarded its Build. Finish the ‹title› without it? |
+
+- **`after`** can't be opened (`aria-disabled="true"`, no open icon); its title is as `place`'s. In an order for plans only it waits until those plans are saved.
+- **A merged row** opens the piece's window on Chat: a merged Build has nothing to review.
+- **A merged piece that fixes something** counts as not merged until it is in again. In the line it reads `next`, `behind`, `update`, `check` and `tests` as any piece.
+- **A discarded piece** is Lokkit's own question, with the options "Finish without it" and "Build it again", Submit and "Reply in your own words". The others go on.
+
+### The whole feature needs the user (not drawn)
+
+Between the rows and the order line, when `whole.state` is `needs`. The same parts as a row and what is under it:
+
+- `circle-alert`, "The whole feature" (`--type-body-strong`, `--ink`, a heading), "Needs you" at the end in `--attention`. It isn't a button and has no open icon.
+- Under it its question with its options, Submit and "Reply in your own words"; or its reason with "Try again" and "Reply in your own words". The box's label is "Your answer about the whole feature".
+- It is shown folded too, and the order line is then hidden, as while a piece needs the user. Open, the order line stays, with Cancel order.
+- The card's border is `--attention`.
+
+### The order line
+
+`whole.state` is what main sends; without it, pieces are at work.
+
+| `whole.state` | When | Icon | Words |
+|---|---|---|---|
+| none | pieces are at work, with merging | `git-merge` | One at a time into ‹branch›, then all of it into ‹base› |
+| none | ordered without merging | `git-merge` | as for separate features |
+| `next` | every piece is in, another Build merges first | `clock` | Next to go into ‹base› |
+| `update` | the base branch is brought in, or the setup command runs | `loader-circle`, turning | Bringing in the latest ‹base› |
+| `check` | the conversation checks the whole | `loader-circle`, turning | ‹conversation› is checking all 4 together before ‹base› |
+| `tests` | the tests run on the whole | `loader-circle`, turning | Lokkit is testing all 4 together before ‹base› |
+| `merge` | it waits for the project folder, or merges | `loader-circle`, turning | Merging all 4 into ‹base› |
+| `needs` | the whole feature waits for the user | `git-merge` | as with none; hidden while folded |
+
+- **The number** is the pieces kept. With two: "both" in place of "all 4". With one: "is checking it before ‹base›", "is testing it before ‹base›", "Merging it into ‹base›".
+- A closed conversation, a folder that isn't ready (the project's or the feature's), and Cancel order read as for separate features.
+- **It goes** when the feature is in the base branch.
+
+### Folded
+
+- `after` counts under "N waiting". With every piece in, there is no summary: the order line says where the whole is.
+
+### Frontend Component Spec
+
+- **File path:** `src/app/renderer/GroupCard.tsx`; styles in `src/app/renderer/app.css`.
+- **Base component:** restyle GroupCard.
+- **Design delta (redesign):** head: no badge → the badge "Feature" before the title; title: "4 separate features" → the feature's title; rows: one more state, "Starts after 1"; above the order line: nothing → the whole feature's question; order line: today's words → the table's, with the loader at the end; a merged row opens Chat in place of Review. Size, spacing, border, radius and type unchanged.
+- **Props/types:** `GroupView` gains `feature?: { title, base }` and `whole?: { state, reason?, question?, options?, at? }`; `branch` is where the pieces merge. `PieceView` gains the state `after` with the numbers it waits for. `onAnswer(piece | undefined, answer)` and `onRetry(piece?)`: no piece means the whole feature.
+- **Variants:** feature, separate features; open, folded; plan, build, merge.
+- **States:** default, hover, focus-visible, active and error as above; disabled: a piece that waits for another; loading: the turning loader in the order line at the end; empty: no open group renders nothing.
+- **Tokens (by name):** GroupCard's, and for the badge `--ink-muted`, `--order-fill`, `--radius-pill`, `--type-caption`, `--space-1`, `--space-2`. No new token.
+- **Layout per breakpoint:** as above. At 900 × 600 the message box stays fully visible.
+- **Motion:** `--duration-spin` for the loader; it stands still under `prefers-reduced-motion`.
+- **Accessibility:** the group is named "‹Title›, feature". The whole feature's question has a heading of its own. The live region also says once "‹Title› needs you.". After its answer is sent, the focus goes to the card's order line.
+- **Counting:** the whole feature's question counts once in the conversation, the tab and "‹n› others need you", and stands for its conversation.
+- **Agent text** (invariant 10): the title, the branch, questions and options are plain React text.
 - **Verification viewports:** 900 × 600, 900 × 701 and 1440 × 900 (a desktop window, no phone layout), in light, dark, Reduce transparency and Reduce motion.

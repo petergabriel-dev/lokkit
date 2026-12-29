@@ -306,3 +306,14 @@ Frozen in the Part 2 plan (`p-846681066274`), task 2 (2026-12-29). Before a merg
 - **Accessibility:** the row is a button with `aria-current`; the pane's label is "Changes: Brought up to date with ‹branch›"; the words say what the colours show.
 - **Agent text** (invariant 10): paths, diffs, notes, branch and conversation names are plain React text.
 - **Verification viewports:** 900 × 600 and 1440 × 900 (a desktop-only window), light, dark and Reduce transparency.
+
+## A piece of a large feature (2026-12-30)
+
+Frozen in the Part 4 plan (`p-68f5f6ae6495`), task 2 (2026-12-30). For the task "Show a large feature on the group card and in a piece's window". Everything not named here stays as above.
+
+- **File path:** `src/app/renderer/BuildReview.tsx`, `src/app/renderer/labels.ts` (`reviewSummary`). **Base component:** reuse BuildReview.
+- **Design delta (redesign):** ‹base› in the bar's sentence → the feature's branch: "4 commits, ready to go into trip-planner", "4 commits. trip-planner has moved, so Lokkit will make a merge commit." Main sends that branch as the review's base; the props stay. The native dialog names it too: "Merge “Day view” into trip-planner?"
+- **A merged Build that is open again** shows only what it changed since it was opened: its new commits and "Brought up to date with ‹branch›". Its earlier tasks are already in the feature and aren't listed. "N finished tasks" counts what is listed.
+- **States:** default, hover, focus-visible, active, disabled, loading, empty and error as today. A merged Build that isn't open again shows today's "nothing to review".
+- **Tokens, layout, motion, accessibility:** unchanged.
+- **Verification viewports:** 900 × 600 and 1440 × 900.

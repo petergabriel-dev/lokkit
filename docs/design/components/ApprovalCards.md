@@ -1,8 +1,8 @@
 # ApprovalCards
 
-Two cards in a conversation that wait for one click, and two lines beside them: an email the agent wants to send, a change it proposes to the user's connections, a change Lokkit refused, and a server that needs a sign-in. Frozen in the Settings plan (`p-e5c8ea570120`), task 2 (2026-12-28), from the approved handoff in [`reference/settings/`](../reference/settings/README.md): `images/11`–`14`, `24`, `30`, `31`, `43`–`45`, `48`, `52` and `boards/App.dc.html` (`isMail`, `isAsk`, `isStop`, `isAuth`).
+Three cards in a conversation that wait for one click, and two lines beside them: an email the agent wants to send, a change it proposes to the user's connections, a large feature it proposes to split, a change Lokkit refused, and a server that needs a sign-in. Frozen in the Settings plan (`p-e5c8ea570120`), task 2 (2026-12-28), from the approved handoff in [`reference/settings/`](../reference/settings/README.md): `images/11`–`14`, `24`, `30`, `31`, `43`–`45`, `48`, `52` and `boards/App.dc.html` (`isMail`, `isAsk`, `isStop`, `isAuth`).
 
-- **Lokkit builds each card** from the exact message or change it holds. The click names only the card's id. There is no second dialog ([invariant 10](../../engineering/invariants.md)).
+- **Lokkit builds each card** from the exact message, change or split it holds. The click names only the card's id. There is no second dialog ([invariant 10](../../engineering/invariants.md)).
 - **Agent text is plain text:** names, commands, addresses, email fields and messages. Never markup, never a link. Every other word is Lokkit's, below.
 - **"Not drawn"** marks a state no picture shows. Its words are frozen here.
 
@@ -87,6 +87,52 @@ A `section` named "Settings change", badge "Settings", title "Change your connec
 - **Several sign-ins** (not drawn): "Approved. They need you to sign in.", one button each, the first primary. Each goes once its server is signed in to, and with the last the card reads "Approved".
 - **Its sign-in** (step 7): the card shows "Approved" at once, and the rest once Lokkit has asked the agent. The next launch gives those servers no line of their own.
 - A new user message, a switch of agent and closing the conversation end a waiting card as "Not changed".
+
+## SplitCard (2026-12-30)
+
+A large feature, split into pieces, before anything has started. Frozen in the Part 4 plan (`p-68f5f6ae6495`), task 2 (2026-12-30), for the task "Show the split card in the chat". From the handoff's section 7.1 and its pictures in [`reference/several-builds/images/`](../reference/several-builds/images/): `01-split`, `12-light-split` and `15-small-split` while it asks, `02-shared-base` once approved.
+
+A `section` named "Split to approve", badge "Split", in the shell above. The email card and the connection card don't change.
+
+- **File path:** `src/app/renderer/ApprovalCards.tsx` (`SplitCard`), drawn by `Transcript` in `Chat.tsx`; its events in `chat.ts`; rules in `app.css`.
+- **Base component:** reuse the `ApprovalCard` shell and `ReplyBox`; the card itself is new.
+- **Design delta (redesign):** in the transcript: nothing → the card.
+- **Props/types:** `{ id; title; branch; base; build: boolean; merge: boolean; pieces: { title; line; after: number[] }[]; state: "waiting" | "approving" | "approved" | "notStarted"; error?; onApprove(id); onReply(text) }`. `title` is as one writes it after "the", such as "trip planner". `onReply` sends a message as the message box does, and answers with a refusal or nothing.
+- **Title:** "Split the ‹title› into ‹n› pieces?" while it asks and while it starts. Once ended: "The ‹title›, in ‹n› pieces".
+- **The pieces** are an `ol`, 2 to 8 rows split by `--glass-stroke` hairlines, `--space-2` above and below each:
+  - "‹number›. ‹title›" in `--type-body-strong`, wrapping anywhere;
+  - at its right "First" when it waits for none, else "After 1", "After 1 and 2" or "After 1, 2 and 3", in `--type-caption`, `--ink-muted`, never cut and never wrapped;
+  - its line below, in `--type-detail`, `--ink-muted`, wrapping anywhere.
+- **Below them,** in `--type-body`, `--ink`: "They come together on their own branch, ‹branch›. It goes into ‹base› once, when all ‹number in words› are in and the tests pass." With two pieces: "when both are in and the tests pass."
+- **While it asks,** under that, in `--type-body`, `--ink-muted`:
+
+| Order | Words |
+|---|---|
+| plan, build and merge | You already asked to build and merge, so this starts it. You're asked again only if tests fail or two plans disagree. |
+| plan and build | This starts the planning, and each Build when its plan is ready. Nothing is merged until you say so. |
+| plan | This starts the planning. Nothing is merged until you say so. |
+
+- **Buttons:** "Approve split" (primary), "Reply in your own words" (quiet). The second opens a box under the text, in place of the two buttons: the label "What should change?", a text field, Send and Cancel. Send ends the card as "Not started" and sends the text as the user's next message.
+- **States:**
+
+| `state` | Beside the title | Buttons |
+|---|---|---|
+| `waiting` | none | Approve split, Reply in your own words |
+| `waiting`, the box open | none | Send, Cancel |
+| `approving` (not drawn) | Starting… | both `aria-disabled` |
+| `waiting` with `error` (not drawn) | none | both work again, the refusal under them |
+| `approved` | Approved | none |
+| `notStarted` | Not started | none |
+
+  - **Default:** `waiting`. **Hover, focus-visible, active:** the shell's buttons. **Disabled:** both buttons `aria-disabled` while one is carried out. **Loading:** "Starting…"; Send reads "Sending…". **Empty:** not applicable, a split has 2 pieces or more. **Error:** the refusal under the buttons, `--danger`, `role="alert"`; a refused reply keeps the typed text.
+- **What ends it as "Not started":** any new message of the user, a new split card, a switch of agent, closing the conversation, and quitting. A second click does nothing.
+- **Needs you:** a waiting split counts as the connection card does.
+- **Tokens (by name):** `--attention`, `--attention-tint`, `--glass-stroke`, `--ink`, `--ink-muted`, `--danger`, `--action`, `--on-action`, `--focus`, `--type-body`, `--type-body-strong`, `--type-caption`, `--type-detail`, `--radius-lg`, `--radius-pill`, `--space-1` to `--space-3`, `--size-button`. No new token.
+- **Layout per breakpoint:** one column, as wide as the transcript. "After 1 and 2" stays at the right of the title's first line. The same at 900×600, where the transcript scrolls.
+- **Motion:** none, so nothing changes under `prefers-reduced-motion`.
+- **Accessibility:** "First" and "After 1" are read with their piece; the number is text. Its arrival is announced as a question's is and the focus isn't taken. When the buttons go, the focus goes to the card's head. Escape or Cancel in the box gives it back to "Reply in your own words".
+- **Agent text** (invariant 10): the title, the pieces, their lines and the branch are plain React text.
+- **Verification viewports:** 900×600, 1280×800 and 1440×900 (a desktop window, no phone layout), in light, dark and Reduce transparency. Stress: eight pieces with 80-character titles and 200-character lines.
 
 ## The refusal line (step 6)
 
