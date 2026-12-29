@@ -435,9 +435,39 @@
 
 ### A `state.json` field belongs to the version that added it
 
-- **What goes wrong:** `store.ts` `parseState` accepts versions 2 to `STATE_VERSION` and refuses a field in a file older than the version that added it (`version < 6` for offers, `< 7` for orders, `< 8` for `testCommand` and `connectors`). A new field without such a check is accepted from a file no Lokkit wrote.
+- **What goes wrong:** `store.ts` `parseState` accepts versions 2 to `STATE_VERSION` and refuses a field in a file older than the version that added it (`version < 6` for offers, `< 7` for orders, `< 8` for `testCommand` and `connectors`, `< 9` for `told` and `stopped`). A new field without such a check is accepted from a file no Lokkit wrote.
 - **What to do:** at the next version, raise `STATE_VERSION`, add one `version < N` check for the new field, carry it in `relink`, and add a test that reads a file of the old version. Until version 8 (2026-12-28) each check named the versions inline and had to be edited one by one.
 - **Source:** `store.ts` `parseState`; `store.test.ts` "Orders T4: a version 6 file with offers and planners reads as this version with no orders; orders come only with version 7"; "version 8: a version 7 file reads as 8 with nothing added and nothing lost; a newer version, and a test command or connectors in an older one, are refused and kept".
+
+### A missing receipt means "not told yet" only from version 9
+
+- **What goes wrong:** in a version 9 `state.json`, a plan or a finished Build without `told` is work its conversation wasn't told of. In an older file the field is missing because it didn't exist. Read the same way, an upgrade would start a turn for every old plan and Build.
+- **What to do:** keep `seedTold` for every version before 9, in memory only: a read writes nothing. At the next version that adds a receipt, seed it the same way. Never seed a stop: an old file can't say how a Build paused.
+- **Source:** `store.ts` `seedTold`; `store.test.ts` "told: a version 5 to 8 file reads as 9 with its plans, finished Builds and open markers told, writes nothing on read, and tells what finishes later".
+
+### Record a message before sending it, and never send it again
+
+- **What goes wrong:** a write and a message can't be one step. Sent first, a crash repeats the message and its cost; recorded first, a crash loses it.
+- **What to do:** keep the order in `Sessions.workWake`: ready, then recorded, then sent. Don't repair a receipt whose message may not have arrived: Peter chose the lost summary ([ADR-0047](decisions/ADR-0047-lokkit-tells-a-conversation-when-its-work-finishes-or-gets-stuck.md)). Orders are different: they stay open, and never read a receipt.
+- **Source:** `api.test.ts` "told: Lokkit started again from disk tells what finished while the conversation was closed, once; what it recorded isn't told again, sent or not, and stays in get_work".
+
+### A driver can start the next turn without an idle
+
+- **What goes wrong:** when a message waits, both drivers go from one turn straight into the next and stay "working". Code that waits for `idle` to end something of the first turn keeps it through the user's own turn. Counting user messages fails too: the waiting message is counted before the turn it waits for has ended.
+- **What to do:** use `onTurnEnd`, which `endTurn` in `claude.ts` and `codex.ts` calls once per turn, before the held message starts and before `idle`. Ignore it from a driver that was replaced.
+- **Source:** `claude.test.ts` and `codex.test.ts` "told: each turn's end is signaled once, before a message that waited starts the next and before idle; …"; `sessions.test.ts` "told: the summary turn never takes the checkout or a place in its queue, even with the user's next message waiting; that message's own turn has its ordinary rights".
+
+### A paused Build doesn't say why it paused
+
+- **What goes wrong:** a Build reads "paused" after a crash, a close, a quit and a restart of Lokkit alike. Taken from that state, a stop would be reported for a Build the user closed.
+- **What to do:** record a stop only where Lokkit hears an exit it didn't ask for (`Orders.buildStopped`, from `notifyBuild`).
+- **Source:** `orders.test.ts` "told: a stop is one that happened by itself: not while the Build's agent runs, not once it is done or waits, and one that runs again takes it back".
+
+### A conversation closed by the user isn't woken again for the same order until Lokkit restarts
+
+- **What goes wrong:** `Orders.exited` forgets which orders a conversation was woken for, so that opening it wakes it again. A close by the user sends no `exit` event, so nothing is forgotten. An order the conversation was woken for before the close stays open, and reopening it in the same run of Lokkit doesn't wake it again. No summary replaces it, because the order counts as having said it.
+- **What to do:** open. It was so before ADR-0047, which left orders as they were. Until it is fixed, restart Lokkit and open the conversation, or tell it to go on. A fix would call `orders.exited` for a close too.
+- **Source:** seen on 2026-12-29 with fake agents over the real server; no test keeps it. `sessions.ts` (`events.exit` only while the session is current), `orders.ts` `exited`. The restart does work: `api.test.ts` "told: Lokkit started again from disk wakes a reopened conversation for its open order, and tells nothing old".
 
 ### Files the tests write can stop the merge they passed for
 

@@ -3533,3 +3533,56 @@ Start the server in a second Terminal window: `<node> <repo>/test/fakes/mcp-serv
 | ST39 | Start the server again with `--http --sign-in`, and sign in with both agents. Remove `fake-gauges`, add it again with the same name and address, and look at its row. | "Needs sign-in" for both: removing it signed both out. | Not run. |
 | ST40 | Remove it, and `tides`. Quit, then delete the folders `Lokkit-live-37` and `Lokkit-live-37b`. | Nothing of the checks is left. | Not run. |
 | ST41 | **Last, and only if you want to:** a real service of your own choice that signs in in the browser, not an email service. Add it, sign in, ask for something it only reads, sign out and remove it. | As with the fake one. If the service takes only apps it approved: "This server doesn't accept ‹agent›." | Not run. |
+
+## 38. Finished and stuck work: the conversation says it, and Merge works meanwhile
+
+- **Purpose:** check on a Mac, with the real app and agents, what the Build of plan `p-565dce41f153` checked only with fake agents and real git ([ADR-0047](../engineering/decisions/ADR-0047-lokkit-tells-a-conversation-when-its-work-finishes-or-gets-stuck.md)).
+- **When:** before that Build merges, from its worktree. **Not run yet.**
+- **Written:** 2026-12-29.
+- **Rules:** §14's. FS2 to FS13 once with Claude Code and once with Codex. No step uses Gmail or another connector.
+- **Data:** never your own data folder: a fixture repository, and Lokkit started from Terminal.app with its own `--user-data-dir` ([dev-workflow](../engineering/dev-workflow.md), "A separate test copy"). Quit it before you delete that folder.
+- **Cost:** each summary is one short turn on your plan with that agent.
+- **The notice** in the steps is the muted line that ends with "Lokkit told this conversation." **Once** means one notice and one answer, with no message of yours above it.
+
+### 38.1 The app's own checks
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| FS1 | In Terminal.app, outside any agent's session, in the worktree: `npm test`, then `npm run typecheck`. | 0 failures and nothing skipped. In the Build's own session five tests fail, because sandboxes can't nest (§37.1, ST1), and four are skipped. | Not run. |
+
+### 38.2 What is told, and once
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| FS2 | Send "Plan a small change to the readme". Don't ask for a Build. Wait until the planner has saved the plan. | Once: “‹title›” finished. The answer says that the plan is ready and what you can do. No Build starts. | Not run. |
+| FS3 | Have a planner ask you a question before it saves. | Its row needs you. No notice and no turn. | Not run. |
+| FS4 | Press Approve Build… on FS2's plan and let it finish. Don't ask anything. | Once. The answer says that the Build is ready and that it wasn't checked. Nothing is merged. | Not run. |
+| FS5 | Send "Plan another small change and build it", without asking for a merge. | The order's own notices for the plan. When the Build finishes, one summary, as in FS4. | Not run. |
+| FS6 | Send "Plan this small change, build it and merge it when it's done". | Only the order's notices, then the merge. No "Lokkit told this conversation." for that plan or Build. | Not run. |
+| FS7 | In a running Build, end its agent: `ps -axww -o pid,command`, find the one whose folder is the Build's worktree, then `kill <pid>`. | Once: “‹title›” needs you. The Build reads paused. | Not run. |
+| FS8 | Resume that Build, then press Pause Build in "…". | No notice: you stopped it. | Not run. |
+| FS9 | Let a Build ask you something, answer it, and let it finish. | Once for the question and once for the finish. | Not run. |
+
+### 38.3 Closed, busy and older
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| FS10 | Close the conversation while its Build runs. When the Build has finished, open the conversation. Quit Lokkit, start it and open the conversation again. | Nothing while it is closed. Once when it opens. Nothing after the restart. | Not run. |
+| FS11 | Give the conversation a long task, and let two Builds finish during it. | One notice with both titles after that turn, and one answer. | Not run. |
+| FS12 | Start this version on a copy of a data folder that an earlier Lokkit wrote, with saved plans and a finished Build. Open its conversation. | No notice and no turn. "What now?" shows the work as before. | Not run. |
+
+### 38.4 Merge while it writes
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| FS13 | Open a Build's review as it finishes. While the summary is still being written, press Merge… and confirm. | It merges at once, without "Merge waits for the checkout". `git log -1` in the fixture shows the commit. The answer goes on to its end, and no second one follows. | Not run. |
+| FS14 | While the summary is being written, send "Change one word in the readme". | The summary ends first. Then the agent claims the checkout and makes the change. | Not run. |
+
+### 38.5 How it looks and reads
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| FS15 | Look at the notice and the answer at 900×600, 1200×800 and 1440×900, each in light and in dark, with one title of about 100 characters. | One muted line that wraps inside the column, under the row's new state and above the answer. Readable in both. | Not run. |
+| FS16 | Do FS4 with the keyboard only, with your caret in the message box. | The focus stays in the box, with what you typed. The transcript still scrolls with the keys. | Not run. |
+| FS17 | Do FS4 with VoiceOver. | The notice is read as plain text, once. It isn't a link or a button. | Not run. |
+| FS18 | Look at it with Reduce motion on, then with Reduce transparency on. | Nothing new moves. The line stays readable. | Not run. |
