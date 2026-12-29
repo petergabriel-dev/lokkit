@@ -695,28 +695,64 @@ export class Sessions {
 		if (owner === undefined && home.lokkitTurn === home.userTurns) {
 			return { ok: false, error: WHAT_NOW_NO_PLAN };
 		}
+		// No await from here until the planner is held and the message marked, so two calls in one turn can't both pass.
+		const turn = home.handoffTurn;
+		const started = await this.#startPlanner(home, choice, "handoff", () => void (home.handoffTurn = home.userTurns));
+		if (!("session" in started)) {
+			if (started.marked && home.handoffTurn === home.userTurns) home.handoffTurn = turn;
+			return started.refusal;
+		}
+		const { session, label } = started;
+		if (home.handoffTurn === home.userTurns) home.handedTo = session.id;
+		const text = `Planning started with ${CLI_NAMES[session.cli]} · ${label ?? "Default model"}. It shows as a row here.`;
+		if (this.#sessions.get(home.id) === home) this.#deliver(home, { type: "notice", id: `handoff-${randomUUID()}`, level: "info", text });
+		return { ok: true, session: info(session) };
+	}
+
+	/**
+	 * ADR-0049: the planner of one piece of an order for several, which Lokkit starts for its open conversation on the
+	 * recorded order. No tool or window reaches it. `save` keeps the planner with its piece, in one write, before the first
+	 * message goes out; when it throws, because the order ended or the piece was left out meanwhile, the planner closes and
+	 * got nothing. `planner`: the id of one whose start was cut off there, so it starts once more in its own place.
+	 */
+	async startPiece(id: string, { choice, block, planner }: { choice: HandoffChoice; block: string; planner?: string }, save: (thread: ThreadInfo) => void): Promise<SessionResult> {
+		const home = this.#sessions.get(id);
+		if (!home || home.mode !== "home" || !home.driver || home.ended) return { ok: false, error: "The conversation isn't running." };
+		if (planner !== undefined) {
+			await this.#dropEnded(planner);
+			await this.#closing.get(planner);
+			if (this.#sessions.has(planner)) return { ok: false, error: "That planner is already open." };
+		}
+		const started = await this.#startPlanner(home, choice, "piece", () => {}, { block, save, ...(planner !== undefined ? { planner } : {}) });
+		return "session" in started ? { ok: true, session: info(started.session) } : started.refusal;
+	}
+
+	/**
+	 * Starts a planner from the record of `home`'s conversation, and sends its fixed first message. `held` runs with no await
+	 * before it, once nothing but the launch can refuse; `marked` says that it ran.
+	 */
+	async #startPlanner(home: Session, choice: HandoffChoice, kick: "handoff" | "piece", held: () => void, piece?: { block: string; save: (thread: ThreadInfo) => void; planner?: string }): Promise<{ session: Session; label: string | undefined } | { refusal: SessionResult; marked: boolean }> {
+		const refuse = (error: string) => ({ refusal: { ok: false as const, error }, marked: false });
 		const cli = choice.cli ?? home.cli;
 		const { model } = choice;
 		const effort = model === undefined ? undefined : choice.effort;
-		if (choice.effort !== undefined && model === undefined) return { ok: false, error: "An effort needs a model." };
+		if (choice.effort !== undefined && model === undefined) return refuse("An effort needs a model.");
 		let label: string | undefined;
 		if (model !== undefined) {
 			const refusal = this.#savedModel(cli, model, effort);
-			if (refusal) return { ok: false, error: refusal };
+			if (refusal) return refuse(refusal);
 			label = this.#options.savedModels?.()[cli]?.find((m) => m.id === model)?.label;
 		}
 		let handoff: string | undefined;
 		try {
-			handoff = this.#handoff(home.project, home.id, `${CLI_NAMES[home.cli]} in Home`);
+			handoff = this.#handoff(home.project, home.id, `${CLI_NAMES[home.cli]} in Home`, piece?.block);
 		} catch {
 			handoff = undefined;
 		}
-		if (handoff === undefined) return { ok: false, error: "Lokkit has no record of Home's conversation to plan from." };
-		// No await from here until the planner is held and the message marked, so two calls in one turn can't both pass.
-		const turn = home.handoffTurn;
-		home.handoffTurn = home.userTurns;
+		if (handoff === undefined) return refuse("Lokkit has no record of Home's conversation to plan from.");
+		held();
 		const generation = this.#generation(home.owner);
-		const session = newSession({ id: randomUUID(), owner: home.owner, cli, mode: "plan", project: home.project, createdAt: new Date().toISOString() });
+		const session = newSession({ id: piece?.planner ?? randomUUID(), owner: home.owner, cli, mode: "plan", project: home.project, createdAt: new Date().toISOString() });
 		session.claudeSessionId = cli === "claude" ? randomUUID() : undefined;
 		session.handoff = handoff;
 		session.startedBy = home.id;
@@ -727,10 +763,11 @@ export class Sessions {
 		try {
 			await this.#prepare(session);
 			await this.#launch(session, "plan", "start", generation);
+			piece?.save(threadOf(session));
 		} catch (error) {
-			if (this.#sessions.get(session.id) === session && !session.driver) this.#sessions.delete(session.id);
-			if (home.handoffTurn === home.userTurns) home.handoffTurn = turn;
-			return failure(error);
+			if (session.driver) await this.close(session.owner, session.id);
+			else if (this.#sessions.get(session.id) === session) this.#sessions.delete(session.id);
+			return { refusal: failure(error), marked: true };
 		}
 		// The window learns of the planner first, so the first message's events find it in its list.
 		try {
@@ -738,11 +775,8 @@ export class Sessions {
 		} catch {
 			// Telling the window is main's job; the planner runs either way, and shows in the threads list.
 		}
-		this.#message(session, PLANNER_FIRST_MESSAGES.handoff);
-		if (home.handoffTurn === home.userTurns) home.handedTo = session.id;
-		const text = `Planning started with ${CLI_NAMES[cli]} · ${label ?? "Default model"}. It shows as a row here.`;
-		if (this.#sessions.get(home.id) === home) this.#deliver(home, { type: "notice", id: `handoff-${randomUUID()}`, level: "info", text });
-		return { ok: true, session: info(session) };
+		this.#message(session, PLANNER_FIRST_MESSAGES[kick]);
+		return { session, label };
 	}
 
 	/**
@@ -1033,9 +1067,9 @@ export class Sessions {
 	}
 
 	/** The record a fresh session of this conversation starts from, or undefined when its log has no rows. */
-	#handoff(project: string, id: string, from: string): string | undefined {
+	#handoff(project: string, id: string, from: string, block?: string): string | undefined {
 		const events = this.#options.log.readConversation(project, id);
-		return events.length ? buildHandoff(events, { from }).text : undefined;
+		return events.length ? buildHandoff(events, { from, ...(block !== undefined ? { block } : {}) }).text : undefined;
 	}
 
 	/**
@@ -2340,19 +2374,8 @@ export class Sessions {
 	}
 
 	#saveThread(session: Session): void {
-		const thread: ThreadInfo = {
-			...(session.title ? { title: session.title } : {}),
-			...(session.startedBy ? { startedBy: session.startedBy } : {}),
-			id: session.id, cli: session.cli, mode: session.mode, createdAt: session.createdAt, lastActiveAt: session.activeAt,
-			...(session.build ? { build: session.build.id } : {}),
-			// Until the handoff is sent, the agent's own conversation is empty: the thread resumes from its log.
-			...(session.claudeSessionId && session.handoff === undefined ? { claudeSessionId: session.claudeSessionId } : {}),
-			...(session.codexThreadId && session.handoff === undefined ? { codexThreadId: session.codexThreadId } : {}),
-			...(session.model !== undefined ? { model: session.model } : {}),
-			...(session.effort !== undefined ? { effort: session.effort } : {}),
-		};
 		try {
-			this.#options.events.thread(session.owner, session.project, thread);
+			this.#options.events.thread(session.owner, session.project, threadOf(session));
 		} catch {
 			// Saving is main's job; a failure there never ends the session.
 		}
@@ -2486,6 +2509,21 @@ function saidLine(text: string): string {
 /** Where a session runs: its project, or its Build's worktree. */
 function folder(session: Session): string {
 	return session.build?.worktree ?? session.project;
+}
+
+/** The session's thread as it is saved. */
+function threadOf(session: Session): ThreadInfo {
+	return {
+		...(session.title ? { title: session.title } : {}),
+		...(session.startedBy ? { startedBy: session.startedBy } : {}),
+		id: session.id, cli: session.cli, mode: session.mode, createdAt: session.createdAt, lastActiveAt: session.activeAt,
+		...(session.build ? { build: session.build.id } : {}),
+		// Until the handoff is sent, the agent's own conversation is empty: the thread resumes from its log.
+		...(session.claudeSessionId && session.handoff === undefined ? { claudeSessionId: session.claudeSessionId } : {}),
+		...(session.codexThreadId && session.handoff === undefined ? { codexThreadId: session.codexThreadId } : {}),
+		...(session.model !== undefined ? { model: session.model } : {}),
+		...(session.effort !== undefined ? { effort: session.effort } : {}),
+	};
 }
 
 function info(session: Session): SessionInfo {

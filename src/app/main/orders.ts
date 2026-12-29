@@ -8,6 +8,7 @@
 // It also tells each conversation, once, that its work finished or got stuck (ADR-0047): after the orders, which say it
 // themselves for what they are due for.
 import { conversationName } from "../renderer/labels.ts";
+import { nextPieces, pieceKey } from "./groups.ts";
 import { finishedBuild, fixKey, givenAhead, line, type Place } from "./line.ts";
 import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, seen, type OrderPhase, type OrderView } from "./policy.ts";
 import type { OrderMessage, WorkKey } from "./sessions.ts";
@@ -29,7 +30,7 @@ export interface OrderSessions {
 }
 
 export interface OrdersOptions {
-	store: Pick<Store, "snapshot" | "takeOrder" | "endOrder" | "takeGroup" | "leaveOutPiece" | "cancelGroup" | "tracker" | "markTold" | "recordStop" | "clearStop">;
+	store: Pick<Store, "snapshot" | "takeOrder" | "endOrder" | "takeGroup" | "leaveOutPiece" | "cancelGroup" | "holdPiece" | "hasConversation" | "tracker" | "markTold" | "recordStop" | "clearStop">;
 	sessions: OrderSessions;
 	now?: () => Date;
 	/** A notification: an order merged its Build, or an order stopped. Lokkit's words only, never the reason. */
@@ -41,6 +42,8 @@ export interface OrdersOptions {
 	 * the Build's agent the conflict or the correction that waits. Without it (tests), a finished Build counts as up to date.
 	 */
 	advance?(project: string, order: OrderRecord, step: LineStep, signal: AbortSignal): Promise<Advanced>;
+	/** Starts the planner of a piece that has a free place (ADR-0049): actions.ts. Answers why it couldn't, if it couldn't. */
+	startPiece?(project: string, group: string, piece: number): Promise<string | undefined>;
 }
 
 export type LineStep = "update" | "fix";
@@ -90,6 +93,9 @@ export const groupNotice = ({ build, merge, pieces, said }: Pick<GroupRecord, "b
 	`Order: ${merge ? "plan, build and merge" : build ? "plan and build" : "plan"} ${pieces.length} features. From your message: “${said}”`;
 /** `others`: another piece is still at work. */
 export const leftOutNotice = (title: string, others: boolean) => `“${title}” is left out of the order.${others ? " The others go on." : ""}`;
+
+/** `reason` as the card shows it, in Lokkit's words or the agent's. */
+export const holdNotice = (title: string, reason: string) => `“${title}” can't go on: ${sentence(reason)}`;
 
 export const startedNotice = (title: string) => `Build of “${title}” started on your order.`;
 export const mergedNotice = (title: string, sha: string, said: string) => `Merged “${title}” as ${sha.slice(0, 7)} on your order: “${said}”`;
@@ -192,6 +198,8 @@ export class Orders {
 	readonly #started = new Set<string>();
 	/** Orders whose "waiting for you" notification was sent, while they wait: once each time one starts waiting. */
 	readonly #waiting = new Set<string>();
+	/** Pieces (pieceKey) whose planner is being started. */
+	readonly #starting = new Set<string>();
 	/** Projects seen, so a session's exit (which names no project) looks in each. */
 	readonly #projects = new Set<string>();
 	/** Projects whose untold work is looked at on the next pass of the event loop, so what changes at once is told at once. */
@@ -659,6 +667,7 @@ export class Orders {
 		}
 		const status = this.#statuses(project);
 		this.#move(project, state, status);
+		this.#startPieces(project, state, status);
 		const woke = new Set<string>();
 		for (const order of state.orders ?? []) {
 			if (order.state !== "open") {
@@ -705,6 +714,37 @@ export class Orders {
 				console.error(`lokkit: couldn't tell a conversation of its work: ${describe(error)}`);
 			}
 		});
+	}
+
+	// ── Orders for several pieces (ADR-0049) ──
+
+	/** Starts the planner of each piece that has a free place, once: it's marked before anything waits. */
+	#startPieces(project: string, state: ProjectState, status: ReadonlyMap<string, string>): void {
+		const start = this.#o.startPiece;
+		if (!start || !state.groups?.some((g) => g.state === "open")) return;
+		const recorded = (thread: string) => this.#o.store.hasConversation(project, thread);
+		for (const { group, number } of nextPieces(state, { live: status, recorded, starting: this.#starting })) {
+			const key = pieceKey(group.id, number);
+			this.#starting.add(key);
+			void start(project, group.id, number).catch(describe).then((failed) => {
+				// With its conversation closed meanwhile it isn't held: it starts once that is open again. One that couldn't even be
+				// held, because nothing can be saved, stays marked, so it isn't tried again and again.
+				if (failed === undefined || !this.#o.sessions.live(group.conversation) || this.#hold(project, group.id, number, failed)) this.#starting.delete(key);
+				this.look(project);
+			}).catch((error: unknown) => console.error(`lokkit: couldn't start a planner: ${describe(error)}`));
+		}
+	}
+
+	/** Lokkit stops one piece with its reason: it waits for the user, and the others go on. Nothing when it's no longer in the order. */
+	#hold(project: string, group: string, number: number, reason: string): boolean {
+		const why = reason.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200).toWellFormed().trim() || "Lokkit couldn't do that";
+		try {
+			const now = this.#o.store.holdPiece(project, group, number, { reason: why });
+			this.#o.sessions.postNotice(now.conversation, holdNotice(now.pieces[number - 1]!.title, why));
+			return true;
+		} catch {
+			return false;
+		}
 	}
 
 	// ── What finished or got stuck, told once (ADR-0047) ──

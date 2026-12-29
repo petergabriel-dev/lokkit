@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { buildHandoff, conversationRows, HANDOFF_BYTES, HANDOFF_DETAIL_CHARS, HANDOFF_END, LISTED_OMISSIONS } from "./handoff.ts";
+import { pieceBlock } from "./groups.ts";
 import type { LoggedEvent } from "./policy.ts";
 
 const user = (id: string, text: string): LoggedEvent => ({ type: "user", id, text });
@@ -186,4 +187,16 @@ test("an email's row holds its fields, its message and its state, and only Lokki
 		["email", "Email reply (sent)\nTo: Ana (sent) <a@b.c>\nHi"],
 		["email", "Forwarded email (the user chose Send; whether it went out isn't known)\nTo: Ana (sent) <a@b.c>\nHi\n<p>"],
 	]);
+});
+
+test("a piece's block ends the record whole, before its last line, and the rows are cut to leave room for it within 64 KiB", () => {
+	// Eight pieces of the longest title and line, in characters of three bytes.
+	const pieces = Array.from({ length: 8 }, () => ({ title: "あ".repeat(80), line: "い".repeat(200) }));
+	const block = pieceBlock({ pieces }, 8);
+	const events: LoggedEvent[] = Array.from({ length: 400 }, (_, i) => (i % 2 ? agent(`a${i}`, "é".repeat(400)) : user(`u${i}`, "x".repeat(400))));
+	const { text, omitted } = buildHandoff(events, { from: "Claude Code in Home", block });
+	assert.ok(size(text) <= HANDOFF_BYTES && size(text) > HANDOFF_BYTES - 2000, `${size(text)} bytes`);
+	assert.ok(omitted.length > 0);
+	assert.ok(text.endsWith(`\n\n${block}\n${HANDOFF_END}\n`));
+	assert.ok(buildHandoff([user("u", "y".repeat(70_000))], { from: "Codex", block }).text.endsWith(`\n\n${block}\n${HANDOFF_END}\n`), "one message larger than the whole budget");
 });

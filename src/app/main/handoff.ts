@@ -136,11 +136,11 @@ export interface Handoff {
  * order until the budget is used: the user's last message, the agent's last reply, the user's first
  * message, the latest tool call with the end of its output, the latest edit with the start of its
  * diff, then the rest, newest first. A row that doesn't fit whole is left out, except the first
- * three, which are cut to fit.
+ * three, which are cut to fit. `block` is text of Lokkit's that ends the record, whole.
  */
-export function buildHandoff(events: readonly LoggedEvent[], { from, maxBytes = HANDOFF_BYTES }: { from: string; maxBytes?: number }): Handoff {
+export function buildHandoff(events: readonly LoggedEvent[], { from, maxBytes = HANDOFF_BYTES, block }: { from: string; maxBytes?: number; block?: string }): Handoff {
 	const rows = conversationRows(events);
-	const end = `\n${HANDOFF_END}\n`;
+	const end = `${block !== undefined ? `\n\n${block}` : ""}\n${HANDOFF_END}\n`;
 	// The header's size with the longest list it can carry, so the rows' budget is known before they're chosen.
 	const widest = header(from, rows.length, Array.from({ length: Math.min(LISTED_OMISSIONS, rows.length) }, () => rows.length), rows.length);
 	let room = maxBytes - bytes(widest) - bytes(end);

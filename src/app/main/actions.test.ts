@@ -176,6 +176,7 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 			postNotice: (id, text) => void notices.push({ id, text }),
 			connectionMessage: () => state.message,
 			orderMessage: () => state.order,
+			startPiece: session("startPiece"),
 			postConnections: (_id, proposal) => {
 				state.cards.push(proposal);
 				if (typeof state.message !== "string") state.message = { ...state.message, given: true };
@@ -2082,4 +2083,23 @@ test("several: Cancel order while a piece is planned, built, waits, is tested an
 	assert.equal(count("builds.merge"), 0);
 	assert.equal(await raw(project, "rev-parse", "main"), main);
 	assert.equal(store.snapshot(project).builds[0]!.status, "active");
+});
+
+test("several: a piece's planner starts with the project's planner default, else the conversation's agent, and an order that ended refuses the save", async (t) => {
+	const { project, store, actions, state, calls } = await fixture(t);
+	const { id } = store.takeGroup(project, { conversation: H, said: "x", build: true, merge: true, baseBranch: "main", pieces: [{ title: "One", line: "x" }, { title: "Two", line: "y" }] });
+	assert.equal(await actions.startPiece(project, id, 1), undefined);
+	store.setModels("codex", [{ id: "m1", label: "M", efforts: ["low"] }]);
+	store.setDefault(project, "planner", { cli: "codex", model: "m1", effort: "low" });
+	state.session = { ok: false, error: "Codex isn't installed." };
+	assert.equal(await actions.startPiece(project, id, 2), "Codex isn't installed.");
+	const [one, two] = calls.filter((c) => c.name === "startPiece").map((c) => c.args as [string, { choice: unknown; block: string }, (thread: unknown) => void]);
+	assert.deepEqual([one![0], one![1].choice, two![1].choice], [H, {}, { cli: "codex", model: "m1", effort: "low" }]);
+	assert.match(two![1].block, /You plan piece 2 of 2: Two\. y\n/);
+	const planner = { id: "44444444-4444-4444-8444-444444444471", cli: "codex", mode: "plan", startedBy: H, createdAt: "2026-12-29T00:00:00.000Z", lastActiveAt: "2026-12-29T00:00:00.000Z" };
+	one![2](planner);
+	assert.equal(store.snapshot(project).groups![0]!.pieces[0]!.planner, planner.id);
+	store.cancelGroup(project, id);
+	assert.throws(() => two![2](planner), /already ended/);
+	assert.equal(await actions.startPiece(project, "g-000000000000", 1), "That piece is no longer in the order.");
 });

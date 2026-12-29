@@ -390,7 +390,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const leaving = signIns;
 			// Builds: starting, merging and discarding go through `actions`, each behind the user's
 			// confirmation in a native dialog in the Electron process (invariants 1 and 10).
-			orders = new Orders({ store, sessions, advance: (project, order, step, signal) => actions.advance(project, order, step, signal), notify: (project, title, kind) => notify(project, kind, notificationBody(basename(project), title, kind)), push: pushState });
+			orders = new Orders({ store, sessions, advance: (project, order, step, signal) => actions.advance(project, order, step, signal), startPiece: (project, group, piece) => actions.startPiece(project, group, piece), notify: (project, title, kind) => notify(project, kind, notificationBody(basename(project), title, kind)), push: pushState });
 			// ADR-0042: the ordered approve and merge mark what's in flight and stop orders through orders.ts.
 			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secrets.encrypt, signOut: (name) => leaving.leave(name), signInNeeded: (name, cli) => leaving.needed(name, cli) });
 			offers = new Offers({ store, git, sessions });

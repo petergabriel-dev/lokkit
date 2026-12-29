@@ -14,7 +14,7 @@ import { CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, claud
 import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type ReadConnectors, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { readCodexUsage } from "./codex.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
-import { buildHandoff, conversationRows } from "./handoff.ts";
+import { buildHandoff, conversationRows, HANDOFF_END } from "./handoff.ts";
 import { ITEMS_END, ITEMS_HEADER, skillId } from "./skills.ts";
 import { chatFrom } from "../renderer/chat.ts";
 import { threadRows } from "../renderer/rows.ts";
@@ -2081,6 +2081,56 @@ test("M9a T6: the window's handoff starts a Plan conversation from Home's record
 	assert.ok(named.ok, JSON.stringify(named));
 	assert.deepEqual([named.session.model, named.session.effort, last(named.session.id).input.model, last(named.session.id).input.effort], ["m1", "high", "m1", "high"]);
 	assert.ok(events.get(id)!.some((e) => e.type === "notice" && e.text === "Planning started with Claude Code · Opus. It shows as a row here."));
+});
+
+test("invariants 1 and 5: a piece's planner starts from the record with its block; it is saved before its fixed message, and one that can't be saved closes and gets none", async (t) => {
+	const { sessions, last, launches, events, store, opened } = setup(t, {}, { saves: true });
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	sessions.send(1, id, "build both of these");
+	const block = "The user ordered these together. You plan piece 1 of 2: Quiet hours. No sounds at night";
+	const saved: ThreadInfo[] = [];
+	const count = launches.length;
+	const result = await sessions.startPiece(id, { choice: { cli: "codex" }, block }, (thread) => {
+		const launch = last(thread.id);
+		assert.deepEqual([launch.sent, opened, store.hasConversation(PROJECT, thread.id)], [[], [], false], "launched, and nothing sent or shown yet");
+		saved.push(thread);
+		store.upsertThread(PROJECT, thread);
+	});
+	assert.ok(result.ok, JSON.stringify(result));
+	const planner = result.session;
+	assert.deepEqual([planner.cli, planner.mode, planner.startedBy, launches.length], ["codex", "plan", id, count + 1]);
+	assert.deepEqual([saved.length, saved[0]!.id, saved[0]!.startedBy, saved[0]!.codexThreadId], [1, planner.id, id, undefined], "until its message is sent there is no conversation of the agent's to resume");
+	assert.equal(last(planner.id).sent.length, 1);
+	assert.match(last(planner.id).sent[0]!, /build both of these/);
+	assert.ok(last(planner.id).sent[0]!.endsWith(`\n\n${block}\n${HANDOFF_END}\n\n\n${PLANNER_FIRST_MESSAGES.piece}`));
+	assert.equal(PLANNER_FIRST_MESSAGES.piece.includes("Quiet hours"), false, "no title in a fixed message");
+	assert.deepEqual(opened, [{ owner: 1, session: planner }]);
+	assert.equal(store.hasConversation(PROJECT, planner.id), true);
+	assert.equal(events.get(id)!.some((e) => e.type === "notice" && /^Planning started/.test(e.text)), false, "the card shows it, not the chat");
+	// The user's start_plan of this message is still theirs: nothing here counted as it.
+	assert.ok((await sessions.planHandoff(undefined, id, {})).ok);
+
+	// The order ended while it started.
+	const shown = opened.length;
+	let closed = "";
+	const refused = await sessions.startPiece(id, { choice: {}, block }, (thread) => {
+		closed = thread.id;
+		throw new Error("That order has already ended.");
+	});
+	assert.deepEqual(refused, { ok: false, error: "That order has already ended." });
+	assert.deepEqual([last(closed).sent, last(closed).closed, sessions.live(closed), opened.length, store.hasConversation(PROJECT, closed)], [[], true, false, shown, false]);
+	assert.equal(store.snapshot(PROJECT).threads.some((x) => x.id === closed), false, "and leaves no thread");
+
+	// One whose start was cut off keeps its place; an open one isn't started twice.
+	const again = await sessions.startPiece(id, { choice: {}, block, planner: closed }, () => {});
+	assert.ok(again.ok);
+	assert.equal(again.session.id, closed);
+	assert.deepEqual(await sessions.startPiece(id, { choice: {}, block, planner: closed }, () => assert.fail("saved twice")), { ok: false, error: "That planner is already open." });
+	assert.deepEqual(await sessions.startPiece(planner.id, { choice: {}, block }, () => assert.fail("saved")), { ok: false, error: "The conversation isn't running." });
+	await sessions.close(1, id);
+	assert.deepEqual(await sessions.startPiece(id, { choice: {}, block }, () => assert.fail("saved")), { ok: false, error: "The conversation isn't running." });
 });
 
 test("M9a T6: start_plan's path is once per user message, counted with the window's click; only a live Home of its own hands off", async (t) => {

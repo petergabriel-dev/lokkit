@@ -20,6 +20,7 @@ import { SPOKE_FILES } from "../../docs/format.ts";
 import { conversationName } from "../renderer/labels.ts";
 import type { Builds, UpdateResult } from "./builds.ts";
 import type { Git } from "./git.ts";
+import { pieceBlock } from "./groups.ts";
 import { conflictNotice, correctionNotice, mergedNotice, startedNotice, type Advanced, type LineStep, type Orders, type SeveralInput } from "./orders.ts";
 import {
 	approveConfirmation, CLI_NAMES, connectionChange, connectorError, discardConfirmation, docsInitConfirmation, CONNECTIONS_STALE, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, missingValues, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, seen as visible, serverViews, setupConfirmation, shownError, shownName, showsEmail, testConfirmation, unnamedChange,
@@ -34,7 +35,7 @@ export interface ActionsOptions {
 	store: Store;
 	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard" | "update" | "upToDate" | "takeBackUpdate"
 		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
-	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "ownerOf" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests" | "orderMessage">;
+	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "ownerOf" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests" | "orderMessage" | "startPiece">;
 	/** ADR-0042: what's in flight, and stopping an order with its notice. */
 	orders: Pick<Orders, "several" | "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "again" | "updating" | "fixing">;
 	/** Docs setup's reads, and its one commit. */
@@ -384,6 +385,22 @@ export class BuildActions {
 			if (repo.branch === null) return { ok: false, error: "The project isn't on a branch, so Lokkit has nothing to start the pieces from. Nothing was recorded; ask the user to check out a branch." };
 			return orders.several(sessionId, input, message.userTurns, repo.branch);
 		});
+	}
+
+	/**
+	 * Starts the planner of one piece of an open order for several (orders.ts chose it), with the project's planner default,
+	 * else the conversation's own agent. Answers why it couldn't.
+	 */
+	async startPiece(project: string, groupId: string, number: number): Promise<string | undefined> {
+		const { store, sessions } = this.#o;
+		const { groups, defaults, orders } = store.snapshot(project);
+		const group = groups?.find((g) => g.id === groupId);
+		const piece = group?.pieces[number - 1];
+		if (!group || !piece) return "That piece is no longer in the order.";
+		const planner = orders?.find((o) => o.id === piece.order)?.planner ?? piece.planner;
+		const started = await sessions.startPiece(group.conversation, { choice: { ...defaults?.planner }, block: pieceBlock(group, number), ...(planner !== undefined ? { planner } : {}) },
+			(thread) => void store.startPiece(project, groupId, number, thread));
+		return started.ok ? undefined : started.error;
 	}
 
 	/**

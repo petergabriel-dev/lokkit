@@ -50,11 +50,13 @@ const KICKS: Kick[] = ["start", "resume", "changes", "dismissed", "update", "cor
 test("invariants 1 and 6: every first message Lokkit sends an agent is fixed text, one per kick", () => {
 	assert.deepEqual(Object.keys(FIRST_MESSAGES), KICKS);
 	// M9a adds Home's handoff.
-	const planner: PlannerKick[] = ["planChange", "handoff"];
+	const planner: PlannerKick[] = ["planChange", "handoff", "piece"];
 	assert.deepEqual(Object.keys(PLANNER_FIRST_MESSAGES), planner);
 	for (const text of [...Object.values(FIRST_MESSAGES), ...Object.values(PLANNER_FIRST_MESSAGES)]) {
 		assert.ok(text.length > 0 && text.length < 500 && !/[\u0000-\u001f]/.test(text), text);
 	}
+	// ADR-0049: a piece's, word for word as the plan has it. Which piece it is comes in the record, as data.
+	assert.equal(PLANNER_FIRST_MESSAGES.piece, "Lokkit started this Plan conversation from the record above, for one piece of the work the user ordered. Plan only that piece. The other pieces are planned and built at the same time, each from the same branch, so don't count on their code. Check the project where you need to, ask the user about anything still open, then save the plan.");
 	// A Build's plan and the user's note reach the agent through get_build, never in the message.
 	for (const text of Object.values(FIRST_MESSAGES)) assert.match(text, /get_build/);
 	// ADR-0048: the two of an update, word for word as the plan has them.

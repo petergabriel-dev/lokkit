@@ -1304,7 +1304,7 @@ test("get_work lists the conversation's open orders for several pieces, each pie
 	assert.equal("groups" in await work(D), false, "another conversation's");
 	const E = "99999999-9999-4999-8999-999999999999";
 	planner(store, project, E);
-	store.startPiece(project, id, 2, E);
+	store.startPiece(project, id, 2, store.snapshot(project).threads.find((x) => x.id === E)!);
 	store.leaveOutPiece(project, id, 3);
 	const build = buildOf(store, project, saved.id);
 	store.holdPiece(project, id, 1, { reason: "The tests failed", question: "Which clock?" });

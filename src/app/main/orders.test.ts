@@ -71,7 +71,14 @@ function fixture(t: TestContext) {
 	const notified: unknown[][] = [];
 	/** Each summary: to whom, its notice and what it was about. As Sessions does, it is recorded first, and starts a turn. */
 	const told: { id: string; notice: string; changed: readonly WorkKey[] }[] = [];
-	const make = () => new Orders({ store, sessions, now: () => clock, notify: (...args) => void notified.push(args) });
+	/** Each piece whose planner Lokkit was asked to start; `begin.with` answers it. None is started without it. */
+	const begun: string[] = [];
+	const begin: { with?: (project: string, group: string, piece: number) => Promise<string | undefined> } = {};
+	const make = () => new Orders({ store, sessions, now: () => clock, notify: (...args) => void notified.push(args), startPiece: async (...args) => {
+		if (!begin.with) return new Promise(() => {});
+		begun.push(`${args[1]}:${args[2]}`);
+		return begin.with(...args);
+	} });
 	orders = make();
 	/** Lokkit restarts: a new Orders on the same store, with nothing in memory and no session live. */
 	const restart = () => {
@@ -98,7 +105,7 @@ function fixture(t: TestContext) {
 	const finish = (id: string) => {
 		for (const [i, task] of store.tracker(project, id).tasks.entries()) store.tick(project, id, task.id, String(i + 1).repeat(40));
 	};
-	return { project, store, orders, say, marked, notices, live, status, wakes, notified, draft, read, refused, open, later, restart, build, finish, told };
+	return { project, store, orders, say, marked, notices, live, status, wakes, notified, draft, read, refused, open, later, restart, build, finish, told, begun, begin };
 }
 
 test("Orders T7: an immediate build order on the conversation's one draft is recorded, marks the message, and posts its notice", (t) => {
@@ -1197,8 +1204,7 @@ test("several: a piece of an order for plans only is left out by its planner; Di
 	const plans = orders.several(H, { ...three, what: "plan" }, 1, "main");
 	assert.ok(plans.ok);
 	const P3 = "44444444-4444-4444-8444-444444444443";
-	store.upsertThread(project, thread(P3, { mode: "plan", startedBy: H }));
-	store.startPiece(project, plans.group.id, 1, P3);
+	store.startPiece(project, plans.group.id, 1, thread(P3, { mode: "plan", startedBy: H }));
 	assert.ok(orders.endSeveral(project, H, { planner: P3, why: "user", reason: "x" })!.ok);
 	assert.equal(store.snapshot(project).groups![0]!.pieces[0]!.dropped, true);
 
@@ -1210,4 +1216,83 @@ test("several: a piece of an order for plans only is left out by its planner; Di
 	const count = notices.length;
 	store.discardBuild(project, made.id);
 	assert.deepEqual(notices.slice(count), [{ id: H, text: "“Login” is left out of the order. The others go on." }]);
+});
+
+/** Lets what Lokkit started behind the test go on. */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("pieces: two looks at once start one planner each, at most three; one that can't start is held with the reason, and the next takes its place", async (t) => {
+	const { project, store, orders, say, live, status, notices, begun, begin } = fixture(t);
+	const waiting: ((failed?: string) => void)[] = [];
+	begin.with = () => new Promise((resolve) => waiting.push(resolve));
+	live.add(H);
+	status.set(H, "working");
+	say(H);
+	const taken = orders.several(H, { ...three, pieces: ["A", "B", "C", "D", "E"].map(fresh) }, 1, "main");
+	assert.ok(taken.ok);
+	const id = taken.group.id;
+	orders.look(project);
+	orders.look(project);
+	assert.deepEqual(begun, [1, 2, 3].map((n) => `${id}:${n}`));
+	const planner = (n: number) => `44444444-4444-4444-8444-4444444444${n}0`;
+	store.startPiece(project, id, 1, thread(planner(1), { mode: "plan", startedBy: H }));
+	live.add(planner(1));
+	waiting[0]!();
+	waiting[1]!("Codex isn't installed.\nInstall it");
+	await settle();
+	assert.deepEqual(store.snapshot(project).groups![0]!.pieces[1]!.hold!.reason, "Codex isn't installed. Install it");
+	assert.equal(notices.at(-1)!.text, "“B” can't go on: Codex isn't installed. Install it.");
+	assert.deepEqual(begun.slice(3), [`${id}:4`]);
+	// Left out while it starts: no hold, and the last piece starts.
+	assert.ok(orders.endSeveral(project, H, { group: id, piece: 3, why: "user", reason: "x" })!.ok);
+	const count = notices.length;
+	waiting[2]!("The piece was left out");
+	await settle();
+	assert.deepEqual(begun.slice(4), [`${id}:5`]);
+	assert.equal(notices.length, count);
+});
+
+test("pieces: a closed conversation starts none and holds none, opening it goes on, and a restart starts only what never got its message", async (t) => {
+	const { project, store, orders, say, live, status, begun, begin, restart } = fixture(t);
+	const waiting: ((failed?: string) => void)[] = [];
+	begin.with = () => new Promise((resolve) => waiting.push(resolve));
+	say(H);
+	const taken = orders.several(H, { ...three, pieces: ["A", "B"].map(fresh) }, 1, "main");
+	assert.ok(taken.ok);
+	const id = taken.group.id;
+	assert.deepEqual(begun, [], "closed");
+	live.add(H);
+	status.set(H, "working");
+	orders.idle(project, H, "home");
+	assert.deepEqual(begun, [`${id}:1`, `${id}:2`]);
+	// The window closes while both start: neither is held.
+	live.clear();
+	for (const end of waiting) end("The window was reloaded.");
+	await settle();
+	assert.ok(store.snapshot(project).groups![0]!.pieces.every((p) => p.hold === undefined));
+	assert.equal(begun.length, 2);
+	// Lokkit ends: A's planner was saved but never got its message, B's did.
+	const [a, b] = ["44444444-4444-4444-8444-444444444461", "44444444-4444-4444-8444-444444444462"];
+	store.startPiece(project, id, 1, thread(a, { mode: "plan", startedBy: H }));
+	store.startPiece(project, id, 2, thread(b, { mode: "plan", startedBy: H }));
+	store.appendConversation(project, b, { type: "notice", id: "n", level: "info", text: "Started" });
+	const now = restart();
+	now.look(project);
+	assert.equal(begun.length, 2, "nothing starts until the conversation is opened");
+	live.add(H);
+	status.set(H, "working");
+	now.idle(project, H, "home");
+	assert.deepEqual(begun.slice(2), [`${id}:1`]);
+});
+
+test("pieces: one that can't start or be held isn't tried again and again", async (t) => {
+	const { project, store, orders, say, live, status, begun, begin } = fixture(t);
+	begin.with = async () => "Lokkit can't save";
+	store.holdPiece = () => { throw new Error("disk full"); };
+	live.add(H);
+	status.set(H, "working");
+	say(H);
+	assert.ok(orders.several(H, { ...three, pieces: ["A", "B"].map(fresh) }, 1, "main").ok);
+	for (let i = 0; i < 5; i++) await settle();
+	assert.equal(begun.length, 2);
 });

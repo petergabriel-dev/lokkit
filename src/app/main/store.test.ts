@@ -2909,30 +2909,32 @@ test("takeGroup records the group and the orders of existing work in one write; 
 });
 
 test("startPiece saves the planner and its order in one write, and a start that never got through is replaced", (t) => {
-	const { store, project, piece, group, now, orderOf, only, refused, build } = grouping(t);
+	const { store, project, piece, group, now, orderOf, only, refused, build, changes } = grouping(t);
 	const { id } = group({ pieces: [piece(1), piece(2), piece(3, { planner: P })] });
-	const planners = [A, B].map((x) => (store.upsertThread(project, thread(x, { mode: "plan", startedBy: H })), x));
-	refused(() => store.startPiece(project, id, 1, H), /no such planner/);
-	refused(() => store.startPiece(project, id, 4, A), /no piece 4/);
-	refused(() => store.startPiece(project, id, 0, A), /no piece 0/);
-	refused(() => store.startPiece(project, "g-000000000000", 1, A), /no longer kept/);
-	store.startPiece(project, id, 1, A);
+	const by = (x: string) => thread(x, { mode: "plan", startedBy: H });
+	refused(() => store.startPiece(project, id, 1, thread(A, { mode: "plan" })), /isn't a planner of this order's conversation/);
+	refused(() => store.startPiece(project, id, 1, thread(A, { mode: "discuss", startedBy: H })), /isn't a planner of this order's conversation/);
+	refused(() => store.startPiece(project, id, 4, by(A)), /no piece 4/);
+	refused(() => store.startPiece(project, id, 0, by(A)), /no piece 0/);
+	refused(() => store.startPiece(project, "g-000000000000", 1, by(A)), /no longer kept/);
+	const writes = changes.length;
+	store.startPiece(project, id, 1, by(A));
+	assert.equal(changes.length, writes + 1, "its thread, the piece and its order in one write");
+	assert.ok(store.snapshot(project).threads.some((x) => x.id === A && x.startedBy === H));
 	const first = orderOf(id, 1);
 	assert.deepEqual([now(id).pieces[0]!.planner, first.planner, first.group, first.build, first.merge, first.state], [A, A, id, true, true, "open"]);
-	only(id, 1, () => store.startPiece(project, id, 1, planners[1]!));
+	only(id, 1, () => store.startPiece(project, id, 1, by(B)));
 	assert.deepEqual([now(id).pieces[0]!.planner, orderOf(id, 1)], [B, { ...first, planner: B }], "the same order, the new planner");
 	assert.equal(store.snapshot(project).orders!.filter((o) => o.group === id).length, 2);
 	// P's draft became a Build: its piece starts no planner.
 	build(0);
-	refused(() => store.startPiece(project, id, 3, A), /already has a plan/);
+	refused(() => store.startPiece(project, id, 3, by(A)), /already has a plan/);
 });
 
 test("a group for plans only has no orders, and is done when each planner saved its plan", (t) => {
 	const { store, project, piece, group, now, changes } = grouping(t);
 	const { id } = group({ build: false, merge: false, pieces: [piece(1), piece(2)] });
-	for (const x of [A, B]) store.upsertThread(project, thread(x, { mode: "plan", startedBy: H }));
-	store.startPiece(project, id, 1, A);
-	store.startPiece(project, id, 2, B);
+	for (const [i, x] of [A, B].entries()) store.startPiece(project, id, i + 1, thread(x, { mode: "plan", startedBy: H }));
 	assert.equal(store.snapshot(project).orders, undefined);
 	const first = store.savePlan(project, A, plan("one")).plan;
 	assert.deepEqual([now(id).state, now(id).pieces.map((p) => p.plan)], ["open", [first.id, undefined]]);
@@ -3038,7 +3040,7 @@ test("Discard leaves the piece out and cancels its order; the write that finishe
 	only(id, 1, () => store.discardBuild(project, first.id));
 	const dropped = now(id).pieces[0]!;
 	assert.deepEqual([dropped.dropped, dropped.hold, orderOf(id, 1).state, orderOf(id, 1).endedAt, orderOf(id, 1).reason], [true, undefined, "canceled", NOW, undefined]);
-	for (const step of [() => store.holdPiece(project, id, 1, { reason: "x" }), () => store.startPiece(project, id, 1, A), () => store.leaveOutPiece(project, id, 1)]) refused(step, /left out/);
+	for (const step of [() => store.holdPiece(project, id, 1, { reason: "x" }), () => store.startPiece(project, id, 1, thread(A, { mode: "plan", startedBy: H })), () => store.leaveOutPiece(project, id, 1)]) refused(step, /left out/);
 	const plan1 = orderOf(id, 1).plan;
 	assert.equal(take({ plan: plan1 }).state, "open", "its plan is free for another order");
 	finish(second.id);

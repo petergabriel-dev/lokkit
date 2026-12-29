@@ -1146,6 +1146,12 @@ export class Store {
 	upsertThread(project: string, record: ThreadRecord): ThreadRecord {
 		requireId(record.id, "thread");
 		const state = this.#read(project);
+		const merged = this.#putThread(state, record);
+		this.#write(project, state);
+		return merged;
+	}
+
+	#putThread(state: ProjectState, record: ThreadRecord): ThreadRecord {
 		const index = state.threads.findIndex((t) => t.id === record.id);
 		// A Build thread is made by createBuild only, and stays its Build's.
 		const before = state.threads[index];
@@ -1168,7 +1174,6 @@ export class Store {
 			state.threads.push(merged);
 		}
 		else state.threads[index] = merged;
-		this.#write(project, state);
 		return merged;
 	}
 
@@ -1761,13 +1766,14 @@ export class Store {
 	}
 
 	/**
-	 * The planner Lokkit started for a piece, with the piece's order, saved before its first message goes out. A piece whose
-	 * planner never got that far gets the new one in its place.
+	 * The planner Lokkit started for a piece: its thread, and the piece's order, saved together before its first message goes
+	 * out. A piece whose planner never got that far takes this one in its place.
 	 */
-	startPiece(project: string, groupId: string, number: number, planner: string): GroupRecord {
+	startPiece(project: string, groupId: string, number: number, thread: ThreadRecord): GroupRecord {
 		return this.#piece(project, groupId, number, ({ group, piece, order, state }) => {
 			if (piece.plan !== undefined || (order && (order.plan !== undefined || order.buildId !== undefined))) throw new StoreError("That piece already has a plan.");
-			if (!state.threads.some((t) => t.id === planner && t.mode === "plan")) throw new StoreError("There's no such planner in this project.");
+			if (thread.mode !== "plan" || thread.startedBy !== group.conversation) throw new StoreError("That isn't a planner of this order's conversation.");
+			const planner = this.#putThread(state, thread).id;
 			piece.planner = planner;
 			if (order) order.planner = planner;
 			else if (group.build) piece.order = this.#addOrder(state, { conversation: group.conversation, said: group.said, group: group.id, build: true, merge: group.merge, planner }, this.#now()).id;

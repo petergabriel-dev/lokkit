@@ -23,7 +23,7 @@ export type Mode = StartMode | "build";
 export type Form = "start" | "resume";
 /** Why a Build session is being launched; picks its first message. */
 export type Kick = "start" | "resume" | "changes" | "dismissed" | "update" | "correction";
-export type PlannerKick = "planChange" | "handoff";
+export type PlannerKick = "planChange" | "handoff" | "piece";
 
 export const CLIS: readonly Cli[] = ["claude", "codex"];
 export const START_MODES: readonly StartMode[] = ["plan", "home"];
@@ -46,6 +46,8 @@ export const PLANNER_FIRST_MESSAGES: Readonly<Record<PlannerKick, string>> = {
 	planChange: "A Build proposes a change to your plan. Call Lokkit's get_plan tool to read it.",
 	// M9a: Home's handoff. The record of Home's conversation comes before this message, as for any handoff.
 	handoff: "Lokkit started this Plan conversation from the record above: the user's Home conversation, which reached a shared understanding of the work and handed it to you. Plan that work. Check the project where you need to, ask the user about anything still open, then save the plan.",
+	// ADR-0049: one piece of an order for several. Which one is in the record, as data.
+	piece: "Lokkit started this Plan conversation from the record above, for one piece of the work the user ordered. Plan only that piece. The other pieces are planned and built at the same time, each from the same branch, so don't count on their code. Check the project where you need to, ask the user about anything still open, then save the plan.",
 };
 // M9c (ADR-0030): Lokkit's one message to Home when the user comes back and the project's work changed.
 // Fixed text only: the work itself reaches Home through get_work, marked as partly agent-written.
