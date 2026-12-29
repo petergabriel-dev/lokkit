@@ -778,9 +778,9 @@ test("M10b T7: the Reply box: its label, a textarea, Send to planner or Send to 
 	assert.match(planner, /disabled="">Send to planner/, "blank: Send is disabled");
 	assert.deepEqual(buttons(render(work.ReplyBox, { kind: "Build", title: "T", onSend: asyncNoop, onClose: noop })), ["Send to Build", "Cancel"]);
 	const source = readFileSync(new URL("./Work.tsx", import.meta.url), "utf8");
-	assert.ok(source.includes('{sending ? "Sending…" : kind === "Planner" ? "Send to planner" : "Send to Build"}'));
+	assert.ok(source.includes('{sending ? "Sending…" : kind === "Piece" ? "Send" : kind === "Planner" ? "Send to planner" : "Send to Build"}'));
 	assert.ok(source.includes("aria-busy={sending || undefined}"));
-	assert.ok(source.includes("if (refused === undefined) onClose();\n\t\telse setError(refused);"), "the text stays on failure; the box closes on success");
+	assert.ok(source.includes("if (refused === undefined) onClose(true);\n\t\telse setError(refused);"), "the text stays on failure; the box closes on success");
 	assert.ok(source.includes('{problem && <p id={`${id}-error`} className="error" role="alert">{problem}</p>}'));
 	assert.ok(source.includes('if (event.key !== "Escape" || sending) return;'), "Esc is Cancel");
 	assert.ok(source.includes("requestAnimationFrame(() => replyButton.current?.focus());"), "focus returns to Reply");

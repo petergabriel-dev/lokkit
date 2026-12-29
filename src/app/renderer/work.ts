@@ -32,6 +32,8 @@ export type WorkerItem = ({
 		kind: "build"; key: string; build: string; thread: string; title: string; state: BuildState; done: number; total: number;
 		/** A waiting revision's plan id, for Open plan. */
 		revision?: string;
+		/** Why it needs the user, or proposes a plan change, in its own words. */
+		reason?: string;
 		attention: string;
 	}
 	| {
@@ -242,6 +244,7 @@ function buildItem(build: BuildView, plans: readonly PlanRecord[], orders: Order
 	const state = buildState(build, build.live ?? false);
 	const revision = build.planChange?.revision;
 	const waiting = revision !== undefined && plans.some((p) => p.id === revision && p.status === "draft") ? revision : undefined;
+	const reason = state === "plan change" ? build.planChange!.reason : state === "needs you" ? build.needsUser!.reason : undefined;
 	const order = workOrder(orders, (o) => o.buildId === build.id);
 	// A Build that finishes under an order to merge it asks nothing: the order merges it, also while Lokkit has its session
 	// closed to bring it up to date (ADR-0048).
@@ -253,7 +256,7 @@ function buildItem(build: BuildView, plans: readonly PlanRecord[], orders: Order
 	return {
 		kind: "build", key: `build:${build.id}`, build: build.id, thread: build.thread,
 		title: plans.find((p) => p.id === build.plan)?.title ?? "Untitled plan",
-		state, done: build.done, total: build.total, ...(waiting ? { revision: waiting } : {}), ...(order ? { order } : {}), attention,
+		state, done: build.done, total: build.total, ...(waiting ? { revision: waiting } : {}), ...(reason !== undefined ? { reason } : {}), ...(order ? { order } : {}), attention,
 	};
 }
 

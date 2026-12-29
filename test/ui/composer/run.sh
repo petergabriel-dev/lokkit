@@ -33,7 +33,7 @@ matrix() {
 if [ -n "${NESTED:-}" ]; then playwright-cli -s="$session" open "about:blank" --config "$here/nested.json" >/dev/null
 else playwright-cli -s="$session" open "about:blank" >/dev/null; fi
 failed=0
-for run in "held|#held" "own|" "lists|" "working|?status=working" "snippets|" "slow|?slow" "edit|?edit" "sessions|?app" "offers|?app" "following|?app" "commands|?app" "foot|?app" "open|?app&open=saved" "plan|?app" "orders|?app"; do
+for run in "held|#held" "own|" "lists|" "working|?status=working" "snippets|" "slow|?slow" "edit|?edit" "sessions|?app" "offers|?app" "following|?app" "commands|?app" "foot|?app" "open|?app&open=saved" "plan|?app" "orders|?app" "groups|?app"; do
 	name=${run%%|*}
 	matrix "$name" "${run#*|}"
 done

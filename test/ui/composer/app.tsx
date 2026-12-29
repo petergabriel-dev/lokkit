@@ -13,10 +13,12 @@
 // ("ok,ok" without it); window.lk.usage is what the next read finds.
 // Orders: window.lk.orders(phase, extra) gives the header conversation a finished Build, a Build request and its closed
 // planner, each with an order in that phase (OrderLine.md's table), and sends them; extra changes each order.
+// Groups: window.lk.groups(views, builds) sends the header conversation's open orders for several (GroupCard.md), with a
+// saved planner or a Build behind each piece that names one; builds changes a Build by its id.
 import { snippetsApi } from "./store.ts";
 import type { AppSetting, AppSettingsView, ConnectorsResult, McpServerRow, McpServerView, ServerInput, AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
 import type { RecentProjects } from "../../../src/app/main/opening.ts";
-import type { ChatEvent, OpenProjectResult, OrderPhase, OrderView, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
+import type { ChatEvent, GroupView, OpenProjectResult, OrderPhase, OrderView, PieceView, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
 import type { SectionDiff } from "../../../src/app/main/plans.ts";
 import type { LokkitApi } from "../../../src/app/preload/preload.ts";
 import { useEffect, useState } from "react";
@@ -336,6 +338,24 @@ function fixture() {
 			];
 			lk.push();
 		},
+		groups: (views: (Partial<Omit<GroupView, "pieces">> & { pieces: Partial<PieceView>[] })[], builds: Record<string, object> = {}) => {
+			state.groups = views.map((view, i) => ({ id: `g-${String(i + 1).padStart(12, "0")}`, conversation: "Fix the header", conversationId: HEADER, said: "Build these three and merge each one when it's ready", build: true, merge: true, branch: "main", ...view,
+				pieces: view.pieces.map((piece, n) => ({ number: n + 1, title: `Piece ${n + 1}`, state: "place" as const, ...piece })) }));
+			state.builds = [];
+			state.plans = [];
+			state.threads = state.threads.filter((t) => !t.id.startsWith("123e4567-e89b-42d3-a456-4266141750"));
+			for (const { planner, buildId, title, done = 0, total = 6, state: now } of state.groups.flatMap((g) => g.pieces)) {
+				if (planner && !state.threads.some((t) => t.id === planner)) {
+					state.threads.push({ id: planner, cli: "claude", mode: "plan", title, createdAt: at(3), lastActiveAt: at(20), claudeSessionId: planner, startedBy: HEADER });
+					logs[planner] = [{ type: "user", id: "u1", text: `Plan ${title}` }];
+				}
+				if (!buildId) continue;
+				const plan = `p-${buildId.slice(2)}`;
+				state.plans.push({ id: plan, thread: planner ?? `th-${plan}`, conversation: HEADER, title, status: "active", sha256: "x", bytes: 1, taskCount: total, createdAt: at(5) });
+				state.builds.push({ id: buildId, plan, thread: `th-${buildId}`, cli: "claude", status: now === "done" ? "merged" : now === "out" ? "discarded" : "active", baseBranch: "main", branch: `lokkit/${buildId}`, done, total, ticks: [], ready: done === total, live: now === "building", conversation: HEADER, ...builds[buildId] });
+			}
+			lk.push();
+		},
 	};
 	/** A server's switch, saved: every tab is told, this one too. */
 	const putOn = (key: string, name: string, scope: string) => {
@@ -456,11 +476,22 @@ function fixture() {
 		// Orders: Cancel order takes the order out of the state and sends it, as main does.
 		cancelOrder: (id: string) => {
 			state.orders = (state.orders ?? []).filter((o) => o.id !== id);
+			state.groups = (state.groups ?? []).filter((g) => g.id !== id);
 			lk.push();
 			return { ok: true };
 		},
+		// Groups: an answered or retried piece goes back to the conversation's check, and a retried folder is ready.
+		answerPiece: (id: string, number: number) => pieceGoesOn(id, number),
+		retryGroup: (id: string, number?: number) => pieceGoesOn(id, number),
 		diffPlan: (id: string) => (id in diffs ? { ok: true, plan: structuredClone(plan(id)), base: structuredClone(plan(plan(id)!.basedOn!)), sections: diffs[id] } : { ok: false, error: `The fixture has no changes for ${id}.` }),
 	};
+	function pieceGoesOn(id: string, number?: number) {
+		const group = state.groups!.find((g) => g.id === id)!;
+		if (number === undefined) delete group.folder;
+		else group.pieces = group.pieces.map((p) => (p.number === number ? { number, title: p.title, state: "check", ...(p.buildId ? { buildId: p.buildId } : {}), ...(p.planner ? { planner: p.planner } : {}) } : p));
+		lk.push();
+		return { ok: true };
+	}
 	const events: Record<string, string> = { onMenuCommand: "menu", onEvent: "event", onOpened: "opened", onAuthLine: "auth", onExit: "exit", onState: "state", onSettings: "settings" };
 	const lokkit = new Proxy({}, {
 		get: (_, name: string) => {

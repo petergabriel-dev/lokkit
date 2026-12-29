@@ -399,6 +399,8 @@ interface Props extends PlanChangeActions {
 	onCheckSignIn(cli: Cli): void;
 	/** M9b: Home's work rows; drawn only in a Home session's transcript. */
 	work?: TranscriptWork;
+	/** The cards of its open orders for several features, between the transcript and the message box (GroupCard.md). */
+	groups?: ReactNode;
 	/** M10a: a conversation's name, first in its header (plain text, at most 60 characters). */
 	name?: string;
 	/** M10a: a conversation that holds or waits for the project's checkout: the chip after the limits. */
@@ -421,7 +423,7 @@ export function headerName(name: string): string {
 export function SessionPanel({ checking,
 	session, label: name, active, rows, hidden, questionErrors, sendError, onEdited, onSend, onStop, onAnswer, onEmail, onConnections, onOpenConnections, onSignInServer, onSetModel, build,
 	savedModels, connected, missing, resume, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers, plans,
-	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, objects, actions, snippets, commands, onSaveSnippet, onField, drop, inWindow = false, ...planActions
+	login, onSignIn, onCheckSignIn, work, groups, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, objects, actions, snippets, commands, onSaveSnippet, onField, drop, inWindow = false, ...planActions
 }: Props) {
 	const composer = useRef<FieldHandle>(null);
 	// M11c: the handle goes to App too, so the File menu's Save as Snippet… reads this Composer's text.
@@ -522,6 +524,7 @@ export function SessionPanel({ checking,
 							onAction: (cardId, action) => onProposal(session.key, cardId, action), onDismiss: (cardId) => onDismissProposal(session.key, cardId),
 						} : undefined} {...(session.mode === "home" && work ? { work } : {})} {...(session.mode === "home" && offers ? { offers } : {})} {...(plans ? { plans } : {})} />
 					{inWindow && quietLine}
+					{groups}
 					<Composer agent={label} status={chatStatus} error={sendError} {...(onEdited ? { onEdited: () => onEdited(session.key) } : {})} fieldRef={field}
 						ended={{ line: session.mode === "plan" ? "This planner has ended." : "This conversation has ended.", ...(resume && !build && !inWindow ? { resume } : {}) }}
 						{...(inWindow ? { stopName: "Stop this turn", placeholder: build ? "Message the Build" : "Message the planner" } : {})}
@@ -585,6 +588,8 @@ interface PastProps {
 	log?: readonly ChatEvent[] | null;
 	/** M10b: its workers' live rows, placed in its transcript as in a live conversation. */
 	work?: TranscriptWork;
+	/** Its open orders for several features, as in a live conversation. */
+	groups?: ReactNode;
 	plansShown?: boolean;
 	onTogglePlans?(): void;
 	/** M10c: the project's commit offers: an ended conversation's offer is still committed from its card. */
@@ -598,7 +603,7 @@ interface PastProps {
  * M10b: the centre for an ended conversation (workers open in the WorkerModal): its header, its saved transcript read-only with its workers' live rows,
  * and a bar at the end: "This conversation has ended." with Resume.
  */
-export function PastThreadPanel({ thread, label: name, busy, error, onResume, log, work, plansShown, onTogglePlans, offers, plans, thumbs }: PastProps) {
+export function PastThreadPanel({ thread, label: name, busy, error, onResume, log, work, groups, plansShown, onTogglePlans, offers, plans, thumbs }: PastProps) {
 	const chat = useMemo(() => (log ? savedChat(log) : undefined), [log]);
 	return (
 		<main className="panel" data-mode="home" aria-label={name}>
@@ -614,6 +619,7 @@ export function PastThreadPanel({ thread, label: name, busy, error, onResume, lo
 			) : (
 				<p className="muted past-message">{log === null ? "Lokkit has no saved record of this conversation." : "Loading the conversation…"}</p>
 			)}
+			{groups}
 			<div className="past-bar">
 				<p className="muted">This conversation has ended.</p>
 				{thread.resumable && (

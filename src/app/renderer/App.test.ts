@@ -718,7 +718,7 @@ test("M10b T11: F6 and ⇧F6 do nothing while the WorkerModal is open", () => {
 });
 
 test("M10b T11: Reply sends to a running worker's own session, else resumes it with the text as its first message; the row reads answered; a failure keeps the text", () => {
-	const reply = app.slice(app.indexOf("const replyTo = async (item: WorkerItem, text: string)"), app.indexOf("// Drawn once per change"));
+	const reply = app.slice(app.indexOf("const replyTo = async (item: WorkerItem, text: string)"), app.indexOf("/** What a worker's own question needs"));
 	assert.ok(reply.includes("sentResult(await window.lokkit.send(id, text), \"Lokkit couldn't send your reply: the session isn't running.\");"));
 	assert.ok(reply.includes("if (!sent.ok) return sent.error;"));
 	assert.ok(reply.includes("const result = await window.lokkit.resumeThread(id, text);"));
@@ -778,8 +778,8 @@ test("M9b T8 (M10b): a conversation's rows: answers reach the planner's own sess
 	assert.doesNotMatch(effect, /window\.lokkit|send\(|addEvent|appendConversation/, "UI only");
 	// An answer from Home is the planner's own: the same answer() as its thread, by the planner's session id;
 	// a refusal shows under the mirror from the planner's own errors.
-	assert.ok(app.includes("onAnswer={(session, questionId, answers) => void answer(session, questionId, answers).then((ok) => ok && markAnswered(item))}"));
-	assert.ok(app.includes("questionErrors={item.kind === \"planner\" && item.session ? questionErrors[item.session] : undefined}"));
+	assert.ok(app.includes("onAnswer: (session, questionId, answers) => void answer(session, questionId, answers).then((ok) => ok && markAnswered(item)),"));
+	assert.ok(app.includes("questionErrors: item.kind === \"planner\" && item.session ? questionErrors[item.session] : undefined,"));
 	// Answered in the planner's chat: its card reads answered, and the mirror's question is no longer pending.
 	const { answerQuestion } = await import("./chat.ts");
 	const { workItems } = await import("./work.ts");
@@ -796,7 +796,7 @@ test("M9b T8 (M10b): a conversation's rows: answers reach the planner's own sess
 	assert.ok(app.includes("async function approveBuild(planId: string, choice: BuildChoice, select = true) {"));
 	assert.ok(app.includes("if (result.session.ok) addSession(result.session.session, select, false);"));
 	assert.ok(app.includes("approveError={item.kind === \"approve\" && approveError?.plan === item.plan ? approveError.text : undefined}"), "a refusal shows under its own card");
-	assert.ok(app.includes("onOpen={openWork} onReply={replyTo}"));
+	assert.ok(app.includes("onOpen: openWork, onReply: replyTo,"));
 	// The render callback changes only with what a row shows (and what's answered), so a conversation's delta re-renders none.
 	assert.ok(app.includes("), [connected, state.models, state.buildCap, state.orders, approving, approveError, questionErrors, answered]);"));
 	// Hooks before the window's early return.

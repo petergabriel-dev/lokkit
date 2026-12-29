@@ -25,7 +25,8 @@ import {
 	gatherWork, needsCount, needsYou, NO_WORK, othersNeedingYou, placeWork, plansNeedingYou, pruneAnswered, returnAction, savedLabel, tabReport, withCards, workAnnouncement, workByConversation, workerOf, workItems,
 	isAnswered as isAnsweredIn, type Answered, type WorkerItem, type WorkerTab, type WorkItem, type WorkPlacement,
 } from "./work.ts";
-import { WorkRow, workStateWords } from "./Work.tsx";
+import { FOLD_HEIGHT, GroupCard } from "./GroupCard.tsx";
+import { WorkRow, workStateWords, type WorkAsksProps } from "./Work.tsx";
 import { BuildActions, buildEndedLine, BuildResume, BuildTasksTab, PlannerActions, PlannerEnded, PlannerNotes, PlannerPlan, SavedLog, shownPlan, WorkerModal, workerTab, type WaitingItem, type WorkerDetails } from "./WorkerModal.tsx";
 import { isResumable, threadRows } from "./rows.ts";
 
@@ -1311,6 +1312,9 @@ export function App() {
 	const needs = useMemo(() => Object.fromEntries(Object.entries(allWork).map(([c, list]) => [c, needsCount(list, answered)])), [allWork, answered]);
 	// The same items, as plans: so Plans and notes and the conversations' counts can't disagree.
 	const needingPlans = useMemo(() => plansNeedingYou(allWork, answered, state), [allWork, answered, state]);
+	// Which group cards are folded, by group: a card stays as it first was, or as the user left it, while Lokkit runs.
+	const folds = useRef(new Map<string, boolean>());
+	const [, setFolded] = useState(0);
 	const markAnswered = (item: WorkItem) => setAnswered((all) => new Map(all).set(item.key, item.attention));
 
 	// M10b: saved logs (thread:log), read again each time one comes into view: the selected ended conversation, and
@@ -1372,11 +1376,13 @@ export function App() {
 		setWorkerErrors(({ [worker]: _was, ...rest }) => (refused === undefined ? rest : { ...rest, [worker]: refused }));
 	});
 
-	/** Orders: Cancel order, at once and with no confirmation; resolves to Lokkit's refusal, or nothing. */
-	const cancelOrder = async (id: string): Promise<string | undefined> => {
-		const result = await window.lokkit.cancelOrder(id);
+	/** Orders: a request's refusal in Lokkit's words, or nothing. */
+	const refusalOf = async (request: Promise<{ ok: true } | { ok: false; error: string }>): Promise<string | undefined> => {
+		const result = await request;
 		return result.ok ? undefined : result.error;
 	};
+	/** Orders: Cancel order, at once and with no confirmation: a single order by its id, or a whole order for several by its group's. */
+	const cancelOrder = (id: string): Promise<string | undefined> => refusalOf(window.lokkit.cancelOrder(id));
 	/** Orders: Open conversation closes the worker window, selects that conversation, and resumes it if it isn't live. */
 	const openConversation = (id: string) => {
 		setModal(undefined);
@@ -1451,21 +1457,25 @@ export function App() {
 		setSaid("Reply sent");
 		return undefined;
 	};
-	// Drawn once per change of what a row shows; its handlers read the latest state through refs and setters.
+	/** What a worker's own question needs, on its row and on its piece of the group's card. Its handlers read the latest state through refs and setters. */
+	const asksOf = (item: WorkerItem): Omit<WorkAsksProps, "item"> => ({
+		questionErrors: item.kind === "planner" && item.session ? questionErrors[item.session] : undefined,
+		onOpen: openWork, onReply: replyTo,
+		onApproveRevision: (buildId, planId) => {
+			const build = current.current.state.builds.find((b) => b.id === buildId);
+			return build ? approveRevision(build, planId) : undefined;
+		},
+		onDismiss: (buildId) => {
+			const build = current.current.state.builds.find((b) => b.id === buildId);
+			return build ? dismissPlanChange(build) : undefined;
+		},
+		onAnswer: (session, questionId, answers) => void answer(session, questionId, answers).then((ok) => ok && markAnswered(item)),
+	});
+	// Drawn once per change of what a row shows.
 	const renderWork = useCallback((item: WorkerItem) => (
 		<WorkRow item={item} answered={isAnsweredIn(item, answered)} connected={connected} models={state.models} approving={approving} buildCap={state.buildCap}
 			approveError={item.kind === "approve" && approveError?.plan === item.plan ? approveError.text : undefined}
-			questionErrors={item.kind === "planner" && item.session ? questionErrors[item.session] : undefined}
-			onOpen={openWork} onReply={replyTo}
-			onApproveRevision={(buildId, planId) => {
-				const build = current.current.state.builds.find((b) => b.id === buildId);
-				return build ? approveRevision(build, planId) : undefined;
-			}}
-			onDismiss={(buildId) => {
-				const build = current.current.state.builds.find((b) => b.id === buildId);
-				return build ? dismissPlanChange(build) : undefined;
-			}}
-			onAnswer={(session, questionId, answers) => void answer(session, questionId, answers).then((ok) => ok && markAnswered(item))}
+			{...asksOf(item)}
 			onApprove={(planId, choice) => void approveBuild(planId, choice, false)}
 			{...(orderFor(state.orders ?? [], item) ? { order: orderFor(state.orders ?? [], item)! } : {})} onCancelOrder={cancelOrder} onOpenConversation={openConversation} />
 	), [connected, state.models, state.buildCap, state.orders, approving, approveError, questionErrors, answered]);
@@ -1527,6 +1537,35 @@ export function App() {
 		...(hosted.placement.heading !== undefined ? { heading: hosted.placement.heading } : {}), ...(hosted.gathered !== undefined ? { gathered: hosted.gathered } : {}),
 	};
 
+	// The cards of a conversation's open orders for several features, oldest first (GroupCard.md).
+	const groupsOf = (id: string, key: string): ReactNode => {
+		const own = (state.groups ?? []).filter((g) => g.conversationId === id);
+		if (!own.length) return undefined;
+		const pieces = (allWork[id] ?? []).filter((item) => item.kind === "piece");
+		return (
+			<div className="group-stack">
+				{own.map((group, i) => {
+					// Decided once, as it appears: only the newest starts open, and none in a low window. The user's pick stays.
+					if (!folds.current.has(group.id)) folds.current.set(group.id, i < own.length - 1 || window.innerHeight <= FOLD_HEIGHT);
+					return (
+						<GroupCard key={group.id} group={group} items={pieces.filter((p) => p.group === group.id)} folded={folds.current.get(group.id)!}
+							onFold={(folded) => {
+								folds.current.set(group.id, folded);
+								setFolded((n) => n + 1);
+							}}
+							onOpen={openWork} asks={asksOf} onAnswer={(piece, answer) => refusalOf(window.lokkit.answerPiece(group.id, piece, answer))}
+							onRetry={(piece) => refusalOf(window.lokkit.retryGroup(group.id, piece))} onCancel={() => cancelOrder(group.id)}
+							onGone={() => {
+								const resume = document.querySelector<HTMLElement>(".centre > .panel:not([hidden]) :is(.past-bar, .chat-composer-ended) .button");
+								if (resume) resume.focus();
+								else fields.current.get(key)?.focus();
+							}} />
+					);
+				})}
+			</div>
+		);
+	};
+
 	/** M10b: the other agent, when it's signed in: what "Switch to <other agent>" offers. */
 	const otherAgent = (cli: Cli): { other?: { cli: Cli; label: string } } => {
 		const other: Cli = cli === "claude" ? "codex" : "claude";
@@ -1579,7 +1618,7 @@ export function App() {
 				onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}
 				build={build}
 				login={logins[session.cli]} checking={checking} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
-				{...(build ? planActions(build) : {})} {...(homeWork && session.key === host?.key ? { work: homeWork } : {})}
+				{...(build ? planActions(build) : {})} {...(homeWork && session.key === host?.key ? { work: homeWork } : {})} {...(session.mode === "home" && session.id ? { groups: groupsOf(session.id, session.key) } : {})}
 				{...(session.mode === "home" ? { plansShown: plansOpen, onTogglePlans: () => setPlansOpen((open) => !open) } : {})} />
 		);
 	};
@@ -1749,6 +1788,7 @@ export function App() {
 				{/* M10b: the centre shows conversations only, live or ended; a worker's panel is the WorkerModal's Chat tab. */}
 				{past && (
 					<PastThreadPanel key={past.id} thread={past} label={conversationName(past)} busy={resuming[past.id]?.busy ?? false}
+						groups={groupsOf(past.id, past.id)}
 						log={pastLog} {...(homeWork ? { work: homeWork } : {})} offers={offerProps} thumbs={window.lokkit.thumb} plans={renderPlan}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
 						error={resuming[past.id]?.error} onResume={(id) => void resumeThread(id)} />

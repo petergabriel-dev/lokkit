@@ -216,6 +216,26 @@ test("the order line: its words and the text beside them meet WCAG 2.2 AA on --o
 	}
 });
 
+test("the group card: every colour on it and on a hovered row meets WCAG 2.2 AA over a column, light and dark", (t) => {
+	// The card is --glass-fill over a column (--glass-fill on the field), a hovered row one more over it. Under Reduce
+	// transparency they are --surface-solid and --surface-solid-raised, which the pairs above already cover.
+	const under = (tokens: Record<string, string>) => {
+		const g = (name: string) => rgba(tokens, name);
+		return Object.fromEntries(["--ambient-base", "--ambient-pool-cool", "--ambient-pool-glow"].flatMap((field) => {
+			const card = over(g("--glass-fill"), over(g("--glass-fill"), g(field)));
+			return [[`the card on ${field.replace("--ambient-", "")}`, card], [`a hovered row on ${field.replace("--ambient-", "")}`, over(g("--glass-fill"), card)]];
+		})) as Record<string, Rgba>;
+	};
+	for (const [fg, min] of [["--ink", 4.5], ["--ink-muted", 4.5], ["--build", 3], ["--attention", 4.5], ["--danger", 4.5], ["--focus", 3]] as const) {
+		const cells = ([["light", light], ["dark", dark]] as const).map(([theme, tokens]) => {
+			const [ratio, ground] = Object.entries(under(tokens)).map(([name, on]) => [contrast(rgba(tokens, fg), on), name] as const).sort((a, b) => a[0] - b[0])[0]!;
+			assert.ok(ratio >= min, `${theme}: ${fg} on ${ground} is ${ratio.toFixed(2)}, needs ${min}`);
+			return `${ratio.toFixed(2)} (${ground})`;
+		});
+		t.diagnostic(`| \`${fg}\`${min === 3 ? " (3:1)" : ""} | ${cells.join(" | ")} |`);
+	}
+});
+
 test("project tabs: the strip's text, pills and focus ring meet WCAG 2.2 AA on the bare field, a hovered tab and the selected tab, light and dark", (t) => {
 	// Tabs sit on the field, not on a column: a hovered tab is --glass-fill over it, the selected one --glass-fill-strong.
 	// Under Reduce transparency they are --surface-solid and --surface-solid-raised, which the pairs above already cover.

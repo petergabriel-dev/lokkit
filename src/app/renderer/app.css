@@ -5466,6 +5466,233 @@ button.preview-line:active {
 	color: var(--danger);
 }
 
+/* --- GroupCard (GroupCard.md, ADR-0049) --- */
+
+/* The cards between the transcript and the message box, as wide as it. The transcript gives way first, then this stack,
+   which scrolls by itself; the message box is always whole. */
+.group-stack {
+	display: flex;
+	flex: 0 1 auto;
+	flex-direction: column;
+	gap: var(--space-2);
+	box-sizing: border-box;
+	width: calc(100% - 2 * var(--space-3));
+	max-width: var(--size-composer);
+	min-height: 0;
+	margin-inline: auto;
+	padding-block: var(--space-2);
+	overflow-y: auto;
+}
+
+.group-stack + .chat-composer {
+	margin-top: 0;
+}
+
+.group-card {
+	display: flex;
+	flex: none;
+	flex-direction: column;
+	gap: var(--space-2);
+	padding: var(--space-3) var(--space-4);
+	color: var(--ink);
+	background: var(--glass-fill);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-glass);
+}
+
+.group-card[data-needs] {
+	border-color: var(--attention);
+}
+
+.group-head {
+	display: flex;
+	gap: var(--space-2);
+	align-items: center;
+}
+
+.group-title {
+	font: var(--type-body-strong);
+}
+
+.group-progress {
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.group-head > .button {
+	margin-left: auto;
+}
+
+.group-head .icon {
+	transition: transform var(--duration-fade) var(--ease-out);
+}
+
+.group-head [aria-expanded="true"] > .icon {
+	transform: rotate(180deg);
+}
+
+.group-summary {
+	margin: 0;
+	font: var(--type-body);
+	color: var(--ink-muted);
+	overflow-wrap: anywhere;
+}
+
+/* The pieces scroll here, folded or open, so the head and the order line stay in view. Rows reach --space-2 past the
+   card's text on both sides. */
+.group-list {
+	max-height: var(--size-group-list);
+	margin: 0 calc(-1 * var(--space-2));
+	padding: 0;
+	overflow-y: auto;
+	list-style: none;
+}
+
+/* The mark, the title (cut first), the state (never cut) and the open icon. */
+.group-row {
+	display: grid;
+	grid-template-columns: var(--size-icon) minmax(0, 1fr) auto var(--size-icon-line);
+	gap: var(--space-2);
+	align-items: center;
+	box-sizing: border-box;
+	width: 100%;
+	min-height: var(--size-option);
+	padding: var(--space-1) var(--space-2);
+	color: var(--ink);
+	text-align: start;
+	background: none;
+	border: 0;
+	border-radius: var(--radius-md);
+}
+
+.group-row:is(:hover, :active):not([aria-disabled="true"]) {
+	background: var(--glass-fill);
+}
+
+.group-row:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
+}
+
+.group-row > .icon {
+	color: var(--ink-muted);
+}
+
+.group-mark {
+	display: flex;
+	justify-content: center;
+	font: var(--type-body);
+	color: var(--ink-muted);
+}
+
+.group-name {
+	overflow: hidden;
+	font: var(--type-body-strong);
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.group-state {
+	display: flex;
+	gap: var(--space-2);
+	align-items: center;
+	font: var(--type-caption);
+	color: var(--ink-muted);
+	white-space: nowrap;
+}
+
+.group-state[data-turning] {
+	color: var(--ink);
+}
+
+.group-list > :is([data-state="done"], [data-state="out"], [data-state="place"]) .group-name {
+	font: var(--type-body);
+	color: var(--ink-muted);
+}
+
+.group-list > [data-state="done"] .group-mark {
+	color: var(--build);
+}
+
+.group-list > :is([data-state="needs"], [data-state="ready"]) :is(.group-mark, .group-state) {
+	color: var(--attention);
+}
+
+/* A Build's tasks beside its words: narrower marks than a row's, and wider only for many tasks. */
+.group-state > .task-bar {
+	gap: calc(var(--space-1) / 2);
+	min-width: calc(3 * var(--space-6));
+	margin: 0;
+}
+
+.group-state > .task-bar i {
+	min-width: calc(var(--space-1) / 2);
+}
+
+.group-mark > [data-icon="loader-circle"] {
+	animation: order-spin var(--duration-spin) linear infinite;
+}
+
+/* Under a row, in the title's column. */
+.group-under {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	align-items: flex-start;
+	padding: 0 var(--space-2) var(--space-2) calc(var(--size-icon) + 2 * var(--space-2));
+	font: var(--type-body);
+	overflow-wrap: anywhere;
+}
+
+.group-note,
+.group-why,
+.group-error {
+	margin: 0;
+}
+
+.group-note {
+	font: var(--type-caption);
+	font-weight: 400;
+	color: var(--ink-muted);
+}
+
+/* A worker's row's own parts, without its card and its margins: this card has both. */
+.group-under > .chat-question {
+	align-self: stretch;
+	max-width: none;
+	padding: 0;
+	border: 0;
+}
+
+.group-under .chat-question-text {
+	font: var(--type-body);
+}
+
+/* An option's note beside its label, and the radios in the title's column. */
+.group-under .chat-question-option {
+	margin-inline: calc(-1 * var(--space-2));
+}
+
+.group-under .chat-question-option > span {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 var(--space-2);
+	align-items: baseline;
+	min-width: 0;
+}
+
+.group-under > .work-preview {
+	margin: 0;
+	color: var(--ink);
+}
+
+.group-under > .work-reply {
+	box-sizing: border-box;
+	align-self: stretch;
+	margin: 0;
+}
+
 /* M8c: a proposal card (docs/design/components/Chat.md#proposalcard-m8c). OpenUI's two wrapper divs
    set their own inline position and opacity (accepted 2026-12-16); nothing here relies on them. */
 .chat-proposal {
@@ -5864,6 +6091,14 @@ button.preview-line:active {
 		background: linear-gradient(var(--attention-tint), var(--attention-tint)), var(--surface-solid);
 	}
 
+	.group-card {
+		background: var(--surface-solid);
+	}
+
+	.group-row:is(:hover, :active):not([aria-disabled="true"]) {
+		background: var(--surface-solid-raised);
+	}
+
 	.thread-item[data-selected],
 	.thread-item:hover,
 	.thread-close:hover,
@@ -5905,12 +6140,14 @@ button.preview-line:active {
 	.dialog[open],
 	.worker-tab,
 	.pane-fold > .icon,
+	.group-head .icon,
 	.folder .folder-card {
 		transition: none;
 	}
 
-	/* A task being built is marked, still; the order line's checking icon stands still (each as specific as the rule
-	   that turns it). */
+	/* A task being built is marked, still; the order line's checking icon and a piece's stand still (each as specific as
+	   the rule that turns it). */
+	.group-mark > [data-icon="loader-circle"],
 	.worker-task-list > li[data-s="doing"] .icon,
 	.order-line[data-phase="update"] > .icon,
 	.order-line[data-phase="conflict"] > .icon,

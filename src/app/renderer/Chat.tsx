@@ -1658,17 +1658,22 @@ export interface QuestionCardProps {
 	error?: string;
 	/** A worker's row: its Reply, beside Submit and in place of Other. */
 	reply?: ReactNode;
+	/** The user answers in their own words instead: no Submit and no `reply` while that box is open under the card. */
+	replying?: boolean;
 }
 
 /** L19: a question's last line when its card's options didn't answer it, in Lokkit's words. */
 const QUESTION_ENDS = { chat: "Answered in chat", withdrawn: "Not answered", unknown: "How this ended isn't on record." } as const;
 const NO_PICK: Pick = { chosen: [], other: null };
 
-export function QuestionCard({ id, questions, answers, withdrawn = false, ended, onAnswer, error, reply }: QuestionCardProps) {
+export function QuestionCard({ id, questions, answers, withdrawn = false, ended, onAnswer, error, reply, replying = false }: QuestionCardProps) {
 	const name = useId();
 	const [picks, setPicks] = useState<Pick[]>(() => questions.map(() => ({ chosen: [], other: null })));
 	const [sending, setSending] = useState(false);
-	useEffect(() => setSending(false), [error]);
+	// Only a refusal ends the sending: an earlier one that goes as the answer is sent again doesn't.
+	useEffect(() => {
+		if (error !== undefined) setSending(false);
+	}, [error]);
 	const answered = answers !== undefined;
 	const closed = answered || withdrawn || ended !== undefined;
 	const ready = questionAnswers(questions, picks);
@@ -1724,9 +1729,10 @@ export function QuestionCard({ id, questions, answers, withdrawn = false, ended,
 				);
 			})}
 			{!answered && (withdrawn || ended) && <p className="chat-question-answer">{withdrawn ? "Not answered: stopped" : QUESTION_ENDS[ended!]}</p>}
-			{!closed && (
+			{!closed && !replying && (
 				<div className="chat-question-actions">
-					<button type="button" className="button button-small" disabled={!ready || sending} onClick={submit}>
+					{/* aria-disabled while it sends, so it keeps focus; a second press does nothing. */}
+					<button type="button" className="button button-small" disabled={!ready} aria-disabled={sending || undefined} onClick={submit}>
 						{sending ? "Sending…" : "Submit"}
 					</button>
 					{reply}
