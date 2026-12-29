@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { AWAY_MINUTES } from "../renderer/labels.ts";
 import { PART_LIMITS } from "./policy.ts";
-import { buildViews, conversationOf, DEFAULT_ROLES, fitBytes, foreignRef, objectSnapshot, STATE_VERSION, type ProjectState, MAX_OFFER_MESSAGE, MAX_OFFERS, MAX_CONVERSATION_BYTES, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, MAX_PLAN_CHANGE_PROPOSAL, MAX_SETUP_COMMAND, PLAN_CHANGE_WAITING, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
+import { buildViews, conversationOf, planView, workEvents, type BuildRecord, DEFAULT_ROLES, fitBytes, foreignRef, objectSnapshot, STATE_VERSION, type ProjectState, MAX_OFFER_MESSAGE, MAX_OFFERS, MAX_CONVERSATION_BYTES, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, MAX_PLAN_CHANGE_PROPOSAL, MAX_SETUP_COMMAND, PLAN_CHANGE_WAITING, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -30,7 +30,7 @@ const thread = (id: string, extra: Partial<ThreadRecord> = {}): ThreadRecord =>
 
 test("a project with no saved state reads as empty and creates nothing", (t) => {
 	const { root, project, store } = setup(t);
-	assert.deepEqual(store.snapshot(project), { version: 8, threads: [], plans: [], notes: [], builds: [] });
+	assert.deepEqual(store.snapshot(project), { version: STATE_VERSION, threads: [], plans: [], notes: [], builds: [] });
 	assert.equal(existsSync(root), false);
 });
 
@@ -392,7 +392,9 @@ test("version 1 → 4 round trip without loss", (t) => {
 	const v1 = `${JSON.stringify({ version: 1, threads, plans, notes })}\n`;
 	writeFileSync(path, v1);
 
-	assert.deepEqual(store.snapshot(project), { version: 8, threads, plans, notes, builds: [] });
+	// Since version 9 an older file's plans count as told (ADR-0047).
+	const told = plans.map((p: { id: string }) => ({ ...p, told: p.id }));
+	assert.deepEqual(store.snapshot(project), { version: STATE_VERSION, threads, plans: told, notes, builds: [] });
 	assert.equal(store.getPlan(project, saved.id).text, plan());
 	assert.equal(readFileSync(path, "utf8"), v1, "reading rewrites nothing");
 
@@ -402,7 +404,7 @@ test("version 1 → 4 round trip without loss", (t) => {
 	assert.equal(written.version, STATE_VERSION);
 	assert.deepEqual(written.builds, []);
 	assert.deepEqual(written.threads, threads);
-	assert.deepEqual(written.plans, plans);
+	assert.deepEqual(written.plans, told);
 	assert.deepEqual(written.notes.slice(0, 1), notes);
 	assert.equal(written.notes.length, 2);
 	assert.deepEqual(JSON.parse(readFileSync(join(dir, "project.json"), "utf8")), { version: 1, path: project }, "project.json keeps its own version");
@@ -677,21 +679,23 @@ test("version 8: a version 7 file reads as 8 with nothing added and nothing lost
 	store.setSetupCommand(project, "npm ci");
 	store.setMcpAllowlist(project, ["github"]);
 	const { version, ...rest } = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(version, 8);
+	assert.equal(version, STATE_VERSION);
+	const [only] = rest.plans;
+	const now = { ...rest, plans: [{ ...only, told: only.id }] };
 	const v7 = JSON.stringify({ version: 7, ...rest });
 	writeFileSync(path, v7);
-	assert.deepEqual(store.snapshot(project), { version: 8, ...rest }, "nothing added, nothing lost");
+	assert.deepEqual(store.snapshot(project), { version: STATE_VERSION, ...now }, "nothing added but that its plan was told (version 9), nothing lost");
 	assert.equal(readFileSync(path, "utf8"), v7, "a read writes nothing");
 	store.setNeedsUser(project, build.id, "Which table?");
 	const written = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(written.version, 8, "the next write saves 8");
+	assert.equal(written.version, STATE_VERSION, "the next write saves this version");
 	assert.ok(!("testCommand" in written) && !("connectors" in written));
 	const mail = { name: "claude.ai Example", url: "https://mcp.example.com/v1", id: "mcpsrv_1" };
 	const full = { version: 8, ...rest, testCommand: "npm test", connectors: [mail] };
 	writeFileSync(path, JSON.stringify(full));
-	assert.deepEqual(store.snapshot(project), full);
+	assert.deepEqual(store.snapshot(project), { ...full, ...now, version: STATE_VERSION });
 	for (const bad of [
-		{ ...full, version: 9 }, { ...full, version: 7 }, { ...full, version: "8" }, { ...full, version: 7.5 }, { ...full, version: 0 }, { version: 7, ...rest, testCommand: "npm test" }, { version: 7, ...rest, connectors: [] },
+		{ ...full, version: STATE_VERSION + 1 }, { ...full, version: 7 }, { ...full, version: "8" }, { ...full, version: 7.5 }, { ...full, version: 0 }, { version: 7, ...rest, testCommand: "npm test" }, { version: 7, ...rest, connectors: [] },
 		{ ...full, testCommand: "" }, { ...full, testCommand: "a\nb" }, { ...full, testCommand: 5 },
 		...[mail, [{ ...mail, extra: 1 }], [{ name: "x", url: mail.url }], [mail, mail], [{ ...mail, url: "http://mcp.example.com" }], [{ ...mail, url: "file:///etc" }], [{ ...mail, url: "x" }], [{ ...mail, name: "" }], [{ ...mail, id: "a\nb" }],
 			Array.from({ length: 17 }, (_, i) => ({ ...mail, name: `c${i}` }))].map((connectors) => ({ ...full, connectors })),
@@ -1047,7 +1051,7 @@ test("version 2 → 4: a version 2 file reads as 4, keeps every record, and the 
 	const v2 = `${JSON.stringify({ ...now, version: 2 })}\n`;
 	writeFileSync(path, v2);
 
-	assert.deepEqual(store.snapshot(project), { ...now, version: 8 });
+	assert.deepEqual(store.snapshot(project), { ...now, version: STATE_VERSION });
 	assert.equal(readFileSync(path, "utf8"), v2, "reading rewrites nothing");
 	store.upsertThread(project, thread(B, { mode: "code", cli: "codex", model: "gpt-6.2-sol", effort: "medium" }));
 	const written = JSON.parse(readFileSync(path, "utf8"));
@@ -1516,7 +1520,7 @@ test("M10a T3: the latest Home adopts open Builds, requested drafts and their pl
 	writeFileSync(path, JSON.stringify({ ...state, version: 4 }));
 	const next = store.snapshot(project);
 	assert.deepEqual(next.plans.map(p => conversationOf(next, p.id)), [B, B, undefined]);
-	assert.deepEqual(next.plans, state.plans);
+	assert.deepEqual(next.plans, state.plans.map((p) => ({ ...p, told: p.id })), "told already, as in every file from before version 9");
 	assert.deepEqual(next.builds, state.builds);
 });
 
@@ -2300,4 +2304,297 @@ test("Orders T4: unverified on ticks and follow-ups round-trips, and only true i
 		writeFileSync(path, follow);
 		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, String(value));
 	}
+});
+
+// ── What a conversation was told of its work (ADR-0047): version 9 ──
+
+/** `ordering`'s project with P's draft built as Build 1: `tasks` are its two, `untold` what H has yet to hear, `marked` tells it. */
+function telling(t: TestContext) {
+	const fx = ordering(t);
+	const { store, project, path, draft } = fx;
+	const untold = () => workEvents(store.snapshot(project)).filter((e) => e.owner === H && !e.told).map(({ kind, key }) => ({ kind, key }));
+	const marked = () => store.markTold(project, H, workEvents(store.snapshot(project)).filter((e) => !e.told));
+	const saved = () => JSON.parse(readFileSync(path, "utf8")) as ProjectState;
+	const start = () => {
+		const build = store.createBuild(project, buildInput(draft.id)).build;
+		const tasks = store.tracker(project, build.id).tasks;
+		const finish = () => tasks.forEach((task, i) => store.tick(project, build.id, task.id, sha(String(i + 1))));
+		const read = () => store.snapshot(project).builds.find((b) => b.id === build.id)!;
+		return { build, tasks, finish, read };
+	};
+	/** Rewrites the file as an older version had it: no receipts. */
+	const older = (version: number) => {
+		const state = JSON.parse(readFileSync(path, "utf8"), (key, value) => key === "told" || key === "stopped" ? undefined : value);
+		const text = JSON.stringify({ ...state, version });
+		writeFileSync(path, text);
+		return text;
+	};
+	return { ...fx, untold, marked, saved, start, older };
+}
+
+test("told: a version 5 to 8 file reads as 9 with its plans, finished Builds and open markers told, writes nothing on read, and tells what finishes later", (t) => {
+	const { store, project, path, untold, saved, start, older, buildOf } = telling(t);
+	const { build, tasks, finish } = start();
+	finish();
+	store.setNeedsUser(project, build.id, "Which table?");
+	const waiting = buildOf(2);
+	store.setPlanChange(project, waiting.id, "Split it", "Do it in two.");
+	const running = buildOf(3);
+	const order = store.takeOrder(project, { conversation: H, build: false, merge: true, plan: running.plan, buildId: running.id, said: "Merge it" });
+	const last = store.savePlan(project, P, plan("last")).plan;
+	for (const version of [8, 7, 6, 5]) {
+		const text = older(version);
+		if (version < 7) writeFileSync(path, JSON.stringify({ ...JSON.parse(text), orders: undefined }));
+		const before = readFileSync(path, "utf8");
+		const read = store.snapshot(project);
+		assert.equal(read.version, 9);
+		assert.deepEqual(untold(), [], `version ${version}: nothing old is told`);
+		assert.ok(read.plans.every((p) => p.told === p.id));
+		assert.deepEqual(read.builds.map((b) => b.told), [sha("2"), undefined, undefined], "only the finished head, though a marker hides it");
+		assert.equal(read.builds[0]!.needsUser!.told, read.builds[0]!.needsUser!.at);
+		assert.equal(read.builds[1]!.planChange!.told, read.builds[1]!.planChange!.at);
+		assert.ok(read.builds.every((b) => b.stopped === undefined), "no stop is invented");
+		if (version >= 7) assert.deepEqual(read.orders!.find((o) => o.id === order.id), order, "an open order stays as it was");
+		assert.equal(readFileSync(path, "utf8"), before, "a read writes nothing");
+	}
+	store.renameThread(project, H, "Kept");
+	assert.equal(saved().version, 9, "the next write saves it");
+	assert.ok(saved().plans.every((p) => p.told === p.id));
+	// The finished Build shows again: that head is old. The one that was still running finishes: that is new.
+	store.clearNeedsUser(project, build.id);
+	assert.deepEqual(untold(), []);
+	tasks.forEach((_, i) => store.tick(project, running.id, store.tracker(project, running.id).tasks[i]!.id, sha(String(i + 5))));
+	assert.deepEqual(untold(), [{ kind: "ready", key: sha("6") }]);
+	assert.equal(store.snapshot(project).plans.find((p) => p.id === last.id)!.told, last.id);
+});
+
+test("told: versions 1 to 4 read with their plans told, and an adopted planner's finished Build too", (t) => {
+	const { store, project, path, start, older, untold } = telling(t);
+	start().finish();
+	const state = JSON.parse(older(4));
+	delete state.orders;
+	for (const x of state.threads) delete x.startedBy;
+	writeFileSync(path, JSON.stringify(state));
+	assert.equal(conversationOf(store.snapshot(project), state.plans[0].id), H, "adopted");
+	assert.deepEqual(untold(), []);
+	for (const version of [1, 2, 3]) {
+		writeFileSync(path, JSON.stringify({ ...state, version, threads: state.threads.filter((x: ThreadRecord) => x.id === P), ...(version === 1 ? { builds: undefined } : {}) }));
+		assert.equal(store.snapshot(project).plans[0]!.told, state.plans[0].id, `version ${version}`);
+	}
+});
+
+test("told: a saved draft is told once; restore, a discarded Build, the same text again and a Build request aren't new saves", (t) => {
+	const { store, project, draft, untold, marked, start } = telling(t);
+	assert.deepEqual(untold(), [{ kind: "draft", key: draft.id }]);
+	assert.equal(marked(), true);
+	assert.deepEqual(untold(), []);
+	assert.equal(store.savePlan(project, P, plan()).saved, false);
+	store.requestBuild(project, { thread: P }, draft.id);
+	assert.deepEqual(untold(), []);
+	// Replaced before it was told, then restored.
+	const second = store.savePlan(project, P, plan("two")).plan;
+	assert.deepEqual(untold(), [{ kind: "draft", key: second.id }], "a new version is its own draft");
+	store.savePlan(project, P, plan("three"));
+	store.restorePlan(project, second.id, "user");
+	assert.deepEqual(untold(), []);
+	// Built before it was told, then discarded: a draft again.
+	store.restorePlan(project, draft.id, "user");
+	const { build } = start();
+	store.discardBuild(project, build.id);
+	assert.equal(store.snapshot(project).plans.find((p) => p.id === draft.id)!.status, "draft");
+	assert.deepEqual(untold(), []);
+});
+
+test("told: a plan built before its conversation was told, and then discarded, isn't told as a new draft", (t) => {
+	const { store, project, untold, start } = telling(t);
+	const { build } = start();
+	assert.deepEqual(untold(), []);
+	store.discardBuild(project, build.id);
+	assert.deepEqual(untold(), []);
+});
+
+test("told: a finished commit is told once, also after a marker hid it or a change that made no commit; a new commit is told", (t) => {
+	const { store, project, untold, marked, start } = telling(t);
+	const { build, tasks, finish, read } = start();
+	store.tick(project, build.id, tasks[0]!.id, sha("1"));
+	assert.deepEqual(untold(), [], "one task of two");
+	finish();
+	assert.deepEqual(untold(), [{ kind: "ready", key: sha("2") }]);
+	assert.equal(marked(), true);
+	assert.deepEqual(untold(), []);
+	store.setNeedsUser(project, build.id, "Which table?");
+	const { at } = read().needsUser!;
+	assert.deepEqual(untold(), [{ kind: "needsUser", key: at }]);
+	assert.equal(marked(), true);
+	assert.deepEqual([read().told, read().needsUser!.told], [sha("2"), at], "the marker's own key, beside the head's");
+	store.clearNeedsUser(project, build.id);
+	assert.deepEqual(untold(), [], "the same head again");
+	// Changes that ended with no commit: the same head. Then ones with a commit.
+	store.setPendingChange(project, build.id, "Rename it");
+	assert.deepEqual(untold(), []);
+	store.clearPendingChange(project, build.id);
+	assert.deepEqual(untold(), []);
+	store.setPendingChange(project, build.id, "Rename it");
+	store.addFollowUp(project, build.id, sha("c"));
+	assert.deepEqual(untold(), [], "the change is still open");
+	store.clearPendingChange(project, build.id);
+	assert.deepEqual(untold(), [{ kind: "ready", key: sha("c") }]);
+	store.finishMerge(project, build.id, sha("d"));
+	assert.deepEqual(untold(), []);
+});
+
+test("told: a plan change comes first and keeps its receipt through its delivery and revision; a new marker is told again", (t) => {
+	const { store, project, untold, marked, start } = telling(t);
+	const { build, read } = start();
+	store.setNeedsUser(project, build.id, "Which table?");
+	assert.equal(marked(), true);
+	store.setPlanChange(project, build.id, "Split it", "Do it in two.");
+	assert.deepEqual(untold(), [{ kind: "planChange", key: read().planChange!.at }]);
+	assert.equal(marked(), true);
+	store.markPlanChangeDelivered(project, build.id, "The planner is open in another window.");
+	const revision = store.savePlan(project, P, plan("revised"), build.plan).plan;
+	assert.equal(read().planChange!.revision, revision.id);
+	assert.deepEqual(untold(), [{ kind: "draft", key: revision.id }], "the revision is a draft of its own; the change isn't told again");
+	store.clearPlanChange(project, build.id);
+	assert.deepEqual(untold().filter((e) => e.kind !== "draft"), [], "the question behind it was told");
+	store.setNeedsUser(project, build.id, "Which table?");
+	assert.deepEqual(untold().filter((e) => e.kind !== "draft"), [{ kind: "needsUser", key: read().needsUser!.at }], "asked again");
+});
+
+test("told: a stop is kept only for a paused Build, each its own; progress, a restart, a marker, a merge and a discard end it", (t) => {
+	const { store, project, changes, untold, marked, start } = telling(t);
+	const { build, tasks, read } = start();
+	const before = changes.length;
+	assert.equal(store.recordStop(project, build.id), true);
+	const first = read().stopped!.id;
+	assert.match(first, /^s-[0-9a-f]{12}$/);
+	assert.deepEqual(untold(), [{ kind: "stopped", key: first }]);
+	assert.equal(marked(), true);
+	assert.deepEqual(untold(), []);
+	store.clearStop(project, build.id);
+	assert.equal(read().stopped, undefined);
+	store.recordStop(project, build.id);
+	assert.notEqual(read().stopped!.id, first);
+	assert.equal(untold().length, 1, "another stop");
+	assert.equal(changes.length, before, "bookkeeping isn't a change to the project");
+	for (const [name, change] of Object.entries({
+		progress: () => store.tick(project, build.id, tasks[0]!.id, sha("1")),
+		question: () => store.setNeedsUser(project, build.id, "Which table?"),
+	})) {
+		store.recordStop(project, build.id);
+		change();
+		assert.equal(read().stopped, undefined, name);
+	}
+	assert.equal(store.recordStop(project, build.id), false, "it asks: that's what is told");
+	store.clearNeedsUser(project, build.id);
+	store.tick(project, build.id, tasks[1]!.id, sha("2"));
+	assert.equal(store.recordStop(project, build.id), false, "finished, not stopped");
+	store.setPendingChange(project, build.id, "Rename it");
+	assert.equal(store.recordStop(project, build.id), true, "stopped with changes open");
+	store.discardBuild(project, build.id);
+	assert.equal(read().stopped, undefined);
+	assert.equal(store.recordStop(project, build.id), false);
+});
+
+test("told: a batch is one write with no change event; a stale, foreign or empty one, or one told already, writes nothing", (t) => {
+	const { store, project, path, dir, changes, draft, untold, marked, buildOf } = telling(t);
+	const build = buildOf(2);
+	store.setNeedsUser(project, build.id, "Which table?");
+	const other = store.savePlan(project, P, plan("other")).plan;
+	const events = workEvents(store.snapshot(project));
+	assert.equal(events.length, 2);
+	const unchanged = (owner: string, batch: typeof events, why: string) => {
+		const before = [readFileSync(path, "utf8"), statSync(path).ino];
+		assert.equal(store.markTold(project, owner, batch), false, why);
+		assert.deepEqual([readFileSync(path, "utf8"), statSync(path).ino], before, why);
+	};
+	unchanged(H, [], "nothing to tell");
+	unchanged(B, events, "not this conversation's");
+	unchanged(H, [events[0]!, { ...events[1]!, key: "2020-01-01T00:00:00.000Z" }], "one of two is stale, so neither is marked");
+	unchanged(H, [events[0]!, { ...events[1]!, plan: draft.id }], "another plan's");
+	// A write that fails leaves the file and the events as they were.
+	const before = readFileSync(path, "utf8");
+	chmodSync(dir, 0o500);
+	try {
+		assert.throws(() => store.markTold(project, H, events), StoreError);
+	} finally {
+		chmodSync(dir, 0o700);
+	}
+	assert.equal(readFileSync(path, "utf8"), before);
+	assert.equal(untold().length, 2);
+	const calls = changes.length;
+	const { ino } = statSync(path);
+	assert.equal(store.markTold(project, H, events), true);
+	assert.notEqual(statSync(path).ino, ino);
+	assert.deepEqual(untold(), []);
+	assert.equal(changes.length, calls);
+	unchanged(H, events, "told already");
+	assert.equal(marked(), false);
+	assert.equal(store.snapshot(project).plans.find((p) => p.id === other.id)!.told, other.id);
+	assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith(".tmp")), []);
+});
+
+test("told: version 9 round-trips; a malformed receipt, and one in an older file, refuse the whole file, which is never overwritten", (t) => {
+	const { store, project, path, saved, start, marked } = telling(t);
+	const { build, finish } = start();
+	finish();
+	marked();
+	store.setNeedsUser(project, build.id, "Which table?");
+	marked();
+	const good = saved();
+	assert.deepEqual(store.snapshot(project), good);
+	const withBuild = (extra: Partial<Record<keyof BuildRecord, unknown>>) => ({ ...good, builds: [{ ...good.builds[0]!, ...extra }] });
+	const stop = `s-${"0".repeat(12)}`;
+	const { at } = good.builds[0]!.needsUser!;
+	const change = { reason: "r", proposal: "p", at };
+	assert.ok(good.builds[0]!.told && good.builds[0]!.needsUser!.told);
+	for (const bad of [
+		{ ...good, plans: [{ ...good.plans[0]!, told: "p-000000000000" }] }, { ...good, plans: [{ ...good.plans[0]!, told: true }] },
+		withBuild({ told: sha("f") }), withBuild({ told: 5 }), withBuild({ needsUser: { reason: "r", at, told: "yes" } }), withBuild({ planChange: { ...change, told: `${at}x` } }),
+		withBuild({ stopped: {} }), withBuild({ stopped: { id: "s-1" } }), withBuild({ stopped: { id: stop, told: "s-1" } }), withBuild({ stopped: stop }),
+		{ ...good, version: 8 }, { ...good, version: 10 },
+		...[{ told: sha("2") }, { stopped: { id: stop } }, { needsUser: { reason: "r", at, told: at } }, { planChange: { ...change, told: at } }]
+			.map((extra) => ({ ...withBuild({ told: undefined, needsUser: undefined, ...extra }), plans: [{ ...good.plans[0]!, told: undefined }], version: 8 })),
+	]) {
+		const text = JSON.stringify(bad);
+		writeFileSync(path, text);
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, text.slice(-300));
+		assert.throws(() => store.markTold(project, H, []), StoreError);
+		assert.equal(readFileSync(path, "utf8"), text);
+	}
+	writeFileSync(path, JSON.stringify(withBuild({ needsUser: undefined, stopped: { id: stop, told: stop } })));
+	assert.equal(workEvents(store.snapshot(project))[0]!.told, true, "the head comes before a stop");
+});
+
+test("told: relink keeps what was told, and tells nothing old of a folder from before version 9", (t) => {
+	for (const version of [8, 9]) {
+		const { base, project, store, path, draft, marked, older, start } = telling(t);
+		start().finish();
+		if (version === 9) marked();
+		else older(8);
+		const next = store.savePlan(project, P, plan("later")).plan;
+		const moved = join(base, "work", "moved");
+		assert.ok(existsSync(path));
+		renameSync(project, moved);
+		const state = store.relink(projectKey(project), moved);
+		assert.equal(state.version, 9);
+		assert.deepEqual(workEvents(state).filter((e) => !e.told).map((e) => e.key), [next.id], `from version ${version}`);
+		assert.equal(state.builds[0]!.told, sha("2"));
+		assert.equal(state.plans.find((p) => p.id === draft.id)!.status, "active");
+	}
+});
+
+test("told: what was told stays out of a window's Builds and of planView", (t) => {
+	const { store, project, marked, start } = telling(t);
+	marked();
+	const { build, read } = start();
+	store.setNeedsUser(project, build.id, "Which table?");
+	marked();
+	const state = store.snapshot(project);
+	assert.ok(read().needsUser!.told && state.plans[0]!.told);
+	assert.ok(!JSON.stringify(buildViews(state)).includes("told"));
+	assert.ok(!("told" in planView(state.plans[0]!)));
+	store.clearNeedsUser(project, build.id);
+	store.recordStop(project, build.id);
+	assert.ok(!JSON.stringify(buildViews(store.snapshot(project))).includes("stopped"));
 });

@@ -10,7 +10,7 @@ import { checkPlan, diffPlans, type PlanEdit, type PlanTask } from "./plans.ts";
 import { BUILD_STATE_WORDS, buildState } from "../renderer/labels.ts";
 import { connectionRequests, type AgentStatus, type Cli, type ConnectionRequest, type Mode, type SessionResult } from "./policy.ts";
 import { againSummary, offerSummary, parseProposal, proposalOptions, type ProposalContext } from "./proposals.ts";
-import { buildViews, conversationOf, lastRecorded, MAX_NEEDS_USER, MAX_PLAN_CHANGE_PROPOSAL, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, StoreError, type BuildRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker } from "./store.ts";
+import { buildViews, conversationOf, lastRecorded, MAX_NEEDS_USER, MAX_PLAN_CHANGE_PROPOSAL, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, planView, StoreError, type BuildRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
 export interface ToolSession {
 	/** The Lokkit session id, which is also its thread id. */
@@ -664,7 +664,7 @@ function planId(value: unknown, name: string): string {
 /** A plan for an agent: `own` when its thread saved it, and the CLI and current mode of the thread that did (F5). */
 function summary(plan: PlanRecord, thread: string, threads: readonly ThreadRecord[]): PlanRecord & { own: boolean; cli?: ThreadRecord["cli"]; mode?: ThreadRecord["mode"] } {
 	const owner = threads.find((t) => t.id === plan.thread);
-	return { ...plan, own: plan.thread === thread, ...(owner ? { cli: owner.cli, mode: owner.mode } : {}) };
+	return { ...planView(plan), own: plan.thread === thread, ...(owner ? { cli: owner.cli, mode: owner.mode } : {}) };
 }
 
 /** A row's first characters, on one line. */

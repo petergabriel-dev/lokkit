@@ -26,9 +26,10 @@ import { chatEvent, EFFORT, isAppSetting, isServerList, isConnectorList, isLogge
  * Version 5 (M10a) added a planner's conversation (startedBy). Version 6 (M10c) added the commit offers.
  * Version 7 (Orders, ADR-0042) adds the orders; an older file is read as 7 with none, and an app before
  * Orders refuses version 7 whole. Version 8 (Settings) adds the test command and the connectors; an older
- * file is read as 8 with neither.
+ * file is read as 8 with neither. Version 9 (ADR-0047) adds what each conversation was told of its work; an
+ * older file is read as 9 with everything finished or stuck in it told already (seedTold).
  */
-export const STATE_VERSION = 8;
+export const STATE_VERSION = 9;
 /** models.json's version. */
 const MODELS_VERSION = 1;
 /** settings.json's version. */
@@ -98,6 +99,8 @@ export interface PlanRecord {
 	 * only prefill the selects beside Approve Build.
 	 */
 	buildRequest?: { cli: Cli; at: string; model?: string; effort?: string };
+	/** ADR-0047: this plan's id, once its conversation was told it was saved (or never needs to be). Never leaves the server. */
+	told?: string;
 }
 
 export interface ThreadRecord {
@@ -149,14 +152,18 @@ export interface BuildRecord {
 	followUps: { commit: string; summary: string; at: string; unverified?: true }[];
 	/** Changes the user asked for at review, until the agent signals them done. */
 	pendingChange?: { note: string; at: string };
-	/** The agent stopped and is waiting for the user. */
-	needsUser?: { reason: string; at: string };
+	/** The agent stopped and is waiting for the user. `told`: its `at`, once the Build's conversation was told (ADR-0047). */
+	needsUser?: { reason: string; at: string; told?: string };
 	/**
 	 * The Build's agent proposed a change to its plan (ADR-0018). While it waits, no task is ticked.
 	 * `deliveredAt` is when the planner was reopened with it, `error` why that failed, and `revision`
-	 * the planner's draft that would replace the Build's plan, once the user approves it.
+	 * the planner's draft that would replace the Build's plan, once the user approves it. `told` as needsUser's.
 	 */
-	planChange?: { reason: string; proposal: string; at: string; deliveredAt?: string; error?: string; revision?: string };
+	planChange?: { reason: string; proposal: string; at: string; deliveredAt?: string; error?: string; revision?: string; told?: string };
+	/** ADR-0047: the finished commit the Build's conversation was last told of. It stays while a marker hides the finished Build. */
+	told?: string;
+	/** ADR-0047: the session ended by itself and left the Build paused. Each stop has its own id; any progress or restart removes it. */
+	stopped?: { id: string; told?: string };
 	/** How the project's setup command ended in this worktree. `exit` is null when it was killed. */
 	setup?: { exit: number | null; timedOut: boolean; tail: string };
 	mergedAt?: string;
@@ -370,6 +377,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256 = /^[0-9a-f]{64}$/;
 const BUILD_ID = /^b-[0-9a-f]{12}$/;
 export const OFFER_ID = /^o-[0-9a-f]{12}$/;
+const STOP_ID = /^s-[0-9a-f]{12}$/;
 const OFFER_STATES: readonly string[] = ["offered", "declined", "committed", "empty"];
 const ORDER_STATES: readonly string[] = ["open", "done", "stopped", "canceled"];
 const ORDER_KEYS: readonly string[] = ["id", "conversation", "build", "merge", "planner", "plan", "buildId", "head", "said", "state", "at", "endedAt", "reason"];
@@ -527,6 +535,8 @@ export class Store {
 			this.#endOrders(state, (o) => o.plan === other.id && o.buildId === undefined, "stopped", "The plan was replaced");
 		}
 		plan.status = "draft";
+		// Back again isn't a new save: nothing to tell (ADR-0047).
+		plan.told = plan.id;
 		delete plan.replacedBy;
 		this.#write(project, state);
 		return plan;
@@ -616,6 +626,7 @@ export class Store {
 			throw new StoreError(`${JSON.stringify(taskId)} ${known}. The current task is ${next.id}: ${next.title}`);
 		}
 		build.ticks.push({ task: next.id, commit, at: this.#now(), ...(unverified ? { unverified: true as const } : {}) });
+		delete build.stopped;
 		this.#movedPastHead(state, build);
 		this.#write(project, state);
 		return build;
@@ -772,7 +783,7 @@ export class Store {
 			delete build.pendingChange;
 			delete build.planChange;
 			const plan = state.plans.find((p) => p.id === build.plan);
-			if (plan) plan.status = state.plans.some((p) => p.thread === plan.thread && p.status === "draft") ? "cleared" : "draft";
+			if (plan) Object.assign(plan, { status: state.plans.some((p) => p.thread === plan.thread && p.status === "draft") ? "cleared" : "draft", told: plan.id });
 			this.#endOrders(state, ofBuild(build), "stopped", "You discarded the Build");
 		});
 	}
@@ -876,8 +887,47 @@ export class Store {
 	#change(project: string, buildId: string, change: (build: BuildRecord, state: ProjectState) => boolean | void): BuildRecord {
 		const state = this.#read(project);
 		const build = active(findBuild(state, buildId));
-		if (change(build, state) !== false) this.#write(project, state);
+		if (change(build, state) === false) return build;
+		delete build.stopped;
+		this.#write(project, state);
 		return build;
+	}
+
+	// ── What each conversation was told of its work (ADR-0047) ──
+
+	/**
+	 * Records that `owner` is told of these events, in one write, or writes nothing and answers false when any of them
+	 * isn't there to tell any more: its owner, its state or its key changed, or it was told meanwhile. The caller then
+	 * works its batch out again. It isn't a change to the project, so onChange isn't called.
+	 */
+	markTold(project: string, owner: string, events: readonly Pick<WorkEvent, "plan" | "key">[]): boolean {
+		const state = this.#read(project);
+		const untold = workEvents(state).filter((e) => e.owner === owner && !e.told);
+		if (!events.length || !events.every((e) => untold.some((u) => u.plan === e.plan && u.key === e.key))) return false;
+		for (const { plan, key } of untold) {
+			if (events.some((e) => e.plan === plan && e.key === key)) tell(state, plan, key);
+		}
+		this.#save(project, state);
+		return true;
+	}
+
+	/** The Build's session ended by itself: kept until its conversation is told, if that left the Build paused. As markTold, no onChange. */
+	recordStop(project: string, buildId: string): boolean {
+		const state = this.#read(project);
+		const build = findBuild(state, buildId);
+		if (build.status !== "active" || markerOf(build) || isFinished(state.plans.find((p) => p.id === build.plan), build)) return false;
+		build.stopped = { id: `s-${randomBytes(6).toString("hex")}` };
+		this.#save(project, state);
+		return true;
+	}
+
+	/** The Build's session runs again, so its last stop is over. As markTold, no onChange; with no stop, no write. */
+	clearStop(project: string, buildId: string): void {
+		const state = this.#read(project);
+		const build = findBuild(state, buildId);
+		if (!build.stopped) return;
+		delete build.stopped;
+		this.#save(project, state);
 	}
 
 	#tracker(project: string, state: ProjectState, buildId: string): Tracker {
@@ -1592,8 +1642,13 @@ export class Store {
 		}
 	}
 
-	// A temp file in the same folder, then a rename: a failed write never truncates state.json.
 	#write(project: string, state: ProjectState): void {
+		this.#save(project, state);
+		this.#options.onChange?.(project);
+	}
+
+	// A temp file in the same folder, then a rename: a failed write never truncates state.json.
+	#save(project: string, state: ProjectState): void {
 		const dir = this.#dir(project, true);
 		const target = join(dir, "state.json");
 		const temp = `${target}.${randomBytes(4).toString("hex")}.tmp`;
@@ -1604,7 +1659,6 @@ export class Store {
 			rmSync(temp, { force: true });
 			throw new StoreError(`Lokkit can't save this project's state (${code(error)}).`);
 		}
-		this.#options.onChange?.(project);
 	}
 
 	#buildEvent(project: string, build: string, kind: NotifyKind): void {
@@ -1654,6 +1708,8 @@ function parseState(text: string): ProjectState {
 	if (version < 4 && (data.defaults !== undefined || data.threads.some((t) => isObject(t) && t.mode === "home"))) throw new Error("unknown state.json");
 	// The test command and the connectors came with version 8.
 	if (version < 8 && (data.testCommand !== undefined || data.connectors !== undefined)) throw new Error("unknown state.json");
+	// What was told came with version 9.
+	if (version < 9 && [...data.plans, ...(Array.isArray(data.builds) ? data.builds : [])].some(hasTold)) throw new Error("unknown state.json");
 	const builds = old ? [] : data.builds;
 	if (!Array.isArray(builds) || !data.threads.every(isThread) || !data.plans.every(isPlan) || !data.notes.every(isNote) || !builds.every(isBuild)
 		|| !optional(data.setupCommand, isSetupCommand) || !optional(data.testCommand, isSetupCommand) || !optional(data.connectors, isConnectorList) || !optional(data.mcpAllowlist, isMcpAllowlist) || !optional(data.defaults, isDefaults)) throw new Error("bad record in state.json");
@@ -1684,8 +1740,23 @@ function parseState(text: string): ProjectState {
 	if (version < 5 && homes.length) {
 		adoptOpenWork(state, homes.reduce((a, b) => a.lastActiveAt >= b.lastActiveAt ? a : b).id);
 	}
+	if (version < 9) seedTold(state);
 	return state;
 }
+
+/**
+ * A project from before version 9: everything already saved, finished or waiting in it counts as told, so an upgrade
+ * tells nothing old. What finishes later is told. In memory only: the next write saves it.
+ */
+function seedTold(state: ProjectState): void {
+	for (const plan of state.plans) plan.told = plan.id;
+	for (const build of state.builds) {
+		for (const marker of [build.needsUser, build.planChange]) if (marker) marker.told = marker.at;
+		if (isRecorded(state.plans.find((p) => p.id === build.plan), build)) build.told = lastRecorded(build);
+	}
+}
+
+const hasTold = (r: unknown): boolean => isObject(r) && (r.told !== undefined || r.stopped !== undefined || [r.needsUser, r.planChange].some((m) => isObject(m) && m.told !== undefined));
 
 function adoptOpenWork(state: ProjectState, owner: string): void {
 	const active = new Set(state.builds.filter(b => b.status === "active").map(b => b.plan));
@@ -1703,6 +1774,65 @@ export function conversationOf(state: ProjectState, planId: string): string | un
 /** The commit Lokkit left the Build's branch at: its last follow-up, else its last task, else where it started. */
 export function lastRecorded(build: BuildRecord): string {
 	return build.followUps.at(-1)?.commit ?? build.ticks.at(-1)?.commit ?? build.baseSha;
+}
+
+/** Every task of the Build has its commit. A change or a marker may still be open. */
+const isRecorded = (plan: PlanRecord | undefined, build: BuildRecord) => plan !== undefined && build.ticks.length > 0 && build.ticks.length >= plan.taskCount;
+const isFinished = (plan: PlanRecord | undefined, build: BuildRecord) => isRecorded(plan, build) && !build.pendingChange;
+
+/** What a Build waits for the user with, the plan change first, as buildState (labels.ts) has it. */
+const markerOf = (build: BuildRecord) => build.planChange ? { kind: "planChange" as const, marker: build.planChange } : build.needsUser ? { kind: "needsUser" as const, marker: build.needsUser } : undefined;
+
+/**
+ * One thing a conversation is told of its work, once (ADR-0047): a planner's saved draft (`draft`), or what its Build
+ * stands at: a plan change, a question, finished, or stopped by itself. `key` names that event, with its plan: the
+ * plan's id, the marker's time, the last recorded commit, or the stop's id.
+ */
+export interface WorkEvent {
+	owner: string;
+	kind: "draft" | "planChange" | "needsUser" | "ready" | "stopped";
+	plan: string;
+	build?: string;
+	key: string;
+	title: string;
+	told: boolean;
+}
+
+/** Every such event in the project now, told or not: at most one for each draft and each active Build that a conversation owns. */
+export function workEvents(state: ProjectState): WorkEvent[] {
+	const plans = new Map(state.plans.map((p) => [p.id, p]));
+	const owners = new Map(state.threads.map((t) => [t.id, t.startedBy]));
+	const events: WorkEvent[] = [];
+	const add = (plan: PlanRecord | undefined, event: Pick<WorkEvent, "kind" | "key" | "build"> & { told: string | undefined }) => {
+		const owner = plan && owners.get(plan.thread);
+		if (plan && owner !== undefined) events.push({ ...event, owner, plan: plan.id, title: plan.title, told: event.told === event.key });
+	};
+	for (const plan of state.plans) if (plan.status === "draft") add(plan, { kind: "draft", key: plan.id, told: plan.told });
+	for (const build of state.builds) {
+		if (build.status !== "active") continue;
+		const plan = plans.get(build.plan);
+		const waits = markerOf(build);
+		if (waits) add(plan, { kind: waits.kind, build: build.id, key: waits.marker.at, told: waits.marker.told });
+		else if (isFinished(plan, build)) add(plan, { kind: "ready", build: build.id, key: lastRecorded(build), told: build.told });
+		else if (build.stopped) add(plan, { kind: "stopped", build: build.id, key: build.stopped.id, told: build.stopped.told });
+	}
+	return events;
+}
+
+/** Marks one of workEvents' events told, on its own record. */
+function tell(state: ProjectState, planId: string, key: string): void {
+	const plan = state.plans.find((p) => p.id === planId)!;
+	if (key === plan.id) {
+		plan.told = key;
+		return;
+	}
+	const build = state.builds.find((b) => b.plan === planId && b.status === "active")!;
+	(markerOf(build)?.marker ?? (build.stopped?.id === key ? build.stopped : build)).told = key;
+}
+
+/** A plan as a window or an agent gets it: without what its conversation was told, which is Lokkit's own bookkeeping. */
+export function planView<P extends PlanRecord>({ told: _told, ...plan }: P): Omit<P, "told"> {
+	return plan;
 }
 
 /** An order is for this Build: it names it, or names its plan before the Build was recorded. */
@@ -1746,7 +1876,8 @@ function isPlan(p: unknown): boolean {
 	return isObject(p) && matches(PLAN_ID)(p.id) && isText(p.thread) && isText(p.title) && PLAN_STATUSES.includes(p.status as string)
 		&& matches(SHA256)(p.sha256) && isCount(p.bytes) && isCount(p.taskCount) && isText(p.createdAt)
 		&& optional(p.basedOn, matches(PLAN_ID)) && optional(p.replacedBy, matches(PLAN_ID))
-		&& optional(p.buildRequest, (r) => isObject(r) && isCli(r.cli) && isText(r.at) && optional(r.model, matches(MODEL_ID)) && optional(r.effort, matches(EFFORT)) && (r.effort === undefined || r.model !== undefined));
+		&& optional(p.buildRequest, (r) => isObject(r) && isCli(r.cli) && isText(r.at) && optional(r.model, matches(MODEL_ID)) && optional(r.effort, matches(EFFORT)) && (r.effort === undefined || r.model !== undefined))
+		&& optional(p.told, (told) => told === p.id);
 }
 
 function isBuild(b: unknown): boolean {
@@ -1756,7 +1887,9 @@ function isBuild(b: unknown): boolean {
 		&& new Set(b.ticks.map((t: Fields) => t.task)).size === b.ticks.length
 		&& Array.isArray(b.followUps) && b.followUps.every((f) => isObject(f) && matches(COMMIT)(f.commit) && (f.summary === "" || isLine(f.summary, MAX_SUMMARY)) && isText(f.at) && optional(f.unverified, (v) => v === true))
 		&& optional(b.pendingChange, (c) => isObject(c) && isText(c.note) && (c.note as string).length >= 1 && (c.note as string).length <= MAX_CHANGE_NOTE && !UNSAFE.test(c.note as string) && isText(c.at))
-		&& optional(b.needsUser, (n) => isObject(n) && isLine(n.reason, MAX_NEEDS_USER) && isText(n.at))
+		&& optional(b.needsUser, (n) => isObject(n) && isLine(n.reason, MAX_NEEDS_USER) && isText(n.at) && optional(n.told, (told) => told === n.at))
+		&& optional(b.told, (told) => [...b.ticks as Fields[], ...b.followUps as Fields[]].some((c) => c.commit === told))
+		&& optional(b.stopped, (s) => isObject(s) && matches(STOP_ID)(s.id) && optional(s.told, (told) => told === s.id))
 		&& optional(b.planChange, isPlanChange)
 		&& optional(b.setup, isSetup) && optional(b.mergedAt, isText) && optional(b.mergeCommit, matches(COMMIT)) && isChoice(b);
 }
@@ -1912,7 +2045,7 @@ const isSetupCommand = (value: unknown) => isLine(value, MAX_SETUP_COMMAND);
 function isPlanChange(c: unknown): boolean {
 	return isObject(c) && isLine(c.reason, MAX_PLAN_CHANGE_REASON) && isText(c.proposal) && (c.proposal as string).length >= 1 && (c.proposal as string).length <= MAX_PLAN_CHANGE_PROPOSAL
 		&& !UNSAFE.test(c.proposal as string) && isText(c.at) && optional(c.deliveredAt, isText) && optional(c.error, (e) => isLine(e, MAX_PLAN_CHANGE_REASON))
-		&& optional(c.revision, matches(PLAN_ID));
+		&& optional(c.revision, matches(PLAN_ID)) && optional(c.told, (told) => told === c.at);
 }
 
 function isSetup(s: unknown): boolean {
@@ -1929,7 +2062,7 @@ export function buildViews(state: ProjectState): BuildView[] {
 			...(conversation ? { conversation } : {}),
 			id: build.id, plan: build.plan, thread: build.thread, cli: build.cli, status: build.status, baseBranch: build.baseBranch, branch: build.branch,
 			done, total, ticks: build.ticks.map(({ task, commit }) => ({ task, commit })), ready: build.status === "active" && done >= total && !build.pendingChange && !build.planChange,
-			...(build.needsUser ? { needsUser: build.needsUser } : {}), ...(build.pendingChange ? { pendingChange: build.pendingChange } : {}),
+			...(build.needsUser ? { needsUser: { reason: build.needsUser.reason, at: build.needsUser.at } } : {}), ...(build.pendingChange ? { pendingChange: build.pendingChange } : {}),
 			// The proposal's text isn't sent with every state: the planner reads it through get_plan, the user with the revision (plan:get).
 			...(build.planChange ? { planChange: {
 				reason: build.planChange.reason, at: build.planChange.at, delivered: build.planChange.deliveredAt !== undefined,

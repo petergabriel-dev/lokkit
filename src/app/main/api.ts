@@ -31,7 +31,7 @@ import { codexSignIn } from "./codex.ts";
 import { SignIns, type SignInsOptions } from "./signins.ts";
 import { findSkills, skillHit } from "./skills.ts";
 import { Snippets } from "./snippets.ts";
-import { buildViews, conversationOf, foreignRef, objectSnapshot, projectKey, shownPath, Store, StoreError, type ProjectState } from "./store.ts";
+import { buildViews, conversationOf, foreignRef, objectSnapshot, planView, projectKey, shownPath, Store, StoreError, type ProjectState } from "./store.ts";
 import { callTool } from "./tools.ts";
 
 export interface ServeOptions {
@@ -206,7 +206,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const { notes, defaults } = state;
 			const plans = state.plans.map(plan => {
 				const conversation = conversationOf(state, plan.id);
-				return conversation ? { ...plan, conversation } : plan;
+				return conversation ? { ...planView(plan), conversation } : planView(plan);
 			});
 			// A thread switched to another agent and closed before its first message resumes from its log (M8b).
 			const threads = state.threads.map((t) => (t.claudeSessionId || t.codexThreadId || t.build || !ready!.store.hasConversation(project, t.id) ? t : { ...t, logged: true as const }));
@@ -777,7 +777,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const { builds: all } = store.snapshot(project);
 			const build = all.find((b) => b.status === "active" && b.planChange?.revision === id);
 			const change = build?.planChange;
-			return { ok: true, ...read, ...(build && change ? { proposal: { build: build.id, reason: change.reason, text: change.proposal } } : {}) };
+			return { ok: true, ...read, plan: planView(read.plan), ...(build && change ? { proposal: { build: build.id, reason: change.reason, text: change.proposal } } : {}) };
 		});
 	});
 
@@ -787,18 +787,18 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const plan = store.getPlan(project, id!);
 			if (plan.plan.basedOn === undefined) return { ok: false, error: "This plan doesn't revise another plan." };
 			const base = store.getPlan(project, plan.plan.basedOn);
-			return { ok: true, base: base.plan, plan: plan.plan, sections: diffPlans(base.text, plan.text) };
+			return { ok: true, base: planView(base.plan), plan: planView(plan.plan), sections: diffPlans(base.text, plan.text) };
 		});
 	});
 
 	window("plan:clear", ({ store }, { project, payload }) => {
 		const id = parsePlanId(payload);
-		return stored(project, id !== null, (project): PlanChangeResult => ({ ok: true, plan: store.clearPlan(project, id!, "user") }));
+		return stored(project, id !== null, (project): PlanChangeResult => ({ ok: true, plan: planView(store.clearPlan(project, id!, "user")) }));
 	});
 
 	window("plan:restore", ({ store }, { project, payload }) => {
 		const id = parsePlanId(payload);
-		return stored(project, id !== null, (project): PlanChangeResult => ({ ok: true, plan: store.restorePlan(project, id!, "user") }));
+		return stored(project, id !== null, (project): PlanChangeResult => ({ ok: true, plan: planView(store.restorePlan(project, id!, "user")) }));
 	});
 
 	window("thread:rename", ({ store, sessions }, { project, payload }) => {

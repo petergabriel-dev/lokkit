@@ -1239,3 +1239,20 @@ test("rule 1: connections is refused in Plan and Build, checks every argument be
 	assert.equal(error(await call({ changes: [on] })), "not named");
 	assert.deepEqual(calls, [["read", A], ["propose", A, [on]]]);
 });
+
+// ── ADR-0047: what a conversation was told of its work stays Lokkit's own ──
+
+test("told: no tool's answer carries what a conversation was told: a draft, a restored plan, its text, its Build", async (t) => {
+	const { store, project, session, call } = setup(t);
+	store.upsertThread(project, { id: A, cli: "claude", mode: "home", createdAt: "x", lastActiveAt: "x" });
+	store.upsertThread(project, { id: B, cli: "claude", mode: "plan", startedBy: A, createdAt: "x", lastActiveAt: "x" });
+	const { id } = json(await call(B, "save_plan", { text: plan() })).plan;
+	assert.equal(store.markTold(project, A, [{ plan: id, key: id }]), true);
+	assert.equal(store.snapshot(project).plans[0]!.told, id);
+	const answers = [await call(B, "list_plans", {}), await call(B, "get_plan", { id }), await call(B, "save_plan", { text: plan() }), await call(B, "request_build", { plan: id }), await call(B, "clear_plan", { id }), await call(B, "restore_plan", { id }),
+		await callTool(store, session(A, "home"), "get_work", {}, undefined, undefined, undefined, workSink([]))];
+	for (const answer of answers) {
+		assert.ok(!answer.isError, answer.content[0]!.text);
+		assert.ok(!/"told"|"stopped"/.test(answer.content[0]!.text), answer.content[0]!.text);
+	}
+});
