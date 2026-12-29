@@ -748,10 +748,13 @@ export interface BuildView {
 	total: number;
 	/** The committed tasks, in order, each with the commit Lokkit made for it. */
 	ticks: { task: string; commit: string }[];
-	/** Every task is committed and no change request is waiting: it can be reviewed and merged. */
+	/** Every task is committed and no change request or update is waiting: it can be reviewed and merged. */
 	ready: boolean;
 	needsUser?: { reason: string; at: string };
-	pendingChange?: { note: string; at: string };
+	/** `by`: the conversation sent a conflict's fix back (ADR-0048); else the user asked for changes. */
+	pendingChange?: { note: string; at: string; by?: "conversation" };
+	/** ADR-0048: it's being brought up to date with its base branch: the files that conflict (none: Lokkit is at it), and the titles of the Builds they conflict with. */
+	update?: { files: string[]; with: string[] };
 	/**
 	 * Its agent proposed a change to its plan (ADR-0018): `delivered` once the planner was opened with
 	 * it, `error` why that failed, `revision` the planner's draft waiting for the user's approval.

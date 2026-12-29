@@ -19,7 +19,7 @@ import type { StartDriver } from "./sessions.ts";
 import { ATTACH_REFUSED, NOT_A_REPOSITORY } from "./attachments.ts";
 import { OFFER_CHANGED } from "./offers.ts";
 import { mergeOrdered, Orders } from "./orders.ts";
-import { projectKey, Store, workEvents } from "./store.ts";
+import { projectKey, STATE_VERSION, Store, workEvents } from "./store.ts";
 
 // The server's side of the protocol, driven as the Electron process drives it, over ports joined in
 // memory. The agents are fake: a script that answers --version and the sign-in status, then waits on
@@ -2101,7 +2101,7 @@ for (const upgraded of [false, true]) test(`told: Lokkit started again ${upgrade
 		if (!upgraded) return;
 		const file = join(userData, "projects", projectKey(path), "state.json");
 		const state = JSON.parse(readFileSync(file, "utf8"), (key, value) => (key === "told" || key === "stopped" ? undefined : value)) as { version: number };
-		assert.equal(state.version, 9);
+		assert.equal(state.version, STATE_VERSION);
 		writeFileSync(file, JSON.stringify({ ...state, version: 8 }));
 	});
 	assert.equal(order().state, "open");

@@ -2347,7 +2347,7 @@ test("told: a version 5 to 8 file reads as 9 with its plans, finished Builds and
 		if (version < 7) writeFileSync(path, JSON.stringify({ ...JSON.parse(text), orders: undefined }));
 		const before = readFileSync(path, "utf8");
 		const read = store.snapshot(project);
-		assert.equal(read.version, 9);
+		assert.equal(read.version, STATE_VERSION);
 		assert.deepEqual(untold(), [], `version ${version}: nothing old is told`);
 		assert.ok(read.plans.every((p) => p.told === p.id));
 		assert.deepEqual(read.builds.map((b) => b.told), [sha("2"), undefined, undefined], "only the finished head, though a marker hides it");
@@ -2358,7 +2358,7 @@ test("told: a version 5 to 8 file reads as 9 with its plans, finished Builds and
 		assert.equal(readFileSync(path, "utf8"), before, "a read writes nothing");
 	}
 	store.renameThread(project, H, "Kept");
-	assert.equal(saved().version, 9, "the next write saves it");
+	assert.equal(saved().version, STATE_VERSION, "the next write saves it");
 	assert.ok(saved().plans.every((p) => p.told === p.id));
 	// The finished Build shows again: that head is old. The one that was still running finishes: that is new.
 	store.clearNeedsUser(project, build.id);
@@ -2552,7 +2552,7 @@ test("told: version 9 round-trips; a malformed receipt, and one in an older file
 		{ ...good, plans: [{ ...good.plans[0]!, told: "p-000000000000" }] }, { ...good, plans: [{ ...good.plans[0]!, told: true }] },
 		withBuild({ told: sha("f") }), withBuild({ told: 5 }), withBuild({ needsUser: { reason: "r", at, told: "yes" } }), withBuild({ planChange: { ...change, told: `${at}x` } }),
 		withBuild({ stopped: {} }), withBuild({ stopped: { id: "s-1" } }), withBuild({ stopped: { id: stop, told: "s-1" } }), withBuild({ stopped: stop }),
-		{ ...good, version: 8 }, { ...good, version: 10 },
+		{ ...good, version: 8 }, { ...good, version: STATE_VERSION + 1 },
 		...[{ told: sha("2") }, { stopped: { id: stop } }, { needsUser: { reason: "r", at, told: at } }, { planChange: { ...change, told: at } }]
 			.map((extra) => ({ ...withBuild({ told: undefined, needsUser: undefined, ...extra }), plans: [{ ...good.plans[0]!, told: undefined }], version: 8 })),
 	]) {
@@ -2577,7 +2577,7 @@ test("told: relink keeps what was told, and tells nothing old of a folder from b
 		assert.ok(existsSync(path));
 		renameSync(project, moved);
 		const state = store.relink(projectKey(project), moved);
-		assert.equal(state.version, 9);
+		assert.equal(state.version, STATE_VERSION);
 		assert.deepEqual(workEvents(state).filter((e) => !e.told).map((e) => e.key), [next.id], `from version ${version}`);
 		assert.equal(state.builds[0]!.told, sha("2"));
 		assert.equal(state.plans.find((p) => p.id === draft.id)!.status, "active");
@@ -2597,4 +2597,193 @@ test("told: what was told stays out of a window's Builds and of planView", (t) =
 	store.clearNeedsUser(project, build.id);
 	store.recordStop(project, build.id);
 	assert.ok(!JSON.stringify(buildViews(store.snapshot(project))).includes("stopped"));
+});
+
+// ── Updates and what the conversation sent back (ADR-0048): version 10 ──
+
+/** `telling`'s project with its Build finished under an order to merge it given ahead. */
+function updating(t: TestContext) {
+	const fx = telling(t);
+	const { store, project, draft } = fx;
+	const { build, finish, read } = fx.start();
+	const order = store.takeOrder(project, { conversation: H, build: false, merge: true, plan: draft.id, buildId: build.id, said: "Merge it when it's done" });
+	finish();
+	const view = () => buildViews(store.snapshot(project)).find((b) => b.id === build.id)!;
+	const ready = () => {
+		const now = store.tracker(project, build.id).ready;
+		assert.equal(view().ready, now, "the window and the tracker agree");
+		assert.equal(workEvents(store.snapshot(project)).some((e) => e.build === build.id && e.kind === "ready"), now, "and so does what is told");
+		return now;
+	};
+	return { ...fx, build, read, order, view, ready };
+}
+
+test("version 10: files of version 1 to 9 read as 10 with nothing changed and nothing written, and refuse each field that came with it", (t) => {
+	const { store, project, path, order, build } = updating(t);
+	const v9 = { ...JSON.parse(readFileSync(path, "utf8")), version: 9 };
+	const text = JSON.stringify(v9);
+	writeFileSync(path, text);
+	assert.deepEqual(store.snapshot(project), { ...v9, version: STATE_VERSION });
+	assert.equal(readFileSync(path, "utf8"), text, "a read writes nothing");
+	const from = sha("c");
+	const at = build.createdAt;
+	const strip = (version: number) => {
+		const state = JSON.parse(text, (key, value) => (key === "told" && version < 9) || (key === "startedBy" && version < 5) ? undefined : value);
+		if (version < 7) delete state.orders;
+		if (version < 4) state.threads = state.threads.filter((x: ThreadRecord) => x.mode !== "home");
+		if (version === 1) {
+			delete state.builds;
+			state.threads = state.threads.filter((x: ThreadRecord) => x.mode !== "build");
+		}
+		return { ...state, version };
+	};
+	for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+		const old = strip(version);
+		const good = JSON.stringify(old);
+		writeFileSync(path, good);
+		const read = store.snapshot(project);
+		assert.equal(read.version, STATE_VERSION);
+		assert.deepEqual([read.threads.length, read.plans.length, read.builds.length, read.orders?.length], [old.threads.length, old.plans.length, old.builds?.length ?? 0, old.orders?.length], `version ${version}`);
+		assert.equal(readFileSync(path, "utf8"), good, "a read writes nothing");
+		if (version === 1) continue;
+		const last = old.builds[0];
+		const holding = [
+			{ ...old, builds: [{ ...last, pendingUpdate: { from, files: [], with: [], at } }] },
+			{ ...old, builds: [{ ...last, pendingChange: { note: "Keep both", at, by: "conversation" } }] },
+			{ ...old, builds: [{ ...last, followUps: [{ commit: sha("d"), summary: "Up to date", at, update: { from, files: [], with: [] } }] }] },
+			...(version >= 7 ? [{ ...old, orders: [{ ...old.orders[0], sentBack: 1 }] }] : []),
+		];
+		for (const bad of holding) {
+			const held = JSON.stringify(bad);
+			writeFileSync(path, held);
+			assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, `version ${version}: ${held.slice(-200)}`);
+			assert.throws(() => store.endOrder(project, order.id, "canceled"), StoreError);
+			assert.equal(readFileSync(path, "utf8"), held);
+			writeFileSync(path, JSON.stringify({ ...bad, version: STATE_VERSION }));
+			assert.equal(store.snapshot(project).version, STATE_VERSION, "the same fields in a version 10 file are fine");
+		}
+	}
+});
+
+test("version 10 round-trips; a malformed update, correction or count, and a future version, refuse the whole file, which is never overwritten", (t) => {
+	const { store, project, path, build, saved } = updating(t);
+	store.startUpdate(project, build.id, sha("c"));
+	store.setUpdateConflict(project, build.id, { files: ["src/a.ts"], with: ["b-000000000009"] });
+	store.finishUpdate(project, build.id, sha("d"), "Kept both", { setupDue: true });
+	store.sendBack(project, saved().orders![0]!.id, "Keep main's line too");
+	const good = saved();
+	assert.deepEqual(store.snapshot(project), good);
+	const at = build.createdAt;
+	const update = { from: sha("c"), files: ["src/a.ts"], with: ["b-000000000009"], at };
+	const waiting = JSON.stringify({ ...good, builds: [{ ...good.builds[0]!, pendingUpdate: { ...update, numbers: ["ADR-0041"] } }] });
+	writeFileSync(path, waiting);
+	assert.deepEqual(store.snapshot(project), JSON.parse(waiting));
+	const many = Array.from({ length: 501 }, (_, i) => `f${i}`);
+	const withBuild = (extra: Record<string, unknown>) => ({ ...good, builds: [{ ...good.builds[0]!, ...extra }] });
+	const pending = [
+		{ ...update, from: "c".repeat(39) }, { ...update, from: undefined }, { ...update, files: undefined }, { ...update, files: ["../out"] }, { ...update, files: ["/etc/passwd"] }, { ...update, files: ["a\nb"] },
+		{ ...update, files: ["a", "a"] }, { ...update, files: many }, { ...update, with: ["p-000000000009"] }, { ...update, with: undefined }, { ...update, at: undefined },
+		{ ...update, numbers: [] }, { ...update, numbers: ["0041"] }, { ...update, numbers: ["ADR-1", "ADR-1"] }, { ...update, files: [], numbers: ["ADR-0041"] }, { ...update, extra: 1 }, "x", null,
+	].map((pendingUpdate) => withBuild({ pendingUpdate }));
+	const done = good.builds[0]!.followUps[0]!;
+	const updated = [{ ...done.update, setupDue: false }, { ...done.update, files: ["../x"] }, { ...done.update, from: "x" }, { ...done.update, with: "b" }, { ...done.update, numbers: ["ADR-1"] }, { ...done.update, at }, [], null]
+		.map((u) => withBuild({ followUps: [{ ...done, update: u }] }));
+	const change = ["user", true, null].map((by) => withBuild({ pendingChange: { note: "x", at, by } }));
+	const order = good.orders![0]!;
+	const counts = [{ ...order, sentBack: 0 }, { ...order, sentBack: 3 }, { ...order, sentBack: "1" }, { ...order, head: sha("2") }, { ...order, merge: false, build: true }].map((o) => ({ ...good, orders: [o] }));
+	for (const bad of [...pending, ...updated, ...change, ...counts, { ...good, version: STATE_VERSION + 1 }]) {
+		const text = JSON.stringify(bad);
+		writeFileSync(path, text);
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, text.slice(-500));
+		assert.throws(() => store.clearUpdate(project, build.id), StoreError);
+		assert.equal(readFileSync(path, "utf8"), text);
+	}
+});
+
+test("an update: a Build isn't ready while it waits, each step is one write that keeps the order open, and the window gets no commit id", (t) => {
+	const { store, project, build, order, changes, ready, view, read, refused } = updating(t);
+	assert.equal(ready(), true);
+	const once = (step: () => unknown) => {
+		const before = changes.length;
+		step();
+		assert.equal(changes.length, before + 1, "one write");
+		assert.deepEqual(store.snapshot(project).orders, [order], "the order stays as it was");
+	};
+	refused(() => store.startUpdate(project, build.id, "main"), /full commit id/);
+	refused(() => store.setUpdateConflict(project, build.id, { files: ["a"], with: [] }), /no update waiting/);
+	refused(() => store.finishUpdate(project, build.id, sha("d"), "x"), /no update waiting/);
+	once(() => store.startUpdate(project, build.id, sha("c")));
+	assert.equal(ready(), false);
+	assert.deepEqual(view().update, { files: [], with: [] });
+	refused(() => store.startUpdate(project, build.id, sha("c")), /isn't finished/);
+	refused(() => store.setPlanChange(project, build.id, "Split it", "Do it in two."), /bringing this Build up to date.*needs_user/);
+	refused(() => store.sendBack(project, order.id, "x"), /isn't finished/);
+	for (const files of [[], ["../x"], ["a\nb"], Array.from({ length: 501 }, (_, i) => `f${i}`)]) refused(() => store.setUpdateConflict(project, build.id, { files, with: [] }), /can't record this conflict/);
+	once(() => store.setUpdateConflict(project, build.id, { files: ["src/a.ts"], numbers: ["ADR-0041"], with: [build.id, "b-00000000000f"] }));
+	assert.deepEqual(view().update, { files: ["src/a.ts"], with: ["Plan do it"] }, "titles, and none for a Build this project doesn't have");
+	assert.ok(!JSON.stringify(view()).includes(sha("c")));
+	once(() => store.clearUpdate(project, build.id));
+	assert.equal(ready(), true);
+	const at = changes.length;
+	store.clearUpdate(project, build.id);
+	assert.equal(changes.length, at, "nothing to clear, nothing written");
+	store.startUpdate(project, build.id, sha("c"));
+	store.setUpdateConflict(project, build.id, { files: ["src/a.ts"], with: [] });
+	once(() => store.finishUpdate(project, build.id, sha("d"), "Kept both", { setupDue: true, unverified: true }));
+	assert.deepEqual(read().followUps, [{ commit: sha("d"), summary: "Kept both", at: "2026-12-10T12:00:00.000Z", unverified: true, update: { from: sha("c"), files: ["src/a.ts"], with: [], setupDue: true } }]);
+	assert.equal(read().pendingUpdate, undefined);
+	assert.equal(ready(), true);
+	once(() => store.setSetup(project, build.id, { exit: 1, timedOut: false, tail: "no" }));
+	assert.equal(read().setup!.exit, 1);
+	assert.ok(!("setupDue" in read().followUps[0]!.update!));
+	// The project's setup command was removed meanwhile: no longer due, and the last result stays.
+	store.startUpdate(project, build.id, sha("e"));
+	store.finishUpdate(project, build.id, sha("f"), "Bring up to date with main", { setupDue: true });
+	once(() => store.setSetup(project, build.id, undefined));
+	assert.deepEqual([read().setup!.exit, read().followUps[1]!.update], [1, { from: sha("e"), files: [], with: [] }]);
+});
+
+test("invariant 1: sending a fix back needs an open order to merge given ahead, counts to two across a restart, and ends no order; the user's Request changes still does", (t) => {
+	const { store, root, project, build, order, changes, read, refused, ready, order: { id } } = updating(t);
+	refused(() => store.sendBack(project, "r-000000000000", "x"), /no longer kept/);
+	for (const note of ["", "  ", "x".repeat(MAX_CHANGE_NOTE + 1), "a\u0007b"]) refused(() => store.sendBack(project, id, note), /1 to 2000 characters/);
+	const before = changes.length;
+	store.sendBack(project, id, " Keep main's line too \n");
+	assert.equal(changes.length, before + 1, "one write");
+	assert.deepEqual(read().pendingChange, { note: "Keep main's line too", at: "2026-12-10T12:00:00.000Z", by: "conversation" });
+	assert.deepEqual(store.snapshot(project).orders, [{ ...order, sentBack: 1 }]);
+	assert.equal(ready(), false);
+	refused(() => store.sendBack(project, id, "again"), /isn't finished/);
+	store.clearPendingChange(project, build.id);
+	const again = new Store(root);
+	again.sendBack(project, id, "Still wrong");
+	again.clearPendingChange(project, build.id);
+	assert.equal(again.snapshot(project).orders![0]!.sentBack, 2);
+	refused(() => store.sendBack(project, id, "A third time"), /already sent back 2 times/);
+	store.setPendingChange(project, build.id, "Another colour");
+	assert.deepEqual([store.snapshot(project).orders![0]!.state, store.snapshot(project).orders![0]!.reason], ["stopped", "You asked for changes"]);
+	assert.equal(read().pendingChange!.by, undefined);
+	store.clearPendingChange(project, build.id);
+	refused(() => store.sendBack(project, id, "x"), /already ended/);
+	// "Merge it" on the finished Build: the commit is bound, so nothing goes back.
+	const bound = store.takeOrder(project, { conversation: H, build: false, merge: true, plan: build.plan, buildId: build.id, head: sha("2"), said: "Merge it" });
+	refused(() => store.sendBack(project, bound.id, "x"), /given ahead/);
+	const fresh = store.takeOrder(project, { conversation: H, build: false, merge: true, plan: build.plan, buildId: build.id, said: "Merge it when it's done" });
+	assert.equal(fresh.sentBack, undefined, "a new order counts from the start");
+});
+
+test("a Build discarded during an update keeps none of it, and a failed write leaves the file as it was", (t) => {
+	const { store, project, build, dir, path } = updating(t);
+	const before = readFileSync(path, "utf8");
+	chmodSync(dir, 0o500);
+	try {
+		assert.throws(() => store.startUpdate(project, build.id, sha("c")), /can't save/);
+		assert.equal(readFileSync(path, "utf8"), before);
+		assert.equal(store.snapshot(project).builds[0]!.pendingUpdate, undefined);
+	} finally {
+		chmodSync(dir, 0o700);
+	}
+	store.startUpdate(project, build.id, sha("c"));
+	store.discardBuild(project, build.id);
+	assert.equal(store.snapshot(project).builds[0]!.pendingUpdate, undefined);
 });

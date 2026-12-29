@@ -27,9 +27,10 @@ import { chatEvent, EFFORT, isAppSetting, isServerList, isConnectorList, isLogge
  * Version 7 (Orders, ADR-0042) adds the orders; an older file is read as 7 with none, and an app before
  * Orders refuses version 7 whole. Version 8 (Settings) adds the test command and the connectors; an older
  * file is read as 8 with neither. Version 9 (ADR-0047) adds what each conversation was told of its work; an
- * older file is read as 9 with everything finished or stuck in it told already (seedTold).
+ * older file is read as 9 with everything finished or stuck in it told already (seedTold). Version 10 (ADR-0048)
+ * adds a Build's updates and what the conversation sent back; an older file is read as 10 with none.
  */
-export const STATE_VERSION = 9;
+export const STATE_VERSION = 10;
 /** models.json's version. */
 const MODELS_VERSION = 1;
 /** settings.json's version. */
@@ -72,6 +73,10 @@ export const MAX_OPEN_ORDERS = 50;
 export const MAX_ORDERS = 500;
 export const MAX_ORDER_SAID = 200;
 export const MAX_ORDER_REASON = 200;
+/** An update of a Build (ADR-0048): conflicting files at most, and how often one order's fix may be sent back. */
+export const MAX_UPDATE_FILES = 500;
+export const MAX_SENT_BACK = 2;
+export const UPDATE_WAITING = "Lokkit is bringing this Build up to date, so its plan can't change now. If the two sides can't both be right, call needs_user and say why.";
 
 export type PlanStatus = "draft" | "active" | "completed" | "cleared";
 export type BuildStatus = "active" | "merged" | "discarded";
@@ -148,10 +153,20 @@ export interface BuildRecord {
 	createdAt: string;
 	/** One per task Lokkit committed, in the tracker's order. `unverified`: its summary began "unverified:" (ADR-0042). */
 	ticks: { task: string; commit: string; at: string; unverified?: true }[];
-	/** Commits for changes the user asked for after every task was done. */
-	followUps: { commit: string; summary: string; at: string; unverified?: true }[];
-	/** Changes the user asked for at review, until the agent signals them done. */
-	pendingChange?: { note: string; at: string };
+	/**
+	 * Commits made after every task was done: changes the user or the conversation asked for, and updates (ADR-0048).
+	 * `update`: the commit brought the Build up to date with `from`; `files` conflicted and `with` are the Builds on the
+	 * other side, both empty when nothing did. `setupDue` until the project's setup command has finished after it.
+	 */
+	followUps: { commit: string; summary: string; at: string; unverified?: true; update?: { from: string; files: string[]; with: string[]; setupDue?: true } }[];
+	/** Changes asked for at review, until the agent signals them done. `by`: the conversation sent a conflict's fix back; else the user asked. */
+	pendingChange?: { note: string; at: string; by?: "conversation" };
+	/**
+	 * ADR-0048: `from`, a commit of the base branch, is being merged into this Build's branch. With no `files` and no
+	 * `numbers` Lokkit itself is at it; else the Build's agent fixes them: files that conflict, and decision numbers both
+	 * sides used. `with`: the Builds on the other side that touched them.
+	 */
+	pendingUpdate?: { from: string; files: string[]; numbers?: string[]; with: string[]; at: string };
 	/** The agent stopped and is waiting for the user. `told`: its `at`, once the Build's conversation was told (ADR-0047). */
 	needsUser?: { reason: string; at: string; told?: string };
 	/**
@@ -223,6 +238,8 @@ export interface OrderRecord {
 	endedAt?: string;
 	/** One line, only for "stopped". */
 	reason?: string;
+	/** ADR-0048: how often its conversation sent a conflict's fix back to the Build. Only on a merge given ahead. */
+	sentBack?: 1 | 2;
 }
 
 /** What takeOrder records: the order's target and its words; the id, state and time are the store's. */
@@ -380,7 +397,8 @@ export const OFFER_ID = /^o-[0-9a-f]{12}$/;
 const STOP_ID = /^s-[0-9a-f]{12}$/;
 const OFFER_STATES: readonly string[] = ["offered", "declined", "committed", "empty"];
 const ORDER_STATES: readonly string[] = ["open", "done", "stopped", "canceled"];
-const ORDER_KEYS: readonly string[] = ["id", "conversation", "build", "merge", "planner", "plan", "buildId", "head", "said", "state", "at", "endedAt", "reason"];
+const ORDER_KEYS: readonly string[] = ["id", "conversation", "build", "merge", "planner", "plan", "buildId", "head", "said", "state", "at", "endedAt", "reason", "sentBack"];
+const DECISION = /^ADR-\d{1,9}$/;
 const TASK_ID = /^task-[0-9a-f]{16}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
 const BUILD_STATUSES: readonly string[] = ["active", "merged", "discarded"];
@@ -643,6 +661,65 @@ export class Store {
 		});
 	}
 
+	// ── Updates (ADR-0048) ──
+
+	/** Lokkit is about to merge `from` into a finished Build's branch: saved before git runs, so a quit can't hide it. */
+	startUpdate(project: string, buildId: string, from: string): BuildRecord {
+		if (!COMMIT.test(String(from))) throw new StoreError("An update needs the full commit id it brings in.");
+		return this.#change(project, buildId, (build, state) => {
+			if (!this.#tracker(project, state, build.id).ready) throw new StoreError(`Build ${build.id} isn't finished, so Lokkit can't bring it up to date.`);
+			build.pendingUpdate = { from, files: [], with: [], at: this.#now() };
+		});
+	}
+
+	/** The update conflicts: which files, which decision numbers both sides used, and the Builds on the other side. */
+	setUpdateConflict(project: string, buildId: string, conflict: { files: readonly string[]; numbers?: readonly string[]; with: readonly string[] }): BuildRecord {
+		return this.#change(project, buildId, (build) => {
+			if (!build.pendingUpdate) throw new StoreError(`Build ${build.id} has no update waiting.`);
+			const { from, at } = build.pendingUpdate;
+			const update = { from, files: [...conflict.files], ...(conflict.numbers?.length ? { numbers: [...conflict.numbers] } : {}), with: [...conflict.with], at };
+			if (!update.files.length || !isUpdate(update)) throw new StoreError("Lokkit can't record this conflict: its files aren't in the form Lokkit expects.");
+			build.pendingUpdate = update;
+		});
+	}
+
+	clearUpdate(project: string, buildId: string): BuildRecord {
+		return this.#change(project, buildId, (build) => build.pendingUpdate !== undefined && delete build.pendingUpdate);
+	}
+
+	/** Records the commit that finished the waiting update, in one write with clearing it. */
+	finishUpdate(project: string, buildId: string, commit: string, summary: string, { setupDue = false, unverified = false }: { setupDue?: boolean; unverified?: boolean } = {}): BuildRecord {
+		if (!COMMIT.test(String(commit))) throw new StoreError("An update needs its full commit id.");
+		const line = words(summary, MAX_SUMMARY, "A summary");
+		return this.#change(project, buildId, (build, state) => {
+			if (!build.pendingUpdate) throw new StoreError(`Build ${build.id} has no update waiting.`);
+			const { from, files, with: others } = build.pendingUpdate;
+			build.followUps.push({ commit, summary: line, at: this.#now(), ...(unverified ? { unverified: true as const } : {}), update: { from, files, with: others, ...(setupDue ? { setupDue: true as const } : {}) } });
+			delete build.pendingUpdate;
+			this.#movedPastHead(state, build);
+		});
+	}
+
+	/**
+	 * The conversation sends a conflict's fix back to the Build with what to correct (ADR-0048), under its own open order
+	 * to merge that Build given ahead. Counted on the order, at most MAX_SENT_BACK times, in one write. It ends no order.
+	 */
+	sendBack(project: string, orderId: string, note: string): BuildRecord {
+		const change = this.#changeNote(note);
+		const state = this.#read(project);
+		const order = findOrder(state, orderId);
+		if (order.state !== "open") throw new StoreError("That order has already ended.");
+		if (!order.merge || order.buildId === undefined || order.head !== undefined) throw new StoreError("That order isn't one to merge a Build given ahead.");
+		const sent = order.sentBack ?? 0;
+		if (sent >= MAX_SENT_BACK) throw new StoreError(`This order's fix was already sent back ${MAX_SENT_BACK} times.`);
+		const { build, ready } = this.#tracker(project, state, order.buildId);
+		if (!ready) throw new StoreError(`Build ${build.id} isn't finished, so there's nothing to send back.`);
+		order.sentBack = sent === 0 ? 1 : 2;
+		build.pendingChange = { note: change, at: this.#now(), by: "conversation" };
+		this.#write(project, state);
+		return build;
+	}
+
 	// ── Plan changes (M4b; ADR-0018) ──
 
 	/** The Build's agent proposes a change to its plan. One at a time: a second is refused until this one is settled. */
@@ -654,6 +731,7 @@ export class Store {
 		}
 		return this.#change(project, buildId, (build, state) => {
 			if (build.planChange) throw new StoreError(PLAN_CHANGE_WAITING);
+			if (build.pendingUpdate) throw new StoreError(UPDATE_WAITING);
 			build.planChange = { reason: line, proposal: body, at: this.#now() };
 			this.#endOrders(state, ofBuild(build), "stopped", "The Build proposes a plan change");
 		});
@@ -725,13 +803,18 @@ export class Store {
 		return carryOver(finished, tasks).map(({ task, title, problem }) => `${title} (${task}): ${problem === "missing" ? "missing from the revision" : problem === "changed" ? "its text or details changed" : "not in its place"}`);
 	}
 
-	/** The user's change request, kept until the agent signals the changes done. */
-	setPendingChange(project: string, buildId: string, note: string): BuildRecord {
+	#changeNote(note: string): string {
 		if (typeof note !== "string" || !note.trim() || note.trim().length > MAX_CHANGE_NOTE || UNSAFE.test(note) || !note.isWellFormed()) {
 			throw new StoreError(`A change request is 1 to ${MAX_CHANGE_NOTE} characters of text.`);
 		}
+		return note.trim();
+	}
+
+	/** The user's change request, kept until the agent signals the changes done. */
+	setPendingChange(project: string, buildId: string, note: string): BuildRecord {
+		const change = this.#changeNote(note);
 		return this.#change(project, buildId, (build, state) => {
-			build.pendingChange = { note: note.trim(), at: this.#now() };
+			build.pendingChange = { note: change, at: this.#now() };
 			this.#endOrders(state, ofBuild(build), "stopped", "You asked for changes");
 		});
 	}
@@ -753,11 +836,13 @@ export class Store {
 		return this.#change(project, buildId, (build) => build.needsUser !== undefined && delete build.needsUser);
 	}
 
-	/** How the setup command ended in this Build's worktree. */
-	setSetup(project: string, buildId: string, setup: NonNullable<BuildRecord["setup"]>): BuildRecord {
-		if (!isSetup(setup)) throw new StoreError("Lokkit can't record that setup result.");
-		const { exit, timedOut, tail } = setup;
-		return this.#change(project, buildId, (build) => void (build.setup = { exit, timedOut, tail }));
+	/** How the setup command ended in this Build's worktree. It's no longer due after an update; without a result, because the project has none now. */
+	setSetup(project: string, buildId: string, setup: BuildRecord["setup"]): BuildRecord {
+		if (setup !== undefined && !isSetup(setup)) throw new StoreError("Lokkit can't record that setup result.");
+		return this.#change(project, buildId, (build) => {
+			if (setup) build.setup = { exit: setup.exit, timedOut: setup.timedOut, tail: setup.tail };
+			for (const { update } of build.followUps) delete update?.setupDue;
+		});
 	}
 
 	/** Build → merged and its plan → completed, in one write. The caller has made the merge. */
@@ -781,6 +866,7 @@ export class Store {
 			build.status = "discarded";
 			delete build.needsUser;
 			delete build.pendingChange;
+			delete build.pendingUpdate;
 			delete build.planChange;
 			const plan = state.plans.find((p) => p.id === build.plan);
 			if (plan) Object.assign(plan, { status: state.plans.some((p) => p.thread === plan.thread && p.status === "draft") ? "cleared" : "draft", told: plan.id });
@@ -938,7 +1024,7 @@ export class Store {
 			return { ...task, done: tick !== undefined, ...(tick ? { commit: tick.commit } : {}) };
 		});
 		const next = tasks.find((task) => !task.done);
-		return { build, plan, text, tasks, ...(next ? { next } : {}), ready: build.status === "active" && !next && !build.pendingChange && !build.planChange };
+		return { build, plan, text, tasks, ...(next ? { next } : {}), ready: build.status === "active" && !next && !build.pendingChange && !build.pendingUpdate && !build.planChange };
 	}
 
 	/** Adds notes to a thread. Each is checked; one bad note refuses the whole call. */
@@ -1710,6 +1796,8 @@ function parseState(text: string): ProjectState {
 	if (version < 8 && (data.testCommand !== undefined || data.connectors !== undefined)) throw new Error("unknown state.json");
 	// What was told came with version 9.
 	if (version < 9 && [...data.plans, ...(Array.isArray(data.builds) ? data.builds : [])].some(hasTold)) throw new Error("unknown state.json");
+	// A Build's updates and what was sent back came with version 10.
+	if (version < 10 && ((Array.isArray(data.builds) && data.builds.some(hasUpdate)) || (Array.isArray(data.orders) && data.orders.some((o) => isObject(o) && o.sentBack !== undefined)))) throw new Error("unknown state.json");
 	const builds = old ? [] : data.builds;
 	if (!Array.isArray(builds) || !data.threads.every(isThread) || !data.plans.every(isPlan) || !data.notes.every(isNote) || !builds.every(isBuild)
 		|| !optional(data.setupCommand, isSetupCommand) || !optional(data.testCommand, isSetupCommand) || !optional(data.connectors, isConnectorList) || !optional(data.mcpAllowlist, isMcpAllowlist) || !optional(data.defaults, isDefaults)) throw new Error("bad record in state.json");
@@ -1758,6 +1846,9 @@ function seedTold(state: ProjectState): void {
 
 const hasTold = (r: unknown): boolean => isObject(r) && (r.told !== undefined || r.stopped !== undefined || [r.needsUser, r.planChange].some((m) => isObject(m) && m.told !== undefined));
 
+const hasUpdate = (b: unknown): boolean => isObject(b) && (b.pendingUpdate !== undefined || (isObject(b.pendingChange) && b.pendingChange.by !== undefined)
+	|| (Array.isArray(b.followUps) && b.followUps.some((f) => isObject(f) && f.update !== undefined)));
+
 function adoptOpenWork(state: ProjectState, owner: string): void {
 	const active = new Set(state.builds.filter(b => b.status === "active").map(b => b.plan));
 	const planners = new Set(state.plans.filter(p => active.has(p.id) || (p.status === "draft" && p.buildRequest)).map(p => p.thread));
@@ -1778,7 +1869,7 @@ export function lastRecorded(build: BuildRecord): string {
 
 /** Every task of the Build has its commit. A change or a marker may still be open. */
 const isRecorded = (plan: PlanRecord | undefined, build: BuildRecord) => plan !== undefined && build.ticks.length > 0 && build.ticks.length >= plan.taskCount;
-const isFinished = (plan: PlanRecord | undefined, build: BuildRecord) => isRecorded(plan, build) && !build.pendingChange;
+const isFinished = (plan: PlanRecord | undefined, build: BuildRecord) => isRecorded(plan, build) && !build.pendingChange && !build.pendingUpdate;
 
 /** What a Build waits for the user with, the plan change first, as buildState (labels.ts) has it. */
 const markerOf = (build: BuildRecord) => build.planChange ? { kind: "planChange" as const, marker: build.planChange } : build.needsUser ? { kind: "needsUser" as const, marker: build.needsUser } : undefined;
@@ -1885,14 +1976,24 @@ function isBuild(b: unknown): boolean {
 		&& isLine(b.baseBranch, 255) && matches(COMMIT)(b.baseSha) && b.branch === `lokkit/${b.id}` && isPath(b.worktree) && isPath(b.gitDir) && isText(b.createdAt)
 		&& Array.isArray(b.ticks) && b.ticks.every((t) => isObject(t) && matches(TASK_ID)(t.task) && matches(COMMIT)(t.commit) && isText(t.at) && optional(t.unverified, (v) => v === true))
 		&& new Set(b.ticks.map((t: Fields) => t.task)).size === b.ticks.length
-		&& Array.isArray(b.followUps) && b.followUps.every((f) => isObject(f) && matches(COMMIT)(f.commit) && (f.summary === "" || isLine(f.summary, MAX_SUMMARY)) && isText(f.at) && optional(f.unverified, (v) => v === true))
-		&& optional(b.pendingChange, (c) => isObject(c) && isText(c.note) && (c.note as string).length >= 1 && (c.note as string).length <= MAX_CHANGE_NOTE && !UNSAFE.test(c.note as string) && isText(c.at))
+		&& Array.isArray(b.followUps) && b.followUps.every((f) => isObject(f) && matches(COMMIT)(f.commit) && (f.summary === "" || isLine(f.summary, MAX_SUMMARY)) && isText(f.at) && optional(f.unverified, (v) => v === true) && optional(f.update, isUpdated))
+		&& optional(b.pendingChange, (c) => isObject(c) && isText(c.note) && (c.note as string).length >= 1 && (c.note as string).length <= MAX_CHANGE_NOTE && !UNSAFE.test(c.note as string) && isText(c.at) && optional(c.by, (by) => by === "conversation"))
+		&& optional(b.pendingUpdate, isUpdate)
 		&& optional(b.needsUser, (n) => isObject(n) && isLine(n.reason, MAX_NEEDS_USER) && isText(n.at) && optional(n.told, (told) => told === n.at))
 		&& optional(b.told, (told) => [...b.ticks as Fields[], ...b.followUps as Fields[]].some((c) => c.commit === told))
 		&& optional(b.stopped, (s) => isObject(s) && matches(STOP_ID)(s.id) && optional(s.told, (told) => told === s.id))
 		&& optional(b.planChange, isPlanChange)
 		&& optional(b.setup, isSetup) && optional(b.mergedAt, isText) && optional(b.mergeCommit, matches(COMMIT)) && isChoice(b);
 }
+
+/** An update's files and the Builds on its other side: paths inside the repository and Build ids, each once. */
+const isUpdateList = (u: Fields): boolean => matches(COMMIT)(u.from)
+	&& [[u.files, isOfferPath], [u.with, matches(BUILD_ID)]].every(([list, check]) => Array.isArray(list) && list.length <= MAX_UPDATE_FILES && new Set(list).size === list.length && list.every(check as (v: unknown) => boolean));
+/** A waiting update; `numbers` only with the files they are about. */
+const isUpdate = (u: unknown): boolean => isObject(u) && isUpdateList(u) && isText(u.at) && Object.keys(u).every((key) => ["from", "files", "numbers", "with", "at"].includes(key))
+	&& optional(u.numbers, (n) => Array.isArray(n) && n.length > 0 && n.length <= MAX_UPDATE_FILES && new Set(n).size === n.length && n.every(matches(DECISION)) && (u.files as unknown[]).length > 0);
+/** A finished one, on its follow-up. */
+const isUpdated = (u: unknown): boolean => isObject(u) && isUpdateList(u) && optional(u.setupDue, (due) => due === true) && Object.keys(u).every((key) => ["from", "files", "with", "setupDue"].includes(key));
 
 /** A repository-relative path an offer may name: no NUL or newline, not absolute, no `..` part, at most 4,096 bytes. */
 export function isOfferPath(path: unknown): path is string {
@@ -1979,7 +2080,8 @@ function isOrder(o: unknown): o is OrderRecord {
 		&& optional(o.head, matches(COMMIT)) && (o.head === undefined || o.merge === true)
 		&& isLine(o.said, MAX_ORDER_SAID) && (o.said as string).isWellFormed() && ORDER_STATES.includes(o.state as string) && isText(o.at)
 		&& (o.state === "open") === (o.endedAt === undefined) && optional(o.endedAt, isText)
-		&& (o.state === "stopped") === (o.reason !== undefined) && optional(o.reason, (r) => isLine(r, MAX_ORDER_REASON) && (r as string).isWellFormed());
+		&& (o.state === "stopped") === (o.reason !== undefined) && optional(o.reason, (r) => isLine(r, MAX_ORDER_REASON) && (r as string).isWellFormed())
+		&& optional(o.sentBack, (n) => (n === 1 || n === 2) && o.merge === true && o.buildId !== undefined && o.head === undefined);
 }
 
 /** An offer's files, checked: 1 to 100 distinct repository-relative paths, kept in the agent's order. */
@@ -2052,6 +2154,11 @@ function isSetup(s: unknown): boolean {
 	return isObject(s) && (s.exit === null || Number.isSafeInteger(s.exit)) && typeof s.timedOut === "boolean" && isText(s.tail) && (s.tail as string).length <= MAX_SETUP_TAIL;
 }
 
+/** The plan titles of these Builds; one this project doesn't have is left out. */
+export function titlesOf(state: ProjectState, builds: readonly string[]): string[] {
+	return builds.flatMap((id) => state.plans.find((p) => p.id === state.builds.find((b) => b.id === id)?.plan)?.title ?? []);
+}
+
 /** What a window sees of each Build: never its worktree path or git directory. */
 export function buildViews(state: ProjectState): BuildView[] {
 	return state.builds.map((build) => {
@@ -2061,13 +2168,14 @@ export function buildViews(state: ProjectState): BuildView[] {
 		return {
 			...(conversation ? { conversation } : {}),
 			id: build.id, plan: build.plan, thread: build.thread, cli: build.cli, status: build.status, baseBranch: build.baseBranch, branch: build.branch,
-			done, total, ticks: build.ticks.map(({ task, commit }) => ({ task, commit })), ready: build.status === "active" && done >= total && !build.pendingChange && !build.planChange,
+			done, total, ticks: build.ticks.map(({ task, commit }) => ({ task, commit })), ready: build.status === "active" && done >= total && !build.pendingChange && !build.pendingUpdate && !build.planChange,
 			...(build.needsUser ? { needsUser: { reason: build.needsUser.reason, at: build.needsUser.at } } : {}), ...(build.pendingChange ? { pendingChange: build.pendingChange } : {}),
 			// The proposal's text isn't sent with every state: the planner reads it through get_plan, the user with the revision (plan:get).
 			...(build.planChange ? { planChange: {
 				reason: build.planChange.reason, at: build.planChange.at, delivered: build.planChange.deliveredAt !== undefined,
 				...(build.planChange.error !== undefined ? { error: build.planChange.error } : {}), ...(build.planChange.revision ? { revision: build.planChange.revision } : {}),
 			} } : {}),
+			...(build.pendingUpdate ? { update: { files: build.pendingUpdate.files, with: titlesOf(state, build.pendingUpdate.with) } } : {}),
 			...(build.setup ? { setup: build.setup } : {}), ...(build.mergedAt !== undefined ? { mergedAt: build.mergedAt } : {}),
 		};
 	});
