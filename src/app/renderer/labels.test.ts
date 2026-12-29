@@ -176,6 +176,12 @@ test("Orders T14: a finished Build's words with its order: Done (open, next, che
 	// Only a finished Build's words change: building, needing you or paused under an order read as they did.
 	assert.equal(planStatus(active, { ...ready, done: 2, ready: false, live: true, order: "open" }, false), "Building · 2/3");
 	assert.equal(planStatus(active, { ...ready, done: 2, ready: false, live: true, needsUser: { reason: "x" }, order: "stopped" }, false), "Needs you · 2/3");
+	// The line (ADR-0048): where it stands, also while its agent is at work; Lokkit's own update closes its session, and it's still done.
+	const words48 = (phase: "line" | "behind" | "update" | "conflict") => (["ready to review", "", "paused", "needs you", "plan change"] as const).map((state) => buildWords(state, phase));
+	assert.deepEqual(words48("line"), ["Next to merge", "Next to merge", "Paused", "Needs you", "Plan change"]);
+	assert.deepEqual(words48("behind"), ["Waits to merge", "Waits to merge", "Paused", "Needs you", "Plan change"]);
+	assert.deepEqual(words48("conflict"), ["Fixing a conflict", "Fixing a conflict", "Paused", "Needs you", "Plan change"]);
+	assert.deepEqual(words48("update"), ["Done", "Building", "Done", "Needs you", "Plan change"]);
 	// get_work's words stay as they are.
 	assert.equal(BUILD_STATE_WORDS["ready to review"], "Ready to review");
 });

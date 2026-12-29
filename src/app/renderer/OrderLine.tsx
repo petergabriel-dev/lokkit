@@ -17,20 +17,28 @@ export interface OrderLineProps {
 	focusAfter(): void;
 }
 
-/** A phase's icon, words and the text of its own beside them (waits and stopped); `attention` for waits and stopped. */
+const more = ([first, ...rest]: readonly string[]): string => `${first}${rest.length ? ` and ${rest.length} more` : ""}`;
+
+/** Beside a conflict: whose code it's with and where, by what is known; a correction names neither. */
+function conflictWith({ with: others = [], files = [], conversation }: OrderView): string {
+	const place = [...(others.length ? [`with ${more(others)}`] : []), ...(files.length ? [`in ${more(files)}`] : [])].join(", ");
+	return `${place ? `${place[0]!.toUpperCase()}${place.slice(1)}. ` : ""}Then ${conversation} checks it.`;
+}
+
+/** A phase's icon, words and the text of its own beside them, if it has one; `attention` for waits and stopped. */
 export function orderWords(order: OrderView): { icon: IconName; words: string; beside?: string; attention?: true } {
 	const onBuild = order.buildId !== undefined;
 	switch (order.phase) {
 		case "open":
 			return { icon: "git-merge", words: onBuild ? "Merges when it's done" : order.merge ? "Builds when the plan is saved, then merges when it's done" : "Builds when the plan is saved" };
 		case "line":
-			return { icon: "clock", words: `Next to merge into ${order.branch}` };
+			return { icon: "clock", words: `Next to merge into ${order.branch}`, beside: `After ${order.after}` };
 		case "behind":
-			return { icon: "clock", words: `Waits to merge into ${order.branch}` };
+			return { icon: "clock", words: `Waits to merge into ${order.branch}`, beside: `After ${order.after}` };
 		case "update":
-			return { icon: "loader-circle", words: "Bringing it up to date" };
+			return { icon: "loader-circle", words: "Bringing it up to date", beside: `With ${order.branch}` };
 		case "conflict":
-			return { icon: "loader-circle", words: "Fixing a conflict before it merges" };
+			return { icon: "loader-circle", words: "Fixing a conflict before it merges", beside: conflictWith(order) };
 		case "next":
 			return { icon: "git-merge", words: `${order.conversation} checks it next` };
 		case "checks":

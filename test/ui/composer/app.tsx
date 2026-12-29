@@ -302,8 +302,11 @@ function fixture() {
 			const plan = (id: string, title: string, more = {}) => ({ id, thread: `th-${id}`, conversation: HEADER, title, status: "active" as const, sha256: "x", bytes: 1, taskCount: 3, createdAt: at(5), ...more });
 			state.plans = [plan(ORDER_PLANS.build, "Ship search"), plan(ORDER_PLANS.request, "Add filters", { status: "draft", buildRequest: { cli: "claude", at: at(6) } })];
 			state.builds = [{ id: ORDER_BUILD, plan: ORDER_PLANS.build, thread: `th-${ORDER_BUILD}`, cli: "claude", status: "active", baseBranch: "main", branch: `lokkit/${ORDER_BUILD}`, done: 3, total: 3,
-				ticks: [], ready: true, live: false, conversation: HEADER }];
-			const order = (id: string, more: Partial<OrderView>): OrderView => ({ id, phase, build: false, merge: true, conversation: "Fix the header", conversationId: HEADER, said: "merge it when it's done", reason: "The Build needs you", ...more, ...extra });
+				ticks: [], conversation: HEADER,
+				// The line: Lokkit's own update closes its session; a conflict has its agent at work.
+				...(phase === "update" ? { ready: false, live: false, update: { files: [], with: [] } } : phase === "conflict" ? { ready: false, live: true } : { ready: true, live: false }) }];
+			const order = (id: string, more: Partial<OrderView>): OrderView => ({ id, phase, build: false, merge: true, conversation: "Fix the header", conversationId: HEADER, said: "merge it when it's done", reason: "The Build needs you",
+				...(phase === "line" || phase === "behind" ? { branch: "main", after: "Day view" } : phase === "update" ? { branch: "main" } : phase === "conflict" ? { branch: "main", files: ["src/search/index.ts"], with: ["Day view"] } : {}), ...more, ...extra });
 			state.orders = [
 				order("r-00000000000a", { buildId: ORDER_BUILD, plan: ORDER_PLANS.build }),
 				order("r-00000000000b", { build: true, merge: false, plan: ORDER_PLANS.request, said: "build it" }),

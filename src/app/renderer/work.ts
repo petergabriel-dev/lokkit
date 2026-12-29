@@ -56,7 +56,7 @@ export type WorkItem = ({
 		attention: string;
 	});
 
-/** Orders: an order in `open`, `next` or `checks` takes the user's step for them, so its row doesn't ask. */
+/** Orders: an order in any other phase than `waits` and `stopped` takes the user's step for them, so its row doesn't ask. */
 export const orderCovers = (order: WorkOrder | undefined): boolean => order !== undefined && order.phase !== "waits" && order.phase !== "stopped";
 /** Orders: an order in `waits` or `stopped` asks for the user. */
 export const orderAsks = (order: WorkOrder | undefined): boolean => order?.phase === "waits" || order?.phase === "stopped";
@@ -219,12 +219,13 @@ function buildItem(build: BuildView, plans: readonly PlanRecord[], orders: Order
 	const revision = build.planChange?.revision;
 	const waiting = revision !== undefined && plans.some((p) => p.id === revision && p.status === "draft") ? revision : undefined;
 	const order = workOrder(orders, (o) => o.buildId === build.id);
-	// A Build that finishes under an order to merge it asks nothing: the order merges it.
+	// A Build that finishes under an order to merge it asks nothing: the order merges it, also while Lokkit has its session
+	// closed to bring it up to date (ADR-0048).
 	const attention = orderAttention(order,
 		state === "needs you" ? `needs:${build.needsUser!.at}`
 		: state === "plan change" ? `change:${build.planChange!.at}:${waiting ?? ""}`
 		: state === "ready to review" || state === "paused" ? state
-		: "", state === "ready to review");
+		: "", state === "ready to review" || order?.phase === "update");
 	return {
 		kind: "build", key: `build:${build.id}`, build: build.id, thread: build.thread,
 		title: plans.find((p) => p.id === build.plan)?.title ?? "Untitled plan",
@@ -342,7 +343,7 @@ export function workItems(
  * M10b: what needs the user, and so moves its row and counts on its conversation: a planner asking, or with
  * a draft the user hasn't replied to; a Build that needs you, has a plan change (a revision waiting included)
  * or is ready to review; and a Build request. Replied and paused update in place and count nothing. Orders: an
- * order in `waits` or `stopped` needs the user; one in `open`, `next` or `checks` takes a draft's, a Build
+ * order in `waits` or `stopped` needs the user; one in any other phase takes a draft's, a Build
  * request's or a finished Build's step for them.
  */
 export function needsYou(item: WorkItem): boolean {
@@ -513,7 +514,7 @@ export function workRank(item: WorkItem): number {
 		case "needs you": return 1;
 		case "plan change": return 2;
 		case "ready to review": return orderCovers(item.order) ? 7 : 3;
-		case "paused": return 5;
+		case "paused": return item.order?.phase === "update" ? 7 : 5;
 		default: return 7;
 	}
 }
@@ -688,7 +689,7 @@ const failedSession = (s: Pick<SessionView, "status" | "exitCode" | "error">): b
  *   or with a card that waits (`carded`, their ids): a connection card outlasts the turn that showed it.
  * - `failed`: each session that ended badly after its agent exited by itself, plus each active Build that is neither running nor
  *   ready whose own session ended by itself. A session the user stopped is gone from the list; one ended before a merge has no exit code.
- * - `working`: a session starting, working or switching, a running Build, or Lokkit running a Build's tests for an order; `agents` are
+ * - `working`: a session starting, working or switching, a running Build, or Lokkit running a Build's tests or bringing it up to date for an order; `agents` are
  *   the sessions' and Builds', in CLIS order.
  */
 export function tabReport(sessions: readonly SessionView[], needs: Readonly<Record<string, number>>, builds: readonly BuildView[], welcome: boolean, settings = false, orders: Orders = undefined, carded: readonly string[] = []): TabReport {
@@ -704,7 +705,7 @@ export function tabReport(sessions: readonly SessionView[], needs: Readonly<Reco
 	return {
 		needs: Math.min(TAB_COUNT_CAP, Object.values(needs).reduce((sum, n) => sum + n, 0) + asking),
 		failed: Math.min(TAB_COUNT_CAP, sessions.filter(failedSession).length + stalled),
-		working: busy.length > 0 || live.length > 0 || orders?.some((o) => o.phase === "tests") === true,
+		working: busy.length > 0 || live.length > 0 || orders?.some((o) => o.phase === "tests" || o.phase === "update") === true,
 		agents: CLIS.filter((cli) => using.has(cli)),
 		welcome,
 		settings,

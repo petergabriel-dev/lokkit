@@ -25,6 +25,10 @@ test("Orders T13: every phase's icon, words, the text beside them and its button
 		[{ phase: "checks" }, ["loader-circle", "Tide alerts is checking it before it merges", "“merge it”", ["Cancel order"]]],
 		[{ phase: "checks", buildId: undefined, build: true }, ["loader-circle", "Tide alerts is checking the plan before it builds", "“merge it”", ["Cancel order"]]],
 		[{ phase: "tests" }, ["loader-circle", "Lokkit is running the tests before it merges", "“merge it”", ["Cancel order"]]],
+		[{ phase: "line", branch: "main", after: "Day view" }, ["clock", "Next to merge into main", "After Day view", ["Cancel order"]]],
+		[{ phase: "behind", branch: "trips", after: "Trip map" }, ["clock", "Waits to merge into trips", "After Trip map", ["Cancel order"]]],
+		[{ phase: "update", branch: "main" }, ["loader-circle", "Bringing it up to date", "With main", ["Cancel order"]]],
+		[{ phase: "conflict", branch: "main", with: ["Day view"], files: ["src/trip.ts"] }, ["loader-circle", "Fixing a conflict before it merges", "With Day view, in src/trip.ts. Then Tide alerts checks it.", ["Cancel order"]]],
 		[{ phase: "waits" }, ["clock", "Waits until you open Tide alerts", "It checks the Build there, then merges it.", ["Open conversation", "Cancel order"]]],
 		[{ phase: "waits", buildId: undefined, build: true }, ["clock", "Waits until you open Tide alerts", "It checks the plan there, then builds it.", ["Open conversation", "Cancel order"]]],
 		[{ phase: "stopped", reason: "The Build needs you" }, ["circle-alert", "Order stopped", "The Build needs you. Nothing was merged.", []]],
@@ -33,7 +37,24 @@ test("Orders T13: every phase's icon, words, the text beside them and its button
 	for (const [extra, expected] of cases) assert.deepEqual(parts(render(OrderLine, { ...props, order: order(extra) })), expected, JSON.stringify(extra));
 	// Waits and stopped take the attention colours; the others don't.
 	for (const phase of ["waits", "stopped"] as const) assert.equal(orderWords(order({ phase })).attention, true);
-	for (const phase of ["open", "next", "checks", "tests"] as const) assert.equal(orderWords(order({ phase })).attention, undefined);
+	for (const phase of ["open", "line", "behind", "update", "conflict", "next", "checks", "tests"] as const) assert.equal(orderWords(order({ phase })).attention, undefined);
+});
+
+test("the line (ADR-0048): beside a conflict by what is known, the same on a row, and a long title or path is whole and plain text", () => {
+	const beside = (extra: Partial<OrderView>) => orderWords(order({ phase: "conflict", branch: "main", ...extra })).beside;
+	assert.equal(beside({ with: ["Day view"], files: ["a.ts", "b.ts", "c.ts"] }), "With Day view, in a.ts and 2 more. Then Tide alerts checks it.");
+	assert.equal(beside({ with: ["Day view", "Trip map"], files: ["a.ts"] }), "With Day view and 1 more, in a.ts. Then Tide alerts checks it.");
+	assert.equal(beside({ with: [], files: ["a.ts"] }), "In a.ts. Then Tide alerts checks it.");
+	assert.equal(beside({}), "Then Tide alerts checks it.", "a correction");
+	const [title, path] = [`<b>${"t".repeat(93)}</b>`, `src/${"d/".repeat(96)}a.ts`];
+	assert.deepEqual([title.length, path.length], [100, 200]);
+	const escaped = title.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+	for (const withSaid of [true, false]) {
+		const html = render(OrderLine, { ...props, withSaid, order: order({ phase: "conflict", branch: "main", with: [title], files: [path] }) });
+		assert.ok(html.includes(`<span class="order-beside">With ${escaped}, in ${path}. Then Tide alerts checks it.</span>`), html);
+		assert.ok(html.includes("From your message: “merge it”"), "the user's message stays in the title and the description");
+		assert.match(render(OrderLine, { ...props, withSaid, order: order({ phase: "behind", branch: "main", after: title }) }), new RegExp(`<span class="order-beside">After ${escaped.replace(/\//g, "\\/")}</span>`));
+	}
 });
 
 test("Orders T13: no Cancel order once stopped; a row leaves the message out but keeps waits' and stopped's own text", () => {
@@ -75,7 +96,8 @@ test("Orders T13: a long reason wraps and a long message is cut: both CSS blocks
 	const wraps = rule(".order-line[data-attention] .order-beside");
 	for (const part of ["white-space: normal;", "color: var(--ink);", "overflow-wrap: anywhere;"]) assert.ok(wraps.includes(part), part);
 	assert.ok(rule(".order-line[data-attention]").includes("background: var(--attention-tint);") && rule(".order-line[data-attention]").includes("border-color: var(--attention);"));
-	assert.ok(rule(".order-line[data-phase=\"checks\"] > .icon,\n.order-line[data-phase=\"tests\"] > .icon").includes("animation: order-spin var(--duration-spin) linear infinite;"));
+	const loaders = ["update", "conflict", "checks", "tests"].map((phase) => `.order-line[data-phase="${phase}"] > .icon`);
+	assert.ok(rule(loaders.join(",\n")).includes("animation: order-spin var(--duration-spin) linear infinite;"));
 	assert.ok(rule(".order-actions").includes("margin-left: auto;"));
 	assert.ok(rule(".order-error").includes("color: var(--danger);"));
 	assert.ok(rule(".worker-modal .order").includes("margin: 0 var(--space-6) var(--space-2);"));
@@ -84,7 +106,7 @@ test("Orders T13: a long reason wraps and a long message is cut: both CSS blocks
 	assert.match(solid, /\.order-line \{\s*background: var\(--surface-solid\);\s*\}/);
 	assert.match(solid, /\.order-line\[data-attention\] \{\s*background: linear-gradient\(var\(--attention-tint\), var\(--attention-tint\)\), var\(--surface-solid\);\s*\}/);
 	const still = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
-	assert.match(still, /\.order-line\[data-phase="checks"\] > \.icon,\s*\.order-line\[data-phase="tests"\] > \.icon \{\s*animation: none;\s*\}/);
+	assert.ok(still.replace(/\s+/g, " ").includes(`${loaders.join(", ")} { animation: none; }`));
 	// No raw value: every colour, space, size and duration in the line's rules is a token.
 	const own = css.match(/(?:^|\})\s*\.order[^{]*\{[^}]*\}/g)!.join("\n");
 	assert.doesNotMatch(own, /#[0-9a-f]{3,8}\b|rgba?\(|\d+px(?! solid)|\d+ms/i);

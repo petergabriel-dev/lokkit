@@ -31,14 +31,18 @@ async page => {
     next: { build: ["git-merge", `${C} checks it next`, null, ["Cancel order"]], request: ["git-merge", `${C} checks it next`, null, ["Cancel order"]], planner: ["git-merge", `${C} checks it next`, null, ["Cancel order"]] },
     checks: { build: ["loader-circle", `${C} is checking it before it merges`, null, ["Cancel order"]], request: ["loader-circle", `${C} is checking the plan before it builds`, null, ["Cancel order"]], planner: ["loader-circle", `${C} is checking the plan before it builds`, null, ["Cancel order"]] },
     tests: { build: ["loader-circle", "Lokkit is running the tests before it merges", null, ["Cancel order"]] },
+    line: { build: ["clock", "Next to merge into main", "After Day view", ["Cancel order"]] },
+    behind: { build: ["clock", "Waits to merge into main", "After Day view", ["Cancel order"]] },
+    update: { build: ["loader-circle", "Bringing it up to date", "With main", ["Cancel order"]] },
+    conflict: { build: ["loader-circle", "Fixing a conflict before it merges", `With Day view, in src/search/index.ts. Then ${C} checks it.`, ["Cancel order"]] },
     waits: { build: ["clock", `Waits until you open ${C}`, "It checks the Build there, then merges it.", ["Open conversation", "Cancel order"]], request: ["clock", `Waits until you open ${C}`, PLAN, ["Open conversation", "Cancel order"]], planner: ["clock", `Waits until you open ${C}`, PLAN, ["Open conversation", "Cancel order"]] },
     stopped: { build: ["circle-alert", "Order stopped", "The Build needs you. Nothing was merged.", []], request: ["circle-alert", "Order stopped", "The Build needs you. Nothing was built.", []], planner: ["circle-alert", "Order stopped", "The Build needs you. Nothing was merged.", []] },
   };
-  const words = { open: "Done · 3/3", next: "Done · 3/3", checks: "Done · 3/3", tests: "Done · 3/3", waits: "Waiting for you · 3/3", stopped: "Ready to review · 3/3" };
+  const words = { open: "Done · 3/3", next: "Done · 3/3", checks: "Done · 3/3", tests: "Done · 3/3", line: "Next to merge · 3/3", behind: "Waits to merge · 3/3", update: "Done · 3/3", conflict: "Fixing a conflict · 3/3", waits: "Waiting for you · 3/3", stopped: "Ready to review · 3/3" };
   for (const phase of Object.keys(expected)) {
     await orders(phase);
     await wait();
-    // Only a Build has tests to run.
+    // Only a Build has tests to run, or a place in the line.
     for (const kind of Object.keys(expected[phase])) {
       check(`${phase}, ${kind} row`, await line(row(kind)), expected[phase][kind]);
       check(`${phase}, ${kind} row: the card's last line, its message only in the title`, await row(kind).evaluate((card) => [card.lastElementChild.className, card.querySelector(".order-line").title]), ["order", `From your message: “${{ build: "merge it when it's done", request: "build it", planner: "plan it, build it and merge it" }[kind]}”`]);
@@ -98,9 +102,42 @@ async page => {
   await page.keyboard.press("Escape");
   await wait(250);
 
+  // ── The line (ADR-0048): a conflict's variants, and a long title and path are cut, never the words or the button. ──
+  for (const [name, extra, text] of [
+    ["several files", { files: ["src/a.ts", "src/b.ts", "src/c.ts"] }, `With Day view, in src/a.ts and 2 more. Then ${C} checks it.`],
+    ["several Builds", { with: ["Day view", "Trip map"] }, `With Day view and 1 more, in src/search/index.ts. Then ${C} checks it.`],
+    ["no Build known", { with: [] }, `In src/search/index.ts. Then ${C} checks it.`],
+    ["a correction", { with: undefined, files: undefined }, `Then ${C} checks it.`],
+  ]) {
+    await orders("conflict", extra);
+    await wait();
+    check(`conflict, ${name}`, (await line(row("build")))[2], text);
+  }
+  const LONG = { after: "Day view ".repeat(12).trim(), with: ["Day view ".repeat(12).trim()], files: [`src/${"deep/".repeat(39)}a.ts`] };
+  for (const phase of ["line", "conflict"]) {
+    await orders(phase, LONG);
+    await wait();
+    const fits = () => row("build").locator(".order-line").evaluate((el) => {
+      const beside = el.querySelector(".order-beside"), card = el.closest(".work-card");
+      return [beside.scrollWidth > beside.clientWidth, el.getBoundingClientRect().right <= card.getBoundingClientRect().right, el.scrollWidth <= el.clientWidth, [...el.querySelectorAll(".order-words, button")].every((e) => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().width > 0)];
+    });
+    check(`${phase}: a long title and path are cut on the row, and nothing widens`, await fits(), [true, true, true, true]);
+  }
+  await row("build").getByRole("button", { name: "Open", exact: true }).click();
+  await wait(250);
+  check("conflict, window: a long title and path are cut on one line", await modal.locator(".order-beside").evaluate((el) => [getComputedStyle(el).textOverflow, el.scrollWidth > el.clientWidth, el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) * 1.5]), ["ellipsis", true, true]);
+  // Tab goes on to Cancel order, and Enter sends it.
+  const before = await page.evaluate(() => window.lk.count("cancelOrder"));
+  await modal.locator(".order").getByRole("button", { name: "Cancel order" }).focus();
+  await page.keyboard.press("Enter");
+  await wait(250);
+  check("conflict, window: Cancel order by keyboard", [await page.evaluate(() => window.lk.count("cancelOrder")) - before, await modal.locator(".order").count()], [1, 0]);
+  await page.keyboard.press("Escape");
+  await wait(250);
+
   // ── The turning icon stops under reduced motion. ──
   const spin = () => row("build").locator(".order-line > .icon").evaluate((el) => getComputedStyle(el).animationName);
-  for (const phase of ["checks", "tests"]) {
+  for (const phase of ["checks", "tests", "update", "conflict"]) {
     await media([{ name: "prefers-reduced-motion", value: "no-preference" }]);
     await orders(phase);
     await wait();
@@ -134,7 +171,7 @@ async page => {
       for (const rt of ["no-preference", "reduce"]) {
         await media([{ name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-transparency", value: rt }]);
         const tag = `${w}x${h}-${scheme}-${rt === "reduce" ? "solid" : "glass"}`;
-        for (const phase of ["open", "checks", "tests", "waits", "stopped"]) {
+        for (const phase of ["open", "checks", "tests", "line", "behind", "update", "conflict", "waits", "stopped"]) {
           await orders(phase);
           await wait(200);
           await row("planner").scrollIntoViewIfNeeded();
@@ -144,26 +181,20 @@ async page => {
         await failed.scrollIntoViewIfNeeded();
         await page.screenshot({ path: `shots/orders-${tag}-tests-failed.png` });
         shots += 1;
-        await orders("tests");
-        await wait();
-        await row("build").getByRole("button", { name: "Open", exact: true }).click();
-        await wait(300);
-        await page.screenshot({ path: `shots/orders-${tag}-window-tests.png` });
-        shots += 1;
-        await page.keyboard.press("Escape");
-        await wait(250);
-        await orders("waits");
-        await wait();
-        await row("build").getByRole("button", { name: "Open", exact: true }).click();
-        await wait(300);
-        await page.screenshot({ path: `shots/orders-${tag}-window-waits.png` });
-        shots += 1;
-        await page.keyboard.press("Escape");
-        await wait(250);
+        for (const phase of ["tests", "line", "conflict", "waits"]) {
+          await orders(phase);
+          await wait();
+          await row("build").getByRole("button", { name: "Open", exact: true }).click();
+          await wait(300);
+          await page.screenshot({ path: `shots/orders-${tag}-window-${phase}.png` });
+          shots += 1;
+          await page.keyboard.press("Escape");
+          await wait(250);
+        }
       }
     }
   }
   await media([]);
-  check("screenshots taken", shots, 64);
+  check("screenshots taken", shots, 112);
   return out.join("\n");
 }

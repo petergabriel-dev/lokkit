@@ -859,6 +859,15 @@ test("Orders T14: needsYou, workRank, attention and the state word for each phas
 		assert.deepEqual([workStateWords(item), needsYou(item), workRank(item), item.attention], expected, phase);
 		assert.deepEqual(item.order, { id: "r-0123456789ab", phase });
 	}
+	// The line (ADR-0048): none of its phases asks for the user, and each ranks with a Build that is building.
+	const fixing = build("x", { done: 3, total: 3, live: true, update: { files: ["a.ts"], with: [] } });
+	const updating = build("x", { done: 3, total: 3, live: false, update: { files: [], with: [] } });
+	for (const [phase, at, word] of [["line", ready, "Next to merge"], ["behind", ready, "Waits to merge"], ["update", ready, "Done"], ["update", updating, "Done"], ["conflict", fixing, "Fixing a conflict"], ["line", fixing, "Next to merge"]] as const) {
+		const item = only(withOrder(phase, { buildId: "x" }, [at]), "build:x");
+		assert.deepEqual([workStateWords(item), needsYou(item), workRank(item), item.attention], [`${word} · 3/3`, false, 7, ""], phase);
+	}
+	const pausedFix = only(withOrder("open", { buildId: "x" }, [{ ...fixing, live: false }]), "build:x");
+	assert.deepEqual([workStateWords(pausedFix), workRank(pausedFix)], ["Paused · 3/3", 5]);
 	const plain = only(workItems([], {}, project([ready]), "C"), "build:x");
 	assert.deepEqual([workStateWords(plain), needsYou(plain), workRank(plain), plain.attention, plain.order], ["Ready to review · 3/3", true, 3, "ready to review", undefined], "no order: unchanged");
 	// A Build still building keeps its words; an order on another Build is not its own.
@@ -914,9 +923,11 @@ test("Orders T14: an answered row asks again when its order waits or stops; anno
 	assert.deepEqual([workAnnouncement(waiting, stop), stop.placed.map((p) => p.at)], ["An order stopped", [7]]);
 });
 
-test("tab report: Lokkit running a Build's tests for an order counts as work, with no agent's mark; no other phase does", () => {
-	const line = (phase: "tests" | "checks") => tabReport([], {}, [], false, false, [{ id: "r", phase, build: false, merge: true, conversation: "Tide alerts", conversationId: "c1", said: "merge it" }]);
+test("tab report: Lokkit running a Build's tests or bringing it up to date for an order counts as work, with no agent's mark; no other phase does", () => {
+	const line = (phase: "tests" | "update" | "checks" | "line" | "behind" | "conflict") => tabReport([], {}, [], false, false, [{ id: "r", phase, build: false, merge: true, conversation: "Tide alerts", conversationId: "c1", said: "merge it" }]);
 	assert.deepEqual([line("tests").working, line("tests").agents, line("checks").working], [true, [], false]);
+	assert.deepEqual([line("update").working, line("update").agents], [true, []]);
+	assert.deepEqual((["line", "behind", "conflict"] as const).map((phase) => line(phase).working), [false, false, false], "a running Build says that itself");
 });
 
 test("a conversation's own cards that wait for a click count on its row, beside its workers', until they're answered", () => {

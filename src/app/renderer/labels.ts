@@ -132,12 +132,17 @@ export const BUILD_STATE_WORDS: Readonly<Record<BuildState, string>> = {
 	merged: "Merged", discarded: "Discarded",
 };
 
+const LINE_WORDS: Partial<Record<OrderPhase, string>> = { line: "Next to merge", behind: "Waits to merge", conflict: "Fixing a conflict" };
+
 /**
  * Orders: a Build's state in words, with its order's phase: a finished Build an order merges is "Done" (`open`,
- * `next`, `checks`) or "Waiting for you" (`waits`); a stopped order leaves "Ready to review". `BUILD_STATE_WORDS`
- * stays as it is, since `get_work` uses it.
+ * `next`, `checks`) or "Waiting for you" (`waits`); a stopped order leaves "Ready to review". One in the line
+ * (ADR-0048) says where it stands, also while its agent works on a fix; while Lokkit itself brings it up to date, with
+ * its session closed, it is still "Done". `BUILD_STATE_WORDS` stays as it is, since `get_work` uses it.
  */
 export function buildWords(state: BuildState, order?: OrderPhase): string {
+	if (order === "update" && state === "paused") return "Done";
+	if (order !== undefined && order in LINE_WORDS && (state === "" || state === "ready to review")) return LINE_WORDS[order]!;
 	if (state !== "ready to review" || order === undefined || order === "stopped") return BUILD_STATE_WORDS[state];
 	return order === "waits" ? "Waiting for you" : "Done";
 }

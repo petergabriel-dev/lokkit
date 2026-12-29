@@ -5447,6 +5447,8 @@ button.preview-line:active {
 	margin-left: auto;
 }
 
+.order-line[data-phase="update"] > .icon,
+.order-line[data-phase="conflict"] > .icon,
 .order-line[data-phase="checks"] > .icon,
 .order-line[data-phase="tests"] > .icon {
 	animation: order-spin var(--duration-spin) linear infinite;
@@ -5910,6 +5912,8 @@ button.preview-line:active {
 	/* A task being built is marked, still; the order line's checking icon stands still (each as specific as the rule
 	   that turns it). */
 	.worker-task-list > li[data-s="doing"] .icon,
+	.order-line[data-phase="update"] > .icon,
+	.order-line[data-phase="conflict"] > .icon,
 	.order-line[data-phase="checks"] > .icon,
 	.order-line[data-phase="tests"] > .icon {
 		animation: none;
