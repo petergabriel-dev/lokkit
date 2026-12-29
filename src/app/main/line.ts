@@ -22,10 +22,10 @@ export interface LineContext {
 /** An order to merge a Build that was given before the Build was finished: only these stand in the line. */
 export const givenAhead = (order: OrderRecord): boolean => order.merge && order.buildId !== undefined && order.head === undefined;
 
-/** The conflict or the correction a Build's agent has to fix now, by when it came; none when nothing waits for the agent. */
+/** The conflict or the correction a Build's agent has to fix now, by when it came (its commit is recorded before a correction is cleared, so not by the commits); none when nothing waits for the agent. */
 export function fixKey(build: BuildRecord): string | undefined {
 	if (build.pendingUpdate?.files.length) return `${build.id} update ${build.pendingUpdate.from} ${build.pendingUpdate.at}`;
-	if (build.pendingChange?.by === "conversation") return `${build.id} correction ${build.followUps.length} ${build.pendingChange.at}`;
+	if (build.pendingChange?.by === "conversation") return `${build.id} correction ${build.pendingChange.at}`;
 	return undefined;
 }
 

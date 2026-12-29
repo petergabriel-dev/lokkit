@@ -28,7 +28,7 @@ import {
 	type RevisionResult, type SessionResult, type SetupCommandResult, type TestCommandResult,
 } from "./policy.ts";
 import type { BuildTarget, Sessions } from "./sessions.ts";
-import { commandError, lastRecorded, StoreError, titlesOf, type BuildRecord, type Connections, type OrderRecord, type Store } from "./store.ts";
+import { commandError, lastRecorded, MAX_SENT_BACK, StoreError, titlesOf, type BuildRecord, type Connections, type OrderRecord, type Store } from "./store.ts";
 
 export interface ActionsOptions {
 	store: Store;
@@ -36,7 +36,7 @@ export interface ActionsOptions {
 		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
 	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "ownerOf" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests">;
 	/** ADR-0042: what's in flight, and stopping an order with its notice. */
-	orders: Pick<Orders, "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "updating" | "fixing">;
+	orders: Pick<Orders, "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "again" | "updating" | "fixing">;
 	/** Docs setup's reads, and its one commit. */
 	git: Pick<Git, "repoState" | "untracked" | "commitPaths">;
 	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
@@ -467,6 +467,39 @@ export class BuildActions {
 				return { ok: true, text: command === undefined ? "Lokkit is merging it." : "Lokkit is running the tests, then merging it." };
 			} finally {
 				if (!handed) orders.landed(order.id);
+			}
+		});
+	}
+
+	/**
+	 * send_back: the Build resolved a conflict wrongly, so the conversation returns it with what to correct (ADR-0048), under
+	 * the user's order to merge it given ahead. The order stays open and keeps its place in the line, which starts the
+	 * Build's agent. At most twice for one order: the third time nothing is sent, and the order stops.
+	 */
+	sendBack(project: string, sessionId: string, planId: string, note: string): Promise<OrderedResult> {
+		return answer<OrderedResult>(async () => {
+			const { store, builds, orders } = this.#o;
+			const state = store.snapshot(project);
+			const build = state.builds.find((b) => b.plan === planId && b.status === "active");
+			const order = build && (state.orders ?? []).find((o) => o.conversation === sessionId && o.state === "open" && o.merge && o.buildId === build.id);
+			if (!build || !order) return { ok: false, error: NO_ORDER };
+			if (order.head !== undefined) return { ok: false, error: `The user's order is to merge the Build as it is at ${order.head}, so nothing goes back to it. If something is wrong, call stop_order and tell the user.` };
+			if (!store.tracker(project, build.id).ready) return { ok: false, error: "The Build isn't finished yet, so there's nothing to send back. End your turn: Lokkit asks you when it's time to check it." };
+			const turn = orders.turn(project, order.id);
+			if (turn !== undefined) return { ok: false, error: turn };
+			if (!orders.fly(order.id)) return { ok: false, error: IN_FLIGHT };
+			try {
+				if (!build.followUps.some(({ update }) => update?.files.length)) return { ok: false, error: "This Build had no conflict to resolve, so nothing was sent back. If something is wrong, call stop_order and tell the user what you found." };
+				if (!await builds.upToDate(project, build.id)) {
+					orders.back(project, order);
+					return { ok: false, error: `${build.baseBranch} moved since you checked this Build, so nothing was sent back. Lokkit brings it up to date again, then asks you to check it again. End your turn.` };
+				}
+				if ((order.sentBack ?? 0) >= MAX_SENT_BACK) return this.#stopped(project, order, "The conflict still isn't fixed after two corrections");
+				store.sendBack(project, order.id, note);
+				orders.again(order, build);
+				return { ok: true, text: "Lokkit sent it back to the Build with your note. Once the Build has corrected it, Lokkit asks you to check it again. End your turn." };
+			} finally {
+				orders.landed(order.id);
 			}
 		});
 	}

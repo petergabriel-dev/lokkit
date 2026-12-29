@@ -349,12 +349,12 @@ export class Orders {
 		const state = this.#o.store.snapshot(project);
 		const build = state.builds.find((b) => b.id === order.buildId);
 		if (!build || !state.orders?.some((o) => o.id === order.id && o.state === "open")) return;
-		this.#undo(order, build);
+		this.again(order, build);
 		this.#o.sessions.postNotice(order.conversation, movedNotice(build.baseBranch, titleOf(state, build.plan)));
 	}
 
-	/** The conversation is asked again about this Build, even at the same commit. */
-	#undo(order: OrderRecord, build: BuildRecord): void {
+	/** The conversation decided: its turn's end stops nothing, and it's asked again about this Build, even at the same commit. */
+	again(order: OrderRecord, build: BuildRecord): void {
 		this.#current.delete(order.id);
 		this.#acted.delete(order.id);
 		this.#taken.get(order.conversation)?.delete(order.id);

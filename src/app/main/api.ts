@@ -436,6 +436,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 						const owner = sessions.ownerOf(id);
 						return owner === undefined ? { ok: false, error: NOT_RUNNING } : actions.mergeOrdered(owner, session.project, id, plan, checked);
 					},
+					sendBack: (id, plan, note) => actions.sendBack(session.project, id, plan, note),
 					end: (id, input) => ordering.end(session.project, id, input),
 					list: (id) => ordering.list(session.project, id),
 				}, {

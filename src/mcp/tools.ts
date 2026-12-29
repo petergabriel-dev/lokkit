@@ -4,7 +4,8 @@
 //
 // Invariant 1: these are the only things an agent can ask of Lokkit. None discards a Build, switches it to a
 // revised plan, or changes a launch limit, and none approves or merges one except approve_build and merge_build,
-// which act only on an open order the user's own message gave (ADR-0042). An agent changes only its own thread's drafts and notes, and a
+// which act only on an open order the user's own message gave (ADR-0042). Under such an order, send_back returns a Build
+// to its own agent to correct how it resolved a conflict, at most twice (ADR-0048). An agent changes only its own thread's drafts and notes, and a
 // Build's agent signals only its own Build: no tool takes a Build's id, a commit or a path. Lokkit
 // does the committing (invariant 4). read_conversation reads the calling session's own conversation;
 // only Home may name another thread of its project, read-only (M9c). get_work only reads.
@@ -162,6 +163,12 @@ export const TOOLS: readonly ToolDefinition[] = [
 			tests: { type: "string", enum: ["passed", "none"], description: "passed only when the project's tests ran and passed; else none." },
 			note: { type: "string", maxLength: 200, description: "One line for the user on what you checked." },
 		}, ["plan", "checked", "tests", "note"]),
+	tool("send_back",
+		"Conversations only. Send a finished Build back to its own agent, because it resolved a conflict wrongly while Lokkit brought it up to date: note says what to correct. Only on the user's open order to merge that Build given ahead, when Lokkit asked you to check it, and at most twice for one order. The order stays open, and Lokkit asks you to check the Build again.",
+		{
+			plan: PLAN_ID,
+			note: { type: "string", minLength: 1, maxLength: 2000, description: "What is wrong in how the conflict was resolved, and what to correct." },
+		}, ["plan", "note"]),
 	tool("stop_order",
 		"Conversations only. End this conversation's open order for a plan or planner: why \"user\" when the user takes it back, \"problem\" when you found a reason not to go on. Then tell the user why.",
 		{

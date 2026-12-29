@@ -10,7 +10,7 @@ import { checkPlan, diffPlans, type PlanEdit, type PlanTask } from "./plans.ts";
 import { BUILD_STATE_WORDS, buildState } from "../renderer/labels.ts";
 import { connectionRequests, WORK_TURN, type AgentStatus, type Cli, type ConnectionRequest, type Mode, type SessionResult } from "./policy.ts";
 import { againSummary, offerSummary, parseProposal, proposalOptions, type ProposalContext } from "./proposals.ts";
-import { buildViews, conversationOf, lastRecorded, MAX_NEEDS_USER, MAX_PLAN_CHANGE_PROPOSAL, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, planView, StoreError, titlesOf, type BuildRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker, type WorkEvent, workEvents } from "./store.ts";
+import { buildViews, conversationOf, lastRecorded, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_PLAN_CHANGE_PROPOSAL, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, planView, StoreError, titlesOf, type BuildRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker, type WorkEvent, workEvents } from "./store.ts";
 
 export interface ToolSession {
 	/** The Lokkit session id, which is also its thread id. */
@@ -98,6 +98,8 @@ export interface OrderSink {
 	take(sessionId: string, input: { what: OrderWhat; plan?: string; planner?: string }): OrderAnswer;
 	approvePlan(sessionId: string, plan: string): Promise<OrderAnswer>;
 	mergeChecked(sessionId: string, plan: string, args: { checked: string; tests: "passed" | "none"; note: string }): Promise<OrderAnswer>;
+	/** ADR-0048: a wrong fix of a conflict goes back to the Build, under the caller's own open order given ahead. */
+	sendBack(sessionId: string, plan: string, note: string): Promise<OrderAnswer>;
 	end(sessionId: string, input: { plan?: string; planner?: string; why: "user" | "problem"; reason: string }): OrderAnswer;
 	/** The conversation's open orders, and those that ended since the user's last message. */
 	list(sessionId: string): OrderRecord[];
@@ -407,7 +409,10 @@ export const handlers: Readonly<Record<string, Handler>> = {
 				tasks: tasks.map((task) => ({ title: task.title, done: task.done })),
 				current: build.status === "active" && next ? { title: next.title } : null,
 				needsYou: build.needsUser?.reason ?? null, planChange: build.planChange?.reason ?? null, changeRequest: build.pendingChange?.note ?? null,
-				order: order ? orderView(order) : null, base: build.baseSha, head: lastRecorded(build), worktree: build.worktree, unverified: marked,
+				order: order ? orderView(order) : null, base: build.baseSha,
+				// ADR-0048: from the last commit merged in, so the diff has the Build's own work and nothing of the others'.
+				from: build.followUps.findLast((f) => f.update)?.update!.from ?? build.baseSha, head: lastRecorded(build), worktree: build.worktree, unverified: marked,
+				conflicts: build.followUps.flatMap(({ commit, update }) => update?.files.length ? [{ commit, files: update.files, otherBuilds: titlesOf(state, update.with) }] : []),
 			}, WORK_TEXT);
 		}
 		const open = views.filter((b) => b.status === "active" && own(b.plan)).reverse();
@@ -501,6 +506,15 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		if (args.tests !== "passed" && args.tests !== "none") throw new ArgumentError('tests must be "passed" or "none".');
 		const note = textLine(args.note, "note", 200, false);
 		return answered(await sink(orders).mergeChecked(id, plan, { checked: args.checked, tests: args.tests, note }));
+	},
+
+	// ADR-0048: only on the caller's open order to merge that plan's Build given ahead (actions.ts checks it).
+	async send_back(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, orders) {
+		const args = parse(raw, ["plan", "note"]);
+		if (mode !== "home") throw new ArgumentError(`send_back is for conversations only. This is a ${mode} session.`);
+		const plan = planId(args.plan, "plan");
+		if (typeof args.note !== "string" || !args.note.trim() || args.note.trim().length > MAX_CHANGE_NOTE) throw new ArgumentError(`note must be text of 1 to ${MAX_CHANGE_NOTE} characters.`);
+		return answered(await sink(orders).sendBack(id, plan, args.note));
 	},
 
 	// ADR-0042: ends one of the caller's own open orders: canceled for the user, else stopped with the reason.
