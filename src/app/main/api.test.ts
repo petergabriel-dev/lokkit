@@ -12,14 +12,14 @@ import { applyInit, planInit } from "../../docs/docs.ts";
 import { confirmOver, secretsOver, serve } from "./api.ts";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
-import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WORK_CHANGED, WORK_TURN, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type SecretStorage, type SignInInput, type WindowMethod } from "./policy.ts";
+import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, FIRST_MESSAGES, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WORK_CHANGED, WORK_TURN, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type SecretStorage, type SignInInput, type WindowMethod } from "./policy.ts";
 import type { AgentSignIn } from "./signins.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
 import { ATTACH_REFUSED, NOT_A_REPOSITORY } from "./attachments.ts";
 import { OFFER_CHANGED } from "./offers.ts";
 import { mergeOrdered, Orders } from "./orders.ts";
-import { projectKey, STATE_VERSION, Store, workEvents } from "./store.ts";
+import { lastRecorded, projectKey, STATE_VERSION, Store, workEvents } from "./store.ts";
 
 // The server's side of the protocol, driven as the Electron process drives it, over ports joined in
 // memory. The agents are fake: a script that answers --version and the sign-in status, then waits on
@@ -2118,4 +2118,119 @@ for (const upgraded of [false, true]) test(`told: Lokkit started again ${upgrade
 	await saves("New", await now.opens(thread));
 	await until(() => summaries(open) === 1, "the new plan's summary");
 	assert.deepEqual(notices(now.events), ["“New” finished."]);
+});
+
+// --- Builds ordered ahead merge one at a time (ADR-0048) ----------------------------------------------
+
+test("the line, end to end: three Builds ordered in three messages finish together and change the same line; each reaches main in turn with its conflict fixed by its own agent, a wrong fix sent back and a quit in the middle, and no further message from the user", async (t) => {
+	const { call, until, path, store, id, conversation: first, works, tool, status, saves, summaries, approves, build, git, restarts, launches: before } = await telling(t);
+	let [conversation, launches, live] = [first, before, call];
+	const [titles, built] = [["Alpha search", "Beta index", "Gamma colours"], [] as { plan: string; title: string; buildId: string; agent: Launch }[]];
+	for (const [index, title] of titles.entries()) {
+		const plan = await saves(title);
+		await until(() => summaries() === index + 1, `${title} is told as a plan`);
+		status(conversation, "working");
+		status(conversation, "idle");
+		const { buildId, agent } = await approves(plan);
+		assert.equal(await call("session:send", 1, { id, text: `Merge ${title} when it's done` }, path), true);
+		status(conversation, "working");
+		await works(conversation, "take_order", { what: "merge", plan: plan.id });
+		status(conversation, "idle");
+		built.push({ plan: plan.id, title, buildId, agent });
+	}
+	const [a, b, c] = built as [typeof built[0], typeof built[0], typeof built[0]];
+	const asks = () => conversation.sent.filter((m) => m === ORDER_BUILD_READY).length;
+	const base = await git(path, "rev-parse", "main");
+	const conflicts = () => store.snapshot(path).builds.filter((x) => x.pendingUpdate).map((x) => x.id);
+
+	// They finish together: each agent is still in its turn, and nothing is asked until one has ended.
+	await Promise.all(built.map(async ({ buildId, agent, title }) => {
+		status(agent, "working");
+		writeFileSync(join(build(buildId).worktree, "tracked.txt"), `${title}\n`);
+		await works(agent, "task_done", { task: store.tracker(path, buildId).tasks[0]!.id, summary: title });
+	}));
+	assert.equal(asks(), 0);
+	for (const { agent } of built) status(agent, "idle");
+	await until(() => asks() === 1, "the first question");
+	const place = (x: { buildId: string }) => build(x.buildId).ticks[0]!.at;
+	const [one, two, three] = [a, b, c].sort((x, y) => place(x) < place(y) ? -1 : 1) as [typeof a, typeof a, typeof a];
+	assert.deepEqual([conflicts(), built.map((x) => build(x.buildId).followUps.length)], [[], [0, 0, 0]]);
+
+	interface Read { head: string; from: string; conflicts: { commit: string; files: string[]; otherBuilds: string[] }[] }
+	/** The conversation's turn on Lokkit's question: it reads the Build, and answers with its own token. */
+	const reads = async (x: typeof a) => {
+		status(conversation, "working");
+		return JSON.parse(await works(conversation, "get_work", { plan: x.plan })) as Read;
+	};
+	const approve = async (x: typeof a, { head }: Read) => {
+		assert.match(await works(conversation, "merge_build", { plan: x.plan, checked: head, tests: "passed", note: "Both are there." }), /Lokkit is merging it/);
+		status(conversation, "idle");
+		await until(() => build(x.buildId).status === "merged", `${x.title} merges`);
+		assert.equal(build(x.buildId).mergeCommit, head, "a fast-forward to the commit it checked");
+	};
+	/** The Build's agent, started again with this fixed message; `nth` for the same message once more. */
+	const agentWith = async (x: typeof a, kick: "update" | "correction") => {
+		const has = () => launches.findLast((l) => l.input.cwd === build(x.buildId).worktree && JSON.stringify([l.sent, l.input]).includes(FIRST_MESSAGES[kick]));
+		await until(() => has() !== undefined, `${x.title}'s agent has the ${kick}`);
+		return has()!;
+	};
+	const fixes = async (x: typeof a, agent: Launch, text: string) => {
+		status(agent, "working");
+		writeFileSync(join(build(x.buildId).worktree, "tracked.txt"), text);
+		await works(agent, "changes_done", { summary: "Kept both" });
+		status(agent, "idle");
+	};
+
+	const alone = await reads(one);
+	assert.deepEqual([alone.from, alone.conflicts], [build(one.buildId).baseSha, []]);
+	// Not its turn, and no Build's agent can merge or send back, whatever it says.
+	assert.match((await tool(conversation, "merge_build", { plan: two.plan, checked: lastRecorded(build(two.buildId)), tests: "passed" , note: "x" })).text, /turn/);
+	for (const name of ["merge_build", "send_back"]) assert.equal((await tool(two.agent, name, { plan: one.plan, checked: alone.head, tests: "passed", note: "x" })).isError, true);
+	assert.equal(await git(path, "rev-parse", "main"), base);
+	await approve(one, alone);
+
+	let agent = await agentWith(two, "update");
+	assert.deepEqual([conflicts(), build(three.buildId).followUps], [[two.buildId], []], "one agent at most has a conflict");
+	const told = JSON.parse(await works(agent, "get_build", {})) as { update: unknown };
+	assert.deepEqual(told.update, { branch: "main", files: ["tracked.txt"], otherBuilds: [one.title] });
+
+	// Lokkit quits while the agent is at it, and starts again; the user opens the conversation, and says nothing.
+	const now = await restarts();
+	[launches, live] = [now.launches, now.call];
+	assert.deepEqual([conflicts(), launches.length], [[two.buildId], 0]);
+	conversation = await now.opens(id);
+	agent = await agentWith(two, "update");
+	await fixes(two, agent, `${two.title}\n`);
+	await until(() => asks() === 1, "it is asked to check the fix");
+	const wrong = await reads(two);
+	const merged = build(one.buildId).mergeCommit!;
+	assert.deepEqual([wrong.from, wrong.conflicts], [merged, [{ commit: wrong.head, files: ["tracked.txt"], otherBuilds: [one.title] }]]);
+	assert.equal(await git(path, "diff", `${wrong.head}^1`, wrong.head, "--", "tracked.txt"), "");
+	assert.match(await git(path, "diff", `${wrong.head}^2`, wrong.head, "--", "tracked.txt"), new RegExp(`^-${one.title}$`, "m"), "the other side's line is gone, and this shows it");
+	assert.match(await works(conversation, "send_back", { plan: two.plan, note: `${one.title} is gone` }), /sent it back to the Build with your note/);
+	status(conversation, "idle");
+	agent = await agentWith(two, "correction");
+	const asked = JSON.parse(await works(agent, "get_build", {})) as { changeRequest: string; changeRequestFrom: string };
+	assert.deepEqual([asked.changeRequest, asked.changeRequestFrom], [`${one.title} is gone`, "the conversation that checks this Build, not the user"]);
+	await fixes(two, agent, `${one.title}\n${two.title}\n`);
+	await until(() => asks() === 2, "it is asked again");
+	assert.equal(await git(path, "rev-parse", "main"), merged, "nothing merged meanwhile");
+	const right = await reads(two);
+	assert.notEqual(right.head, wrong.head);
+	await approve(two, right);
+
+	agent = await agentWith(three, "update");
+	assert.deepEqual(conflicts(), [three.buildId]);
+	const text = `${one.title}\n${two.title}\n${three.title}\n`;
+	await fixes(three, agent, text);
+	await until(() => asks() === 3, "the third question");
+	await approve(three, await reads(three));
+
+	assert.equal(await git(path, "show", "main:tracked.txt"), text.trim());
+	const state = store.snapshot(path);
+	assert.deepEqual(state.orders!.map(({ state: s, sentBack }) => [s, sentBack]).sort(), [["done", 1], ["done", undefined], ["done", undefined]].sort());
+	assert.deepEqual([conflicts(), await git(path, "status", "--porcelain")], [[], ""]);
+	assert.ok(!launches.some((l) => l.sent.some((m) => m.includes("is gone"))), "the note reaches the agent through get_build alone");
+	const log = await live("session:history", 1, { id }, path) as ChatEvent[];
+	assert.equal(log.filter((e) => e.type === "notice" && e.text.startsWith("Merged “")).length, 3, "each merge is said once");
 });

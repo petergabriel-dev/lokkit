@@ -119,6 +119,8 @@ async function harness(t: TestContext) {
 		claimed: false, waits: [] as { build: string; resolve: (release: (() => void) | undefined) => void }[],
 		/** What Sessions answers when a Build's agent is started. */
 		opens: { ok: true, session: { id: H, cli: "codex", mode: "build", version: null, expectedVersion: "0" } } as SessionResult,
+		/** Lokkit is gone just before or just after this call of its git: the call never answers. Then `died` is true. */
+		dies: undefined as { at: keyof Git; when: "before" | "after" } | undefined, died: false,
 	};
 	const mode = (id: string) => store.snapshot(project).threads.find((x) => x.id === id)?.mode ?? "home";
 	const idle = (id: string) => {
@@ -145,7 +147,14 @@ async function harness(t: TestContext) {
 				const value = Reflect.get(target, name) as unknown;
 				return typeof value !== "function" ? value : (...args: unknown[]) => {
 					gits.push(String(name));
-					return (value as (...a: unknown[]) => unknown).apply(target, args);
+					const call = () => (value as (...a: unknown[]) => unknown).apply(target, args);
+					const { dies } = control;
+					if (dies?.at !== name) return call();
+					control.dies = undefined;
+					return new Promise(() => void (async () => {
+						if (dies.when === "after") await call();
+						control.died = true;
+					})());
 				};
 			},
 		});
@@ -255,9 +264,10 @@ async function harness(t: TestContext) {
 	};
 	const main = () => raw(project, "rev-parse", "main");
 	const show = (file: string) => raw(project, "show", `main:${file}`);
-	/** Quits Lokkit, whatever it is at, and starts it again: nothing is live, and nothing but the store is known. */
+	/** Quits Lokkit, whatever it is at, and starts it again: nothing is live, and nothing but the store is known. After `dies` there is nothing left to quit. */
 	const restart = async () => {
-		await lokkit.builds.closeTests();
+		if (!control.died) await lokkit.builds.closeTests();
+		Object.assign(control, { died: false, claimed: false, waits: [] });
 		live.clear();
 		Object.assign(lokkit, make());
 	};
@@ -705,4 +715,227 @@ test("invariant 1: send_back acts only on the caller's own open order given ahea
 	assert.equal(l.kicks.filter((k) => k.kick === "correction").length, 0);
 	await l.approve(clean);
 	await l.merged(clean);
+});
+
+/** Its merge: main is at the commit that was checked, one Build has it, and the conversation heard of it once. */
+const once = async (l: Line, work: Work) => {
+	const head = await l.merged(work);
+	assert.equal(await l.main(), head, "main is at exactly the commit that was checked");
+	assert.equal(l.store.snapshot(l.project).builds.filter((b) => b.mergeCommit === head).length, 1);
+	assert.equal(l.notices.filter((n) => n.id === H && n.text.startsWith(`Merged “${work.title}”`)).length, 1, JSON.stringify(l.notices));
+	return head;
+};
+
+test("a clean merge that breaks another Build: Lokkit's tests fail on the combined code, the order stops, and main is unchanged", async (t) => {
+	const l = await harness(t);
+	const [a, b] = [await l.begin("Alpha"), await l.begin("Beta")];
+	// Each passes alone. No line of theirs meets, so git merges them without a word.
+	l.store.setTestCommand(l.project, "test ! -f a.txt || test ! -f b.txt || { echo 'a and b clash'; exit 1; }");
+	await l.finish(a, { "a.txt": "a\n" });
+	await l.finish(b, { "b.txt": "b\n" });
+	await l.asked(a);
+	await l.approve(a);
+	const main = await l.merged(a);
+	await l.asked(b);
+	assert.deepEqual(l.record(b).followUps[0]!.update!.files, [], "no conflict");
+	assert.equal((await l.approve(b)).ok, true);
+	await l.until(() => l.orderOf(b).state !== "open", "the tests end it");
+	assert.deepEqual([l.orderOf(b).state, l.orderOf(b).reason], ["stopped", "The test command failed (exit 1)"]);
+	assert.deepEqual([await l.main(), l.record(b).status, l.kicks], [main, "active", []]);
+	assert.equal(existsSync(join(l.project, "b.txt")), false);
+});
+
+test("a fix that keeps only its own side is visible in Review, and against both parents of its commit", async (t) => {
+	const l = await harness(t);
+	const { b } = await conflicted(l, "beta");
+	const head = lastRecorded(l.record(b));
+	const against = (parent: number) => l.raw(b.build.worktree, "diff", `${head}^${parent}`, head, "--", "shared.txt");
+	assert.equal(await against(1), "", "nothing of its own changed");
+	assert.match(await against(2), /^-alpha\n\+beta$/m, "and what the other side did is gone");
+	const reviewed = await l.lokkit.builds.review(l.project, b.build.id);
+	assert.ok(reviewed.ok);
+	const shown = reviewed.review.commits.at(-1)!;
+	assert.deepEqual([shown.kind, shown.conflict, shown.unread, shown.files.map((f) => f.path)], ["update", true, undefined, ["shared.txt"]]);
+	assert.match(shown.diff, /^-alpha$/m);
+	assert.equal(await l.show("shared.txt"), "one\nalpha\nthree", "nothing is merged before the conversation says so");
+});
+
+test("a conflict to the end: markers refuse changes_done and spaces at a line end don't, main's settings files are still there after the merge, and the setup command ran for the update alone", async (t) => {
+	const l = await harness(t);
+	const [a, b] = [await l.begin("Alpha"), await l.begin("Beta")];
+	const ran = join(l.base, "ran");
+	l.store.setSetupCommand(l.project, `echo x >> '${ran}'`);
+	await l.finish(a, { "a.txt": "a\n" });
+	await l.asked(a);
+	await l.approve(a);
+	await l.merged(a);
+	assert.equal(existsSync(ran), false, "nothing had moved, so nothing was updated");
+	await l.advance({ ...both("main"), ".claude/settings.json": "{\"main\":1}\n", ".codex/config.toml": "main = 1\n" });
+	await l.finish(b, both("beta"));
+	await l.until(() => l.kicks.length === 1, "Beta's agent starts");
+	assert.equal(existsSync(ran), false, "not before the conflict is fixed");
+
+	const left = await l.lokkit.builds.changesDone(l.project, b.build.id, "Done");
+	assert.match(left.ok ? "" : left.error, /^Conflict markers are left in shared\.txt, so nothing was committed/);
+	assert.deepEqual([l.record(b).followUps, l.phase(b)?.phase], [[], "conflict"]);
+	await l.resolve(b, { ...both("main and beta  "), ".claude/settings.json": "{\"agent\":1}\n" });
+	await l.asked(b);
+	assert.equal(readFileSync(ran, "utf8"), "x\n");
+	assert.match(await l.raw(b.build.worktree, "status", "--porcelain"), /^M? ?M? ?\.claude\/settings\.json$/, "the agent's own change stays out of the commit");
+	await l.approve(b);
+	await once(l, b);
+	assert.deepEqual([await l.show(".claude/settings.json"), await l.show(".codex/config.toml")], ["{\"main\":1}", "main = 1"]);
+	assert.match(await l.show("shared.txt"), /^main and beta {2}$/m);
+	assert.equal(readFileSync(ran, "utf8"), "x\n", "once");
+});
+
+test("the same decision number on both sides goes back to the Build that isn't merged yet", async (t) => {
+	const l = await harness(t);
+	const adr = (id: string, title: string) => ({ [`docs/engineering/decisions/${id}-${title.toLowerCase()}.md`]: `---\nid: ${id}\ntitle: ${title}\nstatus: accepted\ndate: 2026-12-29\n---\n\n# ${id}: ${title}\n` });
+	const [a, b] = [await l.begin("Alpha"), await l.begin("Beta")];
+	await l.finish(a, adr("ADR-0001", "Alpha"));
+	await l.finish(b, adr("ADR-0001", "Beta"));
+	await l.asked(a);
+	await l.approve(a);
+	await l.merged(a);
+	await l.until(() => l.kicks.length === 1, "Beta's agent starts");
+	const own = "docs/engineering/decisions/ADR-0001-beta.md";
+	assert.deepEqual([l.record(b).pendingUpdate?.numbers, l.record(b).pendingUpdate?.files, l.record(b).pendingUpdate?.with], [["ADR-0001"], [own], [a.build.id]]);
+	const same = await l.lokkit.builds.changesDone(l.project, b.build.id, "Done");
+	assert.match(same.ok ? "" : same.error, /^ADR-0001 would be used twice, so nothing was committed/);
+	rmSync(join(b.build.worktree, own));
+	await l.resolve(b, adr("ADR-0002", "Beta"));
+	await l.asked(b);
+	await l.approve(b);
+	await once(l, b);
+	assert.deepEqual((await l.raw(l.project, "ls-tree", "-r", "--name-only", "main", "docs/engineering/decisions")).split("\n").filter((f) => /ADR-/.test(f)), ["docs/engineering/decisions/ADR-0001-alpha.md", "docs/engineering/decisions/ADR-0002-beta.md"]);
+});
+
+/** Alpha is finished and main moved, with a file of its own or on the same line; the line is about to update it. */
+async function moved(t: TestContext, clash = false) {
+	const l = await harness(t);
+	const a = await l.begin("Alpha");
+	const from = await l.advance(clash ? both("main") : { "main.txt": "m\n" });
+	return { l, a, from, work: clash ? both("alpha") : { "a.txt": "a\n" } };
+}
+const DEATHS = [
+	["startUpdate", "before"], ["startUpdate", "after"], ["commitAll", "before"], ["commitAll", "after"], ["fastForward", "before"], ["fastForward", "after"],
+] as const;
+for (const [at, when] of DEATHS) test(`Lokkit ends just ${when} its git's ${at}: opened again, the order goes on, and nothing is lost or merged twice`, async (t) => {
+	const { l, a, from, work } = await moved(t);
+	const merging = at === "fastForward";
+	// The Build's own turn goes on, so the line waits until the end is set.
+	await l.finish(a, work, false);
+	if (!merging) l.control.dies = { at, when };
+	l.idle(a.build.thread);
+	if (merging) {
+		await l.asked(a);
+		l.control.dies = { at, when };
+		assert.equal((await l.approve(a)).ok, true);
+	}
+	await l.until(() => l.control.died, "it ends there");
+	assert.equal(l.orderOf(a).state, "open");
+	assert.equal(await l.main() === from, !(merging && when === "after"));
+
+	await l.restart();
+	assert.deepEqual([l.phase(a)?.phase, l.record(a).status], ["waits", "active"], "nothing goes on before the conversation is open");
+	const wakes = l.wakes.length;
+	l.idle(H);
+	const head = await l.asked(a);
+	assert.equal(l.wakes.length, wakes + 1);
+	assert.deepEqual(l.record(a).followUps.map((f) => f.update?.from), [from], "one update, recorded once");
+	assert.deepEqual((await l.raw(l.project, "rev-list", "--parents", "-n", "1", head)).split(" ").slice(1), [l.record(a).ticks.at(-1)!.commit, from]);
+	await l.approve(a);
+	assert.equal(await once(l, a), head);
+	assert.equal(await l.raw(l.project, "rev-list", "--count", "main"), "5", "the first commit, main's, two tasks and one update");
+});
+
+test("quit during the setup command, the fix, the check and the tests: opened again, each is done again from what is saved, and it merges once", async (t) => {
+	const { l, a, from, work } = await moved(t, true);
+	const [ran, go, tested, pass] = [join(l.base, "ran"), join(l.base, "go"), join(l.base, "tested"), join(l.base, "pass")];
+	const lines = (file: string) => existsSync(file) ? readFileSync(file, "utf8").split("\n").length - 1 : 0;
+	l.store.setSetupCommand(l.project, `echo x >> '${ran}'; test -f '${go}' || sleep 600`);
+	l.store.setTestCommand(l.project, `echo x >> '${tested}'; test -f '${pass}' || sleep 600`);
+
+	// The fix: half of it is written.
+	await l.finish(a, work);
+	await l.until(() => l.kicks.length === 1, "its agent has the conflict");
+	l.put(a.build.worktree, both("half"));
+	await l.restart();
+	assert.deepEqual([l.orderOf(a).state, l.phase(a)?.phase], ["open", "waits"]);
+	l.idle(H);
+	await l.until(() => l.kicks.length === 2, "its agent is started again");
+	assert.deepEqual([l.kicks[1], l.record(a).pendingUpdate?.files], [{ build: a.build.id, kick: "update" }, ["shared.txt"]]);
+	assert.equal(readFileSync(join(a.build.worktree, "shared.txt"), "utf8"), "one\nhalf\nthree\n", "with its work so far");
+
+	// The setup command, after the fix is committed.
+	await l.resolve(a, both("both"));
+	await l.until(() => lines(ran) === 1, "the setup command runs");
+	const fixed = l.record(a).followUps[0]!;
+	assert.equal(fixed.update!.setupDue, true);
+	await l.restart();
+	assert.deepEqual([l.orderOf(a).state, l.wakes.length, l.record(a).followUps[0]!.update!.setupDue], ["open", 0, true], "still due, and nobody was asked");
+	writeFileSync(go, "");
+	l.idle(H);
+	assert.equal(await l.asked(a), fixed.commit);
+	assert.deepEqual([lines(ran), l.record(a).followUps.length, l.record(a).followUps[0]!.update!.setupDue], [2, 1, undefined]);
+
+	// The check.
+	await l.restart();
+	assert.equal(l.orderOf(a).state, "open");
+	l.idle(H);
+	assert.equal(await l.asked(a), fixed.commit);
+	assert.equal(l.wakes.length, 2, "asked again");
+
+	// The tests.
+	assert.equal((await l.approve(a)).ok, true);
+	await l.until(() => lines(tested) === 1, "the tests run");
+	await l.restart();
+	assert.deepEqual([l.orderOf(a).state, await l.main()], ["open", from], "tests that never ended merge nothing");
+	writeFileSync(pass, "");
+	l.idle(H);
+	assert.equal(await l.asked(a), fixed.commit);
+
+	// The merge, while it waits for a conversation that holds the checkout.
+	l.control.claimed = true;
+	assert.equal((await l.approve(a)).ok, true);
+	await l.until(() => l.control.waits.length === 1, "it waits for the checkout");
+	await l.restart();
+	assert.deepEqual([l.orderOf(a).state, await l.main()], ["open", from]);
+	l.idle(H);
+	await l.asked(a);
+	await l.approve(a);
+	assert.equal(await once(l, a), fixed.commit);
+	assert.deepEqual([lines(tested), lines(ran), l.kicks.length], [3, 2, 2], "tested again before it merged, and nothing else was repeated");
+	assert.equal(await l.raw(l.project, "rev-list", "--count", "main"), "5");
+});
+
+test("\"merge it\" on a finished Build and the Merge button go as before: a moved main gives a merge commit, a conflict refuses, and no Build is updated", async (t) => {
+	const l = await harness(t);
+	const [a, b, c] = [await l.begin("Alpha", H, false), await l.begin("Beta", H, false), await l.begin("Gamma", H, false)];
+	await l.finish(a, { "a.txt": "a\n" });
+	await l.finish(b, both("beta"));
+	await l.finish(c, { "c.txt": "c\n" });
+	const from = await l.advance(both("main"));
+	l.live.set(H, "working");
+	l.say(H, a.plan);
+	assert.equal(l.orderOf(a).head, lastRecorded(l.record(a)));
+	assert.deepEqual(await l.approve(a), { ok: true, text: "Lokkit is merging it." });
+	const first = await l.merged(a);
+	assert.deepEqual((await l.raw(l.project, "rev-list", "--parents", "-n", "1", first)).split(" ").slice(1), [from, lastRecorded(l.record(a))]);
+
+	const conflicts = /conflicts with main/;
+	l.live.set(H, "working");
+	l.say(H, b.plan);
+	const ordered = await l.approve(b);
+	assert.match(ordered.ok ? "" : ordered.error, conflicts);
+	assert.equal(l.orderOf(b).state, "stopped");
+	assert.match(l.orderOf(b).reason!, conflicts);
+	const clicked = await l.lokkit.actions.merge(OWNER, l.project, { buildId: b.build.id, head: lastRecorded(l.record(b)) });
+	assert.ok(!clicked.ok);
+	assert.match((clicked as { error: string }).error, conflicts);
+	const last = await l.lokkit.actions.merge(OWNER, l.project, { buildId: c.build.id, head: lastRecorded(l.record(c)) });
+	assert.ok(last.ok && last.kind === "merge", JSON.stringify(last));
+	assert.deepEqual([l.gits.includes("startUpdate"), l.kicks, l.record(b).followUps, l.record(b).pendingUpdate], [false, [], [], undefined]);
+	assert.deepEqual([await l.show("shared.txt"), await l.show("a.txt"), await l.show("c.txt")], ["one\nmain\nthree", "a", "c"]);
 });
