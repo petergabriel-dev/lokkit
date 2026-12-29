@@ -2040,3 +2040,35 @@ test("update: Cancel order before the commit takes the update back; Discard in t
 	assert.deepEqual([await fx.branches(), fx.record().status, fx.record().pendingUpdate], [[], "discarded", undefined]);
 	assert.equal((await fx.update()).how, "failed");
 });
+
+test("invariant 4: a merge only forward refuses a branch that moved, with or without a conflict, even between its check and git's merge", async (t) => {
+	const fx = await behind(t, { "mine.txt": "mine\n" }, { "theirs.txt": "theirs\n" });
+	const { builds, project, build, git } = fx;
+	assert.equal(await builds.upToDate(project, build.id), false);
+	assert.equal(await builds.upToDate(project, "b-00000000dead"), false);
+	for (const answer of [await builds.mergePreflight(project, build.id, fx.head, true), await builds.merge(project, build.id, fx.head, true)]) {
+		assert.deepEqual(answer, { ok: false, error: "main has moved since this Build was brought up to date with it.", moved: true });
+	}
+	assert.equal(await fx.raw(project, "rev-parse", "main"), fx.from);
+	const updated = await fx.update();
+	assert.ok(updated.how === "current");
+	assert.equal(await builds.upToDate(project, build.id), true);
+	const shown = await builds.mergePreflight(project, build.id, updated.head, true);
+	assert.ok(shown.ok && shown.preflight.kind === "ff");
+	// Someone commits to main right after Lokkit's last check: git's own fast-forward refuses.
+	const check = git.mergeCheck.bind(git);
+	git.mergeCheck = async (...args) => {
+		const result = await check(...args);
+		await fx.advance({ "late.txt": "late\n" });
+		return result;
+	};
+	assert.deepEqual(await builds.merge(project, build.id, updated.head, true), { ok: false, error: "main has moved since this Build was brought up to date with it.", moved: true });
+	git.mergeCheck = check;
+	assert.equal(await fx.raw(project, "log", "-1", "--format=%s", "main"), "theirs");
+	assert.equal(fx.record().status, "active");
+	const last = await fx.update();
+	assert.ok(last.how === "current");
+	const merged = await builds.merge(project, build.id, last.head, true);
+	assert.ok(merged.ok && merged.kind === "ff" && merged.commit === last.head, JSON.stringify(merged));
+	assert.equal(await fx.raw(project, "rev-parse", "main"), last.head);
+});

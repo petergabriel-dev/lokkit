@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { AMBIGUOUS, CANCELED_NOTICE, mergedNotice, NOT_OWN, Orders, startedNotice, stoppedNotice, takenNotice, UNDECIDED, workNotice } from "./orders.ts";
+import { AMBIGUOUS, CANCELED_NOTICE, mergedNotice, NOT_OWN, Orders, startedNotice, stoppedNotice, takenNotice, UNDECIDED, workNotice, type Advanced } from "./orders.ts";
 import type { OrderMessage, WorkKey } from "./sessions.ts";
 import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY } from "./policy.ts";
 import { projectKey, Store, type PlanRecord, type ThreadRecord } from "./store.ts";
@@ -994,4 +994,57 @@ test("told: a receipt never decides an order: one that can't be saved doesn't st
 	await free(f);
 	assert.equal(wakes.length, 3);
 	assert.equal(told.length, 1);
+});
+
+// ── The line (ADR-0048): what line.test.ts can't show with real git ──
+
+test("the line: a step that throws stops its order with the reason, one that has to wait isn't tried again by itself, and the order's end aborts it", async (t) => {
+	const f = fixture(t);
+	const { project, store, say, live, draft, build, wakes } = f;
+	const steps: { step: string; signal: AbortSignal }[] = [];
+	let next: () => Promise<Advanced> = async () => "wait";
+	const orders = new Orders({
+		store, sessions: { orderMessage: () => "x", markOrder: () => {}, live: (id) => live.has(id), postNotice: () => {}, liveSessions: () => [...live].map((thread) => ({ thread, status: "idle" })), orderWake: (id, message, notice) => wakes.push({ id, message, notice }) > 0, workWake: () => false },
+		advance: (_project, _order, step, signal) => (steps.push({ step, signal }), next()),
+	});
+	const settle = () => new Promise((r) => setTimeout(r, 10));
+	const one = draft(P1, "Add search");
+	build(one, "b-000000000001", false);
+	say(H);
+	const ahead = f.orders.take(H, { what: "merge", plan: one.id });
+	assert.ok(ahead.ok);
+	const state = () => store.snapshot(project).orders!.find((o) => o.id === ahead.order.id)!;
+	f.finish("b-000000000001");
+	const phase = () => orders.views(project, store.snapshot(project)).at(-1)!.phase;
+	assert.equal(phase(), "waits");
+	live.add(H);
+	orders.look(project);
+	assert.equal(phase(), "next", "it asks whether anything is to do");
+	orders.updating(project, ahead.order.id);
+	assert.equal(phase(), "update");
+	await settle();
+	assert.deepEqual([steps.map((s) => s.step), wakes.length, state().state], [["update"], 0, "open"], "Lokkit quits, say: no second try by itself");
+	// The next change looks again; the order ends meanwhile, and that ends the step.
+	next = () => new Promise(() => {});
+	orders.look(project);
+	orders.look(project);
+	assert.equal(steps.length, 2, "one at a time");
+	store.endOrder(project, ahead.order.id, "canceled");
+	orders.changed(project);
+	assert.deepEqual([steps[1]!.signal.aborted, steps[0]!.signal.aborted], [true, false]);
+
+	const two = draft(P2, "Fix login");
+	build(two, "b-000000000002", false);
+	say(H, { named: [{ kind: "plan", id: two.id }] as OrderMessage["named"] });
+	const second = f.orders.take(H, { what: "merge", plan: two.id });
+	assert.ok(second.ok);
+	f.finish("b-000000000002");
+	const again = new Orders({
+		store, sessions: { orderMessage: () => "x", markOrder: () => {}, live: () => true, postNotice: () => {}, liveSessions: () => [{ thread: H, status: "idle" }], orderWake: () => true, workWake: () => false },
+		advance: async () => { throw new Error("x".repeat(300)); },
+	});
+	again.look(project);
+	await settle();
+	const stopped = store.snapshot(project).orders!.find((o) => o.id === second.order.id)!;
+	assert.deepEqual([stopped.state, stopped.reason], ["stopped", "x".repeat(200)]);
 });

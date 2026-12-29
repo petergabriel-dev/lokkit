@@ -667,12 +667,17 @@ export interface ProjectStateView {
 }
 
 /** Orders: where an order stands, as the order line draws it (OrderLine.md). The window never works one out. */
-export type OrderPhase = "open" | "next" | "checks" | "tests" | "waits" | "stopped";
+/**
+ * `line`, `behind`, `update` and `conflict` (ADR-0048): a Build ordered ahead waits right behind the one that merges now,
+ * or further back; Lokkit brings it up to date; its agent fixes a conflict or a correction.
+ */
+export type OrderPhase = "open" | "line" | "behind" | "update" | "conflict" | "next" | "checks" | "tests" | "waits" | "stopped";
 
 /**
  * ADR-0042: an order as a window draws it. `conversation` is the conversation's name, `conversationId` its thread;
  * `said` is the user's own message line; `reason` is Lokkit's, or a one-line stop_order reason, plain text. `built`:
- * a stopped order's Build was started.
+ * a stopped order's Build was started. In the line: `branch`, the branch it merges into; `after`, the title just before it;
+ * and what conflicts: `files`, repository paths, and `with`, the titles of the Builds on the other side.
  */
 export interface OrderView {
 	id: string;
@@ -687,6 +692,10 @@ export interface OrderView {
 	said: string;
 	reason?: string;
 	built?: true;
+	branch?: string;
+	after?: string;
+	files?: string[];
+	with?: string[];
 }
 
 /**

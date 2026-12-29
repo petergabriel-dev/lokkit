@@ -23,6 +23,14 @@ export function orderWords(order: OrderView): { icon: IconName; words: string; b
 	switch (order.phase) {
 		case "open":
 			return { icon: "git-merge", words: onBuild ? "Merges when it's done" : order.merge ? "Builds when the plan is saved, then merges when it's done" : "Builds when the plan is saved" };
+		case "line":
+			return { icon: "clock", words: `Next to merge into ${order.branch}` };
+		case "behind":
+			return { icon: "clock", words: `Waits to merge into ${order.branch}` };
+		case "update":
+			return { icon: "loader-circle", words: "Bringing it up to date" };
+		case "conflict":
+			return { icon: "loader-circle", words: "Fixing a conflict before it merges" };
 		case "next":
 			return { icon: "git-merge", words: `${order.conversation} checks it next` };
 		case "checks":

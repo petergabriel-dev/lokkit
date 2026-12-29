@@ -20,7 +20,7 @@ import { SPOKE_FILES } from "../../docs/format.ts";
 import { conversationName } from "../renderer/labels.ts";
 import type { Builds, UpdateResult } from "./builds.ts";
 import type { Git } from "./git.ts";
-import { conflictNotice, correctionNotice, mergedNotice, startedNotice, type Orders } from "./orders.ts";
+import { conflictNotice, correctionNotice, mergedNotice, startedNotice, type Advanced, type LineStep, type Orders } from "./orders.ts";
 import {
 	approveConfirmation, CLI_NAMES, connectionChange, connectorError, discardConfirmation, docsInitConfirmation, CONNECTIONS_STALE, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, missingValues, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, seen as visible, serverViews, setupConfirmation, shownError, shownName, showsEmail, testConfirmation, unnamedChange,
 	type AddedServer, type Cli, type ConnectionCardResult, type ConnectionChange, type ConnectionRequest, type ConnectionResult, type ConnectionScope, type Connector, type ConnectorRow, type ListedConnector, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult,
@@ -32,11 +32,11 @@ import { commandError, lastRecorded, StoreError, titlesOf, type BuildRecord, typ
 
 export interface ActionsOptions {
 	store: Store;
-	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard" | "update" | "takeBackUpdate"
+	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard" | "update" | "upToDate" | "takeBackUpdate"
 		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
-	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests">;
+	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "ownerOf" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests">;
 	/** ADR-0042: what's in flight, and stopping an order with its notice. */
-	orders: Pick<Orders, "fly" | "landed" | "acted" | "stop" | "testing" | "tested">;
+	orders: Pick<Orders, "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "updating" | "fixing">;
 	/** Docs setup's reads, and its one commit. */
 	git: Pick<Git, "repoState" | "untracked" | "commitPaths">;
 	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
@@ -268,7 +268,9 @@ export class BuildActions {
 				({ build, target } = this.#target(project, buildId));
 			}
 			const kick = fixKick(build) ?? (build.pendingChange ? "changes" : "resume");
-			return message === undefined ? this.#o.sessions.resumeBuild(owner, project, target, kick) : this.#o.sessions.resumeBuild(owner, project, target, kick, message);
+			const opened = message === undefined ? await this.#o.sessions.resumeBuild(owner, project, target, kick) : await this.#o.sessions.resumeBuild(owner, project, target, kick, message);
+			if (opened.ok) this.#o.orders.fixing(project, buildId);
+			return opened;
 		});
 	}
 
@@ -304,6 +306,29 @@ export class BuildActions {
 			}
 			return opened;
 		});
+	}
+
+	/**
+	 * One step of the line (orders.ts), for the order that holds it. A Build that is up to date is left alone, its session
+	 * too. A conflict is recorded by then, so the next step gives it to the Build's agent.
+	 */
+	async advance(project: string, order: OrderRecord, step: LineStep, signal: AbortSignal): Promise<Advanced> {
+		const { store, builds, sessions, orders } = this.#o;
+		const buildId = order.buildId!;
+		if (step === "fix") {
+			const owner = sessions.ownerOf(order.conversation);
+			if (owner === undefined) return "closed";
+			const opened = await this.fix(owner, project, buildId, order.conversation);
+			return opened.ok || orders.stop(project, order.id, reasonLine(opened.error)).ok ? "again" : "wait";
+		}
+		if (await builds.upToDate(project, buildId)) return { head: lastRecorded(store.tracker(project, buildId).build) };
+		if (signal.aborted) return "again";
+		orders.updating(project, order.id);
+		const result = await this.update(project, buildId, signal);
+		// The branch may have moved while the setup command ran: then once more, before anyone is asked to check it.
+		if (result.how === "current") return await builds.upToDate(project, buildId) ? { head: result.head } : "again";
+		if (result.how === "quit") return "wait";
+		return result.how !== "failed" || orders.stop(project, order.id, reasonLine(result.reason)).ok ? "again" : "wait";
 	}
 
 	/** Brings a finished Build up to date (ADR-0048), with its agent gone first: one writer per worktree (invariant 5), so nothing opens there meanwhile. */
@@ -400,7 +425,8 @@ export class BuildActions {
 	/**
 	 * merge_build: merges the plan's Build at `checked` on the user's order, with no dialog. An order that holds
 	 * the Build's commit merges only that commit; one given ahead needs passed tests and no unverified task. With a
-	 * test command, Lokkit runs those tests itself, behind the answer, and `tests` says nothing.
+	 * test command, Lokkit runs those tests itself, behind the answer, and `tests` says nothing. It merges only as a
+	 * fast-forward, in its turn in the line: when the branch moved after the check, it goes back there (ADR-0048).
 	 * Answers once the preflight passes; the merge waits for the checkout behind the answer, as a Merge does.
 	 */
 	mergeOrdered(owner: number, project: string, sessionId: string, planId: string, { checked, tests, note }: { checked: string; tests: "passed" | "none"; note: string }): Promise<OrderedResult> {
@@ -410,6 +436,8 @@ export class BuildActions {
 			const build = state.builds.find((b) => b.plan === planId && b.status === "active");
 			const order = build && (state.orders ?? []).find((o) => o.conversation === sessionId && o.state === "open" && o.merge && o.buildId === build.id);
 			if (!build || !order) return { ok: false, error: NO_ORDER };
+			const turn = order.head === undefined ? orders.turn(project, order.id) : undefined;
+			if (turn !== undefined) return { ok: false, error: turn };
 			if (!orders.fly(order.id)) return { ok: false, error: IN_FLIGHT };
 			const command = order.head === undefined ? state.testCommand : undefined;
 			let handed = false;
@@ -427,7 +455,11 @@ export class BuildActions {
 				if (!tracker.ready) return { ok: false, error: "The Build isn't finished yet, so there's nothing to merge." };
 				if (checked !== lastRecorded(tracker.build)) return { ok: false, error: "That isn't the Build's last commit. Read it again with get_work." };
 				// What the user must settle (a conflict, uncommitted files, the wrong branch) stops the order.
-				const shown = await builds.mergePreflight(project, build.id, checked);
+				const shown = await builds.mergePreflight(project, build.id, checked, order.head === undefined);
+				if (!shown.ok && shown.moved) {
+					orders.back(project, order);
+					return { ok: true, text: `${build.baseBranch} moved since you checked this Build. Lokkit brings it up to date again, then asks you to check it again. End your turn.` };
+				}
 				if (!shown.ok) return this.#stopped(project, order, shown.error);
 				handed = true;
 				orders.acted(order.id);
@@ -452,8 +484,10 @@ export class BuildActions {
 			if (!this.#stillOpen(project, order.id)) return;
 			// One writer per worktree (invariant 5): the agent is gone before Lokkit merges and removes it.
 			await sessions.endBuild(build.thread);
-			const merged = await builds.merge(project, build.id, checked);
+			const merged = await builds.merge(project, build.id, checked, order.head === undefined);
 			if (!merged.ok) {
+				// Nothing unchecked is merged: the tests ran on the code as it was before the branch moved.
+				if (merged.moved) return orders.back(project, order);
 				orders.stop(project, order.id, reasonLine(merged.error));
 				return;
 			}

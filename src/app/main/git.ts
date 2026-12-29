@@ -521,6 +521,20 @@ export class Git {
 		return sha === null ? null : { sha, branch: repo.branch, files: changed };
 	}
 
+	/** Moves `base` on to `branch` in the project's main checkout, only as a fast-forward: false, and nothing changed, when `base` has commits `branch` lacks. */
+	async fastForward(project: string, base: string, branch: string): Promise<string | false> {
+		const on = await this.branch(project);
+		if (on !== base) throw new GitError(`git: the project is on ${on ?? "no branch"}, not ${base}`, null, "");
+		try {
+			// git itself decides, so a commit made just before can't turn this into a merge.
+			await this.#run(project, ["merge", "--no-verify", "--no-stat", "--ff-only", plain(branch)]);
+		} catch (error) {
+			if (!await this.contains(project, branch, base)) return false;
+			throw error;
+		}
+		return this.head(project);
+	}
+
 	/**
 	 * Merges `branch` into `base` in the project's main checkout: a fast-forward when `base` hasn't
 	 * moved, else a merge commit with `message`. A merge that would conflict changes nothing. The

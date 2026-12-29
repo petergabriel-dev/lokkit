@@ -1647,6 +1647,7 @@ for (const command of [undefined, "test -f search.txt"]) test(`Orders T15: "plan
 	buildAgent.emit({ type: "status", status: "working" });
 	const task = store.tracker(path, buildId).tasks[0]!;
 	await tool(buildAgent, "task_done", { task: task.id, summary: "Added search" });
+	buildAgent.emit({ type: "status", status: "idle" }); // the line waits for the Build's own turn to end
 	await until(() => conversation.sent.includes(wake), "the Build wake");
 	assert.equal(conversation.sent.filter((m) => m === ORDER_PLAN_READY).length, 1, "one wake per plan id");
 	// 5. It checks and calls merge_build with the commit it checked. 6. Lokkit merges that commit.
@@ -2094,6 +2095,7 @@ for (const upgraded of [false, true]) test(`told: Lokkit started again ${upgrade
 	await works(conversation, "take_order", { what: "merge", plan: plan.id });
 	status(conversation, "idle");
 	await finishes(buildId, agent);
+	status(agent, "idle"); // the line waits for the Build's own turn to end
 	await until(() => conversation.sent.includes(ORDER_BUILD_READY), "the order's first wake");
 	assert.equal(summaries(), 3);
 	const order = () => store.snapshot(path).orders!.at(-1)!;

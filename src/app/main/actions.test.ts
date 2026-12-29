@@ -163,7 +163,7 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 		},
 		signInNeeded: (name, cli) => state.signIns.includes(`${cli} ${name}`),
 		encrypt: async (text) => (log.push("encrypt"), state.noKeys ? { ok: false, error: "no keys" } : { ok: true, encrypted: Buffer.from(`enc:${text}`).toString("base64") }),
-		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), userMcpServers: async () => structuredClone(state.mcp), connectors: async () => state.accountRead ?? { ok: true, account: "account", connectors: state.account }, connector: async (name) => (log.push(`sessions.connector ${name}`), state.account.find((c) => c.name === name)), serverTrouble: () => state.trouble, serverChanged: (name) => void state.changed.push(name),
+		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), ownerOf: () => 9, userMcpServers: async () => structuredClone(state.mcp), connectors: async () => state.accountRead ?? { ok: true, account: "account", connectors: state.account }, connector: async (name) => (log.push(`sessions.connector ${name}`), state.account.find((c) => c.name === name)), serverTrouble: () => state.trouble, serverChanged: (name) => void state.changed.push(name),
 			waitForCheckout: (_project, what, owner) => {
 				log.push("sessions.waitForCheckout");
 				const key = "build" in what ? what.build : "docs";
@@ -1466,6 +1466,14 @@ test("Orders T8: an ahead order with a wrong commit only refuses; a conflict or 
 	const order = store.takeOrder(project, { conversation: H, build: false, merge: true, said: "merge when done", plan: saved.id, buildId: build.id });
 	assert.deepEqual(await actions.mergeOrdered(9, project, H, saved.id, { checked: "e".repeat(40), tests: "passed", note: "" }), { ok: false, error: "That isn't the Build's last commit. Read it again with get_work." });
 	assert.equal(store.snapshot(project).orders!.find((o) => o.id === order.id)!.state, "open");
+	// ADR-0048: main moved, here with a conflict: the order goes back to the line instead of stopping.
+	writeFileSync(join(project, "task-0.txt"), "on main\n");
+	await fx.raw(project, "add", "-A");
+	await fx.raw(project, "commit", "-q", "-m", "on main");
+	assert.deepEqual(await actions.mergeOrdered(9, project, H, saved.id, { checked: head, tests: "passed", note: "" }), { ok: true, text: "main moved since you checked this Build. Lokkit brings it up to date again, then asks you to check it again. End your turn." });
+	assert.equal(store.snapshot(project).orders!.find((o) => o.id === order.id)!.state, "open");
+	assert.deepEqual(fx.notices.at(-1), { id: H, text: "main moved, so Lokkit is bringing “Build it” up to date again." });
+	assert.equal(fx.orders.flying(order.id), false);
 	writeFileSync(join(project, "tracked.txt"), "changed\n");
 	const refused = await actions.mergeOrdered(9, project, H, saved.id, { checked: head, tests: "passed", note: "" });
 	assert.equal(refused.ok, false);

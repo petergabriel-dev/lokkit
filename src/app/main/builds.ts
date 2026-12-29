@@ -160,7 +160,7 @@ export const GENERATED_INDEX = `${DECISIONS}/${DECISIONS_INDEX}`;
 /** M10c: the merge refused for uncommitted changes in the checkout; the review lists the open commit offers under it. */
 export const UNCOMMITTED_REFUSAL = "Merge refused. Nothing was changed. The checkout has changes that aren't committed. Commit them here or in each conversation, or with git, then merge again.";
 
-export type MergeState = { kind: "ff" | "merge"; regenerate: boolean; duplicateAdrs: string[] } | { refused: string; files?: string[]; uncommitted?: true };
+export type MergeState = { kind: "ff" | "merge"; regenerate: boolean; duplicateAdrs: string[] } | { refused: string; files?: string[]; uncommitted?: true; moved?: true };
 
 /** What the user reviews before merging: the Build's branch as it is now. */
 export interface BuildReview {
@@ -390,12 +390,15 @@ export class Builds {
 		});
 	}
 
-	/** Whether the Build the user reviewed can be merged now, and what the Merge confirmation shows. Changes nothing. */
-	mergePreflight(project: string, buildId: string, reviewedHead: string): Promise<StoreResult<{ preflight: MergePreflight }> & { files?: string[]; uncommitted?: true }> {
+	/**
+	 * Whether the Build the user reviewed can be merged now, and what the Merge confirmation shows. Changes nothing.
+	 * `forward`: only as a fast-forward, for an order given ahead (ADR-0048); `moved` says that the base branch has moved.
+	 */
+	mergePreflight(project: string, buildId: string, reviewedHead: string, forward = false): Promise<StoreResult<{ preflight: MergePreflight }> & { files?: string[]; uncommitted?: true; moved?: true }> {
 		return this.#serial(project, buildId, async () => {
 			try {
-				const { tracker, tree, state } = await this.#mergeable(project, buildId, reviewedHead);
-				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}), ...(state.uncommitted ? { uncommitted: true as const } : {}) };
+				const { tracker, tree, state } = await this.#mergeable(project, buildId, reviewedHead, forward);
+				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}), ...(state.uncommitted ? { uncommitted: true as const } : {}), ...(state.moved ? { moved: true as const } : {}) };
 				const commits = (await this.#o.git.commits(tree, tracker.build.baseSha)).length;
 				return {
 					ok: true,
@@ -412,20 +415,22 @@ export class Builds {
 	 * moved, else a merge commit. Then the Build is recorded as merged and its plan as completed, the
 	 * generated docs are rebuilt on the main checkout (and committed alone if they changed), and the
 	 * worktree and branch are removed. `warnings` lists any of those last steps that didn't finish;
-	 * the merge stands.
+	 * the merge stands. `forward`: as in mergePreflight, and git checks it once more as it merges.
 	 */
-	merge(project: string, buildId: string, reviewedHead: string): Promise<StoreResult<{ build: BuildRecord; kind: "ff" | "merge"; commit: string; warnings: string[] }> & { files?: string[]; uncommitted?: true }> {
+	merge(project: string, buildId: string, reviewedHead: string, forward = false): Promise<StoreResult<{ build: BuildRecord; kind: "ff" | "merge"; commit: string; warnings: string[] }> & { files?: string[]; uncommitted?: true; moved?: true }> {
 		return this.#serial(project, buildId, async () => {
 			const { store, git } = this.#o;
 			await this.#endTests(project, buildId);
 			try {
-				const { tracker, tree, state } = await this.#mergeable(project, buildId, reviewedHead);
-				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}), ...(state.uncommitted ? { uncommitted: true as const } : {}) };
+				const { tracker, tree, state } = await this.#mergeable(project, buildId, reviewedHead, forward);
+				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}), ...(state.uncommitted ? { uncommitted: true as const } : {}), ...(state.moved ? { moved: true as const } : {}) };
 				const { build, plan } = tracker;
 				const title = line(plan.title, 200) || plan.id;
 				// Only the decisions index is ever rebuilt; any other conflict refuses (ADR-0009).
 				const regenerate = state.regenerate ? { file: GENERATED_INDEX, rebuild: () => rebuildOnly(project) } : undefined;
-				const merged = await git.merge(project, build.baseBranch, build.branch, `Merge Build: ${title}\n\nLokkit-Build: ${build.id}\n`, regenerate);
+				const on = forward ? await git.fastForward(project, build.baseBranch, build.branch) : undefined;
+				if (on === false) return { ok: false, error: movedText(build.baseBranch), moved: true };
+				const merged = on !== undefined ? { kind: "ff" as const, commit: on } : await git.merge(project, build.baseBranch, build.branch, `Merge Build: ${title}\n\nLokkit-Build: ${build.id}\n`, regenerate);
 				if (merged.kind === "conflict") return { ok: false, error: conflictText(build.baseBranch), files: merged.files };
 				// The base branch has moved, so that's recorded before anything else can fail.
 				let recorded: BuildRecord;
@@ -492,6 +497,17 @@ export class Builds {
 		if (exit === 0) return { how: "passed" };
 		const reason = timedOut ? "The test command took longer than 10 minutes" : exit === null ? "Lokkit couldn't run the test command" : `The test command failed (exit ${exit})`;
 		return { how: "failed", reason, tail };
+	}
+
+	/** Whether a finished Build already holds its base branch's last commit, and no setup command is due after an update. One git call. */
+	async upToDate(project: string, buildId: string): Promise<boolean> {
+		try {
+			const { build, ready } = this.#o.store.tracker(project, buildId);
+			return ready && !build.followUps.some(({ update }) => update?.setupDue) && await this.#o.git.contains(project, build.branch, build.baseBranch);
+		} catch {
+			// What's wrong is update's to say.
+			return false;
+		}
 	}
 
 	/**
@@ -642,17 +658,17 @@ export class Builds {
 		}));
 	}
 
-	async #mergeable(project: string, buildId: string, reviewedHead: string): Promise<{ tracker: Tracker; tree: BuildTree & { branch: string }; state: MergeState }> {
+	async #mergeable(project: string, buildId: string, reviewedHead: string, forward: boolean): Promise<{ tracker: Tracker; tree: BuildTree & { branch: string }; state: MergeState }> {
 		let tracker = this.#o.store.tracker(project, buildId);
 		if (tracker.build.status !== "active") throw new Error(`Build ${tracker.build.id} is ${tracker.build.status}, so there's nothing to merge.`);
 		if (typeof reviewedHead !== "string" || !/^[0-9a-f]{40}$/.test(reviewedHead)) throw new Error("Review the Build before merging it.");
 		const tree = await this.#tree(project, tracker.build);
 		tracker = await this.#repair(project, tracker, tree).catch(() => tracker);
-		return { tracker, tree, state: await this.#mergeState(project, tracker, tree, reviewedHead) };
+		return { tracker, tree, state: await this.#mergeState(project, tracker, tree, reviewedHead, forward) };
 	}
 
 	/** Every reason a merge is refused, checked in one place, reading only. */
-	async #mergeState(project: string, tracker: Tracker, tree: BuildTree & { branch: string }, reviewedHead?: string): Promise<MergeState> {
+	async #mergeState(project: string, tracker: Tracker, tree: BuildTree & { branch: string }, reviewedHead?: string, forward = false): Promise<MergeState> {
 		const { git } = this.#o;
 		const { build } = tracker;
 		if (!tracker.ready) return { refused: notReady(tracker) };
@@ -667,6 +683,7 @@ export class Builds {
 		// M8b: a Code conversation edits the checkout and never commits, so its changes stop a merge here.
 		if (repo.changes.length) return { refused: UNCOMMITTED_REFUSAL, files: repo.changes, uncommitted: true };
 		const check = await git.mergeCheck(project, build.baseBranch, build.branch);
+		if (forward && check.kind !== "ff") return { refused: movedText(build.baseBranch), moved: true };
 		const indexOnly = check.kind === "conflict" && check.files.length === 1 && check.files[0] === GENERATED_INDEX;
 		if (check.kind === "conflict" && !indexOnly) return { refused: conflictText(build.baseBranch), files: check.files };
 		if (indexOnly) {
@@ -1111,6 +1128,8 @@ async function rebuildOnly(project: string): Promise<void> {
 function names(tasks: readonly PlanTask[]): TaskNames {
 	return { count: tasks.length, titles: tasks.slice(0, MAX_PREFLIGHT_NAMES).map((task) => task.title) };
 }
+
+const movedText = (base: string) => `${base} has moved since this Build was brought up to date with it.`;
 
 function conflictText(base: string): string {
 	return `The Build conflicts with ${base}, so Lokkit won't merge it. Nothing was changed. Resolve it outside Lokkit, or discard the Build and build the plan again from the new ${base}.`;
