@@ -319,6 +319,18 @@ export class Git {
 		return (await this.#run(where, ["merge-base", "--is-ancestor", plain(commit), plain(branch)], { ok: [0, 1] })).code === 0;
 	}
 
+	/** The commit that brought `commit` into `base`, by `base`'s own first parents: a merge of it, or itself after a fast-forward. Undefined while it isn't in. */
+	async broughtBy(project: string, base: string, commit: string): Promise<string | undefined> {
+		checkSha(commit);
+		if (!await this.contains(project, base, commit)) return undefined;
+		const range = `${commit}..${plain(base)}`;
+		// Not --first-parent and --ancestry-path at once: git then misses a merge that brought `commit` in further back than its own parent.
+		const [chain, after] = await Promise.all([["log", "--format=%H %P", "--first-parent", range], ["rev-list", "--ancestry-path", range]].map(async (args) => (await this.#run(project, args)).stdout.trim().split("\n")));
+		const newer = new Set(after);
+		const [first, onto] = chain!.map((line) => line.split(" ")).findLast(([sha]) => sha && newer.has(sha)) ?? [];
+		return first !== undefined && onto !== commit ? first : commit;
+	}
+
 	/** How `branch` would merge into `base`, without touching HEAD, the index or any file. */
 	async mergeCheck(where: Where, base: string, branch: string): Promise<MergeCheck> {
 		const [into, from] = [plain(base), plain(branch)];
@@ -556,6 +568,13 @@ export class Git {
 		if (!changed.length) return null;
 		const sha = await this.commitPaths(project, changed, message);
 		return sha === null ? null : { sha, branch: repo.branch, files: changed };
+	}
+
+	/** Makes the one commit that merges a whole feature (ADR-0050): its files are exactly `from`'s, which already contains `into`. No branch, index or file changes. */
+	async wholeCommit(project: string, into: string, from: string, message: string): Promise<string> {
+		checkSha(into);
+		checkSha(from);
+		return (await this.#run(project, ["commit-tree", `${from}^{tree}`, "-p", into, "-p", from, "-F", "-"], { stdin: message })).stdout.trim();
 	}
 
 	/** Moves `base` on to `branch` in the checkout `where`, only as a fast-forward: false, and nothing changed, when `base` has commits `branch` lacks. */

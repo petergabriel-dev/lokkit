@@ -210,6 +210,7 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 			releaseSplit: () => void (state.split = state.split === "taken" ? "open" : state.split),
 			approvedSplit: () => void (state.split = "approved"),
 			postAgentNote: (id, text) => void notices.push({ id, text, agent: true }),
+			endPlanners: async () => {},
 			postFailedTests: (id, command, output) => void failed.push({ id, command, output }) },
 		orders,
 		confirm: async (owner, confirmation) => {

@@ -443,9 +443,9 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 						const owner = sessions.ownerOf(id);
 						return owner === undefined ? { ok: false, error: NOT_RUNNING } : actions.approveOrdered(owner, session.project, id, plan);
 					},
-					mergeChecked: async (id, plan, checked) => {
+					mergeChecked: async (id, target, checked) => {
 						const owner = sessions.ownerOf(id);
-						return owner === undefined ? { ok: false, error: NOT_RUNNING } : actions.mergeOrdered(owner, session.project, id, plan, checked);
+						return owner === undefined ? { ok: false, error: NOT_RUNNING } : "group" in target ? actions.mergeWhole(owner, session.project, id, target.group, checked) : actions.mergeOrdered(owner, session.project, id, target.plan, checked);
 					},
 					sendBack: (id, plan, note) => actions.sendBack(session.project, id, plan, note),
 					ask: (id, input) => ordering.ask(session.project, id, input),
@@ -973,7 +973,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		return result;
 	}));
 
-	// ADR-0049: the user's answer about one piece, and Try again, for an order of the window's own project. No tool reaches them.
+	// ADR-0049: the user's answer about one piece, or a whole large feature, and Try again, for an order of the window's own project. No tool reaches them.
 	window("group:answer", ({ orders }, { project, payload }) => guard((error): GroupResult => ({ ok: false, error }), (): GroupResult => {
 		const request = parseGroupAnswer(payload);
 		if (request === null) return { ok: false, error: REFUSED };

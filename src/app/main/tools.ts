@@ -11,7 +11,7 @@ import { SPLIT_IS_NEW, type AskInput, type EndInput, type SeveralInput } from ".
 import { BUILD_STATE_WORDS, buildState } from "../renderer/labels.ts";
 import { connectionRequests, FEATURE_BRANCH, GROUP_ID, isAfter, MAX_FEATURE_TITLE, WORK_TURN, type AgentStatus, type Cli, type ConnectionRequest, type Mode, type SessionResult } from "./policy.ts";
 import { againSummary, offerSummary, parseProposal, proposalOptions, type ProposalContext } from "./proposals.ts";
-import { buildViews, conversationOf, isHeld, lastRecorded, MAX_CHANGE_NOTE, MAX_HOLD_OPTIONS, MAX_HOLD_QUESTION, MAX_HOLD_REASON, MAX_NEEDS_USER, MAX_OPTION_LABEL, MAX_OPTION_NOTE, MAX_PLAN_CHANGE_PROPOSAL, MAX_PIECE_LINE, MAX_PIECE_TITLE, MAX_PIECES, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, MIN_PIECES, openPieces, pieceFinished, pieceOf, planView, startOf, StoreError, titlesOf, type BuildRecord, type GroupRecord, type OrderRecord, type PieceRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker, type WorkEvent, workEvents, workSince } from "./store.ts";
+import { buildViews, conversationOf, isHeld, lastRecorded, MAX_CHANGE_NOTE, MAX_HOLD_OPTIONS, MAX_HOLD_QUESTION, MAX_HOLD_REASON, MAX_NEEDS_USER, MAX_OPTION_LABEL, MAX_OPTION_NOTE, MAX_PLAN_CHANGE_PROPOSAL, MAX_PIECE_LINE, MAX_PIECE_TITLE, MAX_PIECES, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, MIN_PIECES, openPieces, pieceFinished, pieceOf, planView, startOf, StoreError, titlesOf, type BuildRecord, type FeatureGroup, type GroupRecord, type OrderRecord, type PieceRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker, type WorkEvent, workEvents, workSince } from "./store.ts";
 
 export interface ToolSession {
 	/** The Lokkit session id, which is also its thread id. */
@@ -98,7 +98,8 @@ export interface SavedPlanSink {
 export interface OrderSink {
 	take(sessionId: string, input: { what: OrderWhat; plan?: string; planner?: string }): OrderAnswer;
 	approvePlan(sessionId: string, plan: string): Promise<OrderAnswer>;
-	mergeChecked(sessionId: string, plan: string, args: { checked: string; tests: "passed" | "none"; note: string }): Promise<OrderAnswer>;
+	/** `group`: a whole large feature with every piece in (ADR-0050). */
+	mergeChecked(sessionId: string, target: { plan: string } | { group: string }, args: { checked: string; tests: "passed" | "none"; note: string }): Promise<OrderAnswer>;
 	/** ADR-0048: a wrong fix of a conflict goes back to the Build, under the caller's own open order given ahead. */
 	sendBack(sessionId: string, plan: string, note: string): Promise<OrderAnswer>;
 	/** ADR-0049: one order for several pieces of work, from the user's message in this turn. */
@@ -535,13 +536,13 @@ export const handlers: Readonly<Record<string, Handler>> = {
 
 	// ADR-0042: merges only on the caller's open order to merge that plan's Build (actions.ts checks it).
 	async merge_build(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, orders) {
-		const args = parse(raw, ["plan", "checked", "tests", "note"]);
+		const args = parse(raw, ["checked", "tests", "note"], ["plan", "group"]);
 		if (mode !== "home") throw new ArgumentError(`merge_build is for conversations only. This is a ${mode} session.`);
-		const plan = planId(args.plan, "plan");
+		const target = planOrGroup(args);
 		if (typeof args.checked !== "string" || !/^[0-9a-f]{40}$/.test(args.checked)) throw new ArgumentError("checked must be the full head get_work gave: 40 lowercase hex characters.");
 		if (args.tests !== "passed" && args.tests !== "none") throw new ArgumentError('tests must be "passed" or "none".');
 		const note = textLine(args.note, "note", 200, false);
-		return answered(await sink(orders).mergeChecked(id, plan, { checked: args.checked, tests: args.tests, note }));
+		return answered(await sink(orders).mergeChecked(id, target, { checked: args.checked, tests: args.tests, note }));
 	},
 
 	// ADR-0048: only on the caller's open order to merge that plan's Build given ahead (actions.ts checks it).
@@ -555,14 +556,14 @@ export const handlers: Readonly<Record<string, Handler>> = {
 
 	// ADR-0049: a question for the user about one piece of the caller's own open order; orders.ts checks whose it is and that nobody is at work on it.
 	ask_about_piece(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, orders) {
-		const args = parse(raw, ["plan", "reason", "question"], ["options"]);
+		const args = parse(raw, ["reason", "question"], ["plan", "group", "options"]);
 		if (mode !== "home") throw new ArgumentError(`ask_about_piece is for conversations only. This is a ${mode} session.`);
-		const plan = planId(args.plan, "plan");
+		const target = planOrGroup(args);
 		const reason = textLine(args.reason, "reason", MAX_HOLD_REASON, true);
 		const question = textLine(args.question, "question", MAX_HOLD_QUESTION, true);
 		const { options } = args;
 		if (options !== undefined && (!Array.isArray(options) || options.length < 2 || options.length > MAX_HOLD_OPTIONS)) throw new ArgumentError(`options must be a list of 2 to ${MAX_HOLD_OPTIONS}.`);
-		return answered(sink(orders).ask(id, { plan, reason, question, ...(options !== undefined ? { options: (options as unknown[]).map((option) => {
+		return answered(sink(orders).ask(id, { ...target, reason, question, ...(options !== undefined ? { options: (options as unknown[]).map((option) => {
 			const o = parse(option, ["label"], ["note"]);
 			return { label: textLine(o.label, "label", MAX_OPTION_LABEL, true), ...(o.note !== undefined ? { note: textLine(o.note, "note", MAX_OPTION_NOTE, true) } : {}) };
 		}) } : {}) }));
@@ -674,6 +675,7 @@ function orderView(order: OrderRecord) {
 function groupView(state: ProjectState, group: GroupRecord, words: (build: ReturnType<typeof buildViews>[number]) => string) {
 	return {
 		group: group.id, what: group.merge ? "plan_build_and_merge" : group.build ? "plan_and_build" : "plan", said: group.said, branch: group.baseBranch,
+		...(group.feature ? { feature: featureDetail(state, group as FeatureGroup) } : {}),
 		pieces: group.pieces.map((piece, i) => {
 			const order = state.orders?.find((o) => o.id === piece.order);
 			const planner = piece.planner ?? order?.planner ?? state.plans.find((p) => p.id === (order?.plan ?? piece.plan))?.thread;
@@ -692,11 +694,22 @@ function groupView(state: ProjectState, group: GroupRecord, words: (build: Retur
 }
 
 /** Why a piece waits, what the user was asked, and the answer, marked as the user's own words. */
-function holdView({ hold }: PieceRecord) {
+function holdView({ hold }: Pick<PieceRecord, "hold">) {
 	return {
 		...(hold ? { reason: hold.reason } : {}), ...(hold?.question !== undefined ? { question: hold.question } : {}), ...(hold?.options ? { options: hold.options } : {}),
 		...(hold?.answer !== undefined ? { answer: { from: "the user", text: hold.answer } } : {}),
 	};
+}
+
+/** A large feature as a whole (ADR-0050): its own branch, what the user was asked and said about it, and, once every piece is in, what a check of it reads. */
+function featureDetail(state: ProjectState, group: FeatureGroup) {
+	const { title, branch, head, worktree } = group.feature;
+	const all = group.pieces.every((p) => p.dropped || pieceFinished(state, group, p));
+	const conflicts = group.pieces.flatMap((piece) => {
+		const build = state.builds.find((b) => b.id === state.orders?.find((o) => o.id === piece.order)?.buildId);
+		return build?.followUps.flatMap(({ commit, update }) => update?.branch !== undefined && update.files.length ? [{ commit, piece: piece.title, files: update.files }] : []) ?? [];
+	});
+	return { title, branch, state: isHeld(group) ? "waits for the user" : all ? "every piece is merged" : "pieces at work", ...(all && group.merge ? { head, folder: worktree, conflicts } : {}), ...holdView(group) };
 }
 
 /** The same for the one plan get_work was asked about: which piece it is, and what the user was asked and said. */
@@ -728,6 +741,12 @@ function groupTarget(args: Record<string, unknown>): { group: string; piece?: nu
 	if (args.piece === undefined) return { group: args.group };
 	if (!Number.isInteger(args.piece) || (args.piece as number) < 1 || (args.piece as number) > MAX_PIECES) throw new ArgumentError("piece must be a piece's number, as get_work gives it.");
 	return { group: args.group, piece: args.piece as number };
+}
+
+/** One piece by its plan, or a whole large feature by its group (ADR-0050). */
+function planOrGroup({ plan, group }: Record<string, unknown>): { plan: string } | { group: string } {
+	if ((plan === undefined) === (group === undefined)) throw new ArgumentError("Pass exactly one of plan and group.");
+	return group === undefined ? { plan: planId(plan, "plan") } : { group: groupTarget({ group }).group };
 }
 
 function sink(orders: OrderSink | undefined): OrderSink {

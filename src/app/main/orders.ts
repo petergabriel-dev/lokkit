@@ -9,11 +9,11 @@
 // themselves for what they are due for.
 import { conversationName } from "../renderer/labels.ts";
 import type { FolderTrouble, MadeFeature } from "./builds.ts";
-import { currentDraft, goesOn, groupViews, nextPieces, pieceKey } from "./groups.ts";
+import { currentDraft, goesOn, groupViews, isWhole, nextPieces, pieceKey } from "./groups.ts";
 import { finishedBuild, fixKey, givenAhead, line, type Place } from "./line.ts";
-import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, buildCap, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PIECE_STUCK_NOTICE, seen, type GroupView, type OrderPhase, type OrderView } from "./policy.ts";
+import { CHAT_LIMITS, FEATURE_NOTICE, FEATURE_READY, FEATURE_READY_TESTED, FEATURE_STUCK, GROUP_ID, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, buildCap, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PIECE_STUCK_NOTICE, seen, type GroupView, type OrderPhase, type OrderView } from "./policy.ts";
 import type { OrderMessage, SplitProposal, WorkKey } from "./sessions.ts";
-import { buildViews, conversationOf, IN_GROUP, intoBranch, isHeld, lastRecorded, openPieces, pieceOf, StoreError, titlesOf, workEvents, workInGroup, type BuildRecord, type FeatureGroup, type GroupInput, type GroupRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type WorkEvent } from "./store.ts";
+import { buildViews, conversationOf, IN_GROUP, intoBranch, isHeld, lastRecorded, openPieces, pieceOf, StoreError, titlesOf, workEvents, workInGroup, type BuildRecord, type FeatureGroup, type GroupInput, type GroupRecord, type HoldInput, type OrderRecord, type PlanRecord, type ProjectState, type Store, type WorkEvent } from "./store.ts";
 
 /**
  * The parts of Sessions an order needs: the message it comes from, whether a planner runs, Lokkit's notice, the
@@ -33,7 +33,7 @@ export interface OrderSessions {
 }
 
 export interface OrdersOptions {
-	store: Pick<Store, "snapshot" | "takeOrder" | "endOrder" | "takeGroup" | "leaveOutPiece" | "cancelGroup" | "holdPiece" | "answerPiece" | "clearHold" | "holdFeature" | "hasConversation" | "tracker" | "markTold" | "recordStop" | "clearStop">;
+	store: Pick<Store, "snapshot" | "takeOrder" | "endOrder" | "takeGroup" | "leaveOutPiece" | "cancelGroup" | "holdPiece" | "answerPiece" | "clearHold" | "holdFeature" | "answerFeature" | "clearFeatureHold" | "hasConversation" | "tracker" | "markTold" | "recordStop" | "clearStop">;
 	sessions: OrderSessions;
 	now?: () => Date;
 	/** A notification: an order merged its Build, or stopped, or a piece of one waits for the user. Lokkit's words only, never the reason. */
@@ -61,9 +61,10 @@ export type LineStep = "update" | "fix";
 /**
  * `head`: the Build is up to date at that commit, so its conversation can check it. `again`: look at the line again.
  * `closed`: the conversation closed before the Build's agent could start. `wait`: Lokkit quits, or couldn't even save why
- * it stops, so nothing is tried again until something else changes. `folder`: the project folder isn't ready for this group.
+ * it stops, so nothing is tried again until something else changes. `folder`: the project folder isn't ready for this group;
+ * for a whole feature, the folder with `branch` checked out.
  */
-export type Advanced = { head: string } | { folder: FolderTrouble } | "again" | "closed" | "wait";
+export type Advanced = { head: string } | { folder: FolderTrouble; branch?: string } | "again" | "closed" | "wait";
 
 export type OrderWhat = "build" | "merge" | "build_and_merge";
 export const ORDER_WHATS: readonly OrderWhat[] = ["build", "merge", "build_and_merge"];
@@ -77,13 +78,12 @@ export interface SeveralInput {
 	/** A piece with neither planner nor plan is new. `after`: the pieces of the same feature it needs, by number. */
 	pieces: readonly { title: string; line: string; planner?: string; plan?: string; after?: readonly number[] }[];
 }
-/** ask_about_piece (ADR-0049): why the piece can't go on, and what the user can choose. */
-export interface AskInput {
-	plan: string;
+/** ask_about_piece (ADR-0049): why the piece with this plan, or a whole large feature (`group`), can't go on, and what the user can choose. */
+export type AskInput = ({ plan: string } | { group: string }) & {
 	reason: string;
 	question: string;
 	options?: readonly { label: string; note?: string }[];
-}
+};
 export type EndInput = { plan?: string; planner?: string; group?: string; piece?: number; why: "user" | "problem"; reason: string };
 export type OrderAnswer = { ok: true; order: OrderRecord; text: string } | { ok: false; error: string };
 
@@ -131,6 +131,7 @@ const placeName = (state: ProjectState, { build, group }: Place): string => grou
 export const answerNotice = (title: string, answer: string) => `You answered “${title}”: ${answer.replace(/\s+/g, " ").trim()}`;
 /** Ends the reason a piece is held for when its conversation decided nothing, twice: that one isn't asked why. */
 const DIDNT_DECIDE = "didn't decide about this piece.";
+const WHOLE_UNDECIDED = "didn't decide about the whole feature.";
 
 /** Instead, when its test command failed: the row with the end of the output is right above. */
 export const testsFailedNotice = (title: string) => `The tests failed, so “${title}” wasn't merged.`;
@@ -144,6 +145,10 @@ export const asideNotice = (title: string, files: readonly string[]) =>
 /** The branch the feature goes into changed what it did: the merged piece that has to fix it is open again. */
 export const clashNotice = (base: string, title: string, piece: string) => `${base} and “${featureTitle(title)}” changed the same files, so “${piece}” is fixing that.`;
 export const wholeStuckNotice = (title: string, base: string, reason: string) => `“${featureTitle(title)}” can't go into ${base}: ${sentence(reason)}`;
+export const wholeTestsFailedNotice = (title: string) => `The tests failed, so “${featureTitle(title)}” wasn't merged.`;
+export const wholeMergedNotice = (title: string, base: string, sha: string) => `Merged “${featureTitle(title)}” into ${base} as ${sha.slice(0, 7)} on your order.`;
+/** `left`: what is still there, each with git's reason. */
+export const wholeLeftNotice = (title: string, left: readonly string[]) => `“${featureTitle(title)}” is merged, but Lokkit couldn't remove ${left.join(" or ")}.`;
 
 export const startedNotice = (title: string) => `Build of “${title}” started on your order.`;
 export const pieceMergedNotice = (title: string, branch: string, sha: string) => `Merged “${title}” into ${branch} as ${sha.slice(0, 7)}.`;
@@ -186,8 +191,12 @@ interface Due {
 	key: string;
 }
 
+/** What a conversation is asked about a finished Build at `head`. */
+const buildKey = (head: string): string => `head:${head}`;
+/** The same for a whole feature: its last commit can be the very commit its last piece was asked about at. */
+const wholeKey = (head: string): string => `whole:${head}`;
 /** The due key of the order that would say this itself; only a saved plan and a finished Build have one. */
-const orderKey = (event: WorkEvent): string | undefined => event.kind === "draft" ? `plan:${event.plan}` : event.kind === "ready" ? `head:${event.key}` : undefined;
+const orderKey = (event: WorkEvent): string | undefined => event.kind === "draft" ? `plan:${event.plan}` : event.kind === "ready" ? buildKey(event.key) : undefined;
 
 /** One piece of work an order could be for: a plan, a running planner with no draft, or a Build. */
 interface Candidate {
@@ -502,7 +511,9 @@ export class Orders {
 	 * ask_about_piece: holds one piece of the conversation's own open order with a question for the user, on the card. The
 	 * others go on. Joins a hold of Lokkit's that has no question yet. Not while Lokkit starts, updates, tests or merges it.
 	 */
-	ask(project: string, sessionId: string, { plan, reason, question, options }: AskInput): { ok: true; text: string } | { ok: false; error: string } {
+	ask(project: string, sessionId: string, input: AskInput): { ok: true; text: string } | { ok: false; error: string } {
+		if ("group" in input) return this.#askAboutWhole(project, sessionId, input.group, input);
+		const { plan, reason, question, options } = input;
 		try {
 			const state = this.#o.store.snapshot(project);
 			const order = ownOrder(state, sessionId, { plan });
@@ -522,8 +533,32 @@ export class Orders {
 		}
 	}
 
-	/** The window's answer about a piece that waits for the user, for a group of the window's own project. No tool reaches it. "Finish without it" leaves the piece out in the same write, which is said after the answer. */
-	answer(project: string, id: string, piece: number, answer: string): Ended {
+	/** The same about a whole large feature, once every piece is in (ADR-0050). */
+	#askAboutWhole(project: string, sessionId: string, id: string, { reason, question, options }: Omit<HoldInput, "question"> & { question: string }): { ok: true; text: string } | { ok: false; error: string } {
+		try {
+			const state = this.#o.store.snapshot(project);
+			const group = state.groups?.find((g) => g.id === id && g.conversation === sessionId);
+			const known = group !== undefined && isHeld(group);
+			if (!group?.feature || group.state !== "open" || !(known || isWhole(state, group))) return { ok: false, error: "That isn't a large feature of this conversation with every piece merged. For one piece, name its plan." };
+			if (this.atWork(group)) return { ok: false, error: "Lokkit is at work on that feature, so you can't ask about it now. End your turn: Lokkit messages you when it needs you." };
+			if (known && group.hold!.question !== undefined) return { ok: false, error: "The user was already asked about that feature. Wait for the answer." };
+			this.#o.store.holdFeature(project, id, { reason, question, ...(options ? { options } : {}) });
+			if (!known) {
+				this.#o.sessions.postNotice(sessionId, wholeStuckNotice(group.feature.title, group.baseBranch, reason));
+				this.#o.notify?.(project, featureTitle(group.feature.title), "needsUser");
+			}
+			return { ok: true, text: "Lokkit shows the user your question, and messages you once it is answered. End your turn." };
+		} catch (error) {
+			return { ok: false, error: describe(error) };
+		}
+	}
+
+	/** The window's answer about a piece that waits for the user, for a group of the window's own project. No tool reaches it. "Finish without it" leaves the piece out in the same write, which is said after the answer. Without `piece`, it is about a whole large feature (ADR-0050). */
+	answer(project: string, id: string, piece: number | undefined, answer: string): Ended {
+		if (piece === undefined) return this.#endsPieces([], () => {
+			const { conversation, feature } = this.#o.store.answerFeature(project, id, answer);
+			return [conversation, answerNotice(featureTitle(feature!.title), answer)];
+		});
 		let order: string | undefined;
 		try {
 			order = this.#o.store.snapshot(project).groups?.find((g) => g.id === id)?.pieces[piece - 1]?.order;
@@ -537,13 +572,15 @@ export class Orders {
 		});
 	}
 
-	/** The window's Try again: a held piece with no question goes on; without `piece`, the project folder is looked at once more. No tool reaches it. */
+	/** The window's Try again: a held piece with no question goes on; without `piece`, so does a held large feature, else the project folder is looked at once more. No tool reaches it. */
 	retry(project: string, id: string, piece?: number): Ended {
 		try {
 			const group = this.#o.store.snapshot(project).groups?.find((g) => g.id === id);
 			if (group?.state !== "open") return { ok: false, error: "That order is no longer open." };
 			if (piece === undefined) {
-				this.recheck(project);
+				if (group.hold?.question !== undefined && isHeld(group)) return { ok: false, error: "The feature waits for your answer." };
+				if (isHeld(group)) this.#o.store.clearFeatureHold(project, id);
+				else this.recheck(project);
 				return { ok: true };
 			}
 			const held = group.pieces[piece - 1];
@@ -675,12 +712,19 @@ export class Orders {
 		if (why) this.#unready(project, order.group, why, order);
 	}
 
-	/** Without `order`, what waits is the whole feature. */
-	#unready(project: string, id: string | undefined, why: FolderTrouble, order?: OrderRecord): void {
+	/** The same for a whole feature: the folder with `branch` checked out isn't ready for it. */
+	wholeLater(project: string, group: FeatureGroup, why: FolderTrouble, branch: string): void {
+		this.#askAgain(group.conversation, group.id, wholeKey(group.feature.head));
+		this.#later.set(group.id, project);
+		this.#unready(project, group.id, why, branch);
+	}
+
+	/** `at`: the order that waits, or for a whole feature the branch whose folder isn't ready. */
+	#unready(project: string, id: string | undefined, why: FolderTrouble, at: OrderRecord | string): void {
 		const state = this.#o.store.snapshot(project);
 		const group = state.groups?.find((g) => g.id === id);
 		if (group?.state !== "open" || !this.#o.sessions.live(group.conversation)) return;
-		this.#folders.set(group.id, { project, conversation: group.conversation, branch: order ? intoBranch(state, group, order) : group.feature!.branch, why, reading: false, stale: false });
+		this.#folders.set(group.id, { project, conversation: group.conversation, branch: typeof at === "string" ? at : intoBranch(state, group, at), why, reading: false, stale: false });
 		this.#o.push?.(project);
 	}
 
@@ -716,7 +760,7 @@ export class Orders {
 	#forget(state: ProjectState, order: OrderRecord): void {
 		const build = state.builds.find((b) => b.id === order.buildId);
 		const plan = order.plan ?? currentDraft(state, order.planner)?.id;
-		for (const key of [...(build ? [`head:${lastRecorded(build)}`] : []), ...(plan !== undefined ? [`plan:${plan}`] : [])]) {
+		for (const key of [...(build ? [buildKey(lastRecorded(build))] : []), ...(plan !== undefined ? [`plan:${plan}`] : [])]) {
 			this.#woken.get(order.conversation)?.delete(key);
 			this.#undecided.get(order.conversation)?.delete(key);
 		}
@@ -761,20 +805,36 @@ export class Orders {
 		this.#o.sessions.postNotice(order.conversation, movedNotice(build.baseBranch, titleOf(state, build.plan)));
 	}
 
+	/** The same for a whole feature: it is brought up to date, set up and checked again. */
+	wholeBack(project: string, { id, conversation, baseBranch, feature: { title, head } }: FeatureGroup): void {
+		if (!this.#o.store.snapshot(project).groups?.some((g) => g.id === id && g.state === "open")) return;
+		this.#askAgain(conversation, id, wholeKey(head));
+		this.#o.sessions.postNotice(conversation, movedNotice(baseBranch, featureTitle(title)));
+	}
+
 	/** The conversation decided: its turn's end stops nothing, and it's asked again about this Build, even at the same commit. */
 	again(order: OrderRecord, build: BuildRecord): void {
-		this.#current.delete(order.id);
-		this.#acted.delete(order.id);
-		this.#taken.get(order.conversation)?.delete(order.id);
-		this.#checking.get(order.conversation)?.delete(order.id);
-		this.#woken.get(order.conversation)?.delete(`head:${lastRecorded(build)}`);
-		this.#undecided.get(order.conversation)?.delete(`head:${lastRecorded(build)}`);
+		this.#askAgain(order.conversation, order.id, buildKey(lastRecorded(build)));
+	}
+
+	/** `id`: an order, or a whole feature by its group. */
+	#askAgain(conversation: string, id: string, key: string): void {
+		this.#current.delete(id);
+		this.#acted.delete(id);
+		this.#taken.get(conversation)?.delete(id);
+		this.#checking.get(conversation)?.delete(id);
+		this.#woken.get(conversation)?.delete(key);
+		this.#undecided.get(conversation)?.delete(key);
+	}
+
+	/** Lokkit is at work on this whole feature: a step of the line, its tests or merge, or opening one of its pieces again. */
+	atWork(group: GroupRecord): boolean {
+		return this.busy(group.id) || group.pieces.some((p) => p.order !== undefined && this.#flying.has(p.order));
 	}
 
 	#line(project: string, state: ProjectState, status: ReadonlyMap<string, string>): Place[] {
 		const holder = this.#holders.get(project);
-		return line(state, { live: status, busy: { has: (id) => this.#moving.has(id) || this.#flying.has(id) }, started: this.#started, ...(holder !== undefined ? { holder } : {}) })
-			.filter(({ id, group }) => !group || this.#current.get(id)?.head !== group.feature.head);
+		return line(state, { live: status, busy: { has: (id) => this.#moving.has(id) || this.#flying.has(id) }, started: this.#started, ...(holder !== undefined ? { holder } : {}) });
 	}
 
 	/**
@@ -790,12 +850,14 @@ export class Orders {
 		}
 		const { id, order, build, group } = place;
 		const before = this.#holders.get(project);
-		if (before !== undefined && before !== id && !state.groups?.some((g) => g.id === before)) this.#current.delete(before);
+		if (before !== undefined && before !== id) this.#current.delete(before);
 		this.#holders.set(project, id);
 		if (this.#moving.has(id) || this.#flying.has(id)) return;
 		if (group) {
 			const { whole } = this.#o;
-			if (whole && !this.#folders.has(id)) this.#advance(project, id, "update", (signal) => whole(project, group, signal), (reason) => this.holdWhole(project, id, reason));
+			if (this.atWork(group) || this.#folders.has(id) || this.#wasAsked(id, group.conversation, group.feature.head, wholeKey(group.feature.head), status)) return;
+			if (whole) this.#advance(project, id, "update", (signal) => whole(project, group, signal), (reason) => this.holdWhole(project, id, reason));
+			else this.#current.set(id, { head: group.feature.head, fresh: true });
 			return;
 		}
 		const key = fixKey(build);
@@ -806,13 +868,18 @@ export class Orders {
 			return;
 		}
 		const head = lastRecorded(build);
-		const known = this.#current.get(order.id);
-		if (known?.head === head && (known.fresh || status.get(order.conversation) !== "idle" || this.#woken.get(order.conversation)?.has(`head:${head}`))) return;
+		if (this.#wasAsked(order.id, order.conversation, head, buildKey(head), status)) return;
 		if ((status.get(build.thread) ?? "idle") !== "idle") return;
 		// The project folder isn't ready for its group: the whole line waits, and nothing is held.
 		if (order.group !== undefined && this.#folders.has(order.group)) return;
 		if (this.#o.advance) this.#step(project, order, "update");
 		else this.#current.set(order.id, { head, fresh: true });
+	}
+
+	/** What holds the line is up to date at `head`, and its conversation was asked about it, is about to be, or is busy. */
+	#wasAsked(id: string, conversation: string, head: string, key: string, status: ReadonlyMap<string, string>): boolean {
+		const known = this.#current.get(id);
+		return known?.head === head && (known.fresh || status.get(conversation) !== "idle" || this.#woken.get(conversation)?.has(key) === true);
 	}
 
 	#step(project: string, order: OrderRecord, step: LineStep, key?: string): void {
@@ -830,7 +897,7 @@ export class Orders {
 			if (result === "wait") return;
 			if (result === "closed" && key !== undefined) this.#started.delete(key);
 			if (typeof result === "object") {
-				if ("folder" in result) this.#unready(project, order ? order.group : id, result.folder, order);
+				if ("folder" in result) this.#unready(project, order ? order.group : id, result.folder, order ?? result.branch!);
 				else this.#current.set(id, { head: result.head, fresh: true });
 			}
 			this.look(project);
@@ -855,6 +922,11 @@ export class Orders {
 	/** The tests passed: the merge goes on. */
 	tested(project: string, id: string): void {
 		if (this.#tests.delete(id)) this.#o.push?.(project);
+	}
+
+	/** A step of the line runs for this order or whole feature, or its approve or merge. */
+	busy(id: string): boolean {
+		return this.#moving.has(id) || this.#flying.has(id);
 	}
 
 	flying(id: string): boolean {
@@ -898,15 +970,24 @@ export class Orders {
 				continue;
 			}
 			// ADR-0049: a piece is asked about once more, then the user decides.
-			const left = this.#undecided.get(sessionId) ?? new Set<string>();
-			this.#undecided.set(sessionId, left);
-			if (left.has(due.key)) this.stop(project, order.id, `${conversationName(state.threads.find((t) => t.id === sessionId)!)} ${DIDNT_DECIDE}`);
-			else {
-				left.add(due.key);
-				this.#woken.get(sessionId)?.delete(due.key);
-			}
+			if (this.#leftTwice(sessionId, due.key)) this.stop(project, order.id, `${conversationName(state.threads.find((t) => t.id === sessionId)!)} ${DIDNT_DECIDE}`);
+		}
+		for (const group of state.groups ?? []) {
+			if (!woken.has(group.id) || this.#acted.has(group.id)) continue;
+			const due = this.#wholeDue(state, group, status);
+			if (due !== undefined && this.#leftTwice(sessionId, due)) this.holdWhole(project, group.id, `${conversationName(state.threads.find((t) => t.id === sessionId)!)} ${WHOLE_UNDECIDED}`);
 		}
 		for (const id of [...taken, ...woken]) this.#acted.delete(id);
+	}
+
+	/** A turn ended without deciding about this: it is asked about once more. True when that was the second time. */
+	#leftTwice(sessionId: string, key: string): boolean {
+		const left = this.#undecided.get(sessionId) ?? new Set<string>();
+		this.#undecided.set(sessionId, left);
+		if (left.has(key)) return true;
+		left.add(key);
+		this.#woken.get(sessionId)?.delete(key);
+		return false;
 	}
 
 	/** A session ended or was closed: its wakes are forgotten, so opening the conversation again wakes it once more (D6). */
@@ -952,6 +1033,12 @@ export class Orders {
 		const woke = new Set<string>();
 		// What waits for the user to open its conversation: an order, or all of a group at once.
 		const waiting = new Set<string>();
+		const wait = (key: string, title: string) => {
+			waiting.add(key);
+			if (this.#waiting.has(key)) return;
+			this.#waiting.add(key);
+			this.#o.notify?.(project, title, "orderWaits");
+		};
 		for (const order of state.orders ?? []) {
 			if (order.state !== "open") continue;
 			// A piece the user has to look at first: whatever was said about it before is asked again after that.
@@ -964,33 +1051,33 @@ export class Orders {
 			const conversation = order.conversation;
 			const waits = !status.has(conversation) && (due !== undefined || this.#cut(state, order, status));
 			if (waits) {
-				const key = order.group ?? order.id;
-				waiting.add(key);
-				if (!this.#waiting.has(key)) {
-					this.#waiting.add(key);
-					this.#o.notify?.(project, nameOf(state, order), "orderWaits");
-				}
+				wait(order.group ?? order.id, nameOf(state, order));
 				continue;
 			}
-			if (!due || woke.has(conversation)) continue;
-			const keys = this.#woken.get(conversation) ?? new Set<string>();
-			if (keys.has(due.key) || (givenAhead(order) && !this.#current.get(order.id)?.fresh)) continue;
-			// Marked before the wake, so a store change it causes doesn't wake it twice.
-			keys.add(due.key);
-			this.#woken.set(conversation, keys);
+			if (!due || woke.has(conversation) || (givenAhead(order) && !this.#current.get(order.id)?.fresh)) continue;
 			const piece = order.group !== undefined;
 			// Lokkit runs the tests itself for an order given ahead, in a project with a test command.
 			const tested = state.testCommand !== undefined && order.head === undefined;
 			const sent = due.kind === "plan"
-				? this.#o.sessions.orderWake(conversation, piece ? PIECE_PLAN_READY : ORDER_PLAN_READY, ORDER_PLAN_NOTICE, due.key)
-				: this.#o.sessions.orderWake(conversation, piece ? (tested ? PIECE_READY_TESTED : PIECE_READY) : tested ? ORDER_BUILD_READY_TESTED : ORDER_BUILD_READY, ORDER_BUILD_NOTICE, due.key);
-			if (!sent) {
-				keys.delete(due.key);
+				? this.#wake(conversation, order.id, due.key, piece ? PIECE_PLAN_READY : ORDER_PLAN_READY, ORDER_PLAN_NOTICE)
+				: this.#wake(conversation, order.id, due.key, piece ? (tested ? PIECE_READY_TESTED : PIECE_READY) : tested ? ORDER_BUILD_READY_TESTED : ORDER_BUILD_READY, ORDER_BUILD_NOTICE);
+			if (!sent) continue;
+			woke.add(conversation);
+			this.#covered(project, conversation, due.key);
+		}
+		// A whole large feature is asked about as a finished piece is (ADR-0050).
+		for (const group of state.groups ?? []) {
+			const { id, conversation, feature } = group;
+			if (!feature || group.state !== "open") continue;
+			if (isHeld(group)) {
+				this.#askAgain(conversation, id, wholeKey(feature.head));
+				if (!woke.has(conversation) && this.#askWhyWhole(group)) woke.add(conversation);
 				continue;
 			}
-			woke.add(conversation);
-			this.#checking.set(conversation, (this.#checking.get(conversation) ?? new Set()).add(order.id));
-			this.#covered(project, conversation, due.key);
+			const due = this.#wholeDue(state, group, status);
+			if (due === undefined) continue;
+			if (!status.has(conversation)) wait(id, featureTitle(feature.title));
+			else if (!woke.has(conversation) && this.#current.get(id)?.fresh && this.#wake(conversation, id, due, state.testCommand !== undefined ? FEATURE_READY_TESTED : FEATURE_READY, FEATURE_NOTICE)) woke.add(conversation);
 		}
 		for (const { id, group } of state.orders ?? []) if (!waiting.has(group ?? id)) this.#waiting.delete(group ?? id);
 		for (const known of this.#current.values()) known.fresh = false;
@@ -1004,6 +1091,28 @@ export class Orders {
 				console.error(`lokkit: couldn't tell a conversation of its work: ${describe(error)}`);
 			}
 		});
+	}
+
+	/** Lokkit's fixed message about an order, or a whole feature by its group's id, once for what is due (`key`) while its conversation runs. True when it was sent. */
+	#wake(conversation: string, id: string, key: string, text: string, notice: string): boolean {
+		const keys = this.#woken.get(conversation) ?? new Set<string>();
+		if (keys.has(key)) return false;
+		// Marked before the wake, so a store change it causes doesn't wake it twice.
+		keys.add(key);
+		this.#woken.set(conversation, keys);
+		if (!this.#o.sessions.orderWake(conversation, text, notice, key)) {
+			keys.delete(key);
+			return false;
+		}
+		this.#checking.set(conversation, (this.#checking.get(conversation) ?? new Set()).add(id));
+		return true;
+	}
+
+	/** What a whole feature is due for, as `#due` says it of a finished Build: its check, at its last commit, once the line says that is up to date. */
+	#wholeDue(state: ProjectState, group: GroupRecord, status: ReadonlyMap<string, string>): string | undefined {
+		if (!isWhole(state, group) || this.atWork(group)) return undefined;
+		const { head } = group.feature;
+		return status.has(group.conversation) && this.#current.get(group.id)?.head !== head ? undefined : wholeKey(head);
 	}
 
 	// ── Orders for several pieces (ADR-0049) ──
@@ -1067,6 +1176,20 @@ export class Orders {
 		return false;
 	}
 
+	/** The same for a whole large feature that Lokkit held. */
+	#askWhyWhole(group: GroupRecord): boolean {
+		const { id, conversation, hold } = group;
+		if (!hold || hold.question !== undefined || hold.reason.endsWith(WHOLE_UNDECIDED) || this.atWork(group)) return false;
+		const key = `held:${id}:${hold.at}`;
+		const keys = this.#woken.get(conversation) ?? new Set<string>();
+		if (keys.has(key)) return false;
+		keys.add(key);
+		this.#woken.set(conversation, keys);
+		if (this.#o.sessions.orderWake(conversation, FEATURE_STUCK, PIECE_STUCK_NOTICE, key)) return true;
+		keys.delete(key);
+		return false;
+	}
+
 	/** Lokkit stops one piece with its reason: it waits for the user, and the others go on. Nothing when it's no longer in the order. */
 	#hold(project: string, group: string, number: number, reason: string, tests = false): boolean {
 		const why = oneReason(reason);
@@ -1082,16 +1205,22 @@ export class Orders {
 	}
 
 	/** The same for a whole large feature: it goes nowhere until the user's answer. */
-	holdWhole(project: string, id: string, reason: string): boolean {
+	holdWhole(project: string, id: string, reason: string, tests = false): boolean {
 		const why = oneReason(reason);
 		try {
 			const { conversation, feature, baseBranch } = this.#o.store.holdFeature(project, id, { reason: why });
-			this.#o.sessions.postNotice(conversation, wholeStuckNotice(feature!.title, baseBranch, why));
+			this.#o.sessions.postNotice(conversation, tests ? wholeTestsFailedNotice(feature!.title) : wholeStuckNotice(feature!.title, baseBranch, why));
 			this.#o.notify?.(project, featureTitle(feature!.title), "needsUser");
 			return true;
 		} catch {
 			return false;
 		}
+	}
+
+	/** A whole feature is in its base branch, and that is recorded: said once, in its conversation and as the one notification of its merge. */
+	wholeMerged(project: string, { conversation, baseBranch, feature: { title } }: FeatureGroup, commit: string): void {
+		this.#o.sessions.postNotice(conversation, wholeMergedNotice(title, baseBranch, commit));
+		this.#o.notify?.(project, featureTitle(title), "orderMerged");
 	}
 
 	// ── What finished or got stuck, told once (ADR-0047) ──
@@ -1183,7 +1312,7 @@ export class Orders {
 		if (!build || !buildViews({ ...state, builds: [build] })[0]!.ready) return undefined;
 		const head = lastRecorded(build);
 		if (givenAhead(order) && status.has(order.conversation) && this.#current.get(order.id)?.head !== head) return undefined;
-		return { kind: "build", key: `head:${head}` };
+		return { kind: "build", key: buildKey(head) };
 	}
 
 	/** The saved plan an order would build now. Not while its planner is in its turn, or has yet to save what the user's answer changed. */
@@ -1212,6 +1341,8 @@ export class Orders {
 		} catch {
 			return;
 		}
+		// A whole feature waits under its group's id.
+		if (GROUP_ID.test(buildId)) return void this.holdWhole(project, buildId, "You canceled the wait to merge it");
 		for (const order of orders) {
 			if (order.state !== "open" || !order.merge || order.buildId !== buildId) continue;
 			if (order.group !== undefined) this.stop(project, order.id, "You canceled the wait to merge it");
@@ -1237,7 +1368,12 @@ export class Orders {
 			if (over) this.#moving.get(order.id)?.stop.abort();
 			if (run && (over || lastRecorded(state.builds.find((b) => b.id === run.buildId)!) !== run.head)) run.stop.abort();
 		}
-		for (const group of state.groups ?? []) if (group.state !== "open" || isHeld(group)) this.#moving.get(group.id)?.stop.abort();
+		for (const group of state.groups ?? []) {
+			const whole = isWhole(state, group);
+			if (group.state !== "open" || isHeld(group)) this.#moving.get(group.id)?.stop.abort();
+			const run = this.#tests.get(group.id);
+			if (run && (!whole || group.feature.head !== run.head)) run.stop.abort();
+		}
 		for (const [id, mark] of this.#folders) if (mark.project === project && !state.groups?.some((g) => g.id === id && g.state === "open")) this.#folders.delete(id);
 		this.look(project);
 		this.recheck(project);

@@ -76,6 +76,13 @@ export const PIECE_READY = pieceReady("Run the project's tests there, and change
 export const PIECE_READY_TESTED = pieceReady("Change no file there, and don't run the tests: Lokkit runs the project's test command itself after you call merge_build, and merges only if it passes.", "", ' and tests "none"');
 /** After Lokkit held a piece, so that the user gets a question with choices and not only a reason. */
 export const PIECE_STUCK = `Lokkit: a piece of the work the user ordered can't go on. Call get_work for the reason, and read the output above if tests failed. Find out why. Change nothing. Then call ask_about_piece with the cause and the choices the user has. ${PIECE_CLOSING}`;
+const featureReady = (tests: string, merge: string) => `Lokkit: every piece of the feature is merged on its own branch, together with the latest of the branch it goes into. Call get_work. If it gives the user's answer about the whole feature, read it first and follow it: if code has to change, call send_back for the piece whose code is wrong. If it lists conflicts, check how they were resolved. ${tests} ${merge} If something is wrong or needs a decision, call ask_about_piece with the group. ${PIECE_CLOSING}`;
+/** ADR-0050: every piece of a large feature is in, and the whole goes into the branch it was ordered for once it was checked. */
+export const FEATURE_READY = featureReady("Run the project's tests in the folder it gives, and change no file there.", "If they pass, call merge_build with the group and the head get_work gives.");
+/** Instead of FEATURE_READY in a project with a test command. */
+export const FEATURE_READY_TESTED = featureReady("Change no file there, and don't run the tests: Lokkit runs the project's test command itself after you call merge_build, and merges only if it passes.", 'Then call merge_build with the group, the head get_work gives and tests "none".');
+export const FEATURE_STUCK = `Lokkit: the whole feature can't go into the branch it was ordered for. Call get_work for the reason, and read the output above if a command failed. Find out why. Change nothing. Then call ask_about_piece with the group, the cause and the choices the user has. ${PIECE_CLOSING}`;
+export const FEATURE_NOTICE = "Lokkit asked this conversation to check the whole feature.";
 export const PIECE_STUCK_NOTICE = "Lokkit asked this conversation to find out why.";
 /**
  * ADR-0046: what Lokkit tells a conversation after the user's click on its connection card, once it is idle. Fixed text:
@@ -651,6 +658,7 @@ export type MenuCommand =
 	| { type: "returned"; awayMs: number };
 
 /** A window's project state, sent on request and pushed after every change. `error` when it can't be read. */
+/** `build`: a Build that waits to be merged, or a whole large feature by its group's id. */
 export type CheckoutWait = { build: string } | { docs: true } | { offer: string };
 export interface CheckoutView {
 	holder?: { thread: string; name: string } | { lokkit: "merge" | "docs" | "commit" };
@@ -1405,14 +1413,14 @@ export function parseOrderCancel(value: unknown): string | null {
 	return r && typeof r.id === "string" && (ORDER_ID.test(r.id) || GROUP_ID.test(r.id)) ? r.id : null;
 }
 
-/** ADR-0049: `group:answer`, exactly `{ id, piece, answer }`: the user's words about a piece that waits for them. store.ts checks the text again. */
-export function parseGroupAnswer(value: unknown): { id: string; piece: number; answer: string } | null {
-	const r = record(value, ["id", "piece", "answer"]);
-	return r && typeof r.id === "string" && GROUP_ID.test(r.id) && isPiece(r.piece) && typeof r.answer === "string" && r.answer.trim() !== "" && r.answer.length <= MAX_HOLD_ANSWER
-		? { id: r.id, piece: r.piece, answer: r.answer } : null;
+/** ADR-0049: `group:answer`, `{ id, piece?, answer }`: the user's words about a piece that waits for them, or, without `piece`, about a whole large feature (ADR-0050). store.ts checks the text again. */
+export function parseGroupAnswer(value: unknown): { id: string; piece?: number; answer: string } | null {
+	const r = record(value, ["id", "answer"]) ?? record(value, ["id", "piece", "answer"]);
+	return r && typeof r.id === "string" && GROUP_ID.test(r.id) && (!("piece" in r) || isPiece(r.piece)) && typeof r.answer === "string" && r.answer.trim() !== "" && r.answer.length <= MAX_HOLD_ANSWER
+		? { id: r.id, ...(isPiece(r.piece) ? { piece: r.piece } : {}), answer: r.answer } : null;
 }
 
-/** `group:retry` (Try again), `{ id, piece? }`: one held piece, or, without `piece`, the project folder the order waits for. */
+/** `group:retry` (Try again), `{ id, piece? }`: one held piece, or, without `piece`, a held large feature, else the project folder the order waits for. */
 export function parseGroupRetry(value: unknown): { id: string; piece?: number } | null {
 	const r = record(value, ["id"]) ?? record(value, ["id", "piece"]);
 	if (!r || typeof r.id !== "string" || !GROUP_ID.test(r.id) || ("piece" in r && !isPiece(r.piece))) return null;

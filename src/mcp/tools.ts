@@ -21,6 +21,7 @@ export interface ToolDefinition {
 
 const PLAN_TEXT = { type: "string", minLength: 1, maxLength: 262_144, description: "The whole plan, in the Structured Plan Template (at most 256 KiB)." };
 const PLAN_ID = { type: "string", pattern: "^p-[0-9a-f]{12}$", description: "A plan id, such as p-0123456789ab." };
+const GROUP = { type: "string", pattern: "^g-[0-9a-f]{12}$" };
 const UUID = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
 const PLANNER = { type: "string", pattern: UUID, description: "One of this conversation's planners, by the thread id start_plan or get_work gives, for a plan it hasn't saved yet." };
 const NOTE_TYPES = ["requirement", "decision", "constraint", "question", "preference", "implementation", "lesson"];
@@ -182,23 +183,25 @@ export const TOOLS: readonly ToolDefinition[] = [
 		"Conversations only. Start the Build of a saved plan on the user's open order to build it, which take_order recorded. Lokkit runs its own checks first; without such an order nothing happens.",
 		{ plan: PLAN_ID }, ["plan"]),
 	tool("merge_build",
-		"Conversations only. Merge the plan's finished Build on the user's open order to merge it. checked is the head get_work gives, which you checked. tests is \"passed\" only when you ran the project's tests and they passed; note is one line for the user on what you checked. In a project with a test command, Lokkit runs it itself before a merge ordered ahead, and merges only if it passes: don't run the tests, and say \"none\". Lokkit runs its own checks again; without such an order nothing happens.",
+		"Conversations only. Merge the plan's finished Build on the user's open order to merge it, or, with group in place of plan, a whole large feature once Lokkit asked you to check it. checked is the head get_work gives, which you checked. tests is \"passed\" only when you ran the project's tests and they passed; note is one line for the user on what you checked. In a project with a test command, Lokkit runs it itself before a merge ordered ahead, and merges only if it passes: don't run the tests, and say \"none\". Lokkit runs its own checks again; without such an order nothing happens.",
 		{
 			plan: PLAN_ID,
+			group: { ...GROUP, description: "In place of plan: the order of a large feature, by the id get_work gives." },
 			checked: { type: "string", pattern: "^[0-9a-f]{40}$", description: "The full head get_work gave, which you checked." },
 			tests: { type: "string", enum: ["passed", "none"], description: "passed only when the project's tests ran and passed; else none." },
 			note: { type: "string", maxLength: 200, description: "One line for the user on what you checked." },
-		}, ["plan", "checked", "tests", "note"]),
+		}, ["checked", "tests", "note"]),
 	tool("send_back",
-		"Conversations only. Send a finished Build back to its own agent, because it resolved a conflict wrongly while Lokkit brought it up to date: note says what to correct. Only on the user's open order to merge that Build given ahead, when Lokkit asked you to check it, and at most twice for one order. For a piece of an order for several, also once after the user answered your question about it: a plan without a Build goes back to its planner, a finished Build to its agent. The order stays open, and Lokkit asks you to check it again.",
+		"Conversations only. Send a finished Build back to its own agent, because it resolved a conflict wrongly while Lokkit brought it up to date: note says what to correct. Only on the user's open order to merge that Build given ahead, when Lokkit asked you to check it, and at most twice for one order. For a piece of an order for several, also once after the user answered your question about it: a plan without a Build goes back to its planner, a finished Build to its agent. After the user answered about a whole large feature, also once for each merged piece whose code is wrong: that piece is opened again. The order stays open, and Lokkit asks you to check it again.",
 		{
 			plan: PLAN_ID,
 			note: { type: "string", minLength: 1, maxLength: 2000, description: "What is wrong and what to correct: in how the conflict was resolved, or what the user's answer changes." },
 		}, ["plan", "note"]),
 	tool("ask_about_piece",
-		"Conversations only. Ask the user about one piece of their open order for several pieces, when something is wrong with it or needs a decision: two plans contradict each other, its tests failed, or a task is unverified. Lokkit shows the question on the card above the message box and holds that piece; the others go on. Lokkit messages you once the user has answered: get_work gives the answer. End your turn after it, and don't ask the same in the chat.",
+		"Conversations only. Ask the user about one piece of their open order for several pieces, when something is wrong with it or needs a decision: two plans contradict each other, its tests failed, or a task is unverified. Lokkit shows the question on the card above the message box and holds that piece; the others go on. With group in place of plan, it is about a whole large feature that Lokkit asked you to check. Lokkit messages you once the user has answered: get_work gives the answer. End your turn after it, and don't ask the same in the chat.",
 		{
 			plan: { ...PLAN_ID, description: "The piece's plan, by its id." },
+			group: { ...GROUP, description: "In place of plan: the order of a large feature, by the id get_work gives." },
 			reason: { type: "string", minLength: 1, maxLength: 200, description: "One line for the user on why the piece can't go on." },
 			question: { type: "string", minLength: 1, maxLength: 500, description: "What the user has to decide, on one line." },
 			options: {
@@ -211,13 +214,13 @@ export const TOOLS: readonly ToolDefinition[] = [
 					},
 				},
 			},
-		}, ["plan", "reason", "question"]),
+		}, ["reason", "question"]),
 	tool("stop_order",
 		"Conversations only. End this conversation's open order for a plan or planner: why \"user\" when the user takes it back, \"problem\" when you found a reason not to go on. Then tell the user why. Of an order for several pieces, only the user takes something back: group ends all of it, group with piece leaves that one out, and so does the piece's plan or planner. Pass exactly one of plan, planner and group.",
 		{
 			plan: { ...PLAN_ID, description: "The plan the order is for." },
 			planner: PLANNER,
-			group: { type: "string", pattern: "^g-[0-9a-f]{12}$", description: "An order for several pieces, by the id get_work gives." },
+			group: { ...GROUP, description: "An order for several pieces, by the id get_work gives." },
 			piece: { type: "integer", minimum: 1, maximum: 8, description: "With group: only this piece, by its number." },
 			why: { type: "string", enum: ["user", "problem"], description: "user: the user took the order back. problem: you found a reason not to go on." },
 			reason: { type: "string", minLength: 1, maxLength: 200, description: "One line on why, for the user." },

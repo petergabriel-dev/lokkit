@@ -1578,6 +1578,15 @@ test("Orders T11: order:cancel refuses a bad payload, a missing project and anot
 	assert.deepEqual(await call("group:retry", 1, { id: mine.id, piece: 2 }, path), { ok: false, error: "That piece doesn't wait for you any more." });
 	assert.deepEqual(await call("group:retry", 1, { id: mine.id }, path), { ok: true });
 	assert.deepEqual(store.snapshot(path).groups!.at(-1)!.pieces.map((p) => p.hold?.answer), ["UTC", undefined]);
+	// ADR-0050: without a piece it's about the whole feature.
+	const whole = store.takeGroup(path, { id: "g-00000000000a", conversation, said: "build it", build: true, merge: true, baseBranch: "main", feature: { title: "clock", branch: "clock", baseSha: "a".repeat(40), worktree: "/worktrees/key/g-00000000000a", gitDir: "/work/app/.git/worktrees/g-00000000000a" }, pieces: [{ title: "Old", line: "x" }, { title: "New", line: "y" }] });
+	const about = { id: whole.id, answer: "UTC" };
+	assert.deepEqual(await call("group:answer", 1, about, path), { ok: false, error: "The feature isn't waiting for an answer." });
+	store.holdFeature(path, whole.id, { reason: "x", question: "Which clock?" });
+	assert.deepEqual(await call("group:retry", 1, { id: whole.id }, path), { ok: false, error: "The feature waits for your answer." });
+	assert.deepEqual(await call("group:answer", 1, about, path), { ok: true });
+	const hold = store.snapshot(path).groups!.at(-1)!.hold;
+	assert.deepEqual([hold?.question, hold?.answer], ["Which clock?", "UTC"]);
 });
 
 test("Orders T11: D8 and the stopped line: no \"ready\" for a Build ordered merged, and a stopped order is sent until the user acts", (t) => {

@@ -39,6 +39,7 @@ import { check as checkDocs, DocsWriteError, rebuildIndex, update as updateDocs,
 import { DECISIONS_DIR, DECISIONS_INDEX, DOCS_DIR } from "../../docs/format.ts";
 import { GitError, type BuildTree, type Git, type Where } from "./git.ts";
 import { BUILD_ID, buildCap, checkWorktree, childEnv, FEATURE_BRANCH, pickBin, type Cli, type ModelOption, type StoreResult } from "./policy.ts";
+import { isWhole } from "./groups.ts";
 import type { NotifyKind } from "./notify.ts";
 import type { PlanTask } from "./plans.ts";
 import { featureFor, featureOf, featureOn, lastRecorded, startOf, MAX_ORDER_REASON, MAX_SUMMARY, MAX_UPDATE_FILES, PLAN_CHANGE_WAITING, projectKey, type BuildRecord, type Feature, type FeatureGroup, type Store, type ThreadRecord, type Tracker } from "./store.ts";
@@ -123,6 +124,16 @@ export type UpdateResult = { how: "current"; head: string } | { how: "conflict" 
  * as an update's, or the feature's folder isn't ready. `putAside`: as a merge's.
  */
 export type BroughtIn = ({ how: "current"; head: string } | { how: "apart" | "stopped" | "quit" } | { how: "conflict"; build: string } | { how: "failed"; reason: string } | { how: "folder"; folder: FolderTrouble }) & { putAside?: string[] };
+
+/** What a whole large feature's own steps came to when they can't go on now (ADR-0050): `folder` isn't ready, and it is the one with `branch` checked out. */
+export interface WholeWait {
+	folder: FolderTrouble;
+	branch: string;
+}
+/** A command in the feature's folder, as a TestRun, or that folder isn't ready. */
+export type WholeRun = (TestRun | ({ how: "folder" } & WholeWait)) & { putAside?: string[] };
+/** `moved`: the branch it goes into has moved, so what was checked isn't what would be merged. */
+export type WholeRefused = { ok: false; error: string; moved?: true; wait?: WholeWait };
 
 export const ALL_DONE = "Every task is committed. Tell the user the Build is ready for review in Lokkit.";
 const CARRIES_ON = "Lokkit carries on from here, and the conversation that ordered the merge checks it: end your turn.";
@@ -522,7 +533,7 @@ export class Builds {
 		const failed = (error: unknown) => ({ how: "failed" as const, reason: line(refusal(error).error, MAX_ORDER_REASON) });
 		const found = await this.#serial(project, id, () => this.#bringIn(project, id, last, ended, putAside)).catch(failed);
 		// Out of the feature's queue: a Build's own comes first, as in a merge.
-		const result = "from" in found ? await this.#reopen(project, found.build, found.from, signal).catch(failed) : found;
+		const result = "from" in found ? await this.#reopen(project, found.build, { from: found.from }, signal).catch(failed) : found;
 		return putAside.length ? { ...result, putAside } : result;
 	}
 
@@ -587,12 +598,26 @@ export class Builds {
 	}
 
 	/**
-	 * Opens a merged piece's Build again to fix what conflicts with `from`, the base branch's commit (ADR-0050): its folder and
-	 * its branch again at the feature's head, the setup command, the merge that conflicts, and only then the record. So a quit
-	 * before that leaves the Build merged, and what it left at the Build's own path is removed here. Its agent starts later,
-	 * as for any conflict.
+	 * Opens a merged piece's Build again to correct what the conversation says in `note`, after the user's answer about the
+	 * whole feature. ponytail: a Cancel order doesn't end its setup command early; the store then refuses it and nothing is
+	 * left. Pass a signal if that wait ever matters.
 	 */
-	#reopen(project: string, buildId: string, from: string, signal: AbortSignal): Promise<BroughtIn> {
+	async reopen(project: string, buildId: string, note: string): Promise<{ how: "open" | "stopped" | "quit" } | { how: "failed"; reason: string }> {
+		try {
+			const { how } = await this.#reopen(project, buildId, { note }, new AbortController().signal);
+			return { how: how === "stopped" || how === "quit" ? how : "open" };
+		} catch (error) {
+			return { how: "failed", reason: line(refusal(error).error, MAX_ORDER_REASON) };
+		}
+	}
+
+	/**
+	 * Opens a merged piece's Build again to fix what conflicts with `from`, the base branch's commit (ADR-0050), or what a
+	 * `note` says: its folder and its branch again at the feature's head, the setup command, the merge that conflicts, and only
+	 * then the record. So a quit before that leaves the Build merged, and what it left at the Build's own path is removed
+	 * here. Its agent starts later, as for any conflict or correction.
+	 */
+	#reopen(project: string, buildId: string, what: { from: string } | { note: string }, signal: AbortSignal): Promise<BroughtIn> {
 		return this.#serial(project, buildId, async (): Promise<BroughtIn> => {
 			const { store, git, env } = this.#o;
 			const { build } = store.tracker(project, buildId);
@@ -617,16 +642,159 @@ export class Builds {
 				if (signal.aborted || stop.signal.aborted) return { how: "stopped" };
 				const changed = await this.#uncommitted(tree);
 				if (changed.length) throw new Error(`The setup command changed files in the Build: ${changed.join(", ")}`);
+				const again = { head, gitDir: tree.gitDir, ...(setup ? { setup } : {}) };
+				if ("note" in what) {
+					store.reopenBuild(project, buildId, { ...again, note: what.note });
+					kept = true;
+					return { how: "conflict", build: buildId };
+				}
+				const { from } = what;
 				const started = await git.startUpdate(tree, from);
 				if (started.kind === "refused") throw new Error(`git couldn't bring ${group.baseBranch} into the Build: ${started.reason}`);
 				const { files, numbers, theirs } = await this.#byHand(tree, from, started.kind === "conflict" ? started.files : []);
 				const others = (await git.otherBuilds(tree, from, theirs)).filter((id) => BUILD_ID.test(id) && id !== buildId);
-				store.reopenBuild(project, buildId, { head, gitDir: tree.gitDir, ...(setup ? { setup } : {}), update: { from, files, numbers, with: others, branch: group.baseBranch } });
+				store.reopenBuild(project, buildId, { ...again, update: { from, files, numbers, with: others, branch: group.baseBranch } });
 				kept = true;
 				return { how: "conflict", build: buildId };
 			} finally {
 				if (!kept) await this.#removeMade(project, build.worktree, build.branch);
 			}
+		});
+	}
+
+	/** The open feature whose pieces are all in, or undefined once its order ended, waits for the user, or a piece is open again. */
+	#whole(project: string, id: string): FeatureGroup | undefined {
+		const state = this.#o.store.snapshot(project);
+		const group = state.groups?.find((g) => g.id === id);
+		return group && isWhole(state, group) ? group : undefined;
+	}
+
+	/**
+	 * Runs the setup or the test command on a whole feature at `head`, in its folder and its queue (ADR-0050). The folder was
+	 * clean right before, so what the command leaves in tracked or new files is undone; what git ignores, such as installed
+	 * packages, stays. `signal` ends it, as closeTests does, and it answers once its process group is gone.
+	 */
+	runWhole(project: string, id: string, head: string, command: string, what: "setup command" | "test command", signal: AbortSignal): Promise<WholeRun> {
+		return this.#serial(project, id, async (): Promise<WholeRun> => {
+			const { git, env } = this.#o;
+			const putAside: string[] = [];
+			const result = async (): Promise<WholeRun> => {
+				const group = this.#whole(project, id);
+				if (!group) return { how: "stopped" };
+				const { branch } = group.feature;
+				const ready = await this.#ready(project, branch);
+				if ("trouble" in ready) return { how: "folder", folder: ready.trouble, branch };
+				putAside.push(...ready.putAside);
+				const { head: now, worktree, gitDir } = ready.target.group!.feature;
+				if (now !== head) throw new Error("The feature changed after it was checked");
+				if (this.#closing) return { how: "quit" };
+				const stop = new AbortController();
+				const limit = what === "setup command" ? this.#o.setupTimeoutMs ?? SETUP_TIMEOUT_MS : this.#o.testTimeoutMs ?? TEST_TIMEOUT_MS;
+				const run = runSetup(command, project, worktree, env, limit, { what, signal: AbortSignal.any([signal, stop.signal]) });
+				this.#register(project, id, stop, run);
+				const ran = await run;
+				await git.undoUpdate({ worktree, gitDir });
+				if (this.#closing) return { how: "quit" };
+				if (signal.aborted) return { how: "stopped" };
+				return ran.exit === 0 ? { how: "passed" } : { how: "failed", reason: commandFailed(what, ran), tail: ran.tail };
+			};
+			const ran = await result().catch((error: unknown): WholeRun => ({ how: "failed", reason: line(refusal(error).error, MAX_ORDER_REASON), tail: "" }));
+			return putAside.length ? { ...ran, putAside } : ran;
+		});
+	}
+
+	/** Records a whole feature that its base branch already contains, and answers the commit that brought it in: a quit came before the record, or the user merged it with git. Undefined when it isn't in. */
+	landWhole(project: string, id: string): Promise<string | undefined> {
+		return this.#serial(project, id, async () => {
+			const group = this.#whole(project, id);
+			// A base branch that is gone is for bringIn to say.
+			const commit = group && await this.#o.git.branchTip(project, group.baseBranch) !== null ? await this.#o.git.broughtBy(project, group.baseBranch, group.feature.head) : undefined;
+			if (commit !== undefined) this.#o.store.finishFeature(project, id, commit);
+			return commit;
+		});
+	}
+
+	/** Whether the whole feature, checked at `head`, can go into its base branch now. Changes nothing. */
+	async wholePreflight(project: string, id: string, head: string): Promise<{ ok: true } | WholeRefused> {
+		try {
+			const checked = await this.#wholeAt(project, id, head);
+			return "into" in checked ? { ok: true } : checked;
+		} catch (error) {
+			return refusal(error);
+		}
+	}
+
+	async #wholeAt(project: string, id: string, head: string): Promise<{ group: FeatureGroup; into: string } | WholeRefused> {
+		const { git } = this.#o;
+		const group = this.#whole(project, id);
+		if (!group) return { ok: false, error: "The feature's order ended or waits, so nothing was merged." };
+		if (group.feature.head !== head) return { ok: false, error: "The feature changed after it was checked." };
+		for (const branch of [group.feature.branch, group.baseBranch]) {
+			const unready = await this.#folder(project, branch);
+			if (unready) return { ok: false, error: unready.refused, wait: { folder: unready.folder, branch } };
+		}
+		const into = await git.branchTip(project, group.baseBranch);
+		if (!into || !await git.contains(project, head, into)) return { ok: false, error: movedText(group.baseBranch), moved: true };
+		return { group, into };
+	}
+
+	/**
+	 * Merges a whole feature, checked and tested at `head`, into its base branch as one commit (ADR-0050), in its queue. The
+	 * commit is made first, and the branch then moves to it only as a fast-forward, in the project folder: one that moved
+	 * meanwhile gets nothing. The caller holds the checkout, and removes the folder after it ended its planners.
+	 */
+	mergeWhole(project: string, id: string, head: string): Promise<({ ok: true; commit: string } | WholeRefused) & { putAside?: string[] }> {
+		return this.#serial(project, id, async () => {
+			const putAside: string[] = [];
+			const result = async (): Promise<{ ok: true; commit: string } | WholeRefused> => {
+				const { store, git } = this.#o;
+				const before = this.#whole(project, id);
+				if (before) {
+					const ready = await this.#ready(project, before.feature.branch);
+					if ("trouble" in ready) return { ok: false, error: ready.trouble.reason, wait: { folder: ready.trouble, branch: before.feature.branch } };
+					putAside.push(...ready.putAside);
+				}
+				const checked = await this.#wholeAt(project, id, head);
+				if (!("into" in checked)) return checked;
+				const { group: { baseBranch, feature }, into } = checked;
+				const made = await git.wholeCommit(project, into, head, `Merge feature: ${feature.title}\n\nLokkit-Group: ${id}\n`);
+				// The open-order gate, read right before the merge.
+				if (this.#whole(project, id)?.feature.head !== head) return { ok: false, error: "The feature's order ended or waits, so nothing was merged." };
+				const commit = await git.fastForward(project, baseBranch, made);
+				if (commit === false) return { ok: false, error: movedText(baseBranch), moved: true };
+				try {
+					store.finishFeature(project, id, commit);
+				} catch (error) {
+					throw new Error(`The feature was merged into ${baseBranch} as ${commit.slice(0, 10)}, but Lokkit couldn't record that: ${error instanceof Error ? error.message : String(error)}`);
+				}
+				return { ok: true, commit };
+			};
+			const merged = await result().catch((error: unknown): WholeRefused => refusal(error));
+			return putAside.length ? { ...merged, putAside } : merged;
+		});
+	}
+
+	/** After its merge: the feature's folder, then its branch, which git deletes only when the branch checked out contains it. Answers what couldn't be removed. */
+	removeWhole(project: string, id: string): Promise<string[]> {
+		return this.#serial(project, id, async () => {
+			const { store, git } = this.#o;
+			const feature = store.snapshot(project).groups?.find((g) => g.id === id)?.feature;
+			const left: string[] = [];
+			if (feature?.mergeCommit === undefined) return left;
+			const { worktree, branch } = feature;
+			try {
+				if (worktree !== await this.#expected(project, id)) throw new Error(`${worktree} isn't this feature's folder under Lokkit's worktrees`);
+				if (await exists(worktree)) {
+					const checked = checkWorktree(worktree, this.#o.root, this.#o.temps);
+					if (!checked.ok) throw new Error(checked.message);
+					if (checked.path !== worktree) throw new Error(`${worktree} isn't this feature's folder under Lokkit's worktrees`);
+				}
+				await git.removeWorktree(project, worktree);
+			} catch (error) {
+				left.push(`its folder (${line(refusal(error).error, 200)})`);
+			}
+			await git.deleteBranch(project, branch).catch((error: unknown) => void left.push(`its branch ${branch} (${line(refusal(error).error, 200)})`));
+			return left;
 		});
 	}
 
@@ -910,8 +1078,7 @@ export class Builds {
 			return { how: "stopped" };
 		}
 		if (exit === 0) return { how: "passed" };
-		const reason = timedOut ? "The test command took longer than 10 minutes" : exit === null ? "Lokkit couldn't run the test command" : `The test command failed (exit ${exit})`;
-		return { how: "failed", reason, tail };
+		return { how: "failed", reason: commandFailed("test command", { exit, timedOut }), tail };
 	}
 
 	/** Whether a finished Build already holds its base branch's last commit, and no setup command is due after an update. One git call. */
@@ -1553,6 +1720,9 @@ async function rebuildOnly(project: string): Promise<void> {
 function names(tasks: readonly PlanTask[]): TaskNames {
 	return { count: tasks.length, titles: tasks.slice(0, MAX_PREFLIGHT_NAMES).map((task) => task.title) };
 }
+
+const commandFailed = (what: string, { exit, timedOut }: Pick<SetupResult, "exit" | "timedOut">): string =>
+	timedOut ? `The ${what} took longer than 10 minutes` : exit === null ? `Lokkit couldn't run the ${what}` : `The ${what} failed (exit ${exit})`;
 
 const STRAY_DECISIONS = "Lokkit would rebuild the decisions index, but the project's decisions folder has files git doesn't track. Commit or remove them, then merge.";
 const exists = (path: string): Promise<boolean> => access(path).then(() => true, () => false);

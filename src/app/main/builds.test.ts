@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { applyInit, check as checkDocs, planInit, update as updateDocs } from "../../docs/docs.ts";
-import { ALL_DONE, Builds, MAX_PREFLIGHT_NAMES, SETUP_TAIL_BYTES } from "./builds.ts";
+import { ALL_DONE, Builds, MAX_PREFLIGHT_NAMES, SETUP_TAIL_BYTES, UNCOMMITTED_REFUSAL } from "./builds.ts";
 import { DIFF_CAP, Git } from "./git.ts";
 import { BUILD_CAP_REASON, worktreesRoot } from "./policy.ts";
 import { PLAN_CHANGE_WAITING, projectKey, Store } from "./store.ts";
@@ -2681,4 +2681,181 @@ test("a quit at each step of opening a piece again leaves it merged until it is 
 		assert.deepEqual([fx.record(one).pendingUpdate!.files, await fx.branches(), await fx.stands()], [["a.txt"], [one.branch], [fx.now().head, "", "", fx.now().head, undefined]]);
 		assert.equal(await fx.raw(one.worktree, "rev-parse", "MERGE_HEAD"), fx.record(one).pendingUpdate!.from);
 	})));
+});
+
+/** Every piece is in, main moved on meanwhile and came in, and the project folder is on main and clean: the whole can be merged. */
+async function wholeReady(t: TestContext, options: Parameters<typeof featuring>[1] = {}) {
+	const fx = await withMain(t, options);
+	const { project, raw, store, id } = fx;
+	for (const n of [1, 2, 3]) await fx.land(n);
+	const base = await fx.advance({ "main.txt": "m\n" });
+	const brought = await fx.bring();
+	assert.ok(brought.how === "current", JSON.stringify(brought));
+	await raw(project, "worktree", "remove", "--force", join(fx.base, "by-hand"));
+	rmSync(join(project, "mine.txt"));
+	await raw(project, "checkout", "-q", "-f", "main");
+	const group = () => store.snapshot(project).groups!.find((g) => g.id === id)!;
+	const firsts = async () => (await raw(project, "log", "--first-parent", "--format=%H", "main")).split("\n");
+	const clean = async () => assert.deepEqual([await raw(project, "status", "--porcelain"), await raw(project, "rev-parse", "HEAD")], ["", await raw(project, "rev-parse", "main")]);
+	return { ...fx, base, head: brought.head, group, firsts, clean };
+}
+
+test("invariant 4: a whole feature is one merge commit on main, with the feature's files and both parents; reverting it gives the old tree back, and its folder and branch go", async (t) => {
+	const fx = await wholeReady(t);
+	const { builds, project, raw, id, head, base } = fx;
+	const before = await fx.firsts();
+	assert.deepEqual(await builds.wholePreflight(project, id, head), { ok: true });
+	const merged = await builds.mergeWhole(project, id, head);
+	assert.ok(merged.ok, JSON.stringify(merged));
+	const { commit } = merged;
+	assert.deepEqual(await fx.firsts(), [commit, ...before], "one new commit on main");
+	assert.deepEqual([await fx.parents(commit), await raw(project, "rev-parse", `${commit}^{tree}`)], [`${base} ${head}`, await raw(project, "rev-parse", `${head}^{tree}`)]);
+	assert.equal(await raw(project, "log", "-1", "--format=%B", commit), `Merge feature: trip planner\n\nLokkit-Group: ${id}`);
+	assert.deepEqual([fx.group().state, fx.group().feature!.mergeCommit, readFileSync(join(project, "2.txt"), "utf8")], ["done", commit, "x\n"]);
+	await fx.clean();
+	assert.deepEqual([await builds.mergeWhole(project, id, head), await builds.landWhole(project, id)], [{ ok: false, error: "The feature's order ended or waits, so nothing was merged." }, undefined], "never twice");
+	assert.deepEqual(await builds.removeWhole(project, id), []);
+	assert.deepEqual([existsSync(fx.folder), await raw(project, "for-each-ref", "--format=%(refname:short)", "refs/heads/trip-planner")], [false, ""]);
+	await raw(project, "revert", "-m", "1", "--no-edit", commit);
+	assert.equal(await raw(project, "rev-parse", "main^{tree}"), await raw(project, "rev-parse", `${base}^{tree}`));
+});
+
+test("a whole feature merges only at the checked commit, into a main that is in it, in a project folder that is ready; every refusal changes nothing", async (t) => {
+	const fx = await wholeReady(t);
+	const { builds, project, raw, id, head, store } = fx;
+	const all = async () => [await raw(project, "for-each-ref"), await raw(project, "status", "--porcelain"), await raw(project, "stash", "list"), JSON.stringify(fx.group())];
+	const refuses = async (expected: object, on: string = head) => {
+		const before = await all();
+		assert.deepEqual([await builds.wholePreflight(project, id, on), await builds.mergeWhole(project, id, on)], [expected, expected]);
+		assert.deepEqual(await all(), before);
+	};
+	await refuses({ ok: false, error: "The feature changed after it was checked." }, fx.main);
+	put(project, { "a.txt": "mid-edit\n" });
+	await refuses({ ok: false, error: UNCOMMITTED_REFUSAL, wait: { branch: "main", folder: { reason: "The project folder has changes that aren't committed. Commit them, then try again." } } });
+	await raw(project, "checkout", "-q", "--", "a.txt");
+	await raw(project, "checkout", "-q", "elsewhere");
+	await refuses({ ok: false, error: "The project is on elsewhere, not main. Check out main, then merge.", wait: { branch: "main", folder: { reason: "The project is on elsewhere, not main. Check out main, then try again.", branch: true } } });
+	await raw(project, "checkout", "-q", "main");
+	await raw(fx.folder, "commit", "-q", "--allow-empty", "-m", "someone's");
+	await refuses({ ok: false, error: FOREIGN(head), wait: { branch: "trip-planner", folder: { reason: FOREIGN(head), branch: true } } });
+	await raw(fx.folder, "reset", "-q", "--hard", head);
+	store.holdFeature(project, id, { reason: "The tests failed" });
+	await refuses({ ok: false, error: "The feature's order ended or waits, so nothing was merged." });
+	store.clearFeatureHold(project, id);
+	await raw(project, "commit", "-q", "--allow-empty", "-m", "moved");
+	await refuses({ ok: false, error: "main has moved since this Build was brought up to date with it.", moved: true });
+
+	// It moves after Lokkit's last look: git's own fast-forward refuses. And the order ends there.
+	await raw(project, "reset", "-q", "--hard", "HEAD^");
+	const late = (step: () => unknown) => new Builds({ store, env: fx.env, root: fx.root, temps: [], git: new Proxy(fx.git, { get: (real, name) => {
+		const value = Reflect.get(real, name, real) as unknown;
+		if (typeof value !== "function") return value;
+		return async (...args: unknown[]) => {
+			const made = await (value as (...a: unknown[]) => unknown).apply(real, args);
+			if (name === "wholeCommit") await step();
+			return made;
+		};
+	} }) });
+	assert.deepEqual(await late(() => raw(project, "commit", "-q", "--allow-empty", "-m", "moved")).mergeWhole(project, id, head), { ok: false, error: "main has moved since this Build was brought up to date with it.", moved: true });
+	await raw(project, "reset", "-q", "--hard", "HEAD^");
+	const tip = await raw(project, "rev-parse", "main");
+	assert.deepEqual(await late(() => store.cancelGroup(project, id)).mergeWhole(project, id, head), { ok: false, error: "The feature's order ended or waits, so nothing was merged." });
+	assert.equal(await raw(project, "rev-parse", "main"), tip);
+});
+
+test("a feature that main already contains is recorded at the commit that brought it in, and never merged again: after a crash, the user's own merge, and a fast-forward", async (t) => {
+	await Promise.all((["crash", "merge", "forward"] as const).map(async (how) => {
+		const fx = await wholeReady(t);
+		const { builds, project, raw, store, id, head } = fx;
+		assert.equal(await builds.landWhole(project, id), undefined, "not in yet");
+		if (how === "crash") {
+			const finish = store.finishFeature;
+			store.finishFeature = () => { throw new Error("the disk is full"); };
+			const lost = await builds.mergeWhole(project, id, head);
+			assert.match(lost.ok ? "" : lost.error, /^The feature was merged into main as [0-9a-f]{10}, but Lokkit couldn't record that: the disk is full$/);
+			store.finishFeature = finish;
+		} else await raw(project, "merge", "-q", ...(how === "merge" ? ["--no-ff", "--no-edit"] : ["--ff-only"]), "trip-planner");
+		const at = await raw(project, "rev-parse", "main");
+		await raw(project, "commit", "-q", "--allow-empty", "-m", "more");
+		const now = await fx.firsts();
+		assert.equal(await builds.landWhole(project, id), at, how);
+		assert.deepEqual([fx.group().state, fx.group().feature!.mergeCommit, await fx.firsts()], ["done", at, now]);
+		if (how === "forward") assert.equal(at, head);
+		assert.deepEqual(await builds.removeWhole(project, id), []);
+	}));
+});
+
+test("the setup and test commands run in the feature's folder at the checked commit; what they leave in tracked and new files is undone, what git ignores stays, and a quit or the order's end stops them", async (t) => {
+	const fx = await wholeReady(t);
+	const { builds, project, raw, store, id, head } = fx;
+	const run = (command: string, on = builds, signal = never(), at = head) => on.runWhole(project, id, at, command, "test command", signal);
+	writeFileSync(join(fx.folder, "..", "..", "outside"), "");
+	await raw(project, "config", "core.excludesFile", join(fx.root, "ignored"));
+	writeFileSync(join(fx.root, "ignored"), "node_modules\n");
+	const standing = () => fx.stands();
+	const before = await standing();
+	assert.deepEqual(await run("echo changed > a.txt; rm 1.txt; mkdir -p new/deep node_modules; echo x > new/deep/file; echo y > node_modules/pkg; test \"$PWD\" = \"$LOKKIT_WORKTREE\""), { how: "passed" });
+	assert.deepEqual([await standing(), existsSync(join(fx.folder, "new/deep/file")), readFileSync(join(fx.folder, "node_modules/pkg"), "utf8")], [before, false, "y\n"]);
+	assert.deepEqual(await run("echo oops; echo x > new.txt; exit 3"), { how: "failed", reason: "The test command failed (exit 3)", tail: "oops\n" });
+	assert.deepEqual(await builds.runWhole(project, id, head, "exit 4", "setup command", never()), { how: "failed", reason: "The setup command failed (exit 4)", tail: "" });
+	assert.deepEqual(await run("true", builds, never(), fx.main), { how: "failed", reason: "The feature changed after it was checked", tail: "" });
+	assert.deepEqual(await standing(), before);
+	// What someone else left there is put aside before, never undone.
+	put(fx.folder, { "theirs.txt": "keep\n" });
+	assert.deepEqual(await run("test ! -e theirs.txt"), { how: "passed", putAside: ["theirs.txt"] });
+	assert.equal(await raw(project, "show", "stash@{0}^3:theirs.txt"), "keep");
+	await raw(project, "stash", "drop", "-q");
+
+	const during = async (on: Builds, signal: AbortSignal, end: () => unknown) => {
+		rmSync(join(fx.folder, "node_modules"), { recursive: true });
+		const running = run("mkdir node_modules; echo x > new.txt; sleep 30", on, signal);
+		for (const until = Date.now() + 5000; Date.now() < until && !existsSync(join(fx.folder, "new.txt"));) await new Promise((r) => setTimeout(r, 10));
+		await end();
+		return running;
+	};
+	const stop = new AbortController();
+	assert.deepEqual(await during(builds, stop.signal, () => stop.abort()), { how: "stopped" });
+	const quits = new Builds({ store, git: fx.git, env: fx.env, root: fx.root, temps: [] });
+	assert.deepEqual(await during(quits, never(), () => quits.closeTests()), { how: "quit" });
+	assert.deepEqual(await standing(), before);
+	await raw(fx.folder, "commit", "-q", "--allow-empty", "-m", "someone's");
+	assert.deepEqual(await run("true"), { how: "folder", branch: "trip-planner", folder: { reason: FOREIGN(head), branch: true } });
+	store.cancelGroup(project, id);
+	assert.deepEqual(await run("true"), { how: "stopped" });
+});
+
+test("a merged feature's folder or branch that can't be removed is named, and the merge stands; one that isn't merged is never removed", async (t) => {
+	const fx = await wholeReady(t);
+	const { builds, project, raw, id, head } = fx;
+	assert.deepEqual(await builds.removeWhole(project, id), []);
+	assert.ok(existsSync(fx.folder), "nothing is removed before the merge");
+	const merged = await builds.mergeWhole(project, id, head);
+	assert.ok(merged.ok, JSON.stringify(merged));
+	writeFileSync(join(fx.folder, ".git"), "gitdir: /nowhere\n");
+	const left = await builds.removeWhole(project, id);
+	assert.equal(left.length, 2, JSON.stringify(left));
+	assert.match(left[0]!, /^its folder \(Lokkit can't remove .*: its \.git file was changed\./);
+	assert.match(left[1]!, /^its branch trip-planner \(/);
+	assert.deepEqual([existsSync(fx.folder), await raw(project, "rev-parse", "main"), fx.group().state], [true, merged.commit, "done"]);
+});
+
+test("a merged piece is opened again to correct what a note says: its agent's note, one commit at the feature's head, and merged back; a quit or an ended order leaves it merged", async (t) => {
+	const fx = await wholeReady(t);
+	const { builds, project, store, id, head } = fx;
+	const one = store.snapshot(project).builds.find((b) => b.baseBranch === "trip-planner")!;
+	store.answerFeature(project, (store.holdFeature(project, id, { reason: "The tests failed" }), id), "Fix it");
+	assert.deepEqual(await builds.reopen(project, one.id, "Use UTC"), { how: "open" });
+	assert.deepEqual([fx.record(one).status, fx.record(one).pendingChange!.note, fx.record(one).pendingUpdate, await fx.raw(one.worktree, "rev-parse", "HEAD")], ["active", "Use UTC", undefined, head]);
+	assert.deepEqual(await builds.reopen(project, one.id, "Again"), { how: "stopped" }, "once");
+	assert.equal(fx.group().hold!.answer, "Fix it", "still there for another piece");
+	put(one.worktree, { "1.txt": "utc\n" });
+	const done = await builds.changesDone(project, one.id, "UTC");
+	assert.ok(done.ok, JSON.stringify(done));
+	const merged = await mergedOk(builds.merge(project, one.id, done.commit!, true));
+	assert.deepEqual([await fx.parents(merged.commit), fx.now().head, fx.group().hold], [head, merged.commit, undefined], "the answer is used up");
+	const quits = new Builds({ store, git: fx.git, env: fx.env, root: fx.root, temps: [] });
+	await quits.closeTests();
+	assert.deepEqual([await quits.reopen(project, one.id, "x"), fx.record(one).status, existsSync(one.worktree)], [{ how: "quit" }, "merged", false]);
+	store.cancelGroup(project, id);
+	assert.deepEqual([await builds.reopen(project, one.id, "x"), fx.record(one).status, existsSync(one.worktree)], [{ how: "stopped" }, "merged", false]);
 });

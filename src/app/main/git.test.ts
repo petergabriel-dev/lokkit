@@ -936,3 +936,25 @@ test("a feature's deleted folder is made again on its branch with the git direct
 	assert.equal(await raw(project, "branch", "--list", "lokkit/*", "--format=%(refname:short)"), two.branch);
 	assert.deepEqual(await snapshot(fx, project), before, "the project folder is untouched");
 });
+
+test("a whole feature, invariant 4: its one commit has exactly the feature's files and both parents and moves nothing; what brought a commit in is found after a merge, a fast-forward and later commits", async (t) => {
+	const fx = await diverged(t, { "mine.txt": "mine\n" }, { "theirs.txt": "theirs\n" });
+	const { git, project, tree, from, head } = fx;
+	assert.equal(await git.broughtBy(project, "main", head), undefined);
+	assert.deepEqual(await git.startUpdate(tree, from), { kind: "merged" });
+	const { commit: feature } = await git.commitAll(tree, "Bring in main");
+	const commit = await git.wholeCommit(project, from, feature, "Merge feature: trips\n\nLokkit-Group: g-1\n");
+	assert.deepEqual([await fx.parents(commit), await fx.raw(project, "rev-parse", `${commit}^{tree}`), await fx.raw(project, "log", "-1", "--format=%s", commit)], [[from, feature], await fx.raw(project, "rev-parse", `${feature}^{tree}`), "Merge feature: trips"]);
+	assert.deepEqual([await git.branchTip(project, "main"), await git.branchTip(project, tree.branch), await fx.raw(project, "status", "--porcelain")], [from, feature, ""]);
+	await fx.raw(project, "branch", "ahead", feature);
+	await fx.raw(project, "merge", "-q", "--ff-only", commit);
+	assert.equal(await git.broughtBy(project, "main", feature), commit);
+	assert.equal(await git.broughtBy(project, "main", head), commit, "a commit further back in the feature came in with it");
+	await fx.raw(project, "commit", "-q", "--allow-empty", "-m", "later");
+	assert.equal(await git.broughtBy(project, "main", feature), commit);
+	assert.equal(await git.broughtBy(project, "ahead", feature), feature, "a fast-forward");
+	await fx.raw(project, "checkout", "-q", "ahead");
+	for (const name of ["one", "two"]) await fx.raw(project, "commit", "-q", "--allow-empty", "-m", name);
+	assert.equal(await git.broughtBy(project, "ahead", feature), feature, "with commits after it");
+	await assert.rejects(git.wholeCommit(project, "main", feature, "x"));
+});

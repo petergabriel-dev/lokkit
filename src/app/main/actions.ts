@@ -20,8 +20,8 @@ import { SPOKE_FILES } from "../../docs/format.ts";
 import { conversationName } from "../renderer/labels.ts";
 import { onBranch, type BuildChoice, type Builds, type MadeFeature, type UpdateResult } from "./builds.ts";
 import type { Git } from "./git.ts";
-import { goesOn, pieceBlock } from "./groups.ts";
-import { asideNotice, clashNotice, conflictNotice, correctionNotice, mergedNotice, nameOf, pieceMergedNotice, startedNotice, type Advanced, type LineStep, type Orders, type SeveralInput } from "./orders.ts";
+import { goesOn, isWhole, pieceBlock } from "./groups.ts";
+import { asideNotice, clashNotice, conflictNotice, correctionNotice, mergedNotice, nameOf, pieceMergedNotice, startedNotice, wholeLeftNotice, type Advanced, type LineStep, type Orders, type SeveralInput } from "./orders.ts";
 import {
 	approveConfirmation, CLI_NAMES, connectionChange, connectorError, discardConfirmation, docsInitConfirmation, CONNECTIONS_STALE, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, missingValues, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, seen as visible, serverViews, setupConfirmation, shownError, shownName, showsEmail, testConfirmation, unnamedChange,
 	type AddedServer, type Cli, type ConnectionCardResult, type ConnectionChange, type ConnectionRequest, type ConnectionResult, type ConnectionScope, type Connector, type ConnectorRow, type ListedConnector, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult, type SplitResult,
@@ -29,15 +29,15 @@ import {
 	type RevisionResult, type SessionResult, type SetupCommandResult, type TestCommandResult,
 } from "./policy.ts";
 import type { BuildTarget, Sessions } from "./sessions.ts";
-import { commandError, featureOn, intoBranch, lastRecorded, MAX_SENT_BACK, openPieces, pieceOf, StoreError, titlesOf, workSince, type BuildRecord, type Connections, type FeatureGroup, type OrderRecord, type ProjectState, type Store } from "./store.ts";
+import { commandError, featureOn, intoBranch, isHeld, lastRecorded, MAX_SENT_BACK, openPieces, pieceOf, StoreError, titlesOf, workSince, type BuildRecord, type Connections, type FeatureGroup, type OrderRecord, type ProjectState, type Store } from "./store.ts";
 
 export interface ActionsOptions {
 	store: Store;
-	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard" | "bringIn" | "update" | "upToDate" | "takeBackUpdate"
+	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard" | "bringIn" | "update" | "upToDate" | "takeBackUpdate" | "reopen" | "landWhole" | "runWhole" | "wholePreflight" | "mergeWhole" | "removeWhole"
 		| "folder" | "featureFolder" | "featurePreflight" | "makeFeature" | "unmakeFeature" | "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
-	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "ownerOf" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests" | "orderMessage" | "startPiece" | "takeSplit" | "splitHeld" | "releaseSplit" | "approvedSplit">;
+	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "endPlanners" | "ownerOf" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests" | "orderMessage" | "startPiece" | "takeSplit" | "splitHeld" | "releaseSplit" | "approvedSplit">;
 	/** ADR-0042: what's in flight, and stopping an order with its notice. */
-	orders: Pick<Orders, "several" | "split" | "startFeature" | "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "again" | "updating" | "fixing" | "later" | "look" | "flying" | "holdWhole">;
+	orders: Pick<Orders, "several" | "split" | "startFeature" | "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "again" | "updating" | "fixing" | "later" | "look" | "flying" | "busy" | "atWork" | "holdWhole" | "wholeLater" | "wholeBack" | "wholeMerged">;
 	/** Docs setup's reads, and its one commit. */
 	git: Pick<Git, "repoState" | "untracked" | "commitPaths">;
 	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
@@ -56,6 +56,7 @@ const DOCS_CHANGED = "The project's files changed while the confirmation was ope
 const REVISION_CHANGED = "The revision or the Build changed while the confirmation was open, so nothing was switched. Read the revision again.";
 /** A piece that is held, or whose Build waits for the user: nothing goes on with it until they acted. */
 const PIECE_WAITS = "That piece waits for the user, so nothing was done. The others go on. End your turn.";
+const WHOLE_WAITS = "The whole feature waits for the user, so nothing was done. End your turn.";
 const PLANNER_AT_WORK = "Its planner is changing that plan, as you asked. Lokkit asks you about it once it's saved again. End your turn.";
 const NO_ORDER = "There's no open order from the user for that. Ask the user, and take their order with take_order first.";
 const IN_FLIGHT = "Lokkit is already acting on that order.";
@@ -220,6 +221,8 @@ export class BuildActions {
 	readonly #o: ActionsOptions;
 	/** Builds whose worktree Lokkit has, for the test command or an update, with why: no session opens there (invariant 5). */
 	readonly #busy = new Map<string, string>();
+	/** Whole features whose folder the setup command ran in since Lokkit opened: at which commit, and which command. Their folder keeps what it installed. */
+	readonly #setUp = new Map<string, string>();
 
 	constructor(options: ActionsOptions) {
 		this.#o = options;
@@ -351,14 +354,23 @@ export class BuildActions {
 		return result.how !== "failed" || orders.stop(project, order.id, reasonLine(result.reason)).ok ? "again" : "wait";
 	}
 
-	/** One step of the line for a large feature whose pieces are all in (ADR-0050): main comes in, and a conflict goes to the piece that last changed those files. */
+	/**
+	 * One step of the line for a large feature whose pieces are all in (ADR-0050): main comes in, a conflict goes to the piece
+	 * that last changed those files, then the setup command runs in the feature's folder, once for each commit, and the
+	 * conversation can check it. One that main already contains is only recorded.
+	 */
 	async whole(project: string, group: FeatureGroup, signal: AbortSignal): Promise<Advanced> {
 		const { store, builds, sessions, orders } = this.#o;
+		const landed = await builds.landWhole(project, group.id);
+		if (landed !== undefined) {
+			await this.#afterWhole(project, group, landed);
+			return "again";
+		}
 		const brought = await builds.bringIn(project, group.id, true, signal);
 		this.#putAside(project, group.feature.branch, brought.putAside);
 		switch (brought.how) {
-			case "current": return { head: brought.head };
-			case "folder": return { folder: brought.folder };
+			case "current": break;
+			case "folder": return { folder: brought.folder, branch: group.feature.branch };
 			case "conflict": {
 				const state = store.snapshot(project);
 				const order = state.orders?.find((o) => o.group === group.id && o.buildId === brought.build && o.state === "open");
@@ -369,6 +381,138 @@ export class BuildActions {
 			case "quit": return "wait";
 			default: return "again";
 		}
+		const { head } = brought;
+		// Nothing is checked or tested while the project folder couldn't take the merge.
+		const folder = await builds.folder(project, group.baseBranch);
+		if (folder) return { folder, branch: group.baseBranch };
+		const command = store.snapshot(project).setupCommand;
+		if (command === undefined || this.#setUp.get(group.id) === `${head} ${command}`) return { head };
+		const run = await builds.runWhole(project, group.id, head, command, "setup command", signal);
+		this.#putAside(project, group.feature.branch, run.putAside);
+		switch (run.how) {
+			case "passed":
+				this.#setUp.set(group.id, `${head} ${command}`);
+				return { head };
+			case "folder": return { folder: run.folder, branch: run.branch };
+			case "failed":
+				if (signal.aborted) return "again";
+				if (run.tail) sessions.postFailedTests(group.conversation, command, run.tail);
+				return orders.holdWhole(project, group.id, reasonLine(run.reason)) ? "again" : "wait";
+			case "quit": return "wait";
+			default: return "again";
+		}
+	}
+
+	/**
+	 * merge_build for a whole large feature (ADR-0050), on the user's open order for it, as mergeOrdered does it for a Build:
+	 * at `checked`, with tests that passed, in its turn in the line. Answers once the preflight passes.
+	 */
+	mergeWhole(owner: number, project: string, sessionId: string, id: string, { checked, tests, note }: { checked: string; tests: "passed" | "none"; note: string }): Promise<OrderedResult> {
+		return answer<OrderedResult>(async () => {
+			const { store, builds, orders } = this.#o;
+			const state = store.snapshot(project);
+			const group = state.groups?.find((g) => g.id === id && g.conversation === sessionId && g.state === "open" && g.merge && g.feature);
+			if (!group) return { ok: false, error: NO_ORDER };
+			if (isHeld(group)) return { ok: false, error: WHOLE_WAITS };
+			if (!isWhole(state, group)) return { ok: false, error: "Not every piece of the feature is merged yet, so there's nothing to merge. Lokkit asks you to check the whole when it's time. End your turn." };
+			const turn = orders.turn(project, id);
+			if (turn !== undefined) return { ok: false, error: turn };
+			if (orders.atWork(group) || !orders.fly(id)) return { ok: false, error: IN_FLIGHT };
+			const command = state.testCommand;
+			let handed = false;
+			const stopped = (reason: string): OrderedResult => {
+				orders.holdWhole(project, id, reasonLine(reason));
+				return { ok: false, error: `${/[.!?]$/.test(reason) ? reason : `${reason}.`} Lokkit stopped the feature, and the user sees why. End your turn.` };
+			};
+			try {
+				if (command === undefined && tests !== "passed") return stopped("The tests didn't pass or couldn't run");
+				if (checked !== group.feature.head) return { ok: false, error: "That isn't the feature's last commit. Read it again with get_work." };
+				const shown = await builds.wholePreflight(project, id, checked);
+				if (!shown.ok && shown.moved) {
+					orders.wholeBack(project, group);
+					return { ok: true, text: `${group.baseBranch} moved since you checked the feature. Lokkit brings it up to date again, then asks you to check it again. End your turn.` };
+				}
+				if (!shown.ok && shown.wait) {
+					orders.wholeLater(project, group, shown.wait.folder, shown.wait.branch);
+					return { ok: true, text: `Nothing was merged. ${shown.wait.folder.reason} The user sees that on the card, and Lokkit asks you to check the feature again once the folder is ready. End your turn.` };
+				}
+				if (!shown.ok) return stopped(shown.error);
+				handed = true;
+				orders.acted(id);
+				void this.#mergeWhole(owner, project, group, checked, note, command).finally(() => orders.landed(id));
+				return { ok: true, text: command === undefined ? "Lokkit is merging it." : "Lokkit is running the tests, then merging it." };
+			} finally {
+				if (!handed) orders.landed(id);
+			}
+		});
+	}
+
+	async #mergeWhole(owner: number, project: string, group: FeatureGroup, checked: string, note: string, command: string | undefined): Promise<void> {
+		const { builds, sessions, orders } = this.#o;
+		const { id, baseBranch, conversation, feature: { branch } } = group;
+		let release: (() => void) | undefined;
+		try {
+			// Before the wait, so the checkout stays free while the tests run.
+			if (command !== undefined && !await this.#wholePasses(project, group, checked, command)) return;
+			release = await this.#checkoutFor(project, baseBranch, id, owner);
+			// Nothing back: the user canceled the wait, or the window closed. The gate again, since the order may have ended meanwhile.
+			if (!release || !this.#wholeOpen(project, id)) return;
+			const merged = await builds.mergeWhole(project, id, checked);
+			this.#putAside(project, branch, merged.putAside);
+			if (merged.ok) {
+				await this.#afterWhole(project, group, merged.commit);
+				if (note.trim()) sessions.postAgentNote(conversation, note);
+			} else if (!this.#wholeOpen(project, id)) return;
+			// Nothing unchecked is merged: the tests ran on the code as it was before the branch moved.
+			else if (merged.moved) orders.wholeBack(project, group);
+			else if (merged.wait) orders.wholeLater(project, group, merged.wait.folder, merged.wait.branch);
+			else orders.holdWhole(project, id, reasonLine(merged.error));
+		} catch (error) {
+			orders.holdWhole(project, id, reasonLine(error instanceof Error ? error.message : String(error)));
+		} finally {
+			release?.();
+		}
+	}
+
+	/** Runs the test command on the whole feature at the commit the conversation checked, as #testsPass does on a Build. */
+	async #wholePasses(project: string, group: FeatureGroup, checked: string, command: string): Promise<boolean> {
+		const { builds, sessions, orders } = this.#o;
+		const { id, conversation, feature: { branch } } = group;
+		const run = await builds.runWhole(project, id, checked, command, "test command", orders.testing(project, id, id, checked));
+		this.#putAside(project, branch, run.putAside);
+		if (run.how === "quit" || !this.#wholeOpen(project, id)) return false;
+		if (run.how === "folder") orders.wholeLater(project, group, run.folder, run.branch);
+		else if (run.how === "stopped") orders.holdWhole(project, id, "The tests were stopped before they finished");
+		else if (run.how === "failed") {
+			if (run.tail) sessions.postFailedTests(conversation, command, run.tail);
+			orders.holdWhole(project, id, reasonLine(run.reason), run.reason.startsWith("The test command"));
+		} else {
+			orders.tested(project, id);
+			return true;
+		}
+		return false;
+	}
+
+	/** Whether the whole feature may still go on: its order is open, every piece is in, and it doesn't wait for the user. */
+	#wholeOpen(project: string, id: string): boolean {
+		const state = this.#o.store.snapshot(project);
+		const group = state.groups?.find((g) => g.id === id);
+		return group !== undefined && isWhole(state, group);
+	}
+
+	/** What follows a recorded merge of a whole feature: it is said, its planners end, and its folder and branch go. What can't go is said too, and the merge stands. */
+	async #afterWhole(project: string, group: FeatureGroup, commit: string): Promise<void> {
+		const { builds, sessions, orders } = this.#o;
+		orders.wholeMerged(project, group, commit);
+		this.#setUp.delete(group.id);
+		let left: string[];
+		try {
+			await sessions.endPlanners(group.id);
+			left = await builds.removeWhole(project, group.id);
+		} catch (error) {
+			left = [`its folder (${reasonLine(error instanceof Error ? error.message : String(error))})`];
+		}
+		if (left.length) sessions.postNotice(group.conversation, wholeLeftNotice(group.feature.title, left));
 	}
 
 	/** Brings a finished Build up to date (ADR-0048), with its agent gone first: one writer per worktree (invariant 5), so nothing opens there meanwhile. */
@@ -649,7 +793,7 @@ export class BuildActions {
 			const { store, builds, orders } = this.#o;
 			const state = store.snapshot(project);
 			const build = state.builds.find((b) => b.plan === planId && b.status === "active");
-			if (!build) return this.#toPlanner(project, state, sessionId, planId, note);
+			if (!build) return this.#backToMerged(project, state, sessionId, planId, note) ?? this.#toPlanner(project, state, sessionId, planId, note);
 			const order = (state.orders ?? []).find((o) => o.conversation === sessionId && o.state === "open" && o.merge && o.buildId === build.id);
 			if (!order) return { ok: false, error: NO_ORDER };
 			if (!goesOn(state, order)) return { ok: false, error: PIECE_WAITS };
@@ -673,6 +817,26 @@ export class BuildActions {
 				orders.landed(order.id);
 			}
 		});
+	}
+
+	/** send_back for a merged piece of a large feature, after the user answered about the whole (ADR-0050): it is opened again, behind the answer. Undefined when the plan isn't one. */
+	#backToMerged(project: string, state: ProjectState, sessionId: string, planId: string, note: string): OrderedResult | undefined {
+		const { builds, orders } = this.#o;
+		const build = state.builds.findLast((b) => b.plan === planId && b.status === "merged");
+		const group = build && state.groups?.find((g) => g.conversation === sessionId && g.state === "open" && g.merge && g.feature?.branch === build.baseBranch);
+		const order = group && state.orders?.find((o) => o.group === group.id && o.buildId === build.id && o.state === "done");
+		if (!group || !order || group.pieces.some((p) => p.order === order.id && p.dropped)) return undefined;
+		if (isHeld(group)) return { ok: false, error: WHOLE_WAITS };
+		if (group.hold?.answer === undefined) return { ok: false, error: "There's no answer from the user about the whole feature, so nothing was sent back. If something is wrong with it, call ask_about_piece with the group." };
+		if (orders.busy(group.id) || !orders.fly(order.id)) return { ok: false, error: IN_FLIGHT };
+		orders.acted(group.id);
+		void builds.reopen(project, build.id, note).then((opened) => {
+			if (opened.how === "failed") orders.holdWhole(project, group.id, reasonLine(opened.reason));
+		}).finally(() => {
+			orders.landed(order.id);
+			orders.look(project);
+		});
+		return { ok: true, text: "Lokkit opens that piece again and gives its agent your note. Once it is corrected and merged into the feature, Lokkit asks you to check the whole again. Send back any other piece whose code is wrong, then end your turn." };
 	}
 
 	/** send_back before a Build: what the user's answer changes in the plan goes to its planner. The plan is due again once that saved it. */

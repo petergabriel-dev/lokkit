@@ -980,8 +980,11 @@ export class Store {
 			const plan = state.plans.find((p) => p.id === build.plan);
 			if (plan) plan.status = "completed";
 			this.#endOrders(state, ofBuild(build), "done");
-			const feature = featureOn(state, build.baseBranch)?.feature;
-			if (feature) feature.head = mergeCommit;
+			const group = featureOn(state, build.baseBranch);
+			if (!group) return;
+			group.feature.head = mergeCommit;
+			// What the user's answer about the whole changed is in, so it says nothing about what is checked next. A fix of a conflict isn't that.
+			if (build.followUps[reopenedAt(build) + 1]?.update === undefined && reopenedAt(build) >= 0 && !isHeld(group)) delete group.hold;
 		});
 	}
 

@@ -57,7 +57,7 @@ test("invariant 1: agents get exactly these twenty-nine tools, each with a handl
 	assert.deepEqual([props("request_build"), props("get_build"), props("task_done"), props("changes_done"), props("needs_user"), props("propose_plan_change"), props("propose"), props("start_plan"), props("get_work"), props("read_conversation"),
 		props("take_order"), props("approve_build"), props("merge_build"), props("send_back"), props("stop_order"), props("connections"), props("order_several"), props("ask_about_piece")],
 		[["cli", "effort", "model", "plan"], [], ["summary", "task"], ["summary"], ["reason"], ["proposal", "reason"], ["ui"], ["cli", "effort", "model"], ["plan"], ["offset", "row", "thread"],
-			["plan", "planner", "what"], ["plan"], ["checked", "note", "plan", "tests"], ["note", "plan"], ["group", "piece", "plan", "planner", "reason", "why"], ["changes"], ["feature", "pieces", "what"], ["options", "plan", "question", "reason"]]);
+			["plan", "planner", "what"], ["plan"], ["checked", "group", "note", "plan", "tests"], ["note", "plan"], ["group", "piece", "plan", "planner", "reason", "why"], ["changes"], ["feature", "pieces", "what"], ["group", "options", "plan", "question", "reason"]]);
 	for (const name of ["take_order", "approve_build", "merge_build", "send_back", "stop_order", "connections", "order_several", "ask_about_piece"]) assert.match(TOOLS.find((tool) => tool.name === name)!.description, /^Conversations only\./, name);
 });
 
@@ -1194,6 +1194,10 @@ test("Orders T9: every argument is checked before the sink, which gets the calli
 		["approve_build", { plan: 7 }, "plan must be a plan id, such as p-0123456789ab."],
 		["approve_build", { plan: P, build: "b-000000000001" }, /^Unknown argument: build\./],
 		["merge_build", { plan: P, checked: "a".repeat(40), tests: "passed" }, "Missing argument: note."],
+		["merge_build", { checked: "a".repeat(40), tests: "passed", note: "" }, "Pass exactly one of plan and group."],
+		["merge_build", { plan: P, group: "g-0123456789ab", checked: "a".repeat(40), tests: "passed", note: "" }, "Pass exactly one of plan and group."],
+		["merge_build", { group: "../x", checked: "a".repeat(40), tests: "passed", note: "" }, "group must be the id get_work gives an order for several pieces."],
+		["merge_build", { group: "g-0123456789ab", checked: "a".repeat(39), tests: "passed", note: "" }, /^checked must be the full head/],
 		["merge_build", { plan: P, checked: "a".repeat(39), tests: "passed", note: "" }, /^checked must be the full head/],
 		["merge_build", { plan: P, checked: "A".repeat(40), tests: "passed", note: "" }, /^checked must be the full head/],
 		["merge_build", { plan: P, checked: "a".repeat(40), tests: "yes", note: "" }, 'tests must be "passed" or "none".'],
@@ -1211,7 +1215,8 @@ test("Orders T9: every argument is checked before the sink, which gets the calli
 		["ask_about_piece", { ...ASK, reason: 7 }, "reason must be one line of 1 to 200 characters."],
 		["ask_about_piece", { ...ASK, question: "x".repeat(501) }, "question must be one line of 1 to 500 characters."],
 		["ask_about_piece", { ...ASK, question: "a\nb" }, "question must be one line of 1 to 500 characters."],
-		["ask_about_piece", { ...ASK, group: "g-0123456789ab" }, /^Unknown argument: group\./],
+		["ask_about_piece", { ...ASK, group: "g-0123456789ab" }, "Pass exactly one of plan and group."],
+		["ask_about_piece", { reason: "x", question: "y" }, "Pass exactly one of plan and group."],
 		...["UTC", null, {}, [], [{ label: "UTC" }], Array(5).fill({ label: "UTC" })].map((options): [string, unknown, string] => ["ask_about_piece", { ...ASK, options }, "options must be a list of 2 to 4."]),
 		["ask_about_piece", { ...ASK, options: [{ label: "UTC" }, "x"] }, "Arguments must be an object."],
 		["ask_about_piece", { ...ASK, options: [{ label: "UTC" }, { note: "x" }] }, "Missing argument: label."],
@@ -1267,6 +1272,7 @@ test("Orders T9: every argument is checked before the sink, which gets the calli
 	assert.equal((await call("take_order", { what: "build_and_merge", planner: B.toUpperCase() })).content[0]!.text, "done");
 	await call("approve_build", { plan: P });
 	await call("merge_build", { plan: P, checked: "c".repeat(40), tests: "none", note: "Read the diff." });
+	await call("merge_build", { group: "g-0123456789ab", checked: "c".repeat(40), tests: "none", note: "" });
 	await call("send_back", { plan: P, note: "Keep main's limit.\nAnd the test for it." });
 	await call("stop_order", { planner: B, why: "problem", reason: "The plan leaves a question open" });
 	await call("order_several", { what: "plan_build_and_merge", pieces: [NEW, { ...NEW, plan: P }, { ...NEW, planner: B.toUpperCase() }] });
@@ -1275,10 +1281,12 @@ test("Orders T9: every argument is checked before the sink, which gets the calli
 	await call("stop_order", { group: "g-0123456789ab", piece: 2, why: "user", reason: "Never mind" });
 	await call("ask_about_piece", ASK);
 	await call("ask_about_piece", { ...ASK, options: [{ label: "UTC", note: "The same everywhere" }, { label: "Local" }] });
+	await call("ask_about_piece", { group: "g-0123456789ab", reason: "The tests failed", question: "Which clock?" });
 	assert.deepEqual(calls, [
 		["take", A, { what: "build_and_merge", planner: B }],
 		["approvePlan", A, P],
-		["mergeChecked", A, P, { checked: "c".repeat(40), tests: "none", note: "Read the diff." }],
+		["mergeChecked", A, { plan: P }, { checked: "c".repeat(40), tests: "none", note: "Read the diff." }],
+		["mergeChecked", A, { group: "g-0123456789ab" }, { checked: "c".repeat(40), tests: "none", note: "" }],
 		["sendBack", A, P, "Keep main's limit.\nAnd the test for it."],
 		["end", A, { planner: B, why: "problem", reason: "The plan leaves a question open" }],
 		["several", A, { what: "plan_build_and_merge", pieces: [NEW, { ...NEW, plan: P }, { ...NEW, planner: B }] }],
@@ -1287,6 +1295,7 @@ test("Orders T9: every argument is checked before the sink, which gets the calli
 		["end", A, { group: "g-0123456789ab", piece: 2, why: "user", reason: "Never mind" }],
 		["ask", A, ASK],
 		["ask", A, { ...ASK, options: [{ label: "UTC", note: "The same everywhere" }, { label: "Local" }] }],
+		["ask", A, { group: "g-0123456789ab", reason: "The tests failed", question: "Which clock?" }],
 	]);
 	// The sink's refusal comes back as the error result.
 	const refusing = orderSink(store, project, { ok: false, error: "There's no open order from the user for that." });

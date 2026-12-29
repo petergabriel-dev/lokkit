@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
 	BUILD_CAP_REASON, BUILD_ID, buildCap, checkWorktree, FIRST_MESSAGES, MAX_OPEN_BUILDS, worktreesRoot, type Kick,
-	HOME_WHAT_NOW, WORK_CHANGED, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PLANNER_FIRST_MESSAGES, type PlannerKick, type MenuCommand,
+	HOME_WHAT_NOW, WORK_CHANGED, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, FEATURE_READY, FEATURE_READY_TESTED, FEATURE_STUCK, PLANNER_FIRST_MESSAGES, type PlannerKick, type MenuCommand,
 	checkProject, childEnv, NO_TELEMETRY, withoutTelemetry, CLIS, CODEX_DISABLED_FEATURES,
 	CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, START_MODES, parseCodexServers,
 	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, searchPath, parseAuthStatus, MAX_THREAD_TITLE, parseCancelWait, parseOfferCommit, parseGroupAnswer, parseGroupRetry, parseOfferDecline, parseOrderCancel, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
@@ -1155,11 +1155,11 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	// ADR-0042: the order sink reads only the calling session's window, for the Build an order starts.
 	assert.deepEqual(sink.match(/\bsessions\.\w+\(/g), ["sessions.proposalContext(", "sessions.postProposal(", "sessions.planHandoff(", "sessions.liveSessions(", "sessions.claim(", "sessions.postPlanSaved(", "sessions.ownerOf(", "sessions.ownerOf("]);
 	// The order tools' sink reaches exactly these: taking, ending and listing its own orders, one or several pieces (ADR-0049), and the two ordered paths.
-	assert.deepEqual(sink.match(/\b(?:ordering|orders|actions)\.\w+\(/g), ["ordering.take(", "actions.orderSeveral(", "actions.approveOrdered(", "actions.mergeOrdered(", "actions.sendBack(", "ordering.ask(", "ordering.endSeveral(", "ordering.end(", "ordering.list(", "actions.readConnections(", "actions.proposeConnections("]);
+	assert.deepEqual(sink.match(/\b(?:ordering|orders|actions)\.\w+\(/g), ["ordering.take(", "actions.orderSeveral(", "actions.approveOrdered(", "actions.mergeWhole(", "actions.mergeOrdered(", "actions.sendBack(", "ordering.ask(", "ordering.endSeveral(", "ordering.end(", "ordering.list(", "actions.readConnections(", "actions.proposeConnections("]);
 	// ADR-0046: connections reaches a read and a proposal for the calling session's own project, and nothing that saves.
 	assert.ok(sink.includes("read: () => actions.readConnections(session.project, session.cli),") && sink.includes("propose: (id, changes) => actions.proposeConnections(session.project, id, changes),"));
 	assert.ok(sink.includes("take: (id, input) => ordering.take(id, input),") && sink.includes("end: (id, input) => ordering.endSeveral(session.project, id, input) ?? ordering.end(session.project, id, input),") && sink.includes("several: (id, input) => actions.orderSeveral(id, input),") && sink.includes("list: (id) => ordering.list(session.project, id),"));
-	assert.ok(sink.includes(": actions.approveOrdered(owner, session.project, id, plan);") && sink.includes(": actions.mergeOrdered(owner, session.project, id, plan, checked);"));
+	assert.ok(sink.includes(": actions.approveOrdered(owner, session.project, id, plan);") && sink.includes(": \"group\" in target ? actions.mergeWhole(owner, session.project, id, target.group, checked) : actions.mergeOrdered(owner, session.project, id, target.plan, checked);"));
 	// save_plan's reaches only the notice that names the plan it saved: never an approval.
 	assert.ok(sink.includes("planSaved: (id, plan) => sessions.postPlanSaved(id, plan),"));
 	assert.ok(sink.includes("handoff: (id, choice) => sessions.planHandoff(undefined, id, choice),"));
@@ -1195,6 +1195,13 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		const gate = actions.lastIndexOf("if (!this.#stillOpen(project, order.id)) return;", second);
 		assert.ok(gate > first && !actions.slice(gate, second).includes("confirm("), `${call} in an ordered path is behind its open-order gate`);
 	}
+	// ADR-0050: a whole feature merges from one place, right behind its own open-order gate, and never after a dialog. Its tests come before the wait.
+	assert.deepEqual(sources.filter((f) => readFileSync(join(dir, f), "utf8").includes("builds.mergeWhole(")), ["actions.ts"]);
+	assert.equal(actions.split("builds.mergeWhole(").length, 2);
+	const whole = actions.slice(actions.indexOf("\tasync #mergeWhole("), actions.indexOf("\n\t}\n", actions.indexOf("\tasync #mergeWhole(")));
+	const steps = ["await this.#wholePasses(", "await this.#checkoutFor(", "!this.#wholeOpen(project, id)) return;", "await builds.mergeWhole("].map((step) => whole.indexOf(step));
+	assert.ok(steps[0]! > 0 && steps.every((at, i) => i === 0 || at > steps[i - 1]!), String(steps));
+	assert.ok(!whole.includes("confirm("));
 	// The MCP servers are saved in one place, after a dialog whose words the change itself gives: without them, it is a narrower choice.
 	const method = (start: string) => actions.slice(actions.indexOf(`\t${start}`), actions.indexOf("\n	}\n", actions.indexOf(`\t${start}`)));
 	const [change, save, connector, approval] = [method("async #change("), method("#save("), method("async #setConnector("), method("approveConnections(")];
@@ -1810,6 +1817,11 @@ test("orders: the two messages for a finished Build, word for word: read its own
 	assert.equal(PIECE_STUCK, `Lokkit: a piece of the work the user ordered can't go on. Call get_work for the reason, and read the output above if tests failed. Find out why. Change nothing. Then call ask_about_piece with the cause and the choices the user has. ${CLOSING}`);
 	assert.equal(PIECE_READY, piece("Run the project's tests there, and change no file.", ", the tests pass", ""));
 	assert.equal(PIECE_READY_TESTED, piece("Change no file there, and don't run the tests: Lokkit runs the project's test command itself after you call merge_build, and merges only if it passes.", "", ' and tests "none"'));
+	// ADR-0050: a whole large feature.
+	const whole = (tests: string, merge: string) => `Lokkit: every piece of the feature is merged on its own branch, together with the latest of the branch it goes into. Call get_work. If it gives the user's answer about the whole feature, read it first and follow it: if code has to change, call send_back for the piece whose code is wrong. If it lists conflicts, check how they were resolved. ${tests} ${merge} If something is wrong or needs a decision, call ask_about_piece with the group. ${CLOSING}`;
+	assert.equal(FEATURE_READY, whole("Run the project's tests in the folder it gives, and change no file there.", "If they pass, call merge_build with the group and the head get_work gives."));
+	assert.equal(FEATURE_READY_TESTED, whole("Change no file there, and don't run the tests: Lokkit runs the project's test command itself after you call merge_build, and merges only if it passes.", 'Then call merge_build with the group, the head get_work gives and tests "none".'));
+	assert.equal(FEATURE_STUCK, `Lokkit: the whole feature can't go into the branch it was ordered for. Call get_work for the reason, and read the output above if a command failed. Find out why. Change nothing. Then call ask_about_piece with the group, the cause and the choices the user has. ${CLOSING}`);
 	for (const text of [ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, readPrompt("home.md"), readPrompt("build.md"), ...TOOLS.map((tool) => tool.description)]) assert.ok(!text.includes("remerge"));
 });
 
@@ -1965,8 +1977,9 @@ test("M10c T6: offer:commit takes exactly { id, message }, offer:decline exactly
 	// ADR-0049: group:answer and group:retry, each value in its form, and no other key.
 	const g = "g-0123456789ab";
 	assert.deepEqual(parseGroupAnswer({ id: g, piece: 8, answer: "x".repeat(2000) }), { id: g, piece: 8, answer: "x".repeat(2000) });
-	for (const bad of [undefined, null, {}, g, { id: g, piece: 1 }, { id: g, answer: "x" }, { id: "r-0123456789ab", piece: 1, answer: "x" }, { id: 5, piece: 1, answer: "x" }, { id: g, piece: 1, answer: " \n" }, { id: g, piece: 1, answer: "x".repeat(2001) },
+	for (const bad of [undefined, null, {}, g, { id: g, piece: 1 }, { id: g, piece: undefined, answer: "x" }, { id: g, answer: " " }, { id: g, answer: "x", project: "/x" }, { id: "r-0123456789ab", piece: 1, answer: "x" }, { id: 5, piece: 1, answer: "x" }, { id: g, piece: 1, answer: " \n" }, { id: g, piece: 1, answer: "x".repeat(2001) },
 		{ id: g, piece: 1, answer: ["x"] }, { id: g, piece: 1, answer: "x", project: "/x" }, ...[0, 9, 1.5, "1", null].map((piece) => ({ id: g, piece, answer: "x" }))]) assert.equal(parseGroupAnswer(bad), null, JSON.stringify(bad)?.slice(0, 80));
+	assert.deepEqual(parseGroupAnswer({ id: g, answer: "x" }), { id: g, answer: "x" }, "about a whole feature");
 	assert.deepEqual([parseGroupRetry({ id: g }), parseGroupRetry({ id: g, piece: 1 })], [{ id: g }, { id: g, piece: 1 }]);
 	for (const bad of [undefined, null, {}, g, { id: "r-0123456789ab" }, { id: g, piece: undefined }, { id: g, piece: 1, project: "/x" }, ...[0, 9, 1.5, "1", null].map((piece) => ({ id: g, piece }))]) assert.equal(parseGroupRetry(bad), null, JSON.stringify(bad));
 	const card = { type: "proposal", id: "p1", ui: 'root = ProposalCard("r", [CommitOffer(["a"], "m")])', summary: "Commit offer: 1 file. m" };
