@@ -3586,3 +3586,46 @@ Start the server in a second Terminal window: `<node> <repo>/test/fakes/mcp-serv
 | FS16 | Do FS4 with the keyboard only, with your caret in the message box. | The focus stays in the box, with what you typed. The transcript still scrolls with the keys. | Not run. |
 | FS17 | Do FS4 with VoiceOver. | The notice is read as plain text, once. It isn't a link or a button. | Not run. |
 | FS18 | Look at it with Reduce motion on, then with Reduce transparency on. | Nothing new moves. The line stays readable. | Not run. |
+
+## 39. The line: Builds ordered ahead merge one at a time, and fix their own conflicts
+
+- **Purpose:** check on a Mac, with the real app and agents, what the Build of plan `p-846681066274` checked only with fake agents, real git and a browser on fixtures ([ADR-0048](../engineering/decisions/ADR-0048-builds-ordered-ahead-merge-one-at-a-time.md)).
+- **When:** before that Build merges, from its worktree, after or together with §38: both use the same wakes. **Not run yet.**
+- **Written:** 2026-12-29.
+- **Rules:** §14's. LN2 to LN10 once with Claude Code and once with Codex. No step uses Gmail or another connector.
+- **Data:** never your own data folder or a real project: a scratch repository, and Lokkit started from Terminal.app with its own `--user-data-dir` ([dev-workflow](../engineering/dev-workflow.md), "A separate test copy"). Quit it before you delete that folder.
+- **Cost:** each Build, each conflict, each correction and each check is a turn on your plan with that agent.
+
+### 39.1 The app's own checks
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| LN1 | In Terminal.app, outside any agent's session, in the worktree: `npm test`, then `npm run typecheck`. | 0 failures and nothing skipped. In the Build's own session five tests fail, because sandboxes can't nest (§37.1, ST1), and four are skipped. | Not run. |
+
+### 39.2 The line and a conflict
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| LN2 | In a scratch project, have two small plans made that change the same line of one file. For each, in a message of its own: "Build it and merge it when it's done". Then write nothing. | The first to finish merges. The other's order line says Bringing it up to date, then Fixing a conflict before it merges. Its own agent goes on in its own chat. The conversation checks the fix, and it merges. `git log --graph` shows both, and the line has both sides. | Not run. |
+| LN3 | During LN2, look at the second Build before the first is merged. | Next to merge into ‹branch›, After ‹title›. `git log` in its worktree shows nothing new. | Not run. |
+| LN4 | Have three plans that change different files. Then: "Build these and merge each one when it's ready", one message for each plan. | They merge one after another. No agent is started for a conflict. Every order line ends. | Not run. |
+| LN5 | Repeat LN2. While the second Build's agent fixes, tell it in its chat to keep only its own side. | The conversation finds that the other side is gone and sends it back. The Build's chat says that the conversation asked it to correct the fix. The next fix has both sides and merges. If it stays wrong, the order stops after two corrections and says so. | Not run. |
+| LN6 | Have two plans that contradict each other, such as the same button in red and in blue, each ordered as in LN2. | The second Build asks you, or the conversation stops the order and says why. Nothing of the second is merged by itself. | Not run. |
+
+### 39.3 Closing, pausing and quitting
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| LN7 | With two conversations, each with a finished Build ordered ahead, close the first conversation while its Build is next. Open it again later. | The other conversation's Build goes ahead. After the first is opened, its Build is brought up to date, checked and merged. | Not run. |
+| LN8 | Quit Lokkit while a Build fixes a conflict. Start it again and open the conversation. | Nothing goes on before you open it. Then the Build's agent goes on with its files as they were, and it merges once. | Not run. |
+| LN9 | Press Cancel order in each of: Next to merge, Bringing it up to date, Fixing a conflict, the check. | Nothing merges. The next one in the line goes on. An agent that was fixing finishes its turn. | Not run. |
+| LN10 | Say "merge it" about a finished Build that conflicts, then press Merge… on it. | Both refuse, as before this part. The Build isn't updated. | Not run. |
+
+### 39.4 How it looks and reads
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| LN11 | Look at the order line in each new phase, in the window and on the chat's rows, at 900×600 and 1440×900, each in light and in dark, with one title of about 100 characters. | As in [OrderLine](../design/components/OrderLine.md). The words are whole; the text beside them is cut first. | Not run. |
+| LN12 | Open Review of a Build with a fixed conflict, at both sizes, in light and in dark. | One row, Brought up to date with ‹branch›, with none of the other Build's commits, and only what was changed by hand ([BuildReview](../design/components/BuildReview.md)). | Not run. |
+| LN13 | Do LN2 with VoiceOver. | Each new phase is read once. Cancel order and the Review rows work with the keyboard. | Not run. |
+| LN14 | Look at both with Reduce transparency on, then with Reduce motion on. | Readable on solid surfaces. With Reduce motion the loader stands still. | Not run. |

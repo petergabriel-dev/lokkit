@@ -56,6 +56,8 @@ readWhen: changing Build approval, worktrees, branches, merging or parallel Buil
 - **The window doesn't count:** `projectState` in `main.ts` sends `buildCap` with the reason, and the Plans pane disables Approve Build and shows the reason as text under the actions.
 - An agent's `request_build` isn't capped; it only asks.
 
+- **Amended on 2026-12-29 by [ADR-0048](ADR-0048-builds-ordered-ahead-merge-one-at-a-time.md):** Lokkit merges the base branch into a finished Build's worktree before a merge ordered ahead, and the setup command runs there again when that changed files.
+
 ## Why
 
 - The one-writer-per-project rule existed because every agent shared one checkout. Separate worktrees remove that risk. The user: "Yes, I agree with the one per worktree" (`docs/interview-own-t3-code.md`, Working decisions).

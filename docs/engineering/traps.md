@@ -435,7 +435,7 @@
 
 ### A `state.json` field belongs to the version that added it
 
-- **What goes wrong:** `store.ts` `parseState` accepts versions 2 to `STATE_VERSION` and refuses a field in a file older than the version that added it (`version < 6` for offers, `< 7` for orders, `< 8` for `testCommand` and `connectors`, `< 9` for `told` and `stopped`). A new field without such a check is accepted from a file no Lokkit wrote.
+- **What goes wrong:** `store.ts` `parseState` accepts versions 2 to `STATE_VERSION` and refuses a field in a file older than the version that added it (`version < 6` for offers, `< 7` for orders, `< 8` for `testCommand` and `connectors`, `< 9` for `told` and `stopped`, `< 10` for updates, corrections and `sentBack`). A new field without such a check is accepted from a file no Lokkit wrote.
 - **What to do:** at the next version, raise `STATE_VERSION`, add one `version < N` check for the new field, carry it in `relink`, and add a test that reads a file of the old version. Until version 8 (2026-12-28) each check named the versions inline and had to be edited one by one.
 - **Source:** `store.ts` `parseState`; `store.test.ts` "Orders T4: a version 6 file with offers and planners reads as this version with no orders; orders come only with version 7"; "version 8: a version 7 file reads as 8 with nothing added and nothing lost; a newer version, and a test command or connectors in an older one, are refused and kept".
 
@@ -474,6 +474,43 @@
 - **What goes wrong:** the test command runs in the Build's worktree. If it leaves a file git doesn't ignore (a coverage folder, a snapshot, a changed lockfile), it passes and then the merge check refuses: "The Build's worktree has changes that aren't committed." The order stops with that reason.
 - **What to do:** ignore what the tests write, in the project's `.gitignore`. Don't have Lokkit clean the worktree or merge past the check: it can't tell a test's leftovers from work.
 - **Source:** `actions.test.ts` "tests that fail or run past the limit, and a Build they changed, stop the order; the first two show the output's end".
+
+### `git add -A` hides conflict markers
+
+- **What goes wrong:** staging a file marks its conflict as solved, whatever is in it. A commit after `git add -A` can hold `<<<<<<<` lines, and git says nothing.
+- **What to do:** stage first, then ask `git diff --cached --check` (`leftoverMarkers`). Count only what it reports against both parents, so markers that came with either side don't block, and turn its whitespace checks off, or spaces at a line end refuse a right fix.
+- **Limits:** git skips files marked binary or `-diff` in `.gitattributes`.
+- **Source:** `git.ts` `leftoverMarkers`; `git.test.ts` "update: markers left in a file are named; ones that came with either side, and spaces at line ends, aren't".
+
+### Putting settings files back to `HEAD` during a merge undoes the other side's change
+
+- **What goes wrong:** Lokkit leaves agent settings files out of a Build's commits by putting them back to `HEAD`. In a merge, `HEAD` is the Build's older version, so the commit would drop what the base branch changed in them, and the merge into the base branch would then remove it there.
+- **What to do:** with a merge in progress, put them back to `MERGE_HEAD`'s version (`commitAll`).
+- **Source:** `git.test.ts` "update, invariant 3: settings files take the merged-in commit's version, so the base branch keeps its own change to them"; `line.test.ts` "a conflict to the end: …".
+
+### `diff-tree -p` and `--cc` hide a one-sided fix
+
+- **What goes wrong:** for a merge commit, plain `diff-tree -p` prints nothing. `--cc` leaves out every file that equals one of its parents. So when a Build keeps only its own side, both show nothing, and the other side's line is gone after the merge.
+- **What to do:** Review uses `--remerge-diff`, which compares the commit with the merge git made by itself. A conversation compares the file with both parents, as the wake message says.
+- **Source:** `git.test.ts` "update, invariant 4: a fix that kept only its own side shows in the diff, and one git can't read is marked, never shown as nothing"; `line.test.ts` "a fix that keeps only its own side is visible in Review, and against both parents of its commit".
+
+### `--remerge-diff` prints nothing and exits 0 when `.git` can't be written
+
+- **What goes wrong:** git makes a temporary folder in the repository's `.git` for it. Where it can't, it prints nothing on stdout and still exits 0, which reads as "nothing was changed by hand".
+- **What to do:** treat an empty diff of an update that recorded a conflict, or one with an error on stderr, as unreadable (`unread`). Never name the option to an agent: its session may not be able to write there.
+- **Source:** `git.ts` `commits`; the same test in `git.test.ts`.
+
+### A refused merge's exit code looks like a conflict's
+
+- **What goes wrong:** `git merge` exits 1 for a conflict, and with 1, 2 or 128 when it refuses to start, for example because of a local change. Told by the code alone, a refusal could be handed to an agent as a conflict with no files.
+- **What to do:** a merge has started only if `MERGE_HEAD` is the commit asked for (`startUpdate`). Else show git's own first line and stop.
+- **Source:** `git.test.ts` "update: git's own refusal is told apart from a conflict, gives its first line, and changes nothing".
+
+### Without `MERGE_HEAD`, a fix is committed with one parent
+
+- **What goes wrong:** an agent that aborts, or commits, Lokkit's merge removes `MERGE_HEAD`. A commit then has one parent: git doesn't know the other side is in it, and the next update conflicts again or loses that side.
+- **What to do:** `changes_done` reads `MERGE_HEAD` first. If it's gone, Lokkit starts the merge again, commits nothing and says so.
+- **Source:** `builds.test.ts` "update: a fix whose merge is gone is never committed with one parent: Lokkit starts the merge again and says so".
 
 ### `spawn` can throw instead of sending `error`
 

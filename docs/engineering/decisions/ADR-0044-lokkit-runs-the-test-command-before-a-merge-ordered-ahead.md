@@ -19,6 +19,8 @@ readWhen: touching the test command, runSetup, Builds.runTests or closeTests, ac
 - **What ends a run:** Cancel order, `stop_order`, a newer order, Discard, the user's own Merge, Request changes, a commit that moved, and quitting. Merge, Discard and Request changes wait until the process group is gone before they touch the worktree. Quitting leaves the order open. If the user's own Merge ends the run and is then refused, the order stops, so it doesn't hang.
 - **It shows.** The order line has a `tests` phase, "Lokkit is running the tests before it merges", and a run counts as work for Keep the Mac awake ([ADR-0043](ADR-0043-settings-is-one-page-reached-by-the-projects-key.md)).
 
+- **Amended on 2026-12-29 by [ADR-0048](ADR-0048-builds-ordered-ahead-merge-one-at-a-time.md):** the tests run on the Build brought up to date with its base branch, so on the combined code. If the branch moves meanwhile, that run counts for nothing and the Build is updated, checked and tested again.
+
 ## Why
 
 - For orders, Peter first chose that the orchestrator runs the tests. Tests that open a browser or an Electron app can fail inside an agent's sandbox, and those projects could never merge ahead. Peter approved this change, and the new words of rules 4 and 5, on 2026-12-28 ([RULES.md](../../design/reference/settings/RULES.md)).

@@ -63,6 +63,7 @@ M4a's verdicts (2026-12-11) cite steps of the [live-session checklist](../../che
 - **Merge is refused while a Code session is live in the project,** checked before the dialog and again after it. The uncommitted-changes refusal now says a Code conversation may have made the changes.
 
 - **Amended on 2026-12-27 by [ADR-0042](ADR-0042-the-orchestrator-approves-and-merges-on-the-users-order.md)**: a conversation approves and merges on the user's order.
+- **Amended on 2026-12-29 by [ADR-0048](ADR-0048-builds-ordered-ahead-merge-one-at-a-time.md)**: a finished Build can get update commits of Lokkit's, with two parents, and Review shows each as one row.
 
 ## Why
 
