@@ -1016,3 +1016,41 @@ Frozen in the Settings plan (`p-e5c8ea570120`), task 2 (2026-12-28). Everything 
 - **A failed test command** (step 3): a command row with "failed", whose line is the project's test command and whose block is the end of its output: plain text, at most 4 KB, opened as any command's output ([Chat previews](#chat-previews-2026-12-27)).
 - **The `/` list's actions:** "MCP Servers…" becomes "Connections…". Defaults…, Connections… and Build Setup Command… open their [Settings](Settings.md) sections, and Save as Snippet… opens a new snippet there.
 - **A refused restart** (step 4): when Lokkit can't restart the agent to apply a change, the message stays in the Composer and the reason shows as the Composer's error does.
+
+## Finished and stuck work (2026-12-29)
+
+Frozen in the Part 1 plan (`p-565dce41f153`), task 2 (2026-12-29), from the handoff's section 2 ([`reference/several-builds/images/11-told-no-order.png`](../reference/several-builds/images/11-told-no-order.png)). Everything not named here stays as above.
+
+### Transcript: Lokkit tells the conversation
+
+When work in a conversation finishes or needs the user, and no order makes the same event due, Lokkit starts one turn that asks the agent to say what changed. The transcript shows one notice for that turn, then the agent's answer.
+
+- **File path:** `src/app/renderer/Chat.tsx` (`Transcript`), unchanged.
+- **Base component:** reuse the Transcript's plain notice (`chat-row chat-notice chat-muted`).
+- **Design delta:** none. Type, colour, spacing, layout and motion stay; only the message is new.
+- **Props/types:** the existing `notice` event of `ChatEvent`: a unique `id`, `level: "info"`, plain `text`, and no `plan`, so it is never drawn as a PlanCard. No new prop.
+- **Order:** the work row first reads its new state, then the notice appears, then the answer. The row keeps moving as it does now (gather, answered, the "needs you ↓" marker); the notice pins nothing.
+- **Variants** (‹title› is the plan's title, on one line, in curly quotes):
+
+  | When | Notice |
+  |---|---|
+  | One piece finished: a plan was saved, or every task of a Build is committed | “Quiet hours” finished. Lokkit told this conversation. |
+  | Several finished | “Share a trip” and “Trip reminders” finished. Lokkit told this conversation. |
+  | One needs the user: a Build asks, proposes a plan change or stopped by itself | “Quiet hours” needs you. Lokkit told this conversation. |
+  | Several need the user | “Quiet hours” and “Map zoom” need you. Lokkit told this conversation. |
+  | Both | “Share a trip” finished. “Quiet hours” needs you. Lokkit told this conversation. |
+
+  - Three or more titles read “A”, “B” and “C”. Each piece is named once, and the last sentence comes once.
+  - When the line would pass the notice's limit, the titles that don't fit become "and N more". A title is never cut inside a character, and the last sentence always stays.
+  - The notice holds titles only: no reason, proposal, tool text or Markdown.
+- **States:**
+  - **Default:** a muted paragraph.
+  - **Hover, focus-visible, active, disabled:** none; the notice isn't a control.
+  - **Loading:** the transcript's own "working…" while the agent answers.
+  - **Empty:** with nothing to tell there is no notice and no turn.
+  - **Error:** the existing error notice (`--danger`, `role="alert"`). The notice above never shows for a turn that didn't start.
+- **Tokens:** `--type-body`, `--ink-muted`, `--space-2`, `--space-3`, `--size-transcript`; `--focus` for the scroll region's ring, `--danger` for an error notice. No new token.
+- **Layout per breakpoint:** one column at every width, at most `--size-transcript` wide and centred. A long title wraps; it is never cut by the layout and never makes the page scroll sideways.
+- **Motion:** none; no token and no trigger. Nothing to reduce under `prefers-reduced-motion`. The view follows it as it follows any new row.
+- **Accessibility:** a plain paragraph with no link or control. It moves no focus and has no `role="status"` or `aria-live` of its own: the status region still says "Agent replied" once, for the answer. The region keeps `tabIndex=0` and its label.
+- **Verification viewports:** 900×600, 1200×800 and 1440×900, in light, dark and Reduce transparency, each with a short title, three titles and titles at their longest.
