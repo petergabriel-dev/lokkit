@@ -38,10 +38,10 @@ function fixture(t: TestContext) {
 		return planner;
 	};
 	let builds = 0;
-	const build = (planner: string) => {
+	const build = (planner: string, baseBranch = "main") => {
 		const saved = store.savePlan(project, planner, planText(`Plan ${builds}`)).plan;
 		const id = `b-${String(++builds).padStart(12, "0")}`;
-		return store.createBuild(project, { id, plan: saved.id, cli: "claude", baseBranch: "main", baseSha: "a".repeat(40), worktree: `/w/${id}`, gitDir: `/g/${id}` }).build;
+		return store.createBuild(project, { id, plan: saved.id, cli: "claude", baseBranch, baseSha: "a".repeat(40), worktree: `/w/${id}`, gitDir: `/g/${id}` }).build;
 	};
 	/** `n` Builds that are no piece. */
 	const others = (n: number) => Array.from({ length: n }, () => {
@@ -49,7 +49,14 @@ function fixture(t: TestContext) {
 		store.upsertThread(project, thread(planner, { mode: "plan", startedBy: G }));
 		return build(planner);
 	});
-	return { project, store, live, recorded, starting, group, next, start, build, others, tick };
+	/** One large feature (ADR-0050): what each piece waits for, in order. */
+	const feature = (afters: number[][], extra: Partial<GroupInput> = {}) => {
+		const id = `g-${String((store.snapshot(project).groups ?? []).length + 1).padStart(12, "0")}`;
+		return group(afters.length, { id, feature: { title: "trip planner", branch: "trip-planner", baseSha: "a".repeat(40), worktree: `/w/${id}`, gitDir: `/g/${id}` }, pieces: afters.map((after, i) => ({ title: `Piece ${i + 1}`, line: "x", after })), ...extra });
+	};
+	/** The piece's Build is merged into the feature's branch. */
+	const merge = (planner: string) => store.finishMerge(project, build(planner, "trip-planner").id, "e".repeat(40));
+	return { project, store, live, recorded, starting, group, next, start, build, others, tick, feature, merge };
 }
 
 test("eight pieces with 0, 1 and 3 other Builds open: three places less the Builds", (t) => {
@@ -88,6 +95,71 @@ test("a started piece keeps its place until its Build is merged, its plan is its
 	assert.deepEqual(next(), [2, 3]);
 	store.savePlan(project, planner, planText("Saved"));
 	assert.deepEqual(next(), [2, 3, 4], "a saved plan finishes a piece ordered planned only");
+});
+
+test("a large feature: a piece starts once each piece it needs is merged into the feature or left out, and takes no place until then", (t) => {
+	const three = fixture(t);
+	const id = three.feature([[], [1], [1], [1]]);
+	assert.deepEqual(three.next(), [1], "one before three");
+	const one = three.start(id, 1);
+	assert.deepEqual(three.next(), []);
+	const plan = three.store.savePlan(three.project, one, planText("One")).plan;
+	assert.deepEqual(three.next(), [], "a saved plan isn't in, when its Build was ordered");
+	assert.equal(three.store.snapshot(three.project).plans.at(-1)!.id, plan.id);
+	three.merge(one);
+	assert.deepEqual(three.next(), [2, 3, 4], "then the three side by side");
+
+	const chain = fixture(t);
+	const line = chain.feature([[], [1], [2]]);
+	for (const n of [1, 2, 3]) {
+		assert.deepEqual(chain.next(), [n], "a chain");
+		chain.merge(chain.start(line, n));
+	}
+	assert.deepEqual(chain.next(), []);
+
+	const two = fixture(t);
+	const both = two.feature([[], [], [1, 2], []]);
+	assert.deepEqual(two.next(), [1, 2, 4], "the third waits, and takes no place");
+	const planners = [two.start(both, 1), two.start(both, 2)];
+	two.merge(planners[1]!);
+	assert.deepEqual(two.next(), [4]);
+	two.merge(planners[0]!);
+	assert.deepEqual(two.next(), [3, 4], "two before one");
+	// Places are shared with every other Build of the project.
+	two.others(2);
+	assert.deepEqual(two.next(), [3]);
+	two.others(1);
+	assert.deepEqual(two.next(), []);
+});
+
+test("a large feature: a held piece keeps only the ones after it waiting; one left out, before or after it started, lets them start", (t) => {
+	const { project, store, feature, next, start, merge } = fixture(t);
+	const id = feature([[], [], [1], [2], [3]]);
+	const [one, two] = [start(id, 1), start(id, 2)];
+	store.holdPiece(project, id, 1, { reason: "The tests failed" });
+	assert.deepEqual(next(), []);
+	merge(two);
+	assert.deepEqual(next(), [4], "not after the held one");
+	merge(start(id, 4));
+	store.answerPiece(project, id, 1, "Go on");
+	assert.deepEqual(next(), [], "answered isn't merged");
+	assert.ok(one);
+	store.leaveOutPiece(project, id, 1);
+	assert.deepEqual(next(), [3]);
+	store.leaveOutPiece(project, id, 3);
+	assert.deepEqual(next(), [5], "one that never started");
+});
+
+test("a large feature ordered as plans only: a piece starts once the plans it needs are saved", (t) => {
+	const { project, store, feature, next, start } = fixture(t);
+	const id = feature([[], [1], [1, 2]], { build: false, merge: false });
+	assert.deepEqual(next(), [1]);
+	const one = start(id, 1);
+	assert.deepEqual(next(), []);
+	store.savePlan(project, one, planText("One"));
+	assert.deepEqual(next(), [2]);
+	store.leaveOutPiece(project, id, 2);
+	assert.deepEqual(next(), [3]);
 });
 
 test("a closed conversation starts none, the older order goes first, and named work takes a place", (t) => {

@@ -1765,7 +1765,7 @@ test("rule 1: order_several with a feature shows a split over the socket and sta
 	assert.deepEqual(split().at(-1), { type: "splitEnded", id: card.id, state: "approved" });
 	await until(() => launches.length > 1 && !!store.snapshot(path).groups![0]!.pieces[0]!.planner, "the first piece's planner");
 	const [group, ...others] = store.snapshot(path).groups!;
-	assert.deepEqual([others, group!.feature!.branch], [[], "trip-planner"]);
+	assert.deepEqual([others, group!.feature!.branch, group!.pieces.map((p) => !!p.planner), launches.length], [[], "trip-planner", [true, false, false], 2], "the others wait for it");
 	assert.deepEqual([launches[1]!.input.mode, launches[1]!.input.cwd], ["plan", group!.feature!.worktree]);
 	assert.deepEqual(chat().filter((e) => e.type === "notice").map((e) => e.text).slice(0, 1), ["Order: plan, build and merge these 3 pieces. From your message: “Plan the trip planner, build it and merge it”"]);
 

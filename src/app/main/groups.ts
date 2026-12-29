@@ -22,15 +22,18 @@ function started({ group, piece, number, order }: GroupPiece, { live, recorded, 
 	return starting.has(pieceKey(group.id, number)) || (order?.plan ?? piece.plan) !== undefined || (planner !== undefined && (live.has(planner) || recorded(planner)));
 }
 
+/** Every piece it needs is in: merged into the feature, saved as a plan in an order for plans only, or left out (ADR-0050). */
+const isNext = (state: ProjectState, group: GroupRecord, { after = [] }: PieceRecord): boolean => after.map((n) => group.pieces[n - 1]!).every((p) => p.dropped || pieceFinished(state, group, p));
+
 /**
  * The pieces whose planner starts now, oldest order first. A project has as many places as it may have open Builds: each
  * open Build takes one, and so does each started piece that has no Build yet, isn't finished and doesn't wait for the
- * user. A piece starts only while its conversation is open.
+ * user. A piece starts only while its conversation is open, and once the pieces it needs are in: until then it takes no place.
  */
 export function nextPieces(state: ProjectState, context: GroupContext): GroupPiece[] {
 	const going = openPieces(state).filter(({ group, piece }) => !isHeld(piece) && !pieceFinished(state, group, piece));
 	const taken = state.builds.filter(takesPlace).length + going.filter((p) => p.order?.buildId === undefined && started(p, context)).length;
-	return going.filter((p) => context.live.has(p.group.conversation) && !started(p, context)).slice(0, Math.max(0, MAX_OPEN_BUILDS - taken));
+	return going.filter((p) => context.live.has(p.group.conversation) && !started(p, context) && isNext(state, p.group, p.piece)).slice(0, Math.max(0, MAX_OPEN_BUILDS - taken));
 }
 
 /**

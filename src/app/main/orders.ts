@@ -510,15 +510,19 @@ export class Orders {
 		}
 	}
 
-	/** The window's answer about a piece that waits for the user, for a group of the window's own project. No tool reaches it. */
+	/** The window's answer about a piece that waits for the user, for a group of the window's own project. No tool reaches it. "Finish without it" leaves the piece out in the same write, which is said after the answer. */
 	answer(project: string, id: string, piece: number, answer: string): Ended {
+		let order: string | undefined;
 		try {
-			const group = this.#o.store.answerPiece(project, id, piece, answer);
-			this.#o.sessions.postNotice(group.conversation, answerNotice(group.pieces[piece - 1]!.title, answer));
-			return { ok: true };
+			order = this.#o.store.snapshot(project).groups?.find((g) => g.id === id)?.pieces[piece - 1]?.order;
 		} catch (error) {
 			return { ok: false, error: describe(error) };
 		}
+		return this.#endsPieces(order === undefined ? [] : [order], () => {
+			const group = this.#o.store.answerPiece(project, id, piece, answer);
+			const { title, dropped } = group.pieces[piece - 1]!;
+			return [group.conversation, answerNotice(title, answer), ...(dropped ? [leftOutNotice(title, group.state === "open")] : [])];
+		});
 	}
 
 	/** The window's Try again: a held piece with no question goes on; without `piece`, the project folder is looked at once more. No tool reaches it. */
@@ -574,11 +578,12 @@ export class Orders {
 		});
 	}
 
-	/** One write that ends these orders, then its one notice: the write's own change must not post another. */
-	#endsPieces(ids: readonly string[], write: () => [conversation: string, notice: string]): Ended {
+	/** One write that ends these orders, then its own notices: the write's own change must not post another. */
+	#endsPieces(ids: readonly string[], write: () => [conversation: string, ...notices: string[]]): Ended {
 		const seen = ids.filter((id) => this.#open.delete(id));
 		try {
-			this.#o.sessions.postNotice(...write());
+			const [conversation, ...notices] = write();
+			for (const notice of notices) this.#o.sessions.postNotice(conversation, notice);
 			return { ok: true };
 		} catch (error) {
 			for (const id of seen) this.#open.add(id);
@@ -1211,8 +1216,9 @@ export class Orders {
 				const piece = group?.pieces.find((p) => p.order === order.id);
 				if (group && piece?.dropped) this.#o.sessions.postNotice(order.conversation, leftOutNotice(piece.title, group.state === "open"));
 			}
-			// Done while its merge_build was in flight and its tests over: the ordered merge, not the user's own Merge.
-			else if (order.state === "done" && order.merge && this.#flying.has(order.id) && !this.#tests.has(order.id)) this.#o.notify?.(project, nameOf(state, order), "orderMerged");
+			// Done while its merge_build was in flight and its tests over: the ordered merge, not the user's own Merge. A piece of
+			// a large feature is only on the feature's branch: the user hears of the whole.
+			else if (order.state === "done" && order.merge && this.#flying.has(order.id) && !this.#tests.has(order.id) && !state.groups?.some((g) => g.id === order.group && g.feature)) this.#o.notify?.(project, nameOf(state, order), "orderMerged");
 		}
 	}
 

@@ -2,7 +2,7 @@
 // git, the real store, Builds, Orders and BuildActions; only Sessions and the agents are faked.
 import { strict as assert } from "node:assert";
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -14,7 +14,7 @@ import { fixKey, line } from "./line.ts";
 import { answerNotice, NOT_ITS_TURN, Orders, UNDECIDED } from "./orders.ts";
 import { ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, worktreesRoot, type SessionResult } from "./policy.ts";
 import type { OrderMessage } from "./sessions.ts";
-import { lastRecorded, Store, type BuildRecord, type OrderRecord, type ProjectState } from "./store.ts";
+import { lastRecorded, Store, type BuildRecord, type GroupInput, type OrderRecord, type ProjectState, type ThreadRecord } from "./store.ts";
 
 const run = promisify(execFile);
 /** Two conversations. */
@@ -136,6 +136,7 @@ async function harness(t: TestContext) {
 	const told: string[] = [];
 	const notices: { id: string; text: string }[] = [];
 	const kicks: { build: string; kick: string }[] = [];
+	const planners: { id: string; files: string[] }[] = [];
 	const ended: string[] = [];
 	const pushed: number[] = [];
 	const notified: string[] = [];
@@ -201,6 +202,15 @@ async function harness(t: TestContext) {
 				if (now) live.set(id, "working");
 				return now !== undefined;
 			},
+			// A piece's planner, with what its folder held when it began. As Sessions does: saved, then its first message.
+			startPiece: async (_id: string, { planner, feature }: { planner?: string; feature?: { worktree: string } }, save: (thread: ThreadRecord) => void) => {
+				const id = planner ?? `${String(store.snapshot(project).threads.length).padStart(8, "0")}-4444-4444-8444-444444444444`;
+				save({ id, cli: "codex", mode: "plan", startedBy: H, createdAt: "2026-12-29T00:00:00.000Z", lastActiveAt: "x" });
+				store.appendConversation(project, id, { type: "notice", id: "n", level: "info", text: "Started" });
+				live.set(id, "working");
+				planners.push({ id, files: readdirSync(feature!.worktree).filter((f) => /^\w+\.txt$/.test(f)) });
+				return { ok: true };
+			},
 			startBuild: open(() => "start"), resumeBuild: open((args) => String(args[3])), requestChanges: open((args) => String(args[3] ?? "changes")),
 			openPlanner: async (_owner: number, _project: string, { id }: { id: string }, kick: string) => {
 				kicks.push({ build: id, kick });
@@ -214,7 +224,7 @@ async function harness(t: TestContext) {
 			},
 			waitForCheckout: async (_project: string, what: { build?: string }) => control.claimed ? new Promise<(() => void) | undefined>((resolve) => control.waits.push({ build: what.build!, resolve })) : () => {},
 		};
-		const made = new Orders({ store, sessions: sessions as never, now, push: () => void pushed.push(1), notify: (_project, title, kind) => void notified.push(`${title} ${kind}`), full: (p) => builds.full(p), folder: (p, branch) => builds.folder(p, branch), revise: (...args) => actions.revisePiece(...args), advance: (...args) => actions.advance(...args) });
+		const made = new Orders({ store, sessions: sessions as never, now, push: () => void pushed.push(1), notify: (_project, title, kind) => void notified.push(`${title} ${kind}`), full: (p) => builds.full(p), folder: (p, branch) => builds.folder(p, branch), revise: (...args) => actions.revisePiece(...args), startPiece: (...args) => actions.startPiece(...args), advance: (...args) => actions.advance(...args) });
 		const actions = new BuildActions({ store, builds, sessions, git, orders: made, confirm: async () => true } as unknown as ActionsOptions);
 		orders = made;
 		return { builds, actions, orders: made, git };
@@ -325,7 +335,7 @@ async function harness(t: TestContext) {
 		Object.assign(lokkit, make());
 	};
 	live.set(H, "idle");
-	return { base, project, raw, put, store, lokkit, gits, live, wakes, told, notices, kicks, ended, pushed, notified, group, draft, pieceOf, control, idle, close, release, say, begin, record, orderOf, finish, resolve, advance, phase, phases, until, asked, approve, merged, why, card, stands, main, show, restart };
+	return { base, project, raw, put, store, lokkit, gits, live, wakes, told, notices, kicks, planners, ended, pushed, notified, group, draft, pieceOf, control, idle, close, release, say, begin, record, orderOf, finish, resolve, advance, phase, phases, until, asked, approve, merged, why, card, stands, main, show, restart };
 }
 type Line = Awaited<ReturnType<typeof harness>>;
 const both = (own: string) => ({ "shared.txt": `one\n${own}\nthree\n` });
@@ -1443,4 +1453,145 @@ test("pieces, invariants 1 and 4: an answer gives no order: \"merge it anyway\" 
 		}
 	}
 	assert.deepEqual([await l.main(), l.record(a).status, l.record(b).status], [base, "active", "active"]);
+});
+
+// ── One large feature (ADR-0050) ──
+
+/** An open feature on its own branch, one piece for each list of what it waits for, and what its planners and Builds do. */
+async function featured(t: TestContext, afters: number[][], what: Partial<Pick<GroupInput, "build" | "merge">> = {}) {
+	const l = await harness(t);
+	const { store, project } = l;
+	const made = await l.lokkit.builds.makeFeature(project, "trip-planner");
+	assert.ok(made.ok, JSON.stringify(made));
+	const titles = ["Trips", "Map", "Share", "Export"];
+	const { id, baseBranch, feature } = made.made;
+	store.takeGroup(project, { id, baseBranch, conversation: H, said: "Build the trip planner", build: true, merge: true, ...what, feature: { title: "trip planner", ...feature }, pieces: afters.map((after, i) => ({ title: titles[i]!, line: "x", after })) });
+	const base = await l.main();
+	const at = () => store.snapshot(project).groups!.find((g) => g.id === id)!;
+	const piece = (n: number) => at().pieces[n - 1]!;
+	/** The pieces whose planner started, in order. */
+	const begun = () => l.planners.map((p) => at().pieces.findIndex((x) => x.planner === p.id) + 1);
+	const started = async (...pieces: number[]) => {
+		await l.until(() => l.planners.length >= pieces.length, () => `planners ${pieces.join()}: ${JSON.stringify([begun(), at().pieces.map((p) => p.hold)])}`);
+		await new Promise((r) => setTimeout(r, 20));
+		assert.deepEqual(begun(), pieces);
+	};
+	/** The conversation is asked about this plan, approves it, and its turn ends once the Build runs. */
+	const approved = async (plan: string, title: string): Promise<Work> => {
+		const open = () => store.snapshot(project).builds.find((b) => b.plan === plan && b.status === "active");
+		await l.until(() => l.live.get(H) === "working" && l.wakes.at(-1)?.message === PIECE_PLAN_READY, () => `asked about the plan of ${title}: ${JSON.stringify([l.live.get(H), l.wakes.at(-1)])}`);
+		const answer = await l.lokkit.actions.approveOrdered(OWNER, project, H, plan);
+		assert.ok(answer.ok, JSON.stringify(answer));
+		await l.until(() => open() !== undefined && !l.lokkit.orders.flying(piece(titles.indexOf(title) + 1).order!), () => `the Build of ${title}: ${JSON.stringify(at().pieces)}`);
+		l.idle(H);
+		return { plan, title, conversation: H, build: open()! };
+	};
+	/** Its planner saves the plan and ends its turn. */
+	const plans = (n: number, title = titles[n - 1]!) => {
+		const plan = store.savePlan(project, piece(n).planner!, planText(title)).plan.id;
+		l.idle(piece(n).planner!);
+		return plan;
+	};
+	const build = (n: number) => approved(plans(n), titles[n - 1]!);
+	/** Built, asked about, and merged. */
+	const lands = async (work: Work) => {
+		await l.finish(work, { [`${work.title.toLowerCase()}.txt`]: `${work.title}\n` });
+		await l.asked(work);
+		await l.approve(work);
+		return l.merged(work);
+	};
+	const on = async () => (await l.raw(project, "ls-tree", "--name-only", "trip-planner")).split("\n").filter((f) => f !== "shared.txt");
+	/** Whatever happened, main is where it was, and nobody was told that something was merged. */
+	const untouched = async () => {
+		assert.deepEqual([await l.main(), await l.raw(project, "status", "--porcelain"), l.notified.filter((n) => n.endsWith("orderMerged"))], [base, "", []]);
+	};
+	return { ...l, l, id, worktree: feature.worktree, at, piece, begun, started, approved, plans, build, lands, on, untouched };
+}
+
+test("a feature's pieces: the first alone, two side by side from it, then the last from both; each merges into the feature's branch, and main never moves", async (t) => {
+	const f = await featured(t, [[], [1], [1], [2, 3]]);
+	await f.started(1);
+	const one = await f.build(1);
+	assert.equal(one.build.baseBranch, "trip-planner");
+	assert.deepEqual(f.begun(), [1], "a Build at work isn't in");
+	const first = await f.lands(one);
+	await f.started(1, 2, 3);
+	assert.deepEqual(f.planners.slice(1).map((p) => p.files), Array(2).fill(["shared.txt", "trips.txt"]), "each plans with the first in its folder");
+	assert.ok(f.notices.some((n) => n.text === `Merged “Trips” into trip-planner as ${first.slice(0, 7)}.`), JSON.stringify(f.notices));
+	const two = await f.build(2);
+	const three = await f.build(3);
+	assert.deepEqual([two.build.baseSha, three.build.baseSha], [first, first]);
+	await f.lands(three);
+	await f.started(1, 2, 3);
+	// The other is brought up to date with the feature's branch, never with main.
+	await f.lands(two);
+	await f.started(1, 2, 3, 4);
+	assert.deepEqual(f.planners.at(-1)!.files, ["map.txt", "share.txt", "shared.txt", "trips.txt"]);
+	await f.lands(await f.build(4));
+	assert.deepEqual(await f.on(), ["export.txt", "map.txt", "share.txt", "trips.txt"]);
+	assert.equal(await f.raw(f.project, "rev-parse", "trip-planner"), f.at().feature!.head);
+	await f.untouched();
+});
+
+test("a discarded piece of a feature: Lokkit's own question at once, with no turn; each answer goes on as it says, also after a restart", async (t) => {
+	const discarded = async (answer: string, restart: boolean) => {
+		const f = await featured(t, [[], [1]]);
+		await f.started(1);
+		const one = await f.build(1);
+		await f.finish(one, { "trips.txt": "x\n" });
+		await f.asked(one);
+		f.idle(H);
+		await f.asked(one);
+		const wakes = f.wakes.length;
+		assert.deepEqual(await f.lokkit.actions.discard(OWNER, f.project, one.build.id), { ok: true });
+		const [row] = f.card()!.pieces;
+		assert.deepEqual([row!.state, row!.question, row!.options], ["needs", "You discarded its Build. Finish the trip planner without it?", [{ label: "Finish without it" }, { label: "Build it again" }]]);
+		f.idle(H);
+		await new Promise((r) => setTimeout(r, 20));
+		assert.deepEqual([f.wakes.length, f.begun(), f.notified], [wakes, [1], []], "no turn of the agent, and the one after it waits");
+		if (restart) {
+			await f.restart();
+			f.live.set(H, "idle");
+			f.lokkit.orders.idle(f.project, H, "home");
+			await new Promise((r) => setTimeout(r, 20));
+			assert.deepEqual([f.wakes.length, f.begun(), f.card()!.pieces[0]!.question], [wakes, [1], row!.question]);
+		}
+		const said = f.notices.length;
+		assert.deepEqual(f.lokkit.orders.answer(f.project, f.id, 1, answer), { ok: true });
+		return { ...f, one, wakesBefore: wakes, after: () => f.notices.slice(said).map((n) => n.text) };
+	};
+	await Promise.all([false, true].flatMap((restart) => [
+		(async () => {
+			const f = await discarded("Finish without it", restart);
+			await f.started(1, 2);
+			assert.deepEqual(f.after(), ["You answered “Trips”: Finish without it", "“Trips” is left out of the order. The others go on."]);
+			assert.deepEqual([f.wakes.length, f.piece(1).dropped, f.planners.at(-1)!.files], [f.wakesBefore, true, ["shared.txt"]]);
+			await f.lands(await f.build(2));
+			assert.deepEqual(await f.on(), ["map.txt"]);
+			await f.untouched();
+		})(),
+		(async () => {
+			const f = await discarded("Build it again", restart);
+			assert.deepEqual(f.after(), ["You answered “Trips”: Build it again"]);
+			const again = await f.approved(f.one.plan, "Trips");
+			assert.notEqual(again.build.id, f.one.build.id);
+			assert.deepEqual(f.begun(), [1]);
+			await f.lands(again);
+			await f.started(1, 2);
+			await f.untouched();
+		})(),
+		(async () => {
+			const words = "Keep it, but save the trips in a file";
+			const f = await discarded(words, restart);
+			await f.until(() => f.wakes.length > f.wakesBefore, "the conversation is asked");
+			assert.deepEqual([f.wakes.at(-1), f.piece(1).hold!.answer, f.piece(1).dropped], [{ id: H, message: PIECE_PLAN_READY }, words, undefined]);
+			// It has the planner change the plan, and that one is built.
+			assert.ok((await f.lokkit.actions.sendBack(f.project, H, f.one.plan, words)).ok);
+			f.idle(H);
+			await f.lands(await f.approved(f.plans(1, "Trips in a file"), "Trips"));
+			assert.equal(f.store.snapshot(f.project).plans.length, 2, "the same plan, saved again");
+			await f.started(1, 2);
+			await f.untouched();
+		})(),
+	]));
 });
