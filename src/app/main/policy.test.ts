@@ -104,6 +104,11 @@ test("invariant 3: checkWorktree refuses temp, glob and out-of-root paths", (t) 
 	assert.match((checkWorktree(good, root) as { message: string }).message, /temporary folder/);
 	assert.deepEqual(checkWorktree(good, root, []), { ok: true, path: good });
 	assert.match((checkWorktree(good, root, [join(good, "tmp")]) as { message: string }).message, /contains, a temporary folder/);
+	// A large feature's own folder, in exactly its form too (ADR-0050).
+	const feature = make(root, key, "g-0123456789ab");
+	assert.deepEqual(checkWorktree(feature, root, []), { ok: true, path: feature });
+	for (const name of ["g-0123456789xy", "g-0123456789ab-x", "g-0123456789a", "g-0123456789abc", "h-0123456789ab", "gb-0123456789ab"]) assert.equal(checkWorktree(make(root, key, name), root, []).ok, false, name);
+	assert.equal(checkWorktree(make(feature, "sub"), root, []).ok, false);
 	assert.ok(BUILD_ID.test("b-0123456789ab") && !BUILD_ID.test("b-0123456789AB") && !BUILD_ID.test("b-0123456789ab\n"));
 
 	const outOfRoot = [
@@ -898,12 +903,12 @@ test("invariants 1 and 10: confirmations put Cancel first in line, and show agen
 	const merging = { title: "T\nx", baseBranch: "main", commits: 1, kind: "merge" as const, head: "a".repeat(40), regenerate: false, duplicateAdrs: [] };
 	assert.deepEqual(mergeConfirmation(merging), {
 		message: "Merge “T x” into main?",
-		detail: "1 commit. The base branch has moved: Lokkit will make a merge commit.\n\nThe Build's session ends first. After the merge, Lokkit removes the Build's worktree and branch.",
+		detail: "1 commit. main has moved: Lokkit will make a merge commit.\n\nThe Build's session ends first. After the merge, Lokkit removes the Build's worktree and branch.",
 		confirm: "Merge",
 	});
 	// Row 56: the rebuilt index, and duplicate decision numbers as a warning.
 	assert.deepEqual(mergeConfirmation({ ...merging, regenerate: true, duplicateAdrs: ["ADR-0019"] }).detail.split("\n\n"), [
-		"1 commit. The base branch has moved: Lokkit will make a merge commit.",
+		"1 commit. main has moved: Lokkit will make a merge commit.",
 		"Both sides changed the decisions index, which Lokkit generates: Lokkit will rebuild it in the merge.",
 		"After the merge, two decision records would share the number ADR-0019. Renumber one afterwards.",
 		"The Build's session ends first. After the merge, Lokkit removes the Build's worktree and branch.",

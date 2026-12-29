@@ -21,7 +21,7 @@ import { conversationName } from "../renderer/labels.ts";
 import type { BuildChoice, Builds, UpdateResult } from "./builds.ts";
 import type { Git } from "./git.ts";
 import { goesOn, pieceBlock } from "./groups.ts";
-import { conflictNotice, correctionNotice, mergedNotice, nameOf, pieceMergedNotice, startedNotice, type Advanced, type LineStep, type Orders, type SeveralInput } from "./orders.ts";
+import { asideNotice, conflictNotice, correctionNotice, mergedNotice, nameOf, pieceMergedNotice, startedNotice, type Advanced, type LineStep, type Orders, type SeveralInput } from "./orders.ts";
 import {
 	approveConfirmation, CLI_NAMES, connectionChange, connectorError, discardConfirmation, docsInitConfirmation, CONNECTIONS_STALE, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, missingValues, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, seen as visible, serverViews, setupConfirmation, shownError, shownName, showsEmail, testConfirmation, unnamedChange,
 	type AddedServer, type Cli, type ConnectionCardResult, type ConnectionChange, type ConnectionRequest, type ConnectionResult, type ConnectionScope, type Connector, type ConnectorRow, type ListedConnector, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult,
@@ -29,7 +29,7 @@ import {
 	type RevisionResult, type SessionResult, type SetupCommandResult, type TestCommandResult,
 } from "./policy.ts";
 import type { BuildTarget, Sessions } from "./sessions.ts";
-import { commandError, lastRecorded, MAX_SENT_BACK, openPieces, pieceOf, StoreError, titlesOf, type BuildRecord, type Connections, type OrderRecord, type ProjectState, type Store } from "./store.ts";
+import { commandError, featureOn, intoBranch, lastRecorded, MAX_SENT_BACK, openPieces, pieceOf, StoreError, titlesOf, type BuildRecord, type Connections, type OrderRecord, type ProjectState, type Store } from "./store.ts";
 
 export interface ActionsOptions {
 	store: Store;
@@ -355,6 +355,17 @@ export class BuildActions {
 		}
 	}
 
+	/** The checkout a merge into `branch` waits for. A large feature's own folder isn't one: no conversation works there, and its merges have a queue of their own (ADR-0050). */
+	#checkoutFor(project: string, branch: string, build: string, owner: number): Promise<(() => void) | undefined> {
+		return featureOn(this.#o.store.snapshot(project), branch) ? Promise.resolve(() => {}) : this.#o.sessions.waitForCheckout(project, { build }, owner);
+	}
+
+	/** Says in the feature's conversation which files in the feature's folder Lokkit put aside. */
+	#putAside(project: string, branch: string, files: readonly string[] | undefined): void {
+		const group = files?.length ? featureOn(this.#o.store.snapshot(project), branch) : undefined;
+		if (group) this.#o.sessions.postNotice(group.conversation, asideNotice(group.feature.title, files!));
+	}
+
 	/** Merge: of the commit the review showed, after the confirmation, with the Build's session ended first. */
 	merge(owner: number, project: string, { buildId, head }: { buildId: string; head: string }): Promise<MergeResult> {
 		return answer<MergeResult>(async () => {
@@ -364,13 +375,15 @@ export class BuildActions {
 			if (!await confirm(owner, mergeConfirmation(shown.preflight))) return CANCELED;
 			// M10a: wait for the claim. The hold comes back already taken, so no conversation claims in between;
 			// nothing back means the user canceled the wait or closed the window.
-			const release = await sessions.waitForCheckout(project, { build: buildId }, owner);
+			const { thread, baseBranch } = this.#build(project, buildId);
+			const release = await this.#checkoutFor(project, baseBranch, buildId, owner);
 			if (!release) return CANCELED;
 			try {
 				// One writer per worktree (invariant 5): the agent is gone before Lokkit merges and removes it.
-				await sessions.endBuild(this.#build(project, buildId).thread);
+				await sessions.endBuild(thread);
 				// Checked again inside: the Build must still be the one reviewed, and still mergeable.
 				const merged = await builds.merge(project, buildId, head);
+				this.#putAside(project, baseBranch, merged.putAside);
 				if (!merged.ok) return merged;
 				return { ok: true, kind: merged.kind, commit: merged.commit, warnings: merged.warnings };
 			} finally {
@@ -453,8 +466,8 @@ export class BuildActions {
 				// D4: the planner's request if it made one, else the planner's agent on its default model.
 				const request = plan.buildRequest;
 				const choice: BuildChoice = request ? { cli: request.cli, ...(request.model !== undefined ? { model: request.model } : {}), ...(request.effort !== undefined ? { effort: request.effort } : {}) } : {};
-				// Each piece of an order starts from the branch it was given on.
-				if (group) choice.branch = group.baseBranch;
+				// Each piece of an order starts from the branch it was given on, and one of a large feature from the feature's.
+				if (group) choice.branch = intoBranch(state, group, { plan: planId });
 				const shown = await builds.preflight(project, planId, choice);
 				if (!shown.ok && (shown.full || shown.folder)) {
 					orders.later(project, order, shown.folder);
@@ -605,7 +618,7 @@ export class BuildActions {
 		if (command !== undefined && !await this.#testsPass(project, order, build, checked, command)) return;
 		// Nothing back: the user canceled the wait (api.ts cancels the order), the user's own Merge of this Build is
 		// already waiting (it goes on), or the window closed (the order stays open). Each merges nothing here.
-		const release = await sessions.waitForCheckout(project, { build: build.id }, owner);
+		const release = await this.#checkoutFor(project, build.baseBranch, build.id, owner);
 		if (!release) return;
 		try {
 			// The open-order gate: a Cancel order, a newer commit or a Discard while waiting merges nothing.
@@ -613,6 +626,7 @@ export class BuildActions {
 			// One writer per worktree (invariant 5): the agent is gone before Lokkit merges and removes it.
 			await sessions.endBuild(build.thread);
 			const merged = await builds.merge(project, build.id, checked, order.head === undefined);
+			this.#putAside(project, build.baseBranch, merged.putAside);
 			if (!merged.ok) {
 				// Nothing unchecked is merged: the tests ran on the code as it was before the branch moved.
 				if (merged.moved) return orders.back(project, order);

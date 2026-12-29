@@ -842,3 +842,96 @@ test("update: ordinary commits read exactly as plain git prints them", async (t)
 		assert.equal(commit.unread, undefined);
 	}
 });
+
+// ── A large feature's branch and folder (ADR-0050) ──
+
+test("a feature's branch can have only a name git finds nothing under, and no branch lies below it", async (t) => {
+	const { git, project, raw } = await ready(t);
+	await raw(project, "branch", "taken");
+	await raw(project, "branch", "below/it");
+	await raw(project, "tag", "tagged");
+	await raw(project, "update-ref", "refs/remotes/origin/far", "HEAD");
+	for (const name of ["taken", "tagged", "below", "main", "origin/far", "HEAD"]) assert.equal(await git.nameTaken(project, name), true, name);
+	for (const name of ["trip-planner", "take", "belo", "it"]) assert.equal(await git.nameTaken(project, name), false, name);
+	await assert.rejects(git.nameTaken(project, "-x"), GitError);
+});
+
+test("putAside keeps every change in git's stash, where it can be got back, and leaves agent settings files as they are", async (t) => {
+	const fx = await ready(t);
+	const { git, project, raw, write } = fx;
+	write(project, ".claude/settings.json", "{}\n");
+	write(project, "gone.txt", "gone\n");
+	write(project, ".gitignore", "ignored.txt\n");
+	await raw(project, "add", "-A");
+	await raw(project, "commit", "-q", "-m", "more");
+	const tree = await git.addWorktree(project, join(fx.root, "worktrees", "g-000000000001"), "trip-planner", await raw(project, "rev-parse", "HEAD"));
+	const wt = tree.worktree;
+	assert.deepEqual(await git.putAside(tree, "nothing"), []);
+	assert.equal(await raw(project, "stash", "list"), "");
+
+	write(wt, "a.txt", "changed\n");
+	write(wt, "new dir/né\nw *.txt", "new\n");
+	write(wt, "ignored.txt", "stays\n");
+	write(wt, ".claude/settings.json", "{\"mine\":1}\n");
+	rmSync(join(wt, "gone.txt"));
+	// A folder whose .git file was rewritten is still worked in through the recorded git directory.
+	writeFileSync(join(wt, ".git"), `gitdir: ${join(fx.root, "elsewhere")}\n`);
+	assert.deepEqual((await git.putAside(tree, "Lokkit: aside")).sort(), ["a.txt", "gone.txt", "new dir/né\nw *.txt"]);
+	assert.deepEqual([readFileSync(join(wt, "a.txt"), "utf8"), existsSync(join(wt, "gone.txt")), existsSync(join(wt, "new dir/né\nw *.txt"))], ["one\n", true, false]);
+	assert.deepEqual([readFileSync(join(wt, ".claude/settings.json"), "utf8"), readFileSync(join(wt, "ignored.txt"), "utf8")], ["{\"mine\":1}\n", "stays\n"]);
+	writeFileSync(join(wt, ".git"), `gitdir: ${tree.gitDir}\n`);
+	assert.match(await raw(wt, "stash", "list"), /Lokkit: aside/);
+	await raw(wt, "stash", "pop", "-q");
+	assert.deepEqual([readFileSync(join(wt, "a.txt"), "utf8"), existsSync(join(wt, "gone.txt")), readFileSync(join(wt, "new dir/né\nw *.txt"), "utf8")], ["changed\n", false, "new\n"]);
+});
+
+test("putAside takes a merge someone left open there, conflicted files too, and the branch stays where it was", async (t) => {
+	const { git, project, raw, write, root } = await ready(t);
+	const base = await raw(project, "rev-parse", "HEAD");
+	const tree = await git.addWorktree(project, join(root, "worktrees", "g-000000000001"), "trip-planner", base);
+	const wt = tree.worktree;
+	write(wt, "a.txt", "ours\n");
+	await raw(wt, "commit", "-q", "-am", "ours");
+	const head = await raw(wt, "rev-parse", "HEAD");
+	write(project, "a.txt", "theirs\n");
+	write(project, "b.txt", "b\n");
+	await raw(project, "add", "-A");
+	await raw(project, "commit", "-q", "-m", "theirs");
+	await assert.rejects(raw(wt, "merge", "main"));
+	assert.deepEqual((await git.putAside(tree, "aside")).sort(), ["a.txt", "b.txt"]);
+	assert.deepEqual([await git.mergeHead(tree), await raw(wt, "status", "--porcelain"), await raw(wt, "rev-parse", "HEAD")], [null, "", head]);
+	assert.match(await raw(wt, "stash", "show", "-p", "stash@{0}"), /<<<<<<< HEAD/);
+	// One with nothing changed is only forgotten.
+	await raw(wt, "merge", "-q", "--no-commit", "-s", "ours", "main");
+	assert.deepEqual([await git.putAside(tree, "aside"), await git.mergeHead(tree)], [[], null]);
+});
+
+test("a feature's deleted folder is made again on its branch with the git directory it had, and a merged branch goes from there", async (t) => {
+	const fx = await ready(t);
+	const { git, project, raw, write } = fx;
+	const path = join(fx.root, "worktrees", "g-000000000001");
+	const tree = await git.addWorktree(project, path, "trip-planner", await raw(project, "rev-parse", "HEAD"));
+	rmSync(path, { recursive: true });
+	await git.remakeWorktree(project, { ...tree, branch: "trip-planner" });
+	assert.deepEqual([await git.branch(tree), await raw(path, "status", "--porcelain")], ["trip-planner", ""]);
+	rmSync(path, { recursive: true });
+	await assert.rejects(git.remakeWorktree(project, { worktree: path, gitDir: join(project, ".git", "worktrees", "other"), branch: "trip-planner" }), /can't be made again as it was/);
+	assert.equal(existsSync(path), false, "another git directory is not kept");
+	await git.remakeWorktree(project, { ...tree, branch: "trip-planner" });
+
+	// From the feature's folder, git deletes a branch only if the feature's branch contains it, whatever main has.
+	const [one, two] = [await fx.build(), await fx.build()];
+	for (const [i, build] of [one, two].entries()) {
+		write(build.worktree, `${i}.txt`, "x\n");
+		await raw(build.worktree, "add", "-A");
+		await raw(build.worktree, "commit", "-q", "-m", "work");
+	}
+	await raw(project, "merge", "-q", two.branch);
+	const before = await snapshot(fx, project);
+	assert.equal((await git.merge(tree, "trip-planner", one.branch, "Merge")).kind, "ff");
+	for (const build of [one, two]) await git.removeWorktree(tree, build.worktree);
+	await git.deleteBranch(tree, one.branch);
+	await assert.rejects(git.deleteBranch(tree, two.branch), /not fully merged/);
+	assert.equal(await raw(project, "branch", "--list", "lokkit/*", "--format=%(refname:short)"), two.branch);
+	assert.deepEqual(await snapshot(fx, project), before, "the project folder is untouched");
+});

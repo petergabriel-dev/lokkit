@@ -412,14 +412,14 @@ export function checkProject(path: string): { ok: true; path: string } | Project
 	return { ok: true, path: real };
 }
 
-/** Where Lokkit keeps Build worktrees: `<root>/<project key>/<build id>` (ADR-0004). */
+/** Where Lokkit keeps its worktrees: `<root>/<project key>/<build id>` (ADR-0004), or `<group id>` for a large feature's (ADR-0050). */
 export function worktreesRoot(home: string): string {
 	return join(home, ".lokkit", "worktrees");
 }
 
 /**
  * Resolves a Build's worktree to its realpath, or explains why Lokkit won't use it. It must be the
- * folder `<root>/<32 hex>/b-<12 hex>` itself, outside every temp folder (a planner session
+ * folder `<root>/<32 hex>/b-<12 hex>` itself, or a large feature's `g-<12 hex>`, outside every temp folder (a planner session
  * could write it there), with no pattern characters. `temps` is a parameter for tests only.
  */
 export function checkWorktree(path: string, root: string, temps: readonly string[] = tempRoots()): ProjectCheck {
@@ -438,7 +438,7 @@ export function checkWorktree(path: string, root: string, temps: readonly string
 		// no worktrees folder yet, so nothing is under it
 	}
 	const parts = real.startsWith(realRoot + sep) ? real.slice(realRoot.length + 1).split(sep) : [];
-	if (parts.length !== 2 || !/^[0-9a-f]{32}$/.test(parts[0]!) || !BUILD_ID.test(parts[1]!)) {
+	if (parts.length !== 2 || !/^[0-9a-f]{32}$/.test(parts[0]!) || !(BUILD_ID.test(parts[1]!) || GROUP_ID.test(parts[1]!))) {
 		return { ok: false, message: `Lokkit can't use ${real} as a Build worktree: it isn't one of Lokkit's own, under ${realRoot}.` };
 	}
 	if (GLOB_CHARS.test(real)) {
@@ -1084,7 +1084,7 @@ export function mergeConfirmation(pre: MergePreflight): Confirmation {
 	return {
 		message: `Merge “${shown(pre.title)}” into ${pre.baseBranch}?`,
 		detail: [
-			`${count(pre.commits, "commit")}. ${pre.kind === "ff" ? "Fast-forward." : "The base branch has moved: Lokkit will make a merge commit."}`,
+			`${count(pre.commits, "commit")}. ${pre.kind === "ff" ? "Fast-forward." : `${pre.baseBranch} has moved: Lokkit will make a merge commit.`}`,
 			...(pre.regenerate ? ["Both sides changed the decisions index, which Lokkit generates: Lokkit will rebuild it in the merge."] : []),
 			...(pre.duplicateAdrs.length ? [`After the merge, two decision records would share ${pre.duplicateAdrs.length === 1 ? "the number" : "the numbers"} ${pre.duplicateAdrs.join(", ")}. Renumber one afterwards.`] : []),
 			"The Build's session ends first. After the merge, Lokkit removes the Build's worktree and branch.",

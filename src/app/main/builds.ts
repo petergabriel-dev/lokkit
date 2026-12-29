@@ -20,6 +20,10 @@
 // (invariant 5). What it is about to do is saved before git runs. Without a conflict Lokkit commits the
 // merge; with one, the Build's agent fixes the files and changes_done commits them, still a merge.
 //
+// The pieces of a large feature start from that feature's own branch and merge into it, in a folder of the feature's own
+// beside the Builds' (ADR-0050). #target says which: the project folder isn't touched then. Everything Lokkit does in a
+// feature's folder is in one queue, and #ready comes first: files Lokkit didn't write are put aside, never deleted.
+//
 // A Build's agent can propose a change to its plan (M4b; ADR-0018); while one waits, the done signals
 // are refused. A planner saves the revision. Only the main process switches the Build to it, after
 // the user confirms what the preflight shows (invariant 1).
@@ -31,11 +35,11 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { check as checkDocs, DocsWriteError, rebuildIndex, update as updateDocs, type Finding } from "../../docs/docs.ts";
 import { DECISIONS_DIR, DECISIONS_INDEX, DOCS_DIR } from "../../docs/format.ts";
-import { GitError, type BuildTree, type Git } from "./git.ts";
-import { BUILD_ID, buildCap, checkWorktree, childEnv, pickBin, type Cli, type ModelOption, type StoreResult } from "./policy.ts";
+import { GitError, type BuildTree, type Git, type Where } from "./git.ts";
+import { BUILD_ID, buildCap, checkWorktree, childEnv, FEATURE_BRANCH, pickBin, type Cli, type ModelOption, type StoreResult } from "./policy.ts";
 import type { NotifyKind } from "./notify.ts";
 import type { PlanTask } from "./plans.ts";
-import { lastRecorded, MAX_ORDER_REASON, MAX_SUMMARY, MAX_UPDATE_FILES, PLAN_CHANGE_WAITING, projectKey, type BuildRecord, type Store, type ThreadRecord, type Tracker } from "./store.ts";
+import { featureOf, featureOn, lastRecorded, MAX_ORDER_REASON, MAX_SUMMARY, MAX_UPDATE_FILES, PLAN_CHANGE_WAITING, projectKey, type BuildRecord, type Feature, type FeatureGroup, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
 export const SETUP_TIMEOUT_MS = 10 * 60_000;
 /** How long a project's test command may run before a merge ordered ahead: the stop reason names it. */
@@ -177,6 +181,26 @@ export interface StartWait {
 	full?: true;
 	folder?: FolderTrouble;
 }
+
+/** A large feature's branch and folder as Lokkit made them, for the store to record under `id`, or to take back (ADR-0050). */
+export interface MadeFeature {
+	id: string;
+	/** The branch the project folder is on, which the feature goes into in the end. */
+	baseBranch: string;
+	feature: Omit<Feature, "title" | "head" | "pending" | "mergeCommit">;
+}
+
+/** Where a Build's base branch is checked out: its feature's own folder, else the project folder. */
+interface Target {
+	/** For git. While the feature's folder is missing, the project's repository: then only branches are read. */
+	at: Where;
+	folder: string;
+	group?: FeatureGroup;
+}
+
+/** What a merge answers. `putAside`: files in the feature's folder that Lokkit didn't write, which are in git's stash now. */
+export type Merged = StoreResult<{ build: BuildRecord; kind: "ff" | "merge"; commit: string; warnings: string[] }>
+	& { files?: string[]; uncommitted?: true; moved?: true; folder?: FolderTrouble; putAside?: string[] };
 class NotYet extends Error {
 	readonly wait: StartWait;
 	constructor(message: string, wait: StartWait) {
@@ -284,7 +308,7 @@ export class Builds {
 			const pre = await this.#preflight(project, planId, buildId, choice);
 			await mkdir(join(pre.worktree, ".."), { recursive: true, mode: 0o700 });
 			// Something already at the Build's path isn't this call's to use, or to remove afterwards.
-			if (await access(pre.worktree).then(() => true, () => false)) throw new Error(`Lokkit can't start this Build: ${pre.worktree} already exists.`);
+			if (await exists(pre.worktree)) throw new Error(`Lokkit can't start this Build: ${pre.worktree} already exists.`);
 			// The cap again, since the confirmation was shown: checked and held with no await between, so
 			// two starts can't both take the last place. Held until this call records its Build or fails.
 			this.#capCheck(project, choice.branch !== undefined);
@@ -304,12 +328,7 @@ export class Builds {
 			});
 			return { ok: true, ...created };
 		} catch (error) {
-			if (made) {
-				// Only what this call made, and only through git, which removes a folder only if it's a worktree
-				// of this project. A failed cleanup doesn't hide the first error.
-				await git.removeWorktree(project, made.path).catch(() => {});
-				await git.deleteBranch(project, made.branch, true).catch(() => {});
-			}
+			if (made) await this.#removeMade(project, made.path, made.branch);
 			return { ...refusal(error), ...(error instanceof NotYet ? error.wait : {}) };
 		} finally {
 			if (reserved) this.#starting.set(project, this.#starting.get(project)! - 1);
@@ -331,12 +350,140 @@ export class Builds {
 		return this.#cap(project) !== undefined;
 	}
 
-	/** Why the project folder isn't ready for a merge into `branch`, if it isn't. One `git status`; nothing changes. */
+	// ── Large features (ADR-0050) ──
+
+	/** Whether a large feature can start here on the new branch `name`: the branch it goes into, or why not. Changes nothing. */
+	async featurePreflight(project: string, name: string): Promise<StoreResult<{ baseBranch: string }>> {
+		try {
+			return { ok: true, baseBranch: (await this.#newFeature(project, name)).branch };
+		} catch (error) {
+			return refusal(error);
+		}
+	}
+
+	async #newFeature(project: string, name: string): Promise<{ branch: string; head: string }> {
+		const { git } = this.#o;
+		if (typeof name !== "string" || !FEATURE_BRANCH.test(name)) throw new Error("A feature's branch has a name of 1 to 40 letters a to z, digits and -, which starts with a letter.");
+		const repo = await git.repoState(project);
+		if (!repo.ok) throw new Error("The project folder isn't the top of a git repository, so Lokkit can't give the feature a branch.");
+		if (repo.branch === null) throw new Error("The project isn't on a branch, so the feature has none to go into. Check out a branch.");
+		if (repo.head === null) throw new Error("This repository has no commit yet. Make a first commit.");
+		if (!repo.identity) throw new Error("git has no user.name and user.email for this project, so Lokkit can't commit. Set them with `git config`.");
+		if (await git.nameTaken(project, name)) throw new Error(`git already has something called ${name}, or a branch below it. The feature's branch needs another name.`);
+		return { branch: repo.branch, head: repo.head };
+	}
+
+	/** Makes a new feature's branch and folder at the project's HEAD. A failure removes only what this call made. The caller records them, or takes them back. */
+	async makeFeature(project: string, name: string): Promise<StoreResult<{ made: MadeFeature }>> {
+		const { store, git } = this.#o;
+		let made: { path: string; name: string } | undefined;
+		try {
+			const base = await this.#newFeature(project, name);
+			let id: string;
+			do id = `g-${randomBytes(6).toString("hex")}`; while (store.snapshot(project).groups?.some((g) => g.id === id));
+			const path = await this.#expected(project, id);
+			await mkdir(join(path, ".."), { recursive: true, mode: 0o700 });
+			if (await exists(path)) throw new Error(`Lokkit can't start this feature: ${path} already exists.`);
+			made = { path, name };
+			const tree = await git.addWorktree(project, path, name, base.head).catch((error: unknown) => {
+				// git makes the branch first: one that came after the check above isn't this call's to remove.
+				if (error instanceof GitError && /already exists/.test(error.stderr)) made = undefined;
+				throw new Error(`git can't make the branch ${name}: ${error instanceof Error ? error.message : String(error)}`);
+			});
+			const checked = checkWorktree(tree.worktree, this.#o.root, this.#o.temps);
+			if (!checked.ok) throw new Error(checked.message);
+			if (checked.path !== path) throw new Error(`Lokkit can't use ${checked.path}: it isn't where Lokkit keeps this project's worktrees.`);
+			return { ok: true, made: { id, baseBranch: base.branch, feature: { branch: name, baseSha: base.head, worktree: path, gitDir: tree.gitDir } } };
+		} catch (error) {
+			if (made) await this.#removeMade(project, made.path, made.name);
+			return refusal(error);
+		}
+	}
+
+	/** Takes back what makeFeature made, when it couldn't be recorded. */
+	async unmakeFeature(project: string, { id, feature }: MadeFeature): Promise<void> {
+		if (feature.worktree === await this.#expected(project, id) && featureOn(this.#o.store.snapshot(project), feature.branch)?.id !== id) await this.#removeMade(project, feature.worktree, feature.branch);
+	}
+
+	/** Only what a call has just made, and only through git, which removes a folder only if it's a worktree of this project. A failed cleanup doesn't hide the first error. */
+	async #removeMade(project: string, path: string, branch: string): Promise<void> {
+		await this.#o.git.removeWorktree(project, path).catch(() => {});
+		await this.#o.git.deleteBranch(project, branch, true).catch(() => {});
+	}
+
+	/**
+	 * Where a Build with this base branch merges into: the one place that decides it. A feature's folder is checked as a
+	 * Build's is: its own folder under Lokkit's worktrees, or nothing runs there. Its recorded git directory is what git gets.
+	 */
+	async #target(project: string, branch: string): Promise<Target> {
+		const group = featureOn(this.#o.store.snapshot(project), branch);
+		if (!group) return { at: project, folder: project };
+		const { worktree, gitDir } = group.feature;
+		const outside = `Lokkit won't work in ${worktree}: it isn't this feature's folder under Lokkit's worktrees.`;
+		if (worktree !== await this.#expected(project, group.id)) throw new Error(outside);
+		if (!await exists(worktree)) return { at: project, folder: worktree, group };
+		const checked = checkWorktree(worktree, this.#o.root, this.#o.temps);
+		if (!checked.ok) throw new Error(checked.message);
+		if (checked.path !== worktree) throw new Error(outside);
+		return { at: { worktree, gitDir }, folder: worktree, group };
+	}
+
+	/**
+	 * Why nothing goes into a feature's branch now, or starts from it: it isn't where Lokkit left it. Reads only. Right after a
+	 * merge that a quit cut off from its record, it is at the last commit of the piece that was being merged, or at
+	 * Lokkit's own merge of it: that piece's next merge records it.
+	 */
+	async #moved(project: string, { at, group }: Target): Promise<string | undefined> {
+		const { git, store } = this.#o;
+		const { feature: { branch, head } } = group!;
+		if (typeof at !== "string") {
+			const on = await git.branch(at);
+			if (on !== branch) return `The folder of ${branch} is on ${on ?? "no branch"}. Lokkit goes on once ${branch} is checked out there again.`;
+		}
+		const tip = await git.branchTip(project, branch);
+		if (tip === head) return undefined;
+		if (tip === null) return `The branch ${branch} is gone. Lokkit goes on once it is back at ${head.slice(0, 7)}.`;
+		const merging = store.snapshot(project).builds.filter((b) => b.status === "active" && b.baseBranch === branch && store.tracker(project, b.id).next === undefined);
+		if (merging.some((b) => lastRecorded(b) === tip)) return undefined;
+		if (merging.length && typeof at !== "string" && await git.contains(project, tip, head)) {
+			const made = await git.commits(at, head);
+			for (const build of merging) if (made.every((c) => c.trailers["Lokkit-Build"] === build.id) && await git.contains(project, tip, lastRecorded(build))) return undefined;
+		}
+		// A merge of Lokkit's was recorded between the two reads: this check doesn't wait in the feature's queue.
+		const now = featureOn(store.snapshot(project), branch);
+		if (now && now.feature.head !== head) return this.#moved(project, { at, folder: now.feature.worktree, group: now });
+		return `${branch} has commits that Lokkit didn't make. Lokkit goes on once it is back at ${head.slice(0, 7)}.`;
+	}
+
+	/**
+	 * Before Lokkit changes a feature's folder, inside its queue: a missing folder is made again, its branch is where Lokkit
+	 * left it, and what Lokkit didn't write there is put aside. Answers why it can't go on, or those files.
+	 */
+	async #ready(project: string, branch: string): Promise<{ target: Target; putAside: string[] } | { trouble: FolderTrouble }> {
+		const { git } = this.#o;
+		let target = await this.#target(project, branch);
+		if (!target.group) return { target, putAside: [] };
+		const { worktree, gitDir } = target.group.feature;
+		if (typeof target.at === "string") {
+			await git.remakeWorktree(project, { worktree, gitDir, branch });
+			target = await this.#target(project, branch);
+		}
+		const moved = await this.#moved(project, target);
+		if (moved !== undefined) return { trouble: { reason: moved, branch: true } };
+		return { target, putAside: await git.putAside({ worktree, gitDir }, `Lokkit: changed in the folder of ${branch}`) };
+	}
+
+	/** Why the folder a Build merges into isn't ready for it, if it isn't: the project folder, by one `git status`, or its feature's, by its branch. Nothing changes. */
 	async folder(project: string, branch: string): Promise<FolderTrouble | undefined> {
 		return (await this.#folder(project, branch))?.folder;
 	}
 
 	async #folder(project: string, branch: string): Promise<{ refused: string; files?: string[]; uncommitted?: true; folder: FolderTrouble } | undefined> {
+		const target = await this.#target(project, branch);
+		if (target.group) {
+			const refused = await this.#moved(project, target);
+			return refused === undefined ? undefined : { refused, folder: { reason: refused, branch: true } };
+		}
 		const repo = await this.#o.git.repoState(project);
 		if (!repo.ok) {
 			const refused = "The project folder is no longer a git repository's top folder.";
@@ -368,7 +515,7 @@ export class Builds {
 			const outside = `Lokkit won't remove ${build.worktree}: it isn't this Build's folder under Lokkit's worktrees.`;
 			if (build.worktree !== await this.#expected(project, build.id)) throw new Error(outside);
 			// A folder the user already deleted has nothing to check; git then only forgets its record.
-			if (await access(build.worktree).then(() => true, () => false)) {
+			if (await exists(build.worktree)) {
 				const checked = checkWorktree(build.worktree, this.#o.root, this.#o.temps);
 				if (!checked.ok) throw new Error(checked.message);
 				if (checked.path !== build.worktree) throw new Error(outside);
@@ -413,7 +560,7 @@ export class Builds {
 				const docs = await access(join(tree.worktree, DOCS_DIR)).then(() => checkDocs(tree.worktree), () => ({ errors: [], warnings: [] }));
 				const review: BuildReview = {
 					head, title: tracker.plan.title, baseBranch: build.baseBranch, branch: build.branch,
-					baseMoved: (await git.mergeCheck(project, build.baseBranch, build.branch)).kind !== "ff", commits,
+					baseMoved: (await git.mergeCheck((await this.#target(project, build.baseBranch)).at, build.baseBranch, build.branch)).kind !== "ff", commits,
 					uncommitted: updating ? [] : status.filter((entry) => !entry.agentSettings).map((entry) => entry.path), ...(updating ? { updating: { files: updating.files } } : {}), leftOut: status.filter((entry) => entry.agentSettings).map((entry) => entry.path),
 					docs: { errors: docs.errors, warnings: docs.warnings }, ...(build.setup ? { setup: build.setup } : {}),
 					merge: await this.#mergeState(project, tracker, tree),
@@ -465,49 +612,79 @@ export class Builds {
 	 * generated docs are rebuilt on the main checkout (and committed alone if they changed), and the
 	 * worktree and branch are removed. `warnings` lists any of those last steps that didn't finish;
 	 * the merge stands. `forward`: as in mergePreflight, and git checks it once more as it merges.
+	 *
+	 * A piece of a large feature merges into the feature's branch, in its folder and its queue (ADR-0050). The project folder
+	 * isn't touched, and the branch goes only once git confirmed that the feature's branch contains it.
 	 */
-	merge(project: string, buildId: string, reviewedHead: string, forward = false): Promise<StoreResult<{ build: BuildRecord; kind: "ff" | "merge"; commit: string; warnings: string[] }> & { files?: string[]; uncommitted?: true; moved?: true; folder?: FolderTrouble }> {
+	merge(project: string, buildId: string, reviewedHead: string, forward = false): Promise<Merged> {
 		return this.#serial(project, buildId, async () => {
-			const { store, git } = this.#o;
 			await this.#endTests(project, buildId);
+			let group: string | undefined;
 			try {
-				const { tracker, tree, state } = await this.#mergeable(project, buildId, reviewedHead, forward);
-				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}), ...(state.uncommitted ? { uncommitted: true as const } : {}), ...(state.moved ? { moved: true as const } : {}), ...(forward && state.folder ? { folder: state.folder } : {}) };
-				const { build, plan } = tracker;
-				const title = line(plan.title, 200) || plan.id;
-				// Only the decisions index is ever rebuilt; any other conflict refuses (ADR-0009).
-				const regenerate = state.regenerate ? { file: GENERATED_INDEX, rebuild: () => rebuildOnly(project) } : undefined;
-				const on = forward ? await git.fastForward(project, build.baseBranch, build.branch) : undefined;
-				if (on === false) return { ok: false, error: movedText(build.baseBranch), moved: true };
-				const merged = on !== undefined ? { kind: "ff" as const, commit: on } : await git.merge(project, build.baseBranch, build.branch, `Merge Build: ${title}\n\nLokkit-Build: ${build.id}\n`, regenerate);
-				if (merged.kind === "conflict") return { ok: false, error: conflictText(build.baseBranch), files: merged.files };
-				// The base branch has moved, so that's recorded before anything else can fail.
-				let recorded: BuildRecord;
-				try {
-					recorded = store.finishMerge(project, build.id, merged.commit);
-				} catch (error) {
-					return refusal(new Error(`The Build was merged into ${build.baseBranch} as ${merged.commit.slice(0, 10)}, but Lokkit couldn't record that: ${error instanceof Error ? error.message : String(error)}`));
-				}
-
-				const warnings: string[] = [];
-				const attempt = async (what: string, step: () => Promise<unknown>) => {
-					try {
-						await step();
-					} catch (error) {
-						warnings.push(`${what}: ${error instanceof Error ? error.message : String(error)}`);
-					}
-				};
-				await attempt("Lokkit couldn't update the generated docs", async () => {
-					const { written } = await updateDocs(project);
-					await git.commitPaths(project, written, `Update generated docs after merging ${title}\n\nLokkit-Build: ${build.id}\n`);
-				});
-				await attempt("Lokkit couldn't remove the Build's worktree", () => git.removeWorktree(project, tree.worktree));
-				await attempt("Lokkit couldn't delete the Build's branch", () => git.deleteBranch(project, build.branch));
-				return { ok: true, build: recorded, kind: merged.kind, commit: merged.commit, warnings };
+				group = featureOn(this.#o.store.snapshot(project), this.#o.store.tracker(project, buildId).build.baseBranch)?.id;
 			} catch (error) {
 				return refusal(error);
 			}
+			const putAside: string[] = [];
+			const work = () => this.#merge(project, buildId, reviewedHead, forward, putAside);
+			const merged = await (group === undefined ? work() : this.#serial(project, group, work));
+			return putAside.length ? { ...merged, putAside } : merged;
 		});
+	}
+
+	/** `putAside`: gets the files put aside, also when the merge then fails. */
+	async #merge(project: string, buildId: string, reviewedHead: string, forward: boolean, putAside: string[]): Promise<Merged> {
+		const { store, git } = this.#o;
+		try {
+			const { tracker, tree, state } = await this.#mergeable(project, buildId, reviewedHead, forward);
+			if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}), ...(state.uncommitted ? { uncommitted: true as const } : {}), ...(state.moved ? { moved: true as const } : {}), ...(forward && state.folder ? { folder: state.folder } : {}) };
+			const { build, plan } = tracker;
+			const title = line(plan.title, 200) || plan.id;
+			const ready = await this.#ready(project, build.baseBranch);
+			if ("trouble" in ready) return { ok: false, error: ready.trouble.reason, ...(forward ? { folder: ready.trouble } : {}) };
+			const { at, folder, group } = ready.target;
+			putAside.push(...ready.putAside);
+			const stray = state.regenerate && group ? await git.untracked(at, DECISIONS) : [];
+			if (stray.length) return { ok: false, error: STRAY_DECISIONS, files: stray };
+			// Only the decisions index is ever rebuilt; any other conflict refuses (ADR-0009).
+			const regenerate = state.regenerate ? { file: GENERATED_INDEX, rebuild: () => rebuildOnly(folder) } : undefined;
+			const on = forward ? await git.fastForward(at, build.baseBranch, build.branch) : undefined;
+			if (on === false) return { ok: false, error: movedText(build.baseBranch), moved: true };
+			const merged = on !== undefined ? { kind: "ff" as const, commit: on } : await git.merge(at, build.baseBranch, build.branch, `Merge Build: ${title}\n\nLokkit-Build: ${build.id}\n`, regenerate);
+			if (merged.kind === "conflict") return { ok: false, error: conflictText(build.baseBranch), files: merged.files };
+			const warnings: string[] = [];
+			const attempt = async (what: string, step: () => Promise<unknown>) => {
+				try {
+					await step();
+				} catch (error) {
+					warnings.push(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+				}
+			};
+			const docs = () => attempt("Lokkit couldn't update the generated docs", async () => {
+				const { written } = await updateDocs(folder);
+				await git.commitPaths(at, written, `Update generated docs after merging ${title}\n\nLokkit-Build: ${build.id}\n`);
+			});
+			let commit = merged.commit;
+			if (group) {
+				// The feature's branch is recorded where Lokkit leaves it, so its docs commit comes first.
+				await docs();
+				commit = await git.head(at);
+			}
+			// The base branch has moved, so that's recorded before anything else can fail.
+			let recorded: BuildRecord;
+			try {
+				recorded = store.finishMerge(project, build.id, commit);
+			} catch (error) {
+				return refusal(new Error(`The Build was merged into ${build.baseBranch} as ${commit.slice(0, 10)}, but Lokkit couldn't record that: ${error instanceof Error ? error.message : String(error)}`));
+			}
+			if (!group) await docs();
+			await attempt("Lokkit couldn't remove the Build's worktree", () => git.removeWorktree(at, tree.worktree));
+			// Without force, git deletes it only if the branch checked out there contains it.
+			await attempt("Lokkit couldn't delete the Build's branch", () => git.deleteBranch(at, build.branch));
+			return { ok: true, build: recorded, kind: merged.kind, commit, warnings };
+		} catch (error) {
+			return refusal(error);
+		}
 	}
 
 	/**
@@ -627,6 +804,9 @@ export class Builds {
 		if (uncommitted.length) throw new Error(`The Build has changes that aren't committed: ${uncommitted.join(", ")}`);
 		const { build } = tracker;
 		const head = lastRecorded(build);
+		const base = await this.#target(project, build.baseBranch);
+		const strange = base.group && await this.#moved(project, base);
+		if (strange !== undefined) throw new Error(strange);
 		const from = await git.branchTip(project, build.baseBranch);
 		if (!from) throw new Error(`There's no branch ${build.baseBranch} any more`);
 		if (await git.contains(project, build.branch, from)) return { how: "current", head };
@@ -728,16 +908,19 @@ export class Builds {
 		if (uncommitted.length) return { refused: "The Build's worktree has changes that aren't committed. Ask the agent to finish them (Request changes), or discard the Build.", files: uncommitted };
 		const unready = await this.#folder(project, build.baseBranch);
 		if (unready) return unready;
-		const check = await git.mergeCheck(project, build.baseBranch, build.branch);
-		if (forward && check.kind !== "ff") return { refused: movedText(build.baseBranch), moved: true };
+		const { at, group } = await this.#target(project, build.baseBranch);
+		const check = await git.mergeCheck(at, build.baseBranch, build.branch);
+		// A piece already in its feature's branch only waits to be recorded: a quit came between the two.
+		const landed = group !== undefined && await git.contains(at, build.baseBranch, build.branch);
+		if (forward && check.kind !== "ff" && !landed) return { refused: movedText(build.baseBranch), moved: true };
 		const indexOnly = check.kind === "conflict" && check.files.length === 1 && check.files[0] === GENERATED_INDEX;
 		if (check.kind === "conflict" && !indexOnly) return { refused: conflictText(build.baseBranch), files: check.files };
-		if (indexOnly) {
-			// The rebuild reads the decision files in the project's folder: only the merged, tracked ones may count.
+		if (indexOnly && !group) {
+			// The rebuild reads the decision files in the project's folder: only the merged, tracked ones may count. A feature's are looked at as it merges, once Lokkit put aside what isn't its own.
 			const stray = await git.untracked(project, DECISIONS);
-			if (stray.length) return { refused: "Lokkit would rebuild the decisions index, but the project's decisions folder has files git doesn't track. Commit or remove them, then merge.", files: stray };
+			if (stray.length) return { refused: STRAY_DECISIONS, files: stray };
 		}
-		const duplicateAdrs = await git.duplicateDecisions(project, build.baseBranch, build.branch, DECISIONS);
+		const duplicateAdrs = await git.duplicateDecisions(at, build.baseBranch, build.branch, DECISIONS);
 		return { kind: check.kind === "ff" ? "ff" : "merge", regenerate: indexOnly, duplicateAdrs };
 	}
 
@@ -1062,7 +1245,13 @@ export class Builds {
 				? "This project isn't a git repository. A Build needs one: run `git init` and make a first commit."
 				: "This project folder is inside a git repository, not at its top. Open the repository's top folder to build.");
 		}
-		if (choice.branch !== undefined && repo.branch !== choice.branch) {
+		// A piece of a large feature starts from the feature's branch, whatever the project folder has checked out.
+		const into = featureOf(state, plan.id);
+		if (into) {
+			const strange = await this.#moved(project, await this.#target(project, into.feature.branch));
+			if (strange !== undefined) throw choice.branch !== undefined ? new NotYet(strange, { folder: { reason: strange, branch: true } }) : new Error(strange);
+			Object.assign(repo, { branch: into.feature.branch, head: await git.branchTip(project, into.feature.branch), changes: [] });
+		} else if (choice.branch !== undefined && repo.branch !== choice.branch) {
 			const reason = `${onBranch(repo.branch, choice.branch)} Check out ${choice.branch}, then try again.`;
 			throw new NotYet(reason, { folder: { reason, branch: true } });
 		}
@@ -1178,6 +1367,9 @@ async function rebuildOnly(project: string): Promise<void> {
 function names(tasks: readonly PlanTask[]): TaskNames {
 	return { count: tasks.length, titles: tasks.slice(0, MAX_PREFLIGHT_NAMES).map((task) => task.title) };
 }
+
+const STRAY_DECISIONS = "Lokkit would rebuild the decisions index, but the project's decisions folder has files git doesn't track. Commit or remove them, then merge.";
+const exists = (path: string): Promise<boolean> => access(path).then(() => true, () => false);
 
 const onBranch = (now: string | null, needed: string) => `The project is on ${now ?? "no branch"}, not ${needed}.`;
 const movedText = (base: string) => `${base} has moved since this Build was brought up to date with it.`;

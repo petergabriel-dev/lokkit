@@ -315,16 +315,16 @@ export class Git {
 	}
 
 	/** Whether `branch` already holds `commit`, both named as branches or commits. One git call. */
-	async contains(project: string, branch: string, commit: string): Promise<boolean> {
-		return (await this.#run(project, ["merge-base", "--is-ancestor", plain(commit), plain(branch)], { ok: [0, 1] })).code === 0;
+	async contains(where: Where, branch: string, commit: string): Promise<boolean> {
+		return (await this.#run(where, ["merge-base", "--is-ancestor", plain(commit), plain(branch)], { ok: [0, 1] })).code === 0;
 	}
 
 	/** How `branch` would merge into `base`, without touching HEAD, the index or any file. */
-	async mergeCheck(project: string, base: string, branch: string): Promise<MergeCheck> {
+	async mergeCheck(where: Where, base: string, branch: string): Promise<MergeCheck> {
 		const [into, from] = [plain(base), plain(branch)];
-		if (await this.contains(project, from, into)) return { kind: "ff" };
+		if (await this.contains(where, from, into)) return { kind: "ff" };
 		// Exit 1 means conflicts. With -z: the tree's id, then each conflicted file, then an empty field.
-		const tree = await this.#run(project, ["merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", into, from], { ok: [0, 1] });
+		const tree = await this.#run(where, ["merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", into, from], { ok: [0, 1] });
 		if (tree.code === 0) return { kind: "merge" };
 		const fields = tree.stdout.split("\0").slice(1);
 		const end = fields.indexOf("");
@@ -343,9 +343,9 @@ export class Git {
 		return [...new Set(names)].slice(0, MAX_FILES);
 	}
 
-	/** Files under `dir` in the main checkout that git doesn't track, ignored ones included. */
-	async untracked(project: string, dir: string): Promise<string[]> {
-		const entries = await this.#statusEntries(project, ["--untracked-files=all", "--ignored=matching", "--", literal(dir)]);
+	/** Files under `dir` in a checkout that git doesn't track, ignored ones included. */
+	async untracked(where: Where, dir: string): Promise<string[]> {
+		const entries = await this.#statusEntries(where, ["--untracked-files=all", "--ignored=matching", "--", literal(dir)]);
 		return entries.filter((entry) => entry.xy === "??" || entry.xy === "!!").map((entry) => entry.path);
 	}
 
@@ -353,13 +353,13 @@ export class Git {
 	 * Decision numbers (`ADR-0001`) that two different record files in `dir` would share once `branch`
 	 * is merged into `base`: read from the merged tree, so a record renamed on one side isn't counted.
 	 */
-	async duplicateDecisions(project: string, base: string, branch: string, dir: string): Promise<string[]> {
+	async duplicateDecisions(where: Where, base: string, branch: string, dir: string): Promise<string[]> {
 		const [into, from] = [plain(base), plain(branch)];
-		const ff = await this.contains(project, from, into);
-		const tree = ff ? from : (await this.#run(project, ["merge-tree", "--write-tree", "-z", "--no-messages", into, from], { ok: [0, 1] })).stdout.split("\0")[0]!.trim();
+		const ff = await this.contains(where, from, into);
+		const tree = ff ? from : (await this.#run(where, ["merge-tree", "--write-tree", "-z", "--no-messages", into, from], { ok: [0, 1] })).stdout.split("\0")[0]!.trim();
 		if (!SHA.test(tree) && !ff) throw new GitError("git merge-tree gave no tree", null, "");
 		// ls-tree takes plain path patterns, not pathspec magic; `dir` is Lokkit's own constant.
-		const out = await this.#run(project, ["ls-tree", "-r", "--name-only", "-z", tree, "--", dir]);
+		const out = await this.#run(where, ["ls-tree", "-r", "--name-only", "-z", tree, "--", dir]);
 		return usedTwice(byDecision(out.stdout.split("\0").filter(Boolean)));
 	}
 
@@ -408,6 +408,42 @@ export class Git {
 		if (!isAbsolute(path)) throw new GitError("git: a worktree path must be absolute", null, "");
 		await this.#run(project, ["worktree", "add", "-b", plain(branch), "--", path, baseSha]);
 		return { worktree: path, gitDir: await this.gitDirOf(project, path) };
+	}
+
+	/** Whether git already finds something of this name, a branch, a tag or anything else, or a branch below it: then no new branch can have it (ADR-0050). */
+	async nameTaken(project: string, name: string): Promise<boolean> {
+		const found = await this.#run(project, ["rev-parse", "--verify", "--quiet", plain(name)], { ok: [0, 1] });
+		return found.code === 0 || (await this.#run(project, ["for-each-ref", "--count=1", "--format=%(refname)", `refs/heads/${plain(name)}`])).stdout !== "";
+	}
+
+	/** Makes a feature's deleted folder again at its place, on its own branch (ADR-0050). git gives it the git directory it had: any other isn't the recorded one, so nothing is kept. */
+	async remakeWorktree(project: string, tree: BuildTree & { branch: string }): Promise<void> {
+		await this.#run(project, ["worktree", "prune"]);
+		await this.#run(project, ["worktree", "add", "--", tree.worktree, plain(tree.branch)]);
+		if (await this.gitDirOf(project, tree.worktree) === tree.gitDir) return;
+		await this.removeWorktree(project, tree.worktree);
+		throw new GitError(`git: ${tree.worktree} can't be made again as it was`, null, "");
+	}
+
+	/**
+	 * Puts every uncommitted change in a feature's folder aside in git's stash, new files too, and names them (ADR-0050):
+	 * only Lokkit changes that folder, and it deletes nothing it didn't write. Agent settings files stay as they are. A
+	 * merge nobody committed is forgotten and its files are in the stash as they were.
+	 */
+	async putAside(tree: BuildTree, message: string): Promise<string[]> {
+		const own = async () => (await this.status(tree)).filter((entry) => !entry.agentSettings).map((entry) => entry.path);
+		const files = await own();
+		const listed = files.map(literal).join("\0");
+		const merging = await this.mergeHead(tree) !== null;
+		if (files.length) {
+			// git stashes no file that still counts as conflicted: staging it says it doesn't, and changes no file.
+			if ((await this.#unmerged(tree)).length) await this.#run(tree, ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], { stdin: listed });
+			if (merging) await this.#run(tree, ["merge", "--quit"]);
+			await this.#run(tree, ["stash", "push", "--quiet", "--include-untracked", "-m", message, "--pathspec-from-file=-", "--pathspec-file-nul"], { stdin: listed });
+			const left = await own();
+			if (left.length) throw new GitError(`git: ${left.join(", ")} couldn't be put aside`, null, "");
+		} else if (merging) await this.#run(tree, ["merge", "--quit"]);
+		return files;
 	}
 
 	/** A new worktree's git directory, which must sit in the project's own `worktrees` folder. */
@@ -489,16 +525,16 @@ export class Git {
 		return { commit: await this.head(tree), left };
 	}
 
-	/** Commits only `paths` in the project's main checkout, or returns null when none of them changed. */
-	async commitPaths(project: string, paths: readonly string[], message: string): Promise<string | null> {
+	/** Commits only `paths` in a checkout Lokkit merges into, or returns null when none of them changed. */
+	async commitPaths(where: Where, paths: readonly string[], message: string): Promise<string | null> {
 		if (!paths.length) return null;
 		// Only the paths that changed: `git add` fails on one that is ignored or was never there.
-		const changed = await this.#statusEntries(project, ["--untracked-files=all", "--", ...paths.map(literal)]);
+		const changed = await this.#statusEntries(where, ["--untracked-files=all", "--", ...paths.map(literal)]);
 		if (!changed.length) return null;
 		const specs = changed.map((entry) => literal(entry.path));
-		await this.#run(project, ["add", "--", ...specs]);
-		await this.#run(project, ["commit", "--no-verify", "--no-gpg-sign", "--cleanup=whitespace", "--only", "-F", "-", "--", ...specs], { stdin: message });
-		return this.head(project);
+		await this.#run(where, ["add", "--", ...specs]);
+		await this.#run(where, ["commit", "--no-verify", "--no-gpg-sign", "--cleanup=whitespace", "--only", "-F", "-", "--", ...specs], { stdin: message });
+		return this.head(where);
 	}
 
 	/**
@@ -521,42 +557,42 @@ export class Git {
 		return sha === null ? null : { sha, branch: repo.branch, files: changed };
 	}
 
-	/** Moves `base` on to `branch` in the project's main checkout, only as a fast-forward: false, and nothing changed, when `base` has commits `branch` lacks. */
-	async fastForward(project: string, base: string, branch: string): Promise<string | false> {
-		const on = await this.branch(project);
-		if (on !== base) throw new GitError(`git: the project is on ${on ?? "no branch"}, not ${base}`, null, "");
+	/** Moves `base` on to `branch` in the checkout `where`, only as a fast-forward: false, and nothing changed, when `base` has commits `branch` lacks. */
+	async fastForward(where: Where, base: string, branch: string): Promise<string | false> {
+		const on = await this.branch(where);
+		if (on !== base) throw new GitError(`git: the ${typeof where === "string" ? "project" : "feature's folder"} is on ${on ?? "no branch"}, not ${base}`, null, "");
 		try {
 			// git itself decides, so a commit made just before can't turn this into a merge.
-			await this.#run(project, ["merge", "--no-verify", "--no-stat", "--ff-only", plain(branch)]);
+			await this.#run(where, ["merge", "--no-verify", "--no-stat", "--ff-only", plain(branch)]);
 		} catch (error) {
-			if (!await this.contains(project, branch, base)) return false;
+			if (!await this.contains(where, branch, base)) return false;
 			throw error;
 		}
-		return this.head(project);
+		return this.head(where);
 	}
 
 	/**
-	 * Merges `branch` into `base` in the project's main checkout: a fast-forward when `base` hasn't
+	 * Merges `branch` into `base` in the checkout `where`, the project's main one or a feature's folder: a fast-forward when `base` hasn't
 	 * moved, else a merge commit with `message`. A merge that would conflict changes nothing. The
 	 * caller has already checked that the checkout is clean.
 	 */
-	async merge(project: string, base: string, branch: string, message: string, regenerate?: Regenerate): Promise<MergeResult> {
-		const on = await this.branch(project);
-		if (on !== base) throw new GitError(`git: the project is on ${on ?? "no branch"}, not ${base}`, null, "");
-		const check = await this.mergeCheck(project, base, branch);
+	async merge(where: Where, base: string, branch: string, message: string, regenerate?: Regenerate): Promise<MergeResult> {
+		const on = await this.branch(where);
+		if (on !== base) throw new GitError(`git: the ${typeof where === "string" ? "project" : "feature's folder"} is on ${on ?? "no branch"}, not ${base}`, null, "");
+		const check = await this.mergeCheck(where, base, branch);
 		if (check.kind === "conflict") {
 			if (!regenerate || check.files.length !== 1 || check.files[0] !== regenerate.file) return check;
-			return this.#mergeRegenerating(project, branch, message, regenerate);
+			return this.#mergeRegenerating(where, branch, message, regenerate);
 		}
 		const how = check.kind === "ff" ? ["--ff-only"] : ["--no-ff", "--no-edit", "--no-gpg-sign", "--cleanup=whitespace", "-m", message];
 		try {
-			await this.#run(project, ["merge", "--no-verify", "--no-stat", ...how, plain(branch)]);
+			await this.#run(where, ["merge", "--no-verify", "--no-stat", ...how, plain(branch)]);
 		} catch (error) {
 			// Only a merge that started can be aborted; a refused one left nothing behind.
-			await this.#run(project, ["merge", "--abort"], { ok: [0, 128] });
+			await this.#run(where, ["merge", "--abort"], { ok: [0, 128] });
 			throw error;
 		}
-		return { kind: check.kind, commit: await this.head(project) };
+		return { kind: check.kind, commit: await this.head(where) };
 	}
 
 	/**
@@ -565,34 +601,34 @@ export class Git {
 	 * failure aborts the merge, leaving HEAD, the index and the files as they were: the caller has
 	 * checked that the checkout is clean, and the rebuild writes only the conflicted file.
 	 */
-	async #mergeRegenerating(project: string, branch: string, message: string, { file, rebuild }: Regenerate): Promise<MergeResult> {
+	async #mergeRegenerating(where: Where, branch: string, message: string, { file, rebuild }: Regenerate): Promise<MergeResult> {
 		try {
 			// Exit 1: git stopped at the conflict, as expected.
-			await this.#run(project, ["merge", "--no-verify", "--no-stat", "--no-ff", "--no-commit", plain(branch)], { ok: [0, 1] });
-			const conflicted = await this.#unmerged(project);
+			await this.#run(where, ["merge", "--no-verify", "--no-stat", "--no-ff", "--no-commit", plain(branch)], { ok: [0, 1] });
+			const conflicted = await this.#unmerged(where);
 			if (conflicted.length !== 1 || conflicted[0] !== file) {
 				throw new GitError(`git: the merge conflicted in ${conflicted.join(", ") || "no file"}, not only ${file}`, null, "");
 			}
 			await rebuild();
-			await this.#run(project, ["add", "--", literal(file)]);
-			const left = await this.#unmerged(project);
+			await this.#run(where, ["add", "--", literal(file)]);
+			const left = await this.#unmerged(where);
 			if (left.length) throw new GitError(`git: ${left.join(", ")} still conflicted`, null, "");
-			await this.#run(project, ["commit", "--no-verify", "--no-gpg-sign", "--cleanup=whitespace", "-F", "-"], { stdin: message });
+			await this.#run(where, ["commit", "--no-verify", "--no-gpg-sign", "--cleanup=whitespace", "-F", "-"], { stdin: message });
 		} catch (error) {
-			await this.#run(project, ["merge", "--abort"], { ok: [0, 128] });
+			await this.#run(where, ["merge", "--abort"], { ok: [0, 128] });
 			throw error;
 		}
-		return { kind: "merge", commit: await this.head(project), regenerated: true };
+		return { kind: "merge", commit: await this.head(where), regenerated: true };
 	}
 
 	/** Removes a Build's worktree, changes and all. The caller has checked that `path` is Lokkit's own. */
-	async removeWorktree(project: string, path: string): Promise<void> {
+	async removeWorktree(where: Where, path: string): Promise<void> {
 		if (!isAbsolute(path)) throw new GitError("git: a worktree path must be absolute", null, "");
 		const gone = await access(path).then(() => false, () => true);
 		// A folder already deleted by hand: forget git's record of it.
-		if (gone) return void await this.#run(project, ["worktree", "prune"]);
+		if (gone) return void await this.#run(where, ["worktree", "prune"]);
 		try {
-			await this.#run(project, ["worktree", "remove", "--force", "--", path]);
+			await this.#run(where, ["worktree", "remove", "--force", "--", path]);
 		} catch (error) {
 			// git checks the worktree's `.git` file before it deletes anything, so a rewritten one stops here.
 			// ponytail: no repair. `git worktree repair` writes through a `.git` that is a link, to a file
@@ -605,9 +641,9 @@ export class Git {
 		}
 	}
 
-	/** Deletes a branch. Without `force`, git refuses one that isn't merged. */
-	async deleteBranch(project: string, branch: string, force = false): Promise<void> {
-		await this.#run(project, ["branch", force ? "-D" : "-d", "--", plain(branch)]);
+	/** Deletes a branch. Without `force`, git refuses one that isn't merged into the branch checked out in `where`, or its upstream. */
+	async deleteBranch(where: Where, branch: string, force = false): Promise<void> {
+		await this.#run(where, ["branch", force ? "-D" : "-d", "--", plain(branch)]);
 	}
 
 	// --- one way in --------------------------------------------------------------------------------

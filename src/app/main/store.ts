@@ -2493,6 +2493,10 @@ export function featureOf(state: ProjectState, planId: string): FeatureGroup | u
 	return planner === undefined ? undefined : (state.groups ?? []).filter(notInMain).find((g) => g.pieces.some((p) => p.planner === planner));
 }
 
+/** The branch an order of this group starts its Build from and merges it into: the feature's, for a plan or a Build of one, else the project's (ADR-0050). */
+export const intoBranch = (state: ProjectState, group: GroupRecord, order: Work): string =>
+	state.builds.find((b) => b.id === order.buildId)?.baseBranch ?? (order.plan === undefined ? undefined : featureOf(state, order.plan)?.feature.branch) ?? (notInMain(group) ? group.feature.branch : group.baseBranch);
+
 /** Two pieces are the same work. One with a Build is only that Build: its planner may plan other work. */
 const samePiece = (state: ProjectState, a: Work, b: Work): boolean =>
 	a.buildId === undefined && b.buildId === undefined ? sameWork(state, a, b) : a.plan !== undefined && a.plan === b.plan;

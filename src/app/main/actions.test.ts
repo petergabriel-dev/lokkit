@@ -53,7 +53,7 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 	const notices: { id: string; text: string; agent?: true }[] = [];
 	const failed: { id: string; command: string; output: string }[] = [];
 	const pushed: string[] = [];
-	const orders = new Orders({ store, sessions: { orderMessage: () => state.order, markOrder: () => void (state.order = "This message already gave an order."), live: () => false, postNotice: (id, text) => void notices.push({ id, text }), liveSessions: () => [], orderWake: () => false, workWake: () => false }, push: (p) => void pushed.push(p) });
+	const orders = new Orders({ store, sessions: { orderMessage: () => state.order, markOrder: () => void (state.order = "This message already gave an order."), live: () => state.live, postNotice: (id, text) => void notices.push({ id, text }), liveSessions: () => [], orderWake: () => false, workWake: () => false }, push: (p) => void pushed.push(p), folder: (p, branch) => real.folder(p, branch) });
 
 	// Every call that matters, in order.
 	const log: string[] = [];
@@ -92,6 +92,8 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 	const state = {
 		/** The user message an order would come from. */
 		order: "not here" as OrderMessage | string,
+		/** Whether the ordering conversation is live. */
+		live: false,
 		/** The Electron process refuses to encrypt. */
 		noKeys: false,
 		/** What Sessions says is wrong with this project's servers, and the names it was told changed. */
@@ -514,7 +516,7 @@ test("merge, discard and setup-command confirmations say what will happen, and a
 	};
 	state.answers.push(true);
 	const moved = await actions.merge(7, project, { buildId: build.id, head });
-	assert.match(shown.at(-1)!.detail, /^2 commits\. The base branch has moved: Lokkit will make a merge commit\./);
+	assert.match(shown.at(-1)!.detail, /^2 commits\. main has moved: Lokkit will make a merge commit\./);
 	assert.ok(!moved.ok && count("builds.merge") === 1 && store.snapshot(project).builds[0]!.status === "active", JSON.stringify(moved));
 	assert.equal((await raw(project, "log", "-1", "--format=%s", "main")), "moved");
 
@@ -2102,4 +2104,66 @@ test("several: a piece's planner starts with the project's planner default, else
 	store.cancelGroup(project, id);
 	assert.throws(() => two![2](planner), /already ended/);
 	assert.equal(await actions.startPiece(project, "g-000000000000", 1), "That piece is no longer in the order.");
+});
+
+test("a piece of a large feature: the user's own Approve Build and Merge, and an ordered one, go to the feature's branch without the checkout", async (t) => {
+	const fx = await fixture(t);
+	const { project, store, real, actions, state, raw, shown, orders, notices, count, pushed } = fx;
+	fx.listen();
+	state.live = true;
+	const made = await real.makeFeature(project, "trip-planner");
+	assert.ok(made.ok, JSON.stringify(made));
+	const { id, baseBranch, feature } = made.made;
+	store.takeGroup(project, { id, baseBranch, conversation: H, said: "build it", build: true, merge: true, feature: { title: "trip planner", ...feature }, pieces: [1, 2].map((n) => ({ title: `Piece ${n}`, line: "x" })) });
+	await raw(project, "checkout", "-q", "-b", "elsewhere");
+	writeFileSync(join(project, "tracked.txt"), "being edited\n");
+	const main = await raw(project, "rev-parse", "main");
+	// A conversation works in the project folder all the while.
+	state.claimed = true;
+	const planned = (n: number) => {
+		const planner = `44444444-4444-4444-8444-44444444447${n}`;
+		store.startPiece(project, id, n, { id: planner, cli: "codex", mode: "plan", startedBy: H, createdAt: "2026-12-29T00:00:00.000Z", lastActiveAt: "x" });
+		return store.savePlan(project, planner, plan().replaceAll("task", `piece ${n} task`)).plan.id;
+	};
+
+	const build = await fx.start(planned(1));
+	assert.match(shown.at(-1)!.detail, /Base branch: trip-planner/);
+	assert.doesNotMatch(shown.at(-1)!.detail, /uncommitted/);
+	const head = await fx.finish(build.id);
+	writeFileSync(join(feature.worktree, "tracked.txt"), "someone's\n");
+	state.answers.push(true);
+	const merged = await actions.merge(7, project, { buildId: build.id, head });
+	assert.ok(merged.ok, JSON.stringify(merged));
+	assert.match(shown.at(-1)!.message, /into trip-planner\?$/);
+	assert.deepEqual([count("sessions.waitForCheckout"), await raw(project, "rev-parse", "trip-planner"), await raw(project, "rev-parse", "main")], [0, head, main]);
+	assert.ok(notices.some((n) => n.id === H && n.text === "Files changed in the folder of “Trip planner”, which only Lokkit changes: tracked.txt. Lokkit put them aside with git stash."), JSON.stringify(notices));
+
+	// Ordered: a foreign commit makes it wait as an unready folder does, and it goes on once the branch is back.
+	const second = planned(2);
+	await raw(feature.worktree, "commit", "-q", "--allow-empty", "-m", "someone's");
+	await actions.approveOrdered(9, project, H, second);
+	assert.equal(count("builds.start"), 1);
+	const said = () => {
+		const now = store.snapshot(project);
+		return /trip-planner has commits that Lokkit didn't make\. Lokkit goes on once it is back at/.test(JSON.stringify(orders.groups(project, now, orders.views(project, now))));
+	};
+	assert.equal(said(), true);
+	assert.equal(store.snapshot(project).groups![0]!.state, "open");
+	const looks = pushed.length;
+	await raw(feature.worktree, "commit", "-q", "--allow-empty", "-m", "and more");
+	orders.recheck(project);
+	await new Promise((r) => setTimeout(r, 300));
+	assert.deepEqual([said(), pushed.length], [true, looks], "Try again finds the same");
+	await raw(feature.worktree, "reset", "-q", "--hard", head);
+	orders.recheck(project);
+	await until(() => !said(), "Try again finds the branch where Lokkit left it");
+	const started = await actions.approveOrdered(9, project, H, second);
+	assert.ok(started.ok, JSON.stringify(started));
+	await until(() => store.snapshot(project).builds.length === 2, "the second piece's Build");
+	const next = store.snapshot(project).builds.at(-1)!;
+	assert.deepEqual([next.baseBranch, next.baseSha], ["trip-planner", head]);
+	const done = await fx.finish(next.id);
+	assert.equal((await actions.mergeOrdered(9, project, H, second, { checked: done, tests: "passed", note: "" })).ok, true);
+	await until(() => store.snapshot(project).builds.at(-1)!.status === "merged", "the ordered merge");
+	assert.deepEqual([count("sessions.waitForCheckout"), await raw(project, "rev-parse", "trip-planner"), await raw(project, "rev-parse", "main"), await raw(project, "symbolic-ref", "--short", "HEAD")], [0, done, main, "elsewhere"]);
 });

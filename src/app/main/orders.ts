@@ -13,7 +13,7 @@ import { currentDraft, goesOn, groupViews, nextPieces, pieceKey } from "./groups
 import { finishedBuild, fixKey, givenAhead, line, type Place } from "./line.ts";
 import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, buildCap, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PIECE_STUCK_NOTICE, seen, type GroupView, type OrderPhase, type OrderView } from "./policy.ts";
 import type { OrderMessage, WorkKey } from "./sessions.ts";
-import { buildViews, conversationOf, IN_GROUP, isHeld, lastRecorded, openPieces, pieceOf, StoreError, titlesOf, workEvents, workInGroup, type BuildRecord, type GroupInput, type GroupRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type WorkEvent } from "./store.ts";
+import { buildViews, conversationOf, IN_GROUP, intoBranch, isHeld, lastRecorded, openPieces, pieceOf, StoreError, titlesOf, workEvents, workInGroup, type BuildRecord, type GroupInput, type GroupRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type WorkEvent } from "./store.ts";
 
 /**
  * The parts of Sessions an order needs: the message it comes from, whether a planner runs, Lokkit's notice, the
@@ -118,6 +118,12 @@ const DIDNT_DECIDE = "didn't decide about this piece.";
 
 /** Instead, when its test command failed: the row with the end of the output is right above. */
 export const testsFailedNotice = (title: string) => `The tests failed, so “${title}” wasn't merged.`;
+
+/** A feature's title as a sentence starts with it: it's written as one would after "the". */
+export const featureTitle = (title: string) => title.charAt(0).toUpperCase() + title.slice(1);
+/** Files in a feature's folder that Lokkit didn't write (ADR-0050). */
+export const asideNotice = (title: string, files: readonly string[]) =>
+	`Files changed in the folder of “${featureTitle(title)}”, which only Lokkit changes: ${files[0]}${files.length > 1 ? ` and ${files.length - 1} more` : ""}. Lokkit put them aside with git stash.`;
 
 export const startedNotice = (title: string) => `Build of “${title}” started on your order.`;
 export const pieceMergedNotice = (title: string, branch: string, sha: string) => `Merged “${title}” into ${branch} as ${sha.slice(0, 7)}.`;
@@ -606,9 +612,10 @@ export class Orders {
 	}
 
 	#unready(project: string, order: OrderRecord, why: FolderTrouble): void {
-		const group = this.#o.store.snapshot(project).groups?.find((g) => g.id === order.group);
+		const state = this.#o.store.snapshot(project);
+		const group = state.groups?.find((g) => g.id === order.group);
 		if (group?.state !== "open" || !this.#o.sessions.live(group.conversation)) return;
-		this.#folders.set(group.id, { project, conversation: group.conversation, branch: group.baseBranch, why, reading: false, stale: false });
+		this.#folders.set(group.id, { project, conversation: group.conversation, branch: intoBranch(state, group, order), why, reading: false, stale: false });
 		this.#o.push?.(project);
 	}
 
