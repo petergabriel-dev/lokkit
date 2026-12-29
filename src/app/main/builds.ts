@@ -92,6 +92,8 @@ export interface BuildChoice {
 	cli?: Cli;
 	model?: string;
 	effort?: string;
+	/** ADR-0049: the branch a piece's Build must start from. With it, a refusal that only has to wait says so (StartWait). */
+	branch?: string;
 }
 
 export type SetupResult = NonNullable<BuildRecord["setup"]>;
@@ -160,7 +162,28 @@ export const GENERATED_INDEX = `${DECISIONS}/${DECISIONS_INDEX}`;
 /** M10c: the merge refused for uncommitted changes in the checkout; the review lists the open commit offers under it. */
 export const UNCOMMITTED_REFUSAL = "Merge refused. Nothing was changed. The checkout has changes that aren't committed. Commit them here or in each conversation, or with git, then merge again.";
 
-export type MergeState = { kind: "ff" | "merge"; regenerate: boolean; duplicateAdrs: string[] } | { refused: string; files?: string[]; uncommitted?: true; moved?: true };
+export type MergeState = { kind: "ff" | "merge"; regenerate: boolean; duplicateAdrs: string[] } | { refused: string; files?: string[]; uncommitted?: true; moved?: true; folder?: FolderTrouble };
+
+/**
+ * ADR-0049: the project folder isn't ready, which says nothing about a piece's code: its order waits instead of stopping.
+ * In the group card's words. `branch`: it's on another branch, so no Build starts from it either.
+ */
+export interface FolderTrouble {
+	reason: string;
+	branch?: true;
+}
+/** Why a piece's Build can't start yet: every place for a Build is taken, or the project folder isn't ready. */
+export interface StartWait {
+	full?: true;
+	folder?: FolderTrouble;
+}
+class NotYet extends Error {
+	readonly wait: StartWait;
+	constructor(message: string, wait: StartWait) {
+		super(message);
+		this.wait = wait;
+	}
+}
 
 /** What the user reviews before merging: the Build's branch as it is now. */
 export interface BuildReview {
@@ -240,11 +263,11 @@ export class Builds {
 	}
 
 	/** Whether `planId` can be built now, and what the user is about to approve. */
-	async preflight(project: string, planId: string, choice: BuildChoice = {}): Promise<StoreResult<{ preflight: StartPreflight }>> {
+	async preflight(project: string, planId: string, choice: BuildChoice = {}): Promise<StoreResult<{ preflight: StartPreflight }> & StartWait> {
 		try {
 			return { ok: true, preflight: await this.#preflight(project, planId, undefined, choice) };
 		} catch (error) {
-			return refusal(error);
+			return { ...refusal(error), ...(error instanceof NotYet ? error.wait : {}) };
 		}
 	}
 
@@ -253,7 +276,7 @@ export class Builds {
 	 * the setup command if the project has one, then the Build's record. `buildId` is the id the
 	 * confirmation showed. A failure before the record is written removes the worktree and branch.
 	 */
-	async start(project: string, planId: string, buildId?: string, choice: BuildChoice = {}): Promise<StoreResult<{ build: BuildRecord; thread: ThreadRecord }>> {
+	async start(project: string, planId: string, buildId?: string, choice: BuildChoice = {}): Promise<StoreResult<{ build: BuildRecord; thread: ThreadRecord }> & StartWait> {
 		const { store, git } = this.#o;
 		let made: { path: string; branch: string } | undefined;
 		let reserved = false;
@@ -264,7 +287,7 @@ export class Builds {
 			if (await access(pre.worktree).then(() => true, () => false)) throw new Error(`Lokkit can't start this Build: ${pre.worktree} already exists.`);
 			// The cap again, since the confirmation was shown: checked and held with no await between, so
 			// two starts can't both take the last place. Held until this call records its Build or fails.
-			this.#capCheck(project);
+			this.#capCheck(project, choice.branch !== undefined);
 			this.#starting.set(project, (this.#starting.get(project) ?? 0) + 1);
 			reserved = true;
 			// Set before git runs: a failed `worktree add` can leave part of what it was making.
@@ -287,16 +310,42 @@ export class Builds {
 				await git.removeWorktree(project, made.path).catch(() => {});
 				await git.deleteBranch(project, made.branch, true).catch(() => {});
 			}
-			return refusal(error);
+			return { ...refusal(error), ...(error instanceof NotYet ? error.wait : {}) };
 		} finally {
 			if (reserved) this.#starting.set(project, this.#starting.get(project)! - 1);
 		}
 	}
 
 	/** Refuses while MAX_OPEN_BUILDS of the project's Builds are open, counting starts under way. One pass over the store, no git. */
-	#capCheck(project: string): void {
-		const cap = buildCap(this.#o.store.snapshot(project).builds, this.#starting.get(project) ?? 0);
-		if (cap) throw new Error(cap);
+	#capCheck(project: string, waits: boolean): void {
+		const cap = this.#cap(project);
+		if (cap) throw waits ? new NotYet(cap, { full: true }) : new Error(cap);
+	}
+
+	#cap(project: string): string | undefined {
+		return buildCap(this.#o.store.snapshot(project).builds, this.#starting.get(project) ?? 0);
+	}
+
+	/** Whether a Build of this project can't start now for want of a place. */
+	full(project: string): boolean {
+		return this.#cap(project) !== undefined;
+	}
+
+	/** Why the project folder isn't ready for a merge into `branch`, if it isn't. One `git status`; nothing changes. */
+	async folder(project: string, branch: string): Promise<FolderTrouble | undefined> {
+		return (await this.#folder(project, branch))?.folder;
+	}
+
+	async #folder(project: string, branch: string): Promise<{ refused: string; files?: string[]; uncommitted?: true; folder: FolderTrouble } | undefined> {
+		const repo = await this.#o.git.repoState(project);
+		if (!repo.ok) {
+			const refused = "The project folder is no longer a git repository's top folder.";
+			return { refused, folder: { reason: refused, branch: true } };
+		}
+		if (repo.branch !== branch) return { refused: `${onBranch(repo.branch, branch)} Check out ${branch}, then merge.`, folder: { reason: `${onBranch(repo.branch, branch)} Check out ${branch}, then try again.`, branch: true } };
+		// M8b: a Code conversation edits the checkout and never commits, so its changes stop a merge here.
+		if (repo.changes.length) return { refused: UNCOMMITTED_REFUSAL, files: repo.changes, uncommitted: true, folder: { reason: "The project folder has changes that aren't committed. Commit them, then try again." } };
+		return undefined;
 	}
 
 	/**
@@ -394,11 +443,11 @@ export class Builds {
 	 * Whether the Build the user reviewed can be merged now, and what the Merge confirmation shows. Changes nothing.
 	 * `forward`: only as a fast-forward, for an order given ahead (ADR-0048); `moved` says that the base branch has moved.
 	 */
-	mergePreflight(project: string, buildId: string, reviewedHead: string, forward = false): Promise<StoreResult<{ preflight: MergePreflight }> & { files?: string[]; uncommitted?: true; moved?: true }> {
+	mergePreflight(project: string, buildId: string, reviewedHead: string, forward = false): Promise<StoreResult<{ preflight: MergePreflight }> & { files?: string[]; uncommitted?: true; moved?: true; folder?: FolderTrouble }> {
 		return this.#serial(project, buildId, async () => {
 			try {
 				const { tracker, tree, state } = await this.#mergeable(project, buildId, reviewedHead, forward);
-				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}), ...(state.uncommitted ? { uncommitted: true as const } : {}), ...(state.moved ? { moved: true as const } : {}) };
+				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}), ...(state.uncommitted ? { uncommitted: true as const } : {}), ...(state.moved ? { moved: true as const } : {}), ...(forward && state.folder ? { folder: state.folder } : {}) };
 				const commits = (await this.#o.git.commits(tree, tracker.build.baseSha)).length;
 				return {
 					ok: true,
@@ -417,13 +466,13 @@ export class Builds {
 	 * worktree and branch are removed. `warnings` lists any of those last steps that didn't finish;
 	 * the merge stands. `forward`: as in mergePreflight, and git checks it once more as it merges.
 	 */
-	merge(project: string, buildId: string, reviewedHead: string, forward = false): Promise<StoreResult<{ build: BuildRecord; kind: "ff" | "merge"; commit: string; warnings: string[] }> & { files?: string[]; uncommitted?: true; moved?: true }> {
+	merge(project: string, buildId: string, reviewedHead: string, forward = false): Promise<StoreResult<{ build: BuildRecord; kind: "ff" | "merge"; commit: string; warnings: string[] }> & { files?: string[]; uncommitted?: true; moved?: true; folder?: FolderTrouble }> {
 		return this.#serial(project, buildId, async () => {
 			const { store, git } = this.#o;
 			await this.#endTests(project, buildId);
 			try {
 				const { tracker, tree, state } = await this.#mergeable(project, buildId, reviewedHead, forward);
-				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}), ...(state.uncommitted ? { uncommitted: true as const } : {}), ...(state.moved ? { moved: true as const } : {}) };
+				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}), ...(state.uncommitted ? { uncommitted: true as const } : {}), ...(state.moved ? { moved: true as const } : {}), ...(forward && state.folder ? { folder: state.folder } : {}) };
 				const { build, plan } = tracker;
 				const title = line(plan.title, 200) || plan.id;
 				// Only the decisions index is ever rebuilt; any other conflict refuses (ADR-0009).
@@ -677,11 +726,8 @@ export class Builds {
 		if (reviewedHead !== undefined && reviewedHead !== head) return { refused: "The Build changed after you reviewed it. Review it again, then merge." };
 		const uncommitted = await this.#uncommitted(tree);
 		if (uncommitted.length) return { refused: "The Build's worktree has changes that aren't committed. Ask the agent to finish them (Request changes), or discard the Build.", files: uncommitted };
-		const repo = await git.repoState(project);
-		if (!repo.ok) return { refused: "The project folder is no longer a git repository's top folder." };
-		if (repo.branch !== build.baseBranch) return { refused: `The project is on ${repo.branch ?? "no branch"}, not ${build.baseBranch}. Check out ${build.baseBranch}, then merge.` };
-		// M8b: a Code conversation edits the checkout and never commits, so its changes stop a merge here.
-		if (repo.changes.length) return { refused: UNCOMMITTED_REFUSAL, files: repo.changes, uncommitted: true };
+		const unready = await this.#folder(project, build.baseBranch);
+		if (unready) return unready;
 		const check = await git.mergeCheck(project, build.baseBranch, build.branch);
 		if (forward && check.kind !== "ff") return { refused: movedText(build.baseBranch), moved: true };
 		const indexOnly = check.kind === "conflict" && check.files.length === 1 && check.files[0] === GENERATED_INDEX;
@@ -1007,7 +1053,7 @@ export class Builds {
 		if (plan.taskCount < 1) throw new Error(`Plan ${plan.id} has no tasks, so there's nothing to build.`);
 		const cli = choice.cli ?? plan.buildRequest?.cli ?? state.threads.find((t) => t.id === plan.thread)?.cli;
 		if (!cli) throw new Error(`Lokkit doesn't know which agent should build plan ${plan.id}. Ask the planner to request the Build.`);
-		this.#capCheck(project);
+		this.#capCheck(project, choice.branch !== undefined);
 		const model = chosenModel(store.models()[cli]?.list, cli, choice);
 
 		const repo = await git.repoState(project);
@@ -1015,6 +1061,10 @@ export class Builds {
 			throw new Error(repo.reason === "not-a-repo"
 				? "This project isn't a git repository. A Build needs one: run `git init` and make a first commit."
 				: "This project folder is inside a git repository, not at its top. Open the repository's top folder to build.");
+		}
+		if (choice.branch !== undefined && repo.branch !== choice.branch) {
+			const reason = `${onBranch(repo.branch, choice.branch)} Check out ${choice.branch}, then try again.`;
+			throw new NotYet(reason, { folder: { reason, branch: true } });
 		}
 		if (repo.head === null) throw new Error("This repository has no commit yet. Make a first commit, then approve the Build.");
 		if (repo.branch === null) throw new Error("The project isn't on a branch (detached HEAD). Check out the branch the Build should merge into.");
@@ -1129,6 +1179,7 @@ function names(tasks: readonly PlanTask[]): TaskNames {
 	return { count: tasks.length, titles: tasks.slice(0, MAX_PREFLIGHT_NAMES).map((task) => task.title) };
 }
 
+const onBranch = (now: string | null, needed: string) => `The project is on ${now ?? "no branch"}, not ${needed}.`;
 const movedText = (base: string) => `${base} has moved since this Build was brought up to date with it.`;
 
 function conflictText(base: string): string {

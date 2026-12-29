@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { AMBIGUOUS, CANCELED_NOTICE, GROUP_CANCELED_NOTICE, groupNotice, leftOutNotice, mergedNotice, NOT_OWN, Orders, startedNotice, stoppedNotice, takenNotice, UNDECIDED, workNotice, type Advanced, type SeveralInput } from "./orders.ts";
 import type { OrderMessage, WorkKey } from "./sessions.ts";
-import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY } from "./policy.ts";
+import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED } from "./policy.ts";
 import { IN_GROUP, projectKey, Store, type PlanRecord, type ThreadRecord } from "./store.ts";
 
 const H = "33333333-3333-4333-8333-333333333333";
@@ -1295,4 +1295,96 @@ test("pieces: one that can't start or be held isn't tried again and again", asyn
 	assert.ok(orders.several(H, { ...three, pieces: ["A", "B"].map(fresh) }, 1, "main").ok);
 	for (let i = 0; i < 5; i++) await settle();
 	assert.equal(begun.length, 2);
+});
+
+/** One order of H's for these plans and Builds, to the end. */
+const all = (f: ReturnType<typeof fixture>, pieces: readonly { title: string; plan?: string; buildId?: string }[]) =>
+	f.store.takeGroup(f.project, { conversation: H, said: "all", build: true, merge: true, baseBranch: "main", pieces: pieces.map((p) => ({ line, ...p })) });
+
+test("pieces: one question at a time, in its own words; undecided once it's asked again, twice the piece is held, and the next is asked about", async (t) => {
+	const f = fixture(t);
+	const { project, store, orders, live, wakes, draft, notified } = f;
+	const [one, two] = [draft(P1, "Add search"), draft(P2, "Fix login")];
+	store.renameThread(project, H, "Talk");
+	live.add(H);
+	f.status.set(H, "working");
+	const id = all(f, [{ title: "Search", plan: one.id }, { title: "Login", plan: two.id }]).id;
+	const ends = () => {
+		f.status.set(H, "idle");
+		orders.idle(project, H, "home");
+	};
+	ends();
+	assert.deepEqual(wakes, [{ id: H, message: PIECE_PLAN_READY, notice: ORDER_PLAN_NOTICE }]);
+	ends();
+	assert.equal(wakes.length, 2, "once more");
+	const piece = (n: number) => store.snapshot(project).groups![0]!.pieces[n - 1]!;
+	assert.deepEqual([piece(1).hold, notified], [undefined, []]);
+	ends();
+	assert.equal(piece(1).hold!.reason, "Talk didn't decide about this piece.");
+	assert.deepEqual([wakes.length, notified], [3, [[project, "Search", "needsUser"]]], "then the next");
+	// Answered: it's due again, after the other's turn, and both strikes start over.
+	store.answerPiece(project, id, 1, "Build it");
+	assert.equal(wakes.length, 3);
+	store.holdPiece(project, id, 2, { reason: "Which one?" });
+	ends();
+	ends();
+	assert.deepEqual([wakes.length, piece(1).hold!.answer], [5, "Build it"]);
+	ends();
+	assert.equal(piece(1).hold!.answer, undefined, "held again");
+	assert.equal(store.snapshot(project).orders!.every((o) => o.state === "open"), true);
+	await pass();
+	assert.deepEqual(f.told, [], "neither plan is told as finished");
+});
+
+test("pieces: a finished Build gets the message that says who runs the tests; a closed conversation is notified once for the whole group, opening it goes on, and quitting asks nobody", async (t) => {
+	const f = fixture(t);
+	const { project, store, orders, live, wakes, draft, build, notified } = f;
+	const [one, two] = [draft(P1, "Add search"), draft(P2, "Fix login")];
+	const [first, second] = [build(one, "b-000000000001"), build(two, "b-000000000002")];
+	const pieces = [{ title: "Search", plan: one.id, buildId: first.id }, { title: "Login", plan: two.id, buildId: second.id }];
+	const group = all(f, pieces);
+	assert.deepEqual(notified, [[project, "Search", "orderWaits"]], "closed: once for the group");
+	store.renameThread(project, G, "Other");
+	const open = () => {
+		live.add(H);
+		f.status.set(H, "idle");
+		orders.idle(project, H, "home");
+	};
+	open();
+	assert.deepEqual(wakes, [{ id: H, message: PIECE_READY, notice: ORDER_BUILD_NOTICE }]);
+	// Closed in the middle of its turn, as an exit: forgotten, and asked again in the same run.
+	store.setTestCommand(project, "npm test");
+	live.clear();
+	orders.exited(H);
+	assert.equal(notified.length, 2);
+	open();
+	assert.deepEqual(wakes.slice(1).map((w) => w.message), [PIECE_READY_TESTED]);
+	store.cancelGroup(project, group.id);
+	live.clear();
+	orders.exited(H);
+	assert.equal(notified.length, 2, "canceled: nothing waits");
+	all(f, pieces);
+	orders.quit();
+	open();
+	assert.equal(wakes.length, 2);
+});
+
+test("told: a piece's saved plan and finished Build are its order's to say, also while it is held; its Build's question, a plan of its own order done, and what an order left are told as today", async (t) => {
+	const f = fixture(t);
+	const { project, store, orders, live, draft, build, told } = f;
+	const [one, two] = [draft(P1, "Add search"), draft(P2, "Fix login")];
+	const made = build(two, "b-000000000002");
+	const id = all(f, [{ title: "Search", plan: one.id }, { title: "Login", plan: two.id, buildId: made.id }]).id;
+	store.holdPiece(project, id, 1, { reason: "x" });
+	store.holdPiece(project, id, 2, { reason: "y" });
+	live.add(H);
+	orders.idle(project, H, "home");
+	await pass();
+	assert.deepEqual(told, []);
+	store.setNeedsUser(project, made.id, "Which colour?");
+	await pass();
+	assert.deepEqual(lines(f), [[H, "“Fix login” needs you."]]);
+	store.leaveOutPiece(project, id, 1);
+	await free(f);
+	assert.deepEqual(lines(f).slice(1), [[H, "“Add search” finished."]]);
 });

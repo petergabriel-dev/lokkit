@@ -87,6 +87,8 @@ export interface SessionEvents {
 	event(owner: number, id: string, event: ChatEvent): void;
 	/** The session's agent process ended on its own or was closed; its exit code when it had one. */
 	exit(owner: number, id: string, exitCode: number | null): void;
+	/** A conversation's session was closed, by the user or with its window, once its processes are gone. */
+	closed?(id: string): void;
 	/** Save this thread: at each of the user's messages, each turn's end, when Codex names its thread, and at exit. */
 	thread(owner: number, project: string, thread: ThreadInfo): void;
 	/** A Build session's process started (start or resume), and live() is already true for it (row 64). */
@@ -1660,6 +1662,13 @@ export class Sessions {
 			await done;
 		} finally {
 			if (this.#closing.get(id) === done) this.#closing.delete(id);
+		}
+		if (session.mode === "home") {
+			try {
+				this.#options.events.closed?.(id);
+			} catch (error) {
+				console.error(`lokkit: couldn't look at the orders: ${message(error)}`);
+			}
 		}
 		return true;
 	}

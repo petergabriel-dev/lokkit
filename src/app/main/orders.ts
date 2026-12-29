@@ -8,9 +8,10 @@
 // It also tells each conversation, once, that its work finished or got stuck (ADR-0047): after the orders, which say it
 // themselves for what they are due for.
 import { conversationName } from "../renderer/labels.ts";
-import { nextPieces, pieceKey } from "./groups.ts";
+import type { FolderTrouble } from "./builds.ts";
+import { goesOn, nextPieces, pieceKey } from "./groups.ts";
 import { finishedBuild, fixKey, givenAhead, line, type Place } from "./line.ts";
-import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, seen, type OrderPhase, type OrderView } from "./policy.ts";
+import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, buildCap, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, seen, type OrderPhase, type OrderView } from "./policy.ts";
 import type { OrderMessage, WorkKey } from "./sessions.ts";
 import { buildViews, conversationOf, IN_GROUP, lastRecorded, openPieces, pieceOf, StoreError, titlesOf, workEvents, workInGroup, type BuildRecord, type GroupInput, type GroupRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type WorkEvent } from "./store.ts";
 
@@ -33,8 +34,8 @@ export interface OrdersOptions {
 	store: Pick<Store, "snapshot" | "takeOrder" | "endOrder" | "takeGroup" | "leaveOutPiece" | "cancelGroup" | "holdPiece" | "hasConversation" | "tracker" | "markTold" | "recordStop" | "clearStop">;
 	sessions: OrderSessions;
 	now?: () => Date;
-	/** A notification: an order merged its Build, or an order stopped. Lokkit's words only, never the reason. */
-	notify?(project: string, title: string, kind: "orderMerged" | "orderStopped" | "orderWaits"): void;
+	/** A notification: an order merged its Build, or stopped, or a piece of one waits for the user. Lokkit's words only, never the reason. */
+	notify?(project: string, title: string, kind: "orderMerged" | "orderStopped" | "orderWaits" | "needsUser"): void;
 	/** An order's phase changed with nothing saved: the project's windows are sent the state again. */
 	push?(project: string): void;
 	/**
@@ -44,15 +45,19 @@ export interface OrdersOptions {
 	advance?(project: string, order: OrderRecord, step: LineStep, signal: AbortSignal): Promise<Advanced>;
 	/** Starts the planner of a piece that has a free place (ADR-0049): actions.ts. Answers why it couldn't, if it couldn't. */
 	startPiece?(project: string, group: string, piece: number): Promise<string | undefined>;
+	/** Whether every place for a Build is taken, starts under way too (builds.ts). Without it (tests), only by the recorded ones. */
+	full?(project: string): boolean;
+	/** Why the project folder isn't ready for a merge into `branch`, if it isn't (builds.ts): one `git status`. */
+	folder?(project: string, branch: string): Promise<FolderTrouble | undefined>;
 }
 
 export type LineStep = "update" | "fix";
 /**
  * `head`: the Build is up to date at that commit, so its conversation can check it. `again`: look at the line again.
  * `closed`: the conversation closed before the Build's agent could start. `wait`: Lokkit quits, or couldn't even save why
- * it stops, so nothing is tried again until something else changes.
+ * it stops, so nothing is tried again until something else changes. `folder`: the project folder isn't ready for this group.
  */
-export type Advanced = { head: string } | "again" | "closed" | "wait";
+export type Advanced = { head: string } | { folder: FolderTrouble } | "again" | "closed" | "wait";
 
 export type OrderWhat = "build" | "merge" | "build_and_merge";
 export const ORDER_WHATS: readonly OrderWhat[] = ["build", "merge", "build_and_merge"];
@@ -97,7 +102,11 @@ export const leftOutNotice = (title: string, others: boolean) => `“${title}”
 /** `reason` as the card shows it, in Lokkit's words or the agent's. */
 export const holdNotice = (title: string, reason: string) => `“${title}” can't go on: ${sentence(reason)}`;
 
+/** Instead, when its test command failed: the row with the end of the output is right above. */
+export const testsFailedNotice = (title: string) => `The tests failed, so “${title}” wasn't merged.`;
+
 export const startedNotice = (title: string) => `Build of “${title}” started on your order.`;
+export const pieceMergedNotice = (title: string, branch: string, sha: string) => `Merged “${title}” into ${branch} as ${sha.slice(0, 7)}.`;
 export const mergedNotice = (title: string, sha: string, said: string) => `Merged “${title}” as ${sha.slice(0, 7)} on your order: “${said}”`;
 
 /** In the Build's chat, as its agent gets a conflict or a correction (ADR-0048): `other` is the plan on the other side, or the branch. */
@@ -166,6 +175,14 @@ const ownOrder = (state: ProjectState, conversation: string, { plan, planner }: 
 		&& (plan !== undefined ? o.plan === plan || (o.plan === undefined && o.planner === savedBy(plan)) : o.planner === planner || savedBy(o.plan) === planner));
 };
 
+/** What the user knows an order's work by: its piece's title on the card, else its plan's. */
+export const nameOf = (state: ProjectState, order: OrderRecord): string =>
+	state.groups?.find((g) => g.id === order.group)?.pieces.find((p) => p.order === order.id)?.title ?? titleOf(state, order.plan ?? currentDraft(state, order.planner)?.id);
+
+/** A saved plan or a finished Build that is this piece's: its order says it, also while it waits for a place or the user. */
+const ofPiece = (state: ProjectState, order: OrderRecord, { kind, plan, build }: WorkEvent): boolean =>
+	kind === "ready" ? order.buildId === build : kind === "draft" && (order.plan ?? currentDraft(state, order.planner)?.id) === plan;
+
 const titleOf = (state: ProjectState, planId: string | undefined) => state.plans.find((p) => p.id === planId)?.title ?? "this plan";
 
 export class Orders {
@@ -196,7 +213,18 @@ export class Orders {
 	readonly #current = new Map<string, { head: string; fresh: boolean }>();
 	/** Conflicts and corrections whose agent was started since Lokkit opened (fixKey). */
 	readonly #started = new Set<string>();
-	/** Orders whose "waiting for you" notification was sent, while they wait: once each time one starts waiting. */
+	/** What each running conversation left undecided once (its due keys): it is asked about a piece once more, then the piece is held. */
+	readonly #undecided = new Map<string, Set<string>>();
+	/**
+	 * Groups the project folder isn't ready for, with why: their line and, on another branch, their Builds wait. `reading`:
+	 * it's being looked at again; `stale`: something changed since that began.
+	 */
+	readonly #folders = new Map<string, { project: string; conversation: string; branch: string; why: FolderTrouble; reading: boolean; stale: boolean }>();
+	/** Orders that went back to wait while an approve or merge was in flight, by project: looked at once that has landed. */
+	readonly #later = new Map<string, string>();
+	/** Lokkit is quitting: nothing is looked for any more. */
+	#quitting = false;
+	/** Orders (or groups) whose "waiting for you" notification was sent, while they wait: once each time one starts waiting. */
 	readonly #waiting = new Set<string>();
 	/** Pieces (pieceKey) whose planner is being started. */
 	readonly #starting = new Set<string>();
@@ -262,7 +290,7 @@ export class Orders {
 		taken.add(order.id);
 		this.#taken.set(sessionId, taken);
 		// The user already spoke of it: no summary of the same thing, should the order end without it.
-		const due = this.#due(state, order, this.#statuses(message.project));
+		const due = this.#due(message.project, state, order, this.#statuses(message.project));
 		if (due) this.#covered(message.project, sessionId, due.key);
 		sessions.postNotice(sessionId, takenNotice(order, plan?.title ?? "this plan"));
 		const later = "Tell the user what you'll do and when: Lokkit messages you when it's time.";
@@ -307,7 +335,7 @@ export class Orders {
 		for (const order of state.orders ?? []) {
 			if (order.group !== group.id) continue;
 			this.#open.add(order.id);
-			const due = this.#due(state, order, status);
+			const due = this.#due(message.project, state, order, status);
 			if (due) this.#covered(message.project, sessionId, due.key);
 		}
 		sessions.postNotice(sessionId, groupNotice(group));
@@ -443,16 +471,23 @@ export class Orders {
 
 	/**
 	 * Ends an open order from an ordered path or a refusal the user must settle, with its notice. A stopped order
-	 * needs its reason. An order that already ended is refused, and nothing is posted.
+	 * needs its reason. An order that already ended is refused, and nothing is posted. A piece of an order for several is
+	 * held instead: its order stays open, and the others go on. `tests`: its test command failed, whose output is shown.
 	 */
-	stop(project: string, id: string, reason: string): OrderAnswer {
-		let order: OrderRecord | undefined;
+	stop(project: string, id: string, reason: string, tests = false): OrderAnswer {
+		let state: ProjectState;
 		try {
-			order = this.#o.store.snapshot(project).orders?.find((o) => o.id === id);
+			state = this.#o.store.snapshot(project);
 		} catch (error) {
 			return { ok: false, error: describe(error) };
 		}
-		return order ? this.#end(project, order, "stopped", reason) : { ok: false, error: "That order is no longer kept." };
+		const order = state.orders?.find((o) => o.id === id);
+		if (!order) return { ok: false, error: "That order is no longer kept." };
+		const at = pieceOf(state, order);
+		if (!at) return this.#end(project, order, "stopped", reason);
+		// It waits for the user already, by its hold or by what its Build says.
+		if (!goesOn(state, order) || this.#hold(project, at.group.id, at.number, reason, tests)) return { ok: true, order, text: "" };
+		return { ok: false, error: "Lokkit couldn't save that." };
 	}
 
 	/** The user sent the conversation a message (api.ts hears every user row). */
@@ -485,8 +520,74 @@ export class Orders {
 	landed(id: string): void {
 		this.#flying.delete(id);
 		this.#tests.delete(id);
+		const later = this.#later.get(id);
+		this.#later.delete(id);
 		// Its merge is over, or it goes back to the line: only now does the line move on.
-		for (const [project, holder] of [...this.#holders]) if (holder === id) this.look(project);
+		for (const [project, holder] of [...this.#holders]) if (holder === id || project === later) this.look(project);
+		if (later !== undefined && !this.#holders.has(later)) this.look(later);
+	}
+
+	/**
+	 * ADR-0049: nothing is wrong with this piece, but it can't start or merge now: every place for a Build is taken, or the
+	 * project folder isn't ready (`why`). Nothing is held: the conversation is asked again once that has passed.
+	 */
+	later(project: string, order: OrderRecord, why?: FolderTrouble): void {
+		try {
+			this.#forget(this.#o.store.snapshot(project), order);
+		} catch (error) {
+			console.error(`lokkit: couldn't read the orders: ${describe(error)}`);
+		}
+		this.#later.set(order.id, project);
+		if (why) this.#unready(project, order, why);
+	}
+
+	#unready(project: string, order: OrderRecord, why: FolderTrouble): void {
+		const group = this.#o.store.snapshot(project).groups?.find((g) => g.id === order.group);
+		if (group?.state !== "open" || !this.#o.sessions.live(group.conversation)) return;
+		this.#folders.set(group.id, { project, conversation: group.conversation, branch: group.baseBranch, why, reading: false, stale: false });
+		this.#o.push?.(project);
+	}
+
+	/**
+	 * Something changed in the project, Lokkit made a commit there, or the user pressed Try again: the folder a group waits
+	 * for is looked at once more. Only then, and never while no group waits for it.
+	 */
+	recheck(project: string): void {
+		if (this.#quitting) return;
+		for (const [id, mark] of this.#folders) {
+			if (mark.project !== project) continue;
+			if (mark.reading) {
+				mark.stale = true;
+				continue;
+			}
+			mark.reading = true;
+			mark.stale = false;
+			// What can't be read stays as it was said.
+			(this.#o.folder?.(project, mark.branch) ?? Promise.resolve(undefined)).catch(() => mark.why).then((why) => {
+				mark.reading = false;
+				if (this.#folders.get(id) !== mark) return;
+				if (mark.stale) return this.recheck(project);
+				if (why?.reason === mark.why.reason) return;
+				if (why) mark.why = why;
+				else this.#folders.delete(id);
+				this.look(project);
+				this.#o.push?.(project);
+			}).catch((error: unknown) => console.error(`lokkit: couldn't look at the project folder: ${describe(error)}`));
+		}
+	}
+
+	/** Nothing that was said to its conversation about this order counts any more: once it's due again, it is asked again. */
+	#forget(state: ProjectState, order: OrderRecord): void {
+		const build = state.builds.find((b) => b.id === order.buildId);
+		const plan = order.plan ?? currentDraft(state, order.planner)?.id;
+		for (const key of [...(build ? [`head:${lastRecorded(build)}`] : []), ...(plan !== undefined ? [`plan:${plan}`] : [])]) {
+			this.#woken.get(order.conversation)?.delete(key);
+			this.#undecided.get(order.conversation)?.delete(key);
+		}
+		this.#current.delete(order.id);
+		this.#acted.delete(order.id);
+		this.#taken.get(order.conversation)?.delete(order.id);
+		this.#checking.get(order.conversation)?.delete(order.id);
 	}
 
 	// ── The line (ADR-0048) ──
@@ -531,6 +632,7 @@ export class Orders {
 		this.#taken.get(order.conversation)?.delete(order.id);
 		this.#checking.get(order.conversation)?.delete(order.id);
 		this.#woken.get(order.conversation)?.delete(`head:${lastRecorded(build)}`);
+		this.#undecided.get(order.conversation)?.delete(`head:${lastRecorded(build)}`);
 	}
 
 	#line(project: string, state: ProjectState, status: ReadonlyMap<string, string>): Place[] {
@@ -565,6 +667,8 @@ export class Orders {
 		const known = this.#current.get(order.id);
 		if (known?.head === head && (known.fresh || status.get(order.conversation) !== "idle" || this.#woken.get(order.conversation)?.has(`head:${head}`))) return;
 		if ((status.get(build.thread) ?? "idle") !== "idle") return;
+		// The project folder isn't ready for its group: the whole line waits, and nothing is held.
+		if (order.group !== undefined && this.#folders.has(order.group)) return;
 		if (this.#o.advance) this.#advance(project, order, "update");
 		else this.#current.set(order.id, { head, fresh: true });
 	}
@@ -578,7 +682,10 @@ export class Orders {
 			this.#moving.delete(order.id);
 			if (result === "wait") return;
 			if (result === "closed" && key !== undefined) this.#started.delete(key);
-			if (typeof result === "object") this.#current.set(order.id, { head: result.head, fresh: true });
+			if (typeof result === "object") {
+				if ("folder" in result) this.#unready(project, order, result.folder);
+				else this.#current.set(order.id, { head: result.head, fresh: true });
+			}
 			this.look(project);
 			if (shown) this.#o.push?.(project);
 		};
@@ -638,17 +745,38 @@ export class Orders {
 			if (order.state !== "open" || this.#flying.has(order.id) || this.#acted.has(order.id)) continue;
 			// D7 covers what's ready: an order given ahead, taken in this turn, waits for its plan or Build, and its Build
 			// for the line: only a turn that was asked to check it can leave it undecided.
-			if ((woken.has(order.id) || (taken.has(order.id) && !givenAhead(order))) && this.#due(state, order, status)) this.#end(project, order, "stopped", UNDECIDED);
+			const due = woken.has(order.id) || (taken.has(order.id) && !givenAhead(order)) ? this.#due(project, state, order, status) : undefined;
+			if (!due) continue;
+			if (order.group === undefined) {
+				this.#end(project, order, "stopped", UNDECIDED);
+				continue;
+			}
+			// ADR-0049: a piece is asked about once more, then the user decides.
+			const left = this.#undecided.get(sessionId) ?? new Set<string>();
+			this.#undecided.set(sessionId, left);
+			if (left.has(due.key)) this.stop(project, order.id, `${conversationName(state.threads.find((t) => t.id === sessionId)!)} didn't decide about this piece.`);
+			else {
+				left.add(due.key);
+				this.#woken.get(sessionId)?.delete(due.key);
+			}
 		}
 		for (const id of [...taken, ...woken]) this.#acted.delete(id);
 	}
 
-	/** A session ended: its wakes are forgotten, so opening the conversation again wakes it once more (D6). */
+	/** A session ended or was closed: its wakes are forgotten, so opening the conversation again wakes it once more (D6). */
 	exited(sessionId: string): void {
 		this.#woken.delete(sessionId);
+		this.#undecided.delete(sessionId);
+		// Nothing looks at the folder for it until it's open again.
+		for (const [id, mark] of this.#folders) if (mark.conversation === sessionId) this.#folders.delete(id);
 		this.#checking.delete(sessionId);
 		this.#taken.delete(sessionId);
 		for (const project of this.#projects) this.look(project);
+	}
+
+	/** Lokkit is quitting: what closes from here on asks no other conversation and starts nothing. */
+	quit(): void {
+		this.#quitting = true;
 	}
 
 	/**
@@ -658,6 +786,7 @@ export class Orders {
 	 * the project: never on a timer. What else a conversation wasn't told of its work comes after, in one pass.
 	 */
 	look(project: string): void {
+		if (this.#quitting) return;
 		this.#projects.add(project);
 		let state: ProjectState;
 		try {
@@ -669,32 +798,39 @@ export class Orders {
 		this.#move(project, state, status);
 		this.#startPieces(project, state, status);
 		const woke = new Set<string>();
+		// What waits for the user to open its conversation: an order, or all of a group at once.
+		const waiting = new Set<string>();
 		for (const order of state.orders ?? []) {
-			if (order.state !== "open") {
-				this.#waiting.delete(order.id);
+			if (order.state !== "open") continue;
+			// A piece the user has to look at first: whatever was said about it before is asked again after that.
+			if (!goesOn(state, order)) {
+				this.#forget(state, order);
 				continue;
 			}
-			const due = this.#due(state, order, status);
+			const due = this.#due(project, state, order, status);
 			const conversation = order.conversation;
 			const waits = !status.has(conversation) && (due !== undefined || this.#cut(state, order, status));
-			if (!waits) this.#waiting.delete(order.id);
-			if (!waits && (!due || woke.has(conversation))) continue;
 			if (waits) {
-				if (!this.#waiting.has(order.id)) {
-					this.#waiting.add(order.id);
-					this.#o.notify?.(project, titleOf(state, order.plan ?? currentDraft(state, order.planner)?.id), "orderWaits");
+				const key = order.group ?? order.id;
+				waiting.add(key);
+				if (!this.#waiting.has(key)) {
+					this.#waiting.add(key);
+					this.#o.notify?.(project, nameOf(state, order), "orderWaits");
 				}
 				continue;
 			}
+			if (!due || woke.has(conversation)) continue;
 			const keys = this.#woken.get(conversation) ?? new Set<string>();
-			if (!due || keys.has(due.key) || (givenAhead(order) && !this.#current.get(order.id)?.fresh)) continue;
+			if (keys.has(due.key) || (givenAhead(order) && !this.#current.get(order.id)?.fresh)) continue;
 			// Marked before the wake, so a store change it causes doesn't wake it twice.
 			keys.add(due.key);
 			this.#woken.set(conversation, keys);
+			const piece = order.group !== undefined;
+			// Lokkit runs the tests itself for an order given ahead, in a project with a test command.
+			const tested = state.testCommand !== undefined && order.head === undefined;
 			const sent = due.kind === "plan"
-				? this.#o.sessions.orderWake(conversation, ORDER_PLAN_READY, ORDER_PLAN_NOTICE, due.key)
-				// Lokkit runs the tests itself for an order given ahead, in a project with a test command.
-				: this.#o.sessions.orderWake(conversation, state.testCommand !== undefined && order.head === undefined ? ORDER_BUILD_READY_TESTED : ORDER_BUILD_READY, ORDER_BUILD_NOTICE, due.key);
+				? this.#o.sessions.orderWake(conversation, piece ? PIECE_PLAN_READY : ORDER_PLAN_READY, ORDER_PLAN_NOTICE, due.key)
+				: this.#o.sessions.orderWake(conversation, piece ? (tested ? PIECE_READY_TESTED : PIECE_READY) : tested ? ORDER_BUILD_READY_TESTED : ORDER_BUILD_READY, ORDER_BUILD_NOTICE, due.key);
 			if (!sent) {
 				keys.delete(due.key);
 				continue;
@@ -703,6 +839,7 @@ export class Orders {
 			this.#checking.set(conversation, (this.#checking.get(conversation) ?? new Set()).add(order.id));
 			this.#covered(project, conversation, due.key);
 		}
+		for (const { id, group } of state.orders ?? []) if (!waiting.has(group ?? id)) this.#waiting.delete(group ?? id);
 		for (const known of this.#current.values()) known.fresh = false;
 		if (this.#telling.has(project) || !workEvents(state).some((e) => !e.told)) return;
 		this.#telling.add(project);
@@ -736,11 +873,13 @@ export class Orders {
 	}
 
 	/** Lokkit stops one piece with its reason: it waits for the user, and the others go on. Nothing when it's no longer in the order. */
-	#hold(project: string, group: string, number: number, reason: string): boolean {
+	#hold(project: string, group: string, number: number, reason: string, tests = false): boolean {
 		const why = reason.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200).toWellFormed().trim() || "Lokkit couldn't do that";
 		try {
 			const now = this.#o.store.holdPiece(project, group, number, { reason: why });
-			this.#o.sessions.postNotice(now.conversation, holdNotice(now.pieces[number - 1]!.title, why));
+			const { title } = now.pieces[number - 1]!;
+			this.#o.sessions.postNotice(now.conversation, tests ? testsFailedNotice(title) : holdNotice(title, why));
+			this.#o.notify?.(project, title, "needsUser");
 			return true;
 		} catch {
 			return false;
@@ -776,10 +915,10 @@ export class Orders {
 			if (key === undefined) return true;
 			// Its order woke the conversation for it, though that couldn't be saved.
 			if (this.#woken.get(e.owner)?.has(key)) return false;
-			// A finished Build in the line is said by its order, once it's its turn.
-			return !(state.orders ?? []).some((o) => o.state === "open" && o.conversation === e.owner && (e.kind === "ready" && givenAhead(o) ? o.buildId === e.build : this.#flying.has(o.id)
+			// A finished Build in the line is said by its order, once it's its turn; a piece's plan and Build always are.
+			return !(state.orders ?? []).some((o) => o.state === "open" && o.conversation === e.owner && (o.group !== undefined ? ofPiece(state, o, e) : e.kind === "ready" && givenAhead(o) ? o.buildId === e.build : this.#flying.has(o.id)
 				? (e.kind === "ready" ? o.merge && o.buildId === e.build : o.build && o.plan === e.plan)
-				: this.#due(state, o, status)?.key === key));
+				: this.#due(project, state, o, status)?.key === key));
 		});
 	}
 
@@ -823,10 +962,12 @@ export class Orders {
 	 * so no question waits). Build ready: it may merge and its Build is finished; given ahead, with its conversation open,
 	 * once the line says it's up to date. Nothing in flight is due, and a paused Build that isn't finished keeps its order open.
 	 */
-	#due(state: ProjectState, order: OrderRecord, status: ReadonlyMap<string, string>): Due | undefined {
-		if (order.state !== "open" || this.#flying.has(order.id) || this.#moving.has(order.id)) return undefined;
+	#due(project: string, state: ProjectState, order: OrderRecord, status: ReadonlyMap<string, string>): Due | undefined {
+		if (!goesOn(state, order) || this.#flying.has(order.id) || this.#moving.has(order.id)) return undefined;
 		if (order.buildId === undefined) {
 			if (!order.build) return undefined;
+			// A piece's Build waits for a place, and for the branch it starts from.
+			if (order.group !== undefined && (this.#full(project, state) || this.#folders.get(order.group)?.why.branch)) return undefined;
 			const plan = order.plan !== undefined ? state.plans.find((p) => p.id === order.plan) : currentDraft(state, order.planner);
 			if (plan?.status !== "draft") return undefined;
 			const planner = order.plan === undefined ? status.get(order.planner!) : undefined;
@@ -840,13 +981,17 @@ export class Orders {
 		return { kind: "build", key: `head:${head}` };
 	}
 
+	#full(project: string, state: ProjectState): boolean {
+		return this.#o.full?.(project) ?? buildCap(state.builds) !== undefined;
+	}
+
 	/** A Build in the line that isn't ready and that nobody works on: with its conversation closed, only opening that goes on with it. */
 	#cut(state: ProjectState, order: OrderRecord, status: ReadonlyMap<string, string>): boolean {
 		const build = finishedBuild(state, order);
-		return build !== undefined && !this.#moving.has(order.id) && !this.#flying.has(order.id) && !status.has(build.thread);
+		return build !== undefined && goesOn(state, order) && !this.#moving.has(order.id) && !this.#flying.has(order.id) && !status.has(build.thread);
 	}
 
-	/** The user pressed Cancel on a merge's wait for the checkout: an open order to merge that Build is canceled. */
+	/** The user pressed Cancel on a merge's wait for the checkout: an open order to merge that Build is canceled; a piece is held. */
 	waitCanceled(project: string, buildId: string): void {
 		let orders: OrderRecord[];
 		try {
@@ -854,7 +999,11 @@ export class Orders {
 		} catch {
 			return;
 		}
-		for (const order of orders) if (order.state === "open" && order.merge && order.buildId === buildId) this.#end(project, order, "canceled");
+		for (const order of orders) {
+			if (order.state !== "open" || !order.merge || order.buildId !== buildId) continue;
+			if (order.group !== undefined) this.stop(project, order.id, "You canceled the wait to merge it");
+			else this.#end(project, order, "canceled");
+		}
 	}
 
 	/**
@@ -871,10 +1020,13 @@ export class Orders {
 		this.#announceChanges(project, state);
 		for (const order of state.orders ?? []) {
 			const run = this.#tests.get(order.id);
-			if (order.state !== "open") this.#moving.get(order.id)?.stop.abort();
-			if (run && (order.state !== "open" || lastRecorded(state.builds.find((b) => b.id === run.buildId)!) !== run.head)) run.stop.abort();
+			const over = !goesOn(state, order);
+			if (over) this.#moving.get(order.id)?.stop.abort();
+			if (run && (over || lastRecorded(state.builds.find((b) => b.id === run.buildId)!) !== run.head)) run.stop.abort();
 		}
+		for (const [id, mark] of this.#folders) if (mark.project === project && !state.groups?.some((g) => g.id === id && g.state === "open")) this.#folders.delete(id);
 		this.look(project);
+		this.recheck(project);
 	}
 
 	#announceChanges(project: string, state: ProjectState): void {
@@ -889,7 +1041,7 @@ export class Orders {
 				if (group && piece?.dropped) this.#o.sessions.postNotice(order.conversation, leftOutNotice(piece.title, group.state === "open"));
 			}
 			// Done while its merge_build was in flight and its tests over: the ordered merge, not the user's own Merge.
-			else if (order.state === "done" && order.merge && this.#flying.has(order.id) && !this.#tests.has(order.id)) this.#o.notify?.(project, titleOf(state, order.plan), "orderMerged");
+			else if (order.state === "done" && order.merge && this.#flying.has(order.id) && !this.#tests.has(order.id)) this.#o.notify?.(project, nameOf(state, order), "orderMerged");
 		}
 	}
 
@@ -910,7 +1062,7 @@ export class Orders {
 		for (const order of state.orders ?? []) {
 			if (order.state !== "open" && (order.state !== "stopped" || acted(state, order))) continue;
 			const thread = state.threads.find((t) => t.id === order.conversation);
-			const due = this.#due(state, order, status) !== undefined;
+			const due = this.#due(project, state, order, status) !== undefined;
 			const place: Partial<OrderView> = order.state === "open" ? this.#place(state, order, places, status) : {};
 			const phase: OrderPhase = order.state === "stopped" ? "stopped"
 				: this.#tests.has(order.id) ? "tests"

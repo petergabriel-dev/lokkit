@@ -18,10 +18,10 @@ import { basename } from "node:path";
 import { applyInit, planInit, type InitPlan } from "../../docs/docs.ts";
 import { SPOKE_FILES } from "../../docs/format.ts";
 import { conversationName } from "../renderer/labels.ts";
-import type { Builds, UpdateResult } from "./builds.ts";
+import type { BuildChoice, Builds, UpdateResult } from "./builds.ts";
 import type { Git } from "./git.ts";
-import { pieceBlock } from "./groups.ts";
-import { conflictNotice, correctionNotice, mergedNotice, startedNotice, type Advanced, type LineStep, type Orders, type SeveralInput } from "./orders.ts";
+import { goesOn, pieceBlock } from "./groups.ts";
+import { conflictNotice, correctionNotice, mergedNotice, nameOf, pieceMergedNotice, startedNotice, type Advanced, type LineStep, type Orders, type SeveralInput } from "./orders.ts";
 import {
 	approveConfirmation, CLI_NAMES, connectionChange, connectorError, discardConfirmation, docsInitConfirmation, CONNECTIONS_STALE, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, missingValues, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, seen as visible, serverViews, setupConfirmation, shownError, shownName, showsEmail, testConfirmation, unnamedChange,
 	type AddedServer, type Cli, type ConnectionCardResult, type ConnectionChange, type ConnectionRequest, type ConnectionResult, type ConnectionScope, type Connector, type ConnectorRow, type ListedConnector, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult,
@@ -34,10 +34,10 @@ import { commandError, lastRecorded, MAX_SENT_BACK, StoreError, titlesOf, type B
 export interface ActionsOptions {
 	store: Store;
 	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard" | "update" | "upToDate" | "takeBackUpdate"
-		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
+		| "folder" | "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
 	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "ownerOf" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests" | "orderMessage" | "startPiece">;
 	/** ADR-0042: what's in flight, and stopping an order with its notice. */
-	orders: Pick<Orders, "several" | "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "again" | "updating" | "fixing">;
+	orders: Pick<Orders, "several" | "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "again" | "updating" | "fixing" | "later" | "look">;
 	/** Docs setup's reads, and its one commit. */
 	git: Pick<Git, "repoState" | "untracked" | "commitPaths">;
 	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
@@ -54,6 +54,8 @@ const CANCELED = { ok: false, error: "Canceled.", canceled: true } as const;
 const CHANGED = "The project changed while the confirmation was open, so nothing was started. Approve the plan again.";
 const DOCS_CHANGED = "The project's files changed while the confirmation was open, so Lokkit wrote nothing. Set up the docs again.";
 const REVISION_CHANGED = "The revision or the Build changed while the confirmation was open, so nothing was switched. Read the revision again.";
+/** A piece that is held, or whose Build waits for the user: nothing goes on with it until they acted. */
+const PIECE_WAITS = "That piece waits for the user, so nothing was done. The others go on. End your turn.";
 const NO_ORDER = "There's no open order from the user for that. Ask the user, and take their order with take_order first.";
 const IN_FLIGHT = "Lokkit is already acting on that order.";
 const TESTING = "Lokkit is running the tests in this Build. Wait until they finish, or cancel the order, then resume it.";
@@ -246,7 +248,11 @@ export class BuildActions {
 			}
 			// The id the confirmation's worktree path was made from.
 			const started = await builds.start(project, planId, a.build, choice);
-			if (!started.ok) return started;
+			if (!started.ok) {
+				// The place it held is free again, and nothing saved says so.
+				this.#o.orders.look(project);
+				return started;
+			}
 			const session = await sessions.startBuild(owner, project, this.#target(project, started.build.id).target, "start");
 			return { ok: true, build: started.build.id, session };
 		});
@@ -322,6 +328,9 @@ export class BuildActions {
 			const opened = await this.fix(owner, project, buildId, order.conversation);
 			return opened.ok || orders.stop(project, order.id, reasonLine(opened.error)).ok ? "again" : "wait";
 		}
+		// ADR-0049: a group waits for the project folder before anything is brought up to date or checked. A single order stops at its merge.
+		const folder = order.group !== undefined ? await builds.folder(project, this.#build(project, buildId).baseBranch) : undefined;
+		if (folder) return { folder };
 		if (await builds.upToDate(project, buildId)) return { head: lastRecorded(store.tracker(project, buildId).build) };
 		if (signal.aborted) return "again";
 		orders.updating(project, order.id);
@@ -417,13 +426,21 @@ export class BuildActions {
 			const order = plan && (state.orders ?? []).find((o) => o.conversation === sessionId && o.state === "open" && o.build && o.buildId === undefined
 				&& (o.plan === plan.id || (o.plan === undefined && o.planner === plan.thread && plan.status === "draft")));
 			if (!plan || !order) return { ok: false, error: NO_ORDER };
+			if (!goesOn(state, order)) return { ok: false, error: PIECE_WAITS };
+			const group = state.groups?.find((g) => g.id === order.group);
 			if (!orders.fly(order.id)) return { ok: false, error: IN_FLIGHT };
 			let handed = false;
 			try {
 				// D4: the planner's request if it made one, else the planner's agent on its default model.
 				const request = plan.buildRequest;
-				const choice = request ? { cli: request.cli, ...(request.model !== undefined ? { model: request.model } : {}), ...(request.effort !== undefined ? { effort: request.effort } : {}) } : {};
+				const choice: BuildChoice = request ? { cli: request.cli, ...(request.model !== undefined ? { model: request.model } : {}), ...(request.effort !== undefined ? { effort: request.effort } : {}) } : {};
+				// Each piece of an order starts from the branch it was given on.
+				if (group) choice.branch = group.baseBranch;
 				const shown = await builds.preflight(project, planId, choice);
+				if (!shown.ok && (shown.full || shown.folder)) {
+					orders.later(project, order, shown.folder);
+					return { ok: true, text: shown.folder ? `Nothing was started. ${shown.folder.reason} The user sees that on the card, and Lokkit asks you about this piece again once the folder is ready.` : "Nothing was started: as many Builds as Lokkit allows are already open. Lokkit asks you about this piece again once there is a free place." };
+				}
 				if (!shown.ok) return this.#stopped(project, order, shown.error);
 				handed = true;
 				orders.acted(order.id);
@@ -435,14 +452,15 @@ export class BuildActions {
 		});
 	}
 
-	async #startOrdered(owner: number, project: string, order: OrderRecord, planId: string, buildId: string, choice: { cli?: Cli; model?: string; effort?: string }): Promise<void> {
+	async #startOrdered(owner: number, project: string, order: OrderRecord, planId: string, buildId: string, choice: BuildChoice): Promise<void> {
 		const { store, builds, sessions, orders } = this.#o;
 		try {
 			// The open-order gate: a Cancel order or a newer order while the preflight ran starts nothing.
 			if (!this.#stillOpen(project, order.id)) return;
 			const started = await builds.start(project, planId, buildId, choice);
 			if (!started.ok) {
-				orders.stop(project, order.id, reasonLine(started.error));
+				if (started.full || started.folder) orders.later(project, order, started.folder);
+				else orders.stop(project, order.id, reasonLine(started.error));
 				return;
 			}
 			sessions.postNotice(order.conversation, startedNotice(store.snapshot(project).plans.find((p) => p.id === planId)?.title ?? planId));
@@ -469,6 +487,7 @@ export class BuildActions {
 			const build = state.builds.find((b) => b.plan === planId && b.status === "active");
 			const order = build && (state.orders ?? []).find((o) => o.conversation === sessionId && o.state === "open" && o.merge && o.buildId === build.id);
 			if (!build || !order) return { ok: false, error: NO_ORDER };
+			if (!goesOn(state, order)) return { ok: false, error: PIECE_WAITS };
 			const turn = order.head === undefined ? orders.turn(project, order.id) : undefined;
 			if (turn !== undefined) return { ok: false, error: turn };
 			if (!orders.fly(order.id)) return { ok: false, error: IN_FLIGHT };
@@ -481,7 +500,7 @@ export class BuildActions {
 				if (order.head === undefined) {
 					// D2 and D3: an order given ahead merges only code whose tests passed and whose every task was checked.
 					if (command === undefined && tests !== "passed") return this.#stopped(project, order, "The tests didn't pass or couldn't run");
-					if ([...build.ticks, ...build.followUps].some((c) => c.unverified)) return this.#stopped(project, order, "A task was committed unverified");
+					if ([...build.ticks, ...build.followUps].some((c) => c.unverified)) return this.#stopped(project, order, order.group !== undefined ? "A task was committed unverified. Only you can merge it, in Review." : "A task was committed unverified");
 				}
 				// A wrong commit, or a Build not finished yet, only refuses the call: the order stays open.
 				const tracker = store.tracker(project, build.id);
@@ -492,6 +511,10 @@ export class BuildActions {
 				if (!shown.ok && shown.moved) {
 					orders.back(project, order);
 					return { ok: true, text: `${build.baseBranch} moved since you checked this Build. Lokkit brings it up to date again, then asks you to check it again. End your turn.` };
+				}
+				if (!shown.ok && order.group !== undefined && shown.folder) {
+					orders.later(project, order, shown.folder);
+					return { ok: true, text: `Nothing was merged. ${shown.folder.reason} The user sees that on the card, and Lokkit asks you to check this piece again once the folder is ready. End your turn.` };
 				}
 				if (!shown.ok) return this.#stopped(project, order, shown.error);
 				handed = true;
@@ -516,6 +539,7 @@ export class BuildActions {
 			const build = state.builds.find((b) => b.plan === planId && b.status === "active");
 			const order = build && (state.orders ?? []).find((o) => o.conversation === sessionId && o.state === "open" && o.merge && o.buildId === build.id);
 			if (!build || !order) return { ok: false, error: NO_ORDER };
+			if (!goesOn(state, order)) return { ok: false, error: PIECE_WAITS };
 			if (order.head !== undefined) return { ok: false, error: `The user's order is to merge the Build as it is at ${order.head}, so nothing goes back to it. If something is wrong, call stop_order and tell the user.` };
 			if (!store.tracker(project, build.id).ready) return { ok: false, error: "The Build isn't finished yet, so there's nothing to send back. End your turn: Lokkit asks you when it's time to check it." };
 			const turn = orders.turn(project, order.id);
@@ -554,11 +578,14 @@ export class BuildActions {
 			if (!merged.ok) {
 				// Nothing unchecked is merged: the tests ran on the code as it was before the branch moved.
 				if (merged.moved) return orders.back(project, order);
+				// What the user asked of this piece meanwhile is why it can't be merged.
+				if (!this.#stillOpen(project, order.id)) return;
+				if (order.group !== undefined && merged.folder) return orders.later(project, order, merged.folder);
 				orders.stop(project, order.id, reasonLine(merged.error));
 				return;
 			}
-			const title = store.snapshot(project).plans.find((p) => p.id === build.plan)?.title ?? build.plan;
-			sessions.postNotice(order.conversation, mergedNotice(title, merged.commit, order.said));
+			const now = store.snapshot(project);
+			sessions.postNotice(order.conversation, order.group !== undefined ? pieceMergedNotice(nameOf(now, order), build.baseBranch, merged.commit) : mergedNotice(now.plans.find((p) => p.id === build.plan)?.title ?? build.plan, merged.commit, order.said));
 			if (note.trim()) sessions.postAgentNote(order.conversation, note);
 		} catch (error) {
 			orders.stop(project, order.id, reasonLine(error instanceof Error ? error.message : String(error)));
@@ -583,7 +610,7 @@ export class BuildActions {
 			if (run.how === "quit" || !this.#stillOpen(project, order.id)) return false;
 			if (run.how === "failed") {
 				if (run.tail) sessions.postFailedTests(order.conversation, command, run.tail);
-				orders.stop(project, order.id, reasonLine(run.reason));
+				orders.stop(project, order.id, reasonLine(run.reason), run.reason.startsWith("The test command"));
 				return false;
 			}
 			if (lastRecorded(store.tracker(project, build.id).build) !== checked) {
@@ -604,15 +631,16 @@ export class BuildActions {
 		}
 	}
 
-	/** Whether the order is still open: read from the store just before the call it allows. */
+	/** Whether the order is still open, and its piece doesn't wait for the user: read from the store just before the call it allows. */
 	#stillOpen(project: string, orderId: string): boolean {
-		return this.#o.store.snapshot(project).orders?.some((o) => o.id === orderId && o.state === "open") === true;
+		const state = this.#o.store.snapshot(project);
+		return state.orders?.some((o) => o.id === orderId && goesOn(state, o)) === true;
 	}
 
 	/** Stops the order with Lokkit's own reason, and refuses the call with the same words. */
 	#stopped(project: string, order: OrderRecord, reason: string): OrderedResult {
 		this.#o.orders.stop(project, order.id, reasonLine(reason));
-		return { ok: false, error: `${/[.!?]$/.test(reason) ? reason : `${reason}.`} Lokkit stopped the order; tell the user.` };
+		return { ok: false, error: `${/[.!?]$/.test(reason) ? reason : `${reason}.`} ${order.group !== undefined ? "Lokkit stopped this piece, and the user sees why. The others go on. End your turn." : "Lokkit stopped the order; tell the user."}` };
 	}
 
 	discard(owner: number, project: string, buildId: string): Promise<DiscardResult> {

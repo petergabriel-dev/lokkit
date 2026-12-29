@@ -2128,6 +2128,41 @@ for (const upgraded of [false, true]) test(`told: Lokkit started again ${upgrade
 	assert.deepEqual(notices(now.events), ["“New” finished."]);
 });
 
+test("a conversation the user closed, or whose window was reloaded, is asked again about its open order once it's open in the same run; quitting asks nobody", async (t) => {
+	const { server, call, electron, launches, until, path, store, id, conversation, works, status, saves, summaries, approves, finishes, settle } = await telling(t);
+	const plan = await saves("Quiet hours");
+	await until(() => summaries() === 1, "the plan's summary");
+	const { buildId, agent } = await approves(plan);
+	status(conversation, "working");
+	status(conversation, "idle");
+	assert.equal(await call("session:send", 1, { id, text: "Merge it when it's done" }, path), true);
+	status(conversation, "working");
+	await works(conversation, "take_order", { what: "merge", plan: plan.id });
+	status(conversation, "idle");
+	await finishes(buildId, agent);
+	status(agent, "idle");
+	const asks = (launch: Launch) => launch.sent.filter((m) => m === ORDER_BUILD_READY).length;
+	await until(() => asks(conversation) === 1, "asked");
+	status(conversation, "working");
+	const reopens = async (close: () => Promise<unknown>) => {
+		assert.equal(await close(), true);
+		await settle();
+		assert.equal(store.snapshot(path).orders!.at(-1)!.state, "open", "a close decides nothing");
+		const opened = await call("thread:resume", 1, { id }, path) as { ok: boolean };
+		assert.equal(opened.ok, true, JSON.stringify(opened));
+		const now = launches.at(-1)!;
+		await until(() => asks(now) === 1, "asked again");
+		status(now, "working");
+		return now;
+	};
+	await reopens(() => call("session:close", 1, { id }, path));
+	const last = await reopens(() => electron.request("owner:closed", { owner: 1, final: false }) as Promise<unknown>);
+	const count = launches.length;
+	await server.shutdown();
+	await settle();
+	assert.deepEqual([launches.length, asks(last), store.snapshot(path).orders!.at(-1)!.state], [count, 1, "open"]);
+});
+
 // --- Builds ordered ahead merge one at a time (ADR-0048) ----------------------------------------------
 
 test("the line, end to end: three Builds ordered in three messages finish together and change the same line; each reaches main in turn with its conflict fixed by its own agent, a wrong fix sent back and a quit in the middle, and no further message from the user", async (t) => {

@@ -233,3 +233,9 @@ test("M9c T3: a quick switch between two Lokkit windows is a few milliseconds aw
 	notifier.forget("/b");
 	assert.equal(notifier.focus("/b"), undefined, "forgotten after another window's focus");
 });
+
+test("a piece of an order for several notifies by its own title, in Lokkit's words only", () => {
+	assert.deepEqual((["needsUser", "orderMerged", "orderWaits"] as const).map((kind) => notificationBody("app", "Quiet hours", kind)), [
+		"app: “Quiet hours” needs you", "app: “Quiet hours” was merged on your order", "app: “Quiet hours” is waiting for you to open its conversation",
+	]);
+});

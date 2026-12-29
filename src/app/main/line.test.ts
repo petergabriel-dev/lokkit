@@ -12,7 +12,7 @@ import { Builds } from "./builds.ts";
 import { Git } from "./git.ts";
 import { fixKey, line } from "./line.ts";
 import { NOT_ITS_TURN, Orders, UNDECIDED } from "./orders.ts";
-import { ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, worktreesRoot, type SessionResult } from "./policy.ts";
+import { ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, worktreesRoot, type SessionResult } from "./policy.ts";
 import type { OrderMessage } from "./sessions.ts";
 import { lastRecorded, Store, type BuildRecord, type OrderRecord, type ProjectState } from "./store.ts";
 
@@ -68,6 +68,30 @@ test("the line's choice: the holder first, then an open update or correction, th
 	assert.deepEqual([names(ending, { holder: "one", busy: new Set(["one"]) }), names(ending, { holder: "one" })], [["one", "two"], ["two"]]);
 });
 
+test("a piece has no place while it is held or its Build waits for the user, and joins again at the end; a single order keeps its order", () => {
+	const none = new Set<string>();
+	/** One group of all entries but `single`. */
+	const names = (entries: Parameters<typeof stateOf>[0], pieces: Record<string, object> = {}, context: Partial<Parameters<typeof line>[1]> = {}) => {
+		const state = stateOf(entries.map((e) => e.id === "single" ? e : { ...e, order: { group: "g-1", ...e.order } }));
+		state.groups = [{ id: "g-1", state: "open", pieces: entries.map(({ id }) => ({ title: id, line: "x", order: id, ...pieces[id] })) }] as never;
+		return line(state, { live: new Set(["talk"]), busy: none, started: none, ...context }).map((p) => p.order.id);
+	};
+	const [one, two] = [{ id: "one", at: "1" }, { id: "two", at: "2" }];
+	assert.deepEqual(names([one, two]), ["one", "two"]);
+	const waits = { reason: "x", at: "3" };
+	assert.deepEqual(names([one, two], { one: { hold: waits } }), ["two"], "held");
+	for (const build of [{ needsUser: waits }, { planChange: { ...waits, proposal: "x" } }, { pendingChange: { note: "x", at: "3" } }]) {
+		assert.deepEqual(names([{ ...one, build: build as never }, two]), ["two"], Object.keys(build)[0]);
+		assert.deepEqual(names([{ ...one, build: build as never }, two], {}, { holder: "one" }), ["two"], "also the one that held the line");
+	}
+	assert.deepEqual(names([one, two], { one: { hold: waits } }, { holder: "one", busy: new Set(["one"]) }), ["one", "two"], "what is in flight keeps the line until it's over");
+	assert.deepEqual(names([one, two], { one: { hold: { ...waits, answer: "Go on", answeredAt: "3" } } }), ["two", "one"], "answered: at the end");
+	const changed = (update?: object) => ({ followUps: [{ commit: "2".repeat(40), summary: "x", at: "3", ...(update ? { update } : {}) }] }) as never;
+	assert.deepEqual(names([{ ...one, build: changed() }, two]), ["two", "one"], "its last requested change came after");
+	assert.deepEqual(names([{ ...one, build: changed({ from: "x", files: [], with: [] }) }, two]), ["one", "two"], "an update isn't one");
+	assert.deepEqual(names([{ ...one, id: "single", build: changed() }, two]), ["single", "two"], "a single order goes by its last task, as before");
+});
+
 // ── The whole line ──
 
 interface Work { plan: string; build: BuildRecord; title: string; conversation: string }
@@ -114,6 +138,7 @@ async function harness(t: TestContext) {
 	const kicks: { build: string; kick: string }[] = [];
 	const ended: string[] = [];
 	const pushed: number[] = [];
+	const notified: string[] = [];
 	const control = {
 		/** The conversation that asked is given the turn only when it is idle; `claimed` holds the checkout. */
 		claimed: false, waits: [] as { build: string; resolve: (release: (() => void) | undefined) => void }[],
@@ -184,7 +209,7 @@ async function harness(t: TestContext) {
 			},
 			waitForCheckout: async (_project: string, what: { build?: string }) => control.claimed ? new Promise<(() => void) | undefined>((resolve) => control.waits.push({ build: what.build!, resolve })) : () => {},
 		};
-		const made = new Orders({ store, sessions: sessions as never, now, push: () => void pushed.push(1), advance: (...args) => actions.advance(...args) });
+		const made = new Orders({ store, sessions: sessions as never, now, push: () => void pushed.push(1), notify: (_project, title, kind) => void notified.push(`${title} ${kind}`), full: (p) => builds.full(p), folder: (p, branch) => builds.folder(p, branch), advance: (...args) => actions.advance(...args) });
 		const actions = new BuildActions({ store, builds, sessions, git, orders: made, confirm: async () => true } as unknown as ActionsOptions);
 		orders = made;
 		return { builds, actions, orders: made, git };
@@ -215,13 +240,25 @@ async function harness(t: TestContext) {
 		else if (was === undefined) live.delete(conversation);
 		return { plan: plan.id, build: started.build, title, conversation };
 	};
+	/** One order for all of these: Builds that run or are finished, and saved plans (a Work whose `build` isn't used). */
+	const group = (works: readonly { plan: string; title: string; build?: BuildRecord }[]) => store.takeGroup(project, {
+		conversation: H, said: "merge all of these", build: true, merge: true, baseBranch: "main",
+		pieces: works.map(({ plan, title, build }) => ({ title, line: "x", plan, ...(build ? { buildId: build.id } : {}) })),
+	});
+	/** A saved plan of H's, whose planner is closed. H isn't told of it: it's in the turn that orders it. */
+	const draft = (title: string) => {
+		const planner = `${String(store.snapshot(project).threads.length).padStart(8, "0")}-4444-4444-8444-444444444444`;
+		store.upsertThread(project, { id: planner, cli: "codex", mode: "plan", startedBy: H, createdAt: "2026-12-29T00:00:00.000Z", lastActiveAt: "x" });
+		return { plan: store.savePlan(project, planner, planText(title)).plan.id, title };
+	};
+	const pieceOf = ({ title }: { title: string }) => store.snapshot(project).groups!.at(-1)!.pieces.find((p) => p.title === title)!;
 	const record = (work: Work) => store.snapshot(project).builds.find((b) => b.id === work.build.id)!;
 	const orderOf = (work: Work) => store.snapshot(project).orders!.findLast((o) => o.plan === work.plan)!;
 	/** The agent commits both tasks, with its files in the first. Its turn ends unless it goes on. */
-	const finish = async (work: Work, files: Record<string, string>, turnEnds = true) => {
+	const finish = async (work: Work, files: Record<string, string>, turnEnds = true, summary?: string) => {
 		put(work.build.worktree, files);
 		for (const task of store.tracker(project, work.build.id).tasks) {
-			const done = await lokkit.builds.taskDone(project, work.build.id, task.id);
+			const done = await lokkit.builds.taskDone(project, work.build.id, task.id, summary);
 			assert.ok(done.ok, JSON.stringify(done));
 		}
 		if (turnEnds) idle(work.build.thread);
@@ -272,7 +309,7 @@ async function harness(t: TestContext) {
 		Object.assign(lokkit, make());
 	};
 	live.set(H, "idle");
-	return { base, project, raw, put, store, lokkit, gits, live, wakes, told, notices, kicks, ended, pushed, control, idle, close, release, say, begin, record, orderOf, finish, resolve, advance, phase, phases, until, asked, approve, merged, main, show, restart };
+	return { base, project, raw, put, store, lokkit, gits, live, wakes, told, notices, kicks, ended, pushed, notified, group, draft, pieceOf, control, idle, close, release, say, begin, record, orderOf, finish, resolve, advance, phase, phases, until, asked, approve, merged, main, show, restart };
 }
 type Line = Awaited<ReturnType<typeof harness>>;
 const both = (own: string) => ({ "shared.txt": `one\n${own}\nthree\n` });
@@ -938,4 +975,300 @@ test("\"merge it\" on a finished Build and the Merge button go as before: a move
 	assert.ok(last.ok && last.kind === "merge", JSON.stringify(last));
 	assert.deepEqual([l.gits.includes("startUpdate"), l.kicks, l.record(b).followUps, l.record(b).pendingUpdate], [false, [], [], undefined]);
 	assert.deepEqual([await l.show("shared.txt"), await l.show("a.txt"), await l.show("c.txt")], ["one\nmain\nthree", "a", "c"]);
+});
+
+// ── Orders for several pieces (ADR-0049) ──
+
+test("pieces, invariants 1 and 4: each problem holds one piece with its reason, merges nothing of it, and the next one merges", async (t) => {
+	/** Alpha is stuck by `trouble`, once it's asked about unless it never is; Beta, which finished after it, merges. */
+	const stuck = async (reason: string, trouble: (l: Line, a: Work, b: Work) => Promise<unknown>, { before, files = { "a.txt": "a\n" }, summary, notice = `“Alpha” can't go on: ${reason}${/[.]$/.test(reason) ? "" : "."}` }: { before?: (l: Line, a: Work) => unknown; files?: Record<string, string>; summary?: string; notice?: string } = {}) => {
+		const l = await harness(t);
+		l.live.set(H, "working");
+		const [a, b] = [await l.begin("Alpha", H, false), await l.begin("Beta", H, false)];
+		await l.finish(a, files, true, summary);
+		await l.finish(b, { "b.txt": "b\n" });
+		await before?.(l, a);
+		l.group([a, b]);
+		l.idle(H);
+		await trouble(l, a, b);
+		await l.until(() => l.pieceOf(a).hold !== undefined, () => `held: ${reason} ${JSON.stringify([l.phase(a), l.wakes.length])}`);
+		assert.deepEqual([l.pieceOf(a).hold!.reason, l.orderOf(a).state], [reason, "open"], "its order stays open");
+		if (l.live.get(H) === "working") l.idle(H);
+		await l.asked(b);
+		await l.approve(b);
+		await l.merged(b);
+		assert.deepEqual([l.record(a).status, l.pieceOf(a).hold!.reason, l.orderOf(a).state], ["active", reason, "open"]);
+		assert.equal(await l.raw(l.project, "log", "--format=%H", "main", "--", "a.txt"), "", "nothing of Alpha is on main");
+		assert.deepEqual(l.notified, ["Alpha needsUser", "Beta orderMerged"], "once for the hold");
+		assert.deepEqual([l.notices.filter((n) => n.text === notice).length, l.notices.filter((n) => /Order stopped/.test(n.text)).length], [1, 0], JSON.stringify(l.notices));
+		assert.equal(l.notices.at(-1)!.text, `Merged “Beta” into main as ${l.record(b).mergeCommit!.slice(0, 7)}.`);
+		assert.deepEqual(l.told, [], "no summary beside the order");
+		return l;
+	};
+	const asks = async (l: Line, a: Work) => {
+		await l.asked(a);
+		assert.equal(l.wakes[0]!.message, l.store.snapshot(l.project).testCommand === undefined ? PIECE_READY : PIECE_READY_TESTED);
+	};
+	const merges = async (l: Line, a: Work) => {
+		await asks(l, a);
+		return l.approve(a);
+	};
+	await Promise.all([
+		// A failed update.
+		stuck("The Build has changes that aren't committed: loose.txt", async () => {}, { before: async (l, a) => (await l.advance({ "main.txt": "m\n" }), writeFileSync(join(a.build.worktree, "loose.txt"), "x\n")) }),
+		stuck("The setup command changed files in the Build: shared.txt", async () => {}, { before: async (l) => (await l.advance({ "main.txt": "m\n" }), l.store.setSetupCommand(l.project, "test ! -f a.txt || echo x >> shared.txt")) }),
+		// The tests: they fail, or something ends them.
+		stuck("The test command failed (exit 1)", merges, { before: (l) => l.store.setTestCommand(l.project, "test ! -f a.txt"), notice: "The tests failed, so “Alpha” wasn't merged." }),
+		stuck("The tests were stopped before they finished", async (l, a) => {
+			await merges(l, a);
+			await l.until(() => l.phase(a)?.phase === "tests" && existsSync(join(a.build.worktree, "started")), "the tests run");
+			assert.equal((await l.lokkit.builds.merge(l.project, a.build.id, "0".repeat(40))).ok, false);
+		}, { before: (l) => l.store.setTestCommand(l.project, "test ! -f a.txt || { touch started; sleep 30; }") }),
+		stuck("A task was committed unverified. Only you can merge it, in Review.", async (l, a) => {
+			assert.deepEqual(await merges(l, a), { ok: false, error: "A task was committed unverified. Only you can merge it, in Review. Lokkit stopped this piece, and the user sees why. The others go on. End your turn." });
+		}, { summary: "unverified: no browser here" }),
+		// The conversation decides nothing, twice.
+		stuck("Search didn't decide about this piece.", async (l, a) => {
+			await asks(l, a);
+			l.idle(H);
+			await l.until(() => l.wakes.length === 2, "asked once more");
+			assert.equal(l.pieceOf(a).hold, undefined);
+			await l.asked(a);
+			l.idle(H);
+		}),
+		// The user cancels its wait for the checkout.
+		stuck("You canceled the wait to merge it", async (l, a) => {
+			l.control.claimed = true;
+			await merges(l, a);
+			await l.until(() => l.control.waits.length === 1, "it waits");
+			l.control.claimed = false;
+			l.lokkit.orders.waitCanceled(l.project, a.build.id);
+			l.control.waits.shift()!.resolve(undefined);
+		}),
+		// A conflict whose agent can't start.
+		stuck("Codex isn't installed.", async () => {}, { files: both("alpha"), before: async (l) => (await l.advance(both("main")), l.control.opens = { ok: false, error: "Codex isn't installed." }) }),
+	]);
+});
+
+test("pieces: a third correction of a conflict holds the piece; it is refused everything until the user acted, and the next one merges", async (t) => {
+	const l = await harness(t);
+	l.live.set(H, "working");
+	const [b, c] = [await l.begin("Beta", H, false), await l.begin("Gamma", H, false)];
+	await l.finish(b, both("beta"));
+	await l.finish(c, { "c.txt": "c\n" });
+	await l.advance(both("main"));
+	l.group([b, c]);
+	l.idle(H);
+	await l.until(() => l.kicks.length === 1, "the conflict goes to its agent");
+	await l.resolve(b, both("beta"));
+	const send = () => l.lokkit.actions.sendBack(l.project, H, b.plan, "main's word is gone");
+	for (const n of [1, 2]) {
+		await l.asked(b);
+		assert.ok((await send()).ok);
+		l.idle(H);
+		await l.until(() => l.kicks.length === 1 + n, `correction ${n}`);
+		await l.resolve(b, both(`beta ${n}`));
+	}
+	await l.asked(b);
+	const before = l.record(b);
+	assert.equal((await send()).ok, false);
+	assert.equal(l.pieceOf(b).hold!.reason, "The conflict still isn't fixed after two corrections");
+	const refused = { ok: false, error: "That piece waits for the user, so nothing was done. The others go on. End your turn." };
+	assert.deepEqual(await send(), refused);
+	assert.deepEqual(await l.lokkit.actions.mergeOrdered(OWNER, l.project, H, b.plan, { checked: lastRecorded(before), tests: "passed", note: "" }), refused, "invariant 4: a held piece can't be merged by the agent");
+	assert.deepEqual(l.record(b), before);
+	l.idle(H);
+	await l.asked(c);
+	await l.approve(c);
+	await l.merged(c);
+	// The user's answer: two more are allowed, and it is asked about again.
+	l.store.answerPiece(l.project, l.store.snapshot(l.project).groups![0]!.id, 1, "Keep both words");
+	await l.asked(b);
+	assert.equal(l.orderOf(b).sentBack, undefined);
+	assert.ok((await send()).ok);
+});
+
+test("pieces: what the user asks of one Build takes it out of the line, also while it's updated or tested, and it joins again at the end", async (t) => {
+	const l = await harness(t);
+	l.live.set(H, "working");
+	const [a, b, c] = [await l.begin("Alpha", H, false), await l.begin("Beta", H, false), await l.begin("Gamma", H, false)];
+	l.store.setTestCommand(l.project, "test ! -f slow || { touch started; sleep 30; }");
+	await l.finish(a, { "a.txt": "a\n", slow: "x\n" });
+	await l.finish(b, { "b.txt": "b\n" });
+	await l.finish(c, { "c.txt": "c\n" });
+	l.group([a, b, c]);
+	l.idle(H);
+	await l.asked(a);
+	await l.approve(a);
+	await l.until(() => existsSync(join(a.build.worktree, "started")), "the tests run");
+	// Request changes ends them; nothing is held, and Beta goes ahead.
+	const at = Date.now();
+	const asked = await l.lokkit.builds.requestChanges(l.project, a.build.id, "Faster, please");
+	assert.ok(asked.ok, JSON.stringify(asked));
+	await l.asked(b);
+	assert.ok(Date.now() - at < 10_000);
+	assert.deepEqual([l.pieceOf(a).hold, l.orderOf(a).state, l.phases(c)], [undefined, "open", ["line"]]);
+	rmSync(join(a.build.worktree, "slow"));
+	rmSync(join(a.build.worktree, "started"));
+	assert.ok((await l.lokkit.builds.changesDone(l.project, a.build.id, "Faster")).ok);
+	assert.deepEqual([l.phase(c)?.after, l.phase(a)?.after], ["Beta", "Gamma"], "at the end");
+	// Beta's agent has a question of its own: Gamma goes ahead. Once it's answered, the same commit is asked about again.
+	const asks = l.wakes.length;
+	assert.ok(l.lokkit.builds.needsUser(l.project, b.build.id, "Which colour?").ok);
+	l.idle(H);
+	await l.until(() => l.told.length === 1, "the question is told, as for any Build");
+	l.idle(H);
+	await l.asked(c);
+	assert.equal(l.wakes.length, asks + 1);
+	assert.ok(l.lokkit.builds.userReplied(l.project, b.build.id).ok);
+	for (const work of [c, b, a]) {
+		await l.asked(work);
+		await l.approve(work);
+		await l.merged(work);
+	}
+	assert.deepEqual([l.store.snapshot(l.project).groups![0]!.state, l.notified.filter((n) => /needsUser/.test(n))], ["done", []]);
+});
+
+test("pieces: a project folder that isn't ready holds nothing: the line waits before the update and before the merge, a Build before it starts, and each goes on once it's ready", async (t) => {
+	const l = await harness(t);
+	l.live.set(H, "working");
+	const [a, b] = [await l.begin("Alpha", H, false), await l.begin("Beta", H, false)];
+	await l.finish(a, { "a.txt": "a\n" });
+	await l.finish(b, { "b.txt": "b\n" });
+	const c = l.draft("Gamma");
+	await l.advance({ "main.txt": "m\n" });
+	const reads = () => l.gits.filter((g) => g === "repoState").length;
+	const quiet = async () => {
+		await new Promise((r) => setTimeout(r, 60));
+		return [reads(), l.wakes.length, l.gits.filter((g) => g === "startUpdate").length];
+	};
+	/** A tracked file changed, which is what stops a merge; and as it was. */
+	const dirty = () => writeFileSync(join(l.project, "shared.txt"), "mine\n");
+	const clean = () => l.raw(l.project, "checkout", "-q", "--", "shared.txt");
+	const touched = () => l.store.renameThread(l.project, G, `Billing ${Math.random()}`);
+
+	// Before the update: an uncommitted file, then another branch.
+	dirty();
+	const start = reads();
+	l.group([a, b, c]);
+	l.idle(H);
+	await l.until(() => reads() === start + 1, "it looks once");
+	// Gamma's plan doesn't wait for the line, and uncommitted files don't keep a Build from starting.
+	await l.until(() => l.wakes.length === 1, "the plan is asked about");
+	assert.deepEqual(await quiet(), [start + 1, 1, 0], "nothing is updated, and nothing is read while nothing changes");
+	assert.equal(l.wakes[0]!.message, PIECE_PLAN_READY);
+	touched();
+	await l.until(() => reads() === start + 2, "a change looks once more");
+	await clean();
+	await l.raw(l.project, "checkout", "-q", "-b", "side");
+	// Before a Build starts: the wrong branch.
+	const approve = () => l.lokkit.actions.approveOrdered(OWNER, l.project, H, c.plan);
+	assert.deepEqual(await approve(), { ok: true, text: "Nothing was started. The project is on side, not main. Check out main, then try again. The user sees that on the card, and Lokkit asks you about this piece again once the folder is ready." });
+	l.idle(H);
+	const before = await quiet();
+	touched();
+	await l.until(() => reads() === before[0]! + 1, "looked at again");
+	assert.deepEqual(await quiet(), [before[0]! + 1, 1, 0], "still the wrong branch: nobody is asked, nothing starts");
+	assert.deepEqual([l.store.snapshot(l.project).builds.length, l.pieceOf(a).hold, l.pieceOf(c).hold], [2, undefined, undefined]);
+
+	// Ready again: Lokkit's own commit or Try again says so.
+	await l.raw(l.project, "checkout", "-q", "main");
+	l.lokkit.orders.recheck(l.project);
+	await l.until(() => l.wakes.length === 2, "asked again");
+	assert.equal(l.wakes[1]!.message, PIECE_PLAN_READY);
+	assert.equal((await approve()).ok, true);
+	await l.until(() => l.store.snapshot(l.project).builds.length === 3, "Gamma builds");
+	assert.equal(l.store.snapshot(l.project).builds[2]!.baseBranch, "main");
+	l.idle(H);
+
+	// Before the merge: refused after the check, it goes back to the line and is asked about again.
+	await l.asked(a);
+	dirty();
+	assert.deepEqual(await l.approve(a), { ok: true, text: "Nothing was merged. The project folder has changes that aren't committed. Commit them, then try again. The user sees that on the card, and Lokkit asks you to check this piece again once the folder is ready. End your turn." });
+	assert.deepEqual([l.orderOf(a).state, l.pieceOf(a).hold, (await quiet())[1]], ["open", undefined, 3], "nobody is asked meanwhile, Beta neither");
+	await clean();
+	l.lokkit.orders.recheck(l.project);
+	// The same while the merge waits for the checkout, after every check.
+	await l.asked(a);
+	l.control.claimed = true;
+	await l.approve(a);
+	await l.until(() => l.control.waits.length === 1, "it waits");
+	dirty();
+	l.release();
+	await l.until(() => !l.lokkit.orders.flying(l.orderOf(a).id), "it's over");
+	assert.deepEqual([l.orderOf(a).state, l.pieceOf(a).hold], ["open", undefined]);
+	await clean();
+	l.lokkit.orders.recheck(l.project);
+	for (const work of [a, b]) {
+		await l.asked(work);
+		await l.approve(work);
+		await l.merged(work);
+	}
+	assert.deepEqual(l.notified, ["Alpha orderMerged", "Beta orderMerged"]);
+
+	// Canceled while it waits: nobody looks at the folder for it any more.
+	const canceled = async () => {
+		dirty();
+		const id = l.group([l.draft("Delta"), await l.begin("Epsilon", H, false)]).id;
+		const work = l.store.snapshot(l.project).builds.at(-1)!;
+		const task = { build: work, plan: work.plan, title: "Epsilon", conversation: H };
+		await l.finish(task, { "e.txt": "e\n" });
+		await l.until(() => l.live.get(H) === "working", "Delta is asked about");
+		return id;
+	};
+	l.store.discardBuild(l.project, l.store.snapshot(l.project).builds[2]!.id);
+	const id = await canceled();
+	await quiet();
+	const waited = reads();
+	touched();
+	await l.until(() => reads() === waited + 1, "it waits for the folder");
+	l.store.cancelGroup(l.project, id);
+	touched();
+	assert.equal((await quiet())[0], waited + 1);
+});
+
+test("pieces: a saved plan waits for a free place, also when the last one is taken while approve_build runs, and is never told as finished meanwhile", async (t) => {
+	const l = await harness(t);
+	l.live.set(H, "working");
+	const [a, b] = [await l.begin("Alpha", H, false), await l.begin("Beta", H, false)];
+	const [c, d] = [l.draft("Gamma"), l.draft("Delta")];
+	l.group([a, b, c, d]);
+	l.idle(H);
+	await l.until(() => l.wakes.length === 1, "one place is free: a plan is asked about");
+	// Both approved in one turn: the second finds no place.
+	const [first, second] = await Promise.all([c, d].map((x) => l.lokkit.actions.approveOrdered(OWNER, l.project, H, x.plan)));
+	assert.deepEqual([first!.ok, second!.ok], [true, true]);
+	const builds = () => l.store.snapshot(l.project).builds.filter((x) => x.status === "active");
+	await l.until(() => builds().length === 3 && !l.lokkit.orders.flying(l.store.snapshot(l.project).orders!.at(-1)!.id), "one of them builds");
+	const waits = builds()[2]!.plan === c.plan ? d : c;
+	l.idle(H);
+	await new Promise((r) => setTimeout(r, 60));
+	assert.deepEqual([l.wakes.length, l.pieceOf(waits).hold, l.told], [1, undefined, []], "it isn't due, not held, and not told as finished");
+	assert.deepEqual(await l.lokkit.actions.approveOrdered(OWNER, l.project, H, waits.plan), { ok: true, text: "Nothing was started: as many Builds as Lokkit allows are already open. Lokkit asks you about this piece again once there is a free place." });
+	// A place is free: it's due again.
+	assert.ok((await l.lokkit.builds.discard(l.project, a.build.id)).ok);
+	await l.until(() => l.wakes.length === 2, "asked again");
+	assert.equal((await l.lokkit.actions.approveOrdered(OWNER, l.project, H, waits.plan)).ok, true);
+	await l.until(() => builds().length === 3, "it builds");
+});
+
+test("pieces: a Build that can't start holds its piece, and the next plan is asked about", async (t) => {
+	const l = await harness(t);
+	l.live.set(H, "working");
+	const [c, d] = [l.draft("Gamma"), l.draft("Delta")];
+	l.group([c, d]);
+	l.idle(H);
+	await l.until(() => l.wakes.length === 1, "asked");
+	// Something is in the way where Lokkit keeps this project's worktrees.
+	const root = join(worktreesRoot(join(l.base, "home")), "..");
+	mkdirSync(root, { recursive: true });
+	writeFileSync(worktreesRoot(join(l.base, "home")), "a file");
+	assert.equal((await l.lokkit.actions.approveOrdered(OWNER, l.project, H, c.plan)).ok, true);
+	await l.until(() => l.pieceOf(c).hold !== undefined, "held");
+	assert.deepEqual([l.store.snapshot(l.project).builds.length, l.pieceOf(d).hold], [0, undefined]);
+	rmSync(worktreesRoot(join(l.base, "home")));
+	l.idle(H);
+	await l.until(() => l.wakes.length === 2, "the next is asked about");
+	assert.equal((await l.lokkit.actions.approveOrdered(OWNER, l.project, H, d.plan)).ok, true);
+	await l.until(() => l.store.snapshot(l.project).builds.length === 1, "it builds");
 });

@@ -1363,6 +1363,33 @@ test("notify: a throwing event hook is logged and never fails or changes the Bui
 	assert.equal(errors.filter((e) => /a Build event failed: no banner/.test(e)).length, 2);
 });
 
+test("a piece's Build starts only from its order's branch, and a refusal that only has to wait says so; one without a branch is refused as before", async (t) => {
+	const { builds, project, saved, store, raw } = await fixture(t);
+	assert.equal(await builds.folder(project, "main"), undefined);
+	writeFileSync(join(project, "a.txt"), "mine\n");
+	assert.deepEqual(await builds.folder(project, "main"), { reason: "The project folder has changes that aren't committed. Commit them, then try again." });
+	assert.ok((await builds.preflight(project, saved.id, { branch: "main" })).ok, "a Build starts from the last commit");
+	await raw(project, "checkout", "-q", "--", "a.txt");
+	await raw(project, "checkout", "-q", "-b", "side");
+	const folder = { reason: "The project is on side, not main. Check out main, then try again.", branch: true };
+	assert.deepEqual(await builds.folder(project, "main"), folder);
+	for (const call of [builds.preflight(project, saved.id, { branch: "main" }), builds.start(project, saved.id, undefined, { branch: "main" })]) {
+		assert.deepEqual(await call, { ok: false, error: folder.reason, folder });
+	}
+	assert.deepEqual(store.snapshot(project).builds, []);
+	await raw(project, "checkout", "-q", "main");
+	for (const body of ["one", "two", "three"]) {
+		assert.equal(builds.full(project), false);
+		assert.ok((await builds.start(project, store.savePlan(project, THREAD, plan(body)).plan.id, undefined, { branch: "main" })).ok);
+	}
+	assert.equal(builds.full(project), true);
+	const more = store.savePlan(project, THREAD, plan("four")).plan.id;
+	assert.deepEqual(await builds.preflight(project, more, { branch: "main" }), { ok: false, error: BUILD_CAP_REASON, full: true });
+	assert.deepEqual(await builds.preflight(project, more), { ok: false, error: BUILD_CAP_REASON });
+	rmSync(join(project, ".git"), { recursive: true });
+	assert.equal((await builds.folder(project, "main"))!.branch, true);
+});
+
 // ── The cap (M6): at most MAX_OPEN_BUILDS open Builds per project ──
 
 /** The fixture with `n` more drafts, each from its own Codex thread. */

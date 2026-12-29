@@ -315,6 +315,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 						orders?.exited(id);
 						peer.emit("session:exit", { owner, id, exitCode });
 					},
+					// The same for one the user closed, or whose window was closed or reloaded.
+					closed: (id) => orders?.exited(id),
 					thread: (_owner, project, thread) => {
 						try {
 							store.upsertThread(project, thread);
@@ -390,7 +392,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const leaving = signIns;
 			// Builds: starting, merging and discarding go through `actions`, each behind the user's
 			// confirmation in a native dialog in the Electron process (invariants 1 and 10).
-			orders = new Orders({ store, sessions, advance: (project, order, step, signal) => actions.advance(project, order, step, signal), startPiece: (project, group, piece) => actions.startPiece(project, group, piece), notify: (project, title, kind) => notify(project, kind, notificationBody(basename(project), title, kind)), push: pushState });
+			orders = new Orders({ store, sessions, advance: (project, order, step, signal) => actions.advance(project, order, step, signal), startPiece: (project, group, piece) => actions.startPiece(project, group, piece), full: (project) => builds.full(project), folder: (project, branch) => builds.folder(project, branch), notify: (project, title, kind) => notify(project, kind, notificationBody(basename(project), title, kind)), push: pushState });
 			// ADR-0042: the ordered approve and merge mark what's in flight and stop orders through orders.ts.
 			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secrets.encrypt, signOut: (name) => leaving.leave(name), signInNeeded: (name, cli) => leaving.needed(name, cli) });
 			offers = new Offers({ store, git, sessions });
@@ -461,6 +463,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		stopping ??= (async () => {
 			if (!ready) return;
 			const { sessions, builds, channel } = ready;
+			// What closes now asks no other conversation and starts nothing.
+			ready.orders.quit();
 			// No orphan agents or test commands: end every session and test run, then close the socket.
 			await Promise.all([sessions.closeAll(), builds.closeTests(), ready.signIns.closeAll()]).finally(() => channel.close());
 		})();
@@ -916,13 +920,15 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	// M10a: Cancel merge or Cancel setup while it waits for the checkout. Only this window's own project;
 	// a wait that already started acting is no longer waiting, so this changes nothing then.
 	// M10c (ADR-0032): the user's Commit on an offer, with the message the card shows. Waits for the checkout like a merge.
-	window("offer:commit", ({ offers }, { owner, project, payload }): Promise<OfferResult> => {
+	window("offer:commit", ({ offers, orders }, { owner, project, payload }): Promise<OfferResult> => {
 		const request = parseOfferCommit(payload);
 		return build(owner, project, request !== null, async (owner, project) => {
 			const pending = offers.commit(owner, project, request!.id, request!.message);
 			pushState(project);
 			const result = await pending;
 			pushState(project);
+			// A group may wait for exactly this commit.
+			orders.recheck(project);
 			return result.ok ? { ok: true as const } : result;
 		});
 	});
