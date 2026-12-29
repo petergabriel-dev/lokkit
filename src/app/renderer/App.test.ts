@@ -1819,3 +1819,11 @@ test("Orders T14: the window's header and the rows say the order's word; a row's
 	assert.equal(plans.match(/planStatus\(plan, withOrder\(/g)?.length, 2, "the row and the plan's page");
 	assert.doesNotMatch(plans, /planStatus\(plan, (build|buildOf\(builds, plan\)),/);
 });
+
+test("a split card's click sends its id alone; a message in its place goes out as the user's own, and a refusal comes back to the card (ADR-0050)", () => {
+	const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
+	assert.ok(app.includes("const approveSplit = (id: string, card: string) => answerCard(id, card, async () => {") && app.includes("await window.lokkit.approveSplit(card)"));
+	const reply = app.slice(app.indexOf("const replySplit ="), app.indexOf("/** Reads the open screen's list"));
+	assert.ok(reply.includes("await window.lokkit.send(id, text)") && reply.includes("return sent.ok ? undefined : sent.error;"));
+	assert.equal(app.split("window.lokkit.approveSplit(").length - 1, 1, "nothing else approves one");
+});

@@ -5183,6 +5183,63 @@ button.preview-line:active {
 	border-top: 0;
 }
 
+/* A split's pieces: the title, what it waits for at the right of its first line, never wrapped, and its line under both. */
+.split-pieces {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.split-pieces > li {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	column-gap: var(--space-3);
+	align-items: baseline;
+	padding: var(--space-2) 0;
+}
+
+.split-pieces > li + li {
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.split-title,
+.split-line,
+.split-words {
+	margin: 0;
+	unicode-bidi: plaintext;
+}
+
+.split-title {
+	font: var(--type-body-strong);
+}
+
+.split-after {
+	font: var(--type-caption);
+	color: var(--ink-muted);
+	white-space: nowrap;
+}
+
+.split-line {
+	grid-column: 1 / -1;
+	font: var(--type-detail);
+	color: var(--ink-muted);
+}
+
+.split-starts {
+	color: var(--ink-muted);
+}
+
+.split-pieces ~ .approval-actions {
+	padding-top: var(--space-1);
+	border-top: 0;
+}
+
+.approval-actions > .work-reply {
+	flex: 1 1 100%;
+	min-width: 0;
+	margin-top: 0;
+}
+
 /* M9b: Home's work rows (Chat.md "WorkRow", "ApproveBuildCard"): Lokkit's own rows in the transcript, inset glass
    (above), the kind a Badge in Planner's or Build's colours. One line, its height from the card's padding and its
    --size-button buttons: the chip, the title (it shrinks to 12ch, with an ellipsis), the state, then the buttons,

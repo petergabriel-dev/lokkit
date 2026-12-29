@@ -464,6 +464,10 @@ function fixture() {
 			lk.emit(HEADER, { type: "connectionsEnded", id: card, state: "notChanged" });
 			return { ok: true };
 		},
+		approveSplit: (card: string) => {
+			lk.emit(HEADER, { type: "splitEnded", id: card, state: "approved" });
+			return { ok: true };
+		},
 		listSkills: () => ({ ok: true, skills: [] }),
 		// The same as Lokkit's, on store.ts.
 		listSnippets: snippetsApi.list, readSnippet: snippetsApi.read, createSnippet: snippetsApi.create, saveSnippet: snippetsApi.save, removeSnippet: snippetsApi.remove, revealSnippets: snippetsApi.reveal,

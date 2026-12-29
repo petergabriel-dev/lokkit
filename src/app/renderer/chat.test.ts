@@ -498,6 +498,50 @@ test("ConnectionCard: replayed from the log it has no buttons, and one with no e
 	assert.equal(html.split(">Approve<").length - 1, 1);
 });
 
+const split = (id: string, more: object = {}): ChatEvent => ({ type: "split", id, title: "trip planner", branch: "trip-planner", base: "main", build: true, merge: true, pieces: [{ title: "Trips <i>and</i> stops", line: "A trip, <b>its days</b>.", after: [] }, { title: "Day view", line: "https://example.com", after: [1] }], ...more });
+const splits = { onApprove: async () => {}, onReply: async () => undefined };
+
+test("SplitCard: every piece as plain text with what it waits for, one click to start, then each ending; without its actions it's a record", () => {
+	const show = (events: ChatEvent[], extra = {}) => render(Transcript, { rows: chatFrom(events).rows, mode: "home", status: "idle", onAnswer: noop, splits, ...extra });
+	const waiting = show([split("s")]);
+	assert.match(waiting, /<section class="approval-card" aria-label="Split to approve" data-waiting="true"><div class="approval-head" tabindex="-1"><span class="approval-badge">Split<\/span><span class="approval-title">Split the trip planner into 2 pieces\?<\/span><span class="approval-end" role="status"><\/span>/);
+	assert.ok(waiting.includes('<ol class="split-pieces"><li><p class="split-title">1. Trips &lt;i&gt;and&lt;/i&gt; stops</p><span class="split-after">First</span><p class="split-line">A trip, &lt;b&gt;its days&lt;/b&gt;.</p></li><li><p class="split-title">2. Day view</p><span class="split-after">After 1</span><p class="split-line">https://example.com</p></li></ol>'));
+	assert.doesNotMatch(waiting, /<a /);
+	assert.ok(waiting.includes('<button type="button" class="button button-primary">Approve split</button><button type="button" class="button button-quiet">Reply in your own words</button>'));
+	assert.ok(waiting.includes("They come together on their own branch, trip-planner. It goes into main once, when both are in and the tests pass."));
+	const words = ["", "", "both are", "all three are", "all four are", "all five are", "all six are", "all seven are", "all eight are"];
+	for (let n = 3; n <= 8; n++) {
+		const pieces = Array.from({ length: n }, (_, i) => ({ title: "x", line: "y", after: Array.from({ length: i }, (_, k) => k + 1) }));
+		const html = show([split("s", { pieces })]);
+		assert.ok(html.includes(`into ${n} pieces?`) && html.includes(`when ${words[n]} in and the tests pass.`) && html.includes(">After 1 and 2<"), `${n}`);
+		if (n === 4) assert.ok(html.includes(">After 1, 2 and 3<"));
+	}
+	const starts = (more: object) => /split-starts">([^<]*)</.exec(show([split("s", more)]))![1]!.replaceAll("&#x27;", "'");
+	assert.deepEqual([starts({}), starts({ merge: false }), starts({ build: false, merge: false })], [
+		"You already asked to build and merge, so this starts it. You're asked again only if tests fail or two plans disagree.",
+		"This starts the planning, and each Build when its plan is ready. Nothing is merged until you say so.",
+		"This starts the planning. Nothing is merged until you say so.",
+	]);
+	for (const [state, word] of [["approved", "Approved"], ["notStarted", "Not started"]] as const) {
+		const html = show([split("s"), { type: "splitEnded", id: "s", state }], { questionErrors: { s: "No." } });
+		assert.ok(html.includes(`The trip planner, in 2 pieces</span><span class="approval-end" role="status">${word}</span>`), state);
+		assert.doesNotMatch(html, /<button|role="alert"|data-waiting|split-starts/);
+	}
+	assert.match(show([split("s")], { questionErrors: { s: "The project is on side, not main." } }), /role="alert">The project is on side, not main\./);
+	assert.doesNotMatch(show([split("s")], { splits: undefined }), /<button|data-waiting/);
+	assert.deepEqual(chatFrom([split("a"), { type: "splitEnded", id: "a", state: "notStarted" }, split("b"), { type: "splitEnded", id: "z", state: "approved" }]).rows.map((r) => r.kind === "split" && r.state), ["notStarted", "waiting"]);
+});
+
+test("SplitCard: replayed from the log it has no buttons, and one with no end on record started nothing", () => {
+	const events: ChatEvent[] = [split("a"), split("b"), { type: "splitEnded", id: "b", state: "approved" }];
+	const states = (rows: readonly ChatRow[]) => rows.map((r) => (r.kind === "split" ? r.state : r.kind));
+	assert.deepEqual(states(savedChat(events).rows), ["notStarted", "approved"]);
+	const resumed = withHistory(chatFrom(events), chatFrom([split("n")])).rows;
+	assert.deepEqual(states(resumed), ["notStarted", "approved", "waiting"], "a resumed conversation's own card still waits");
+	assert.deepEqual(resumed.filter(isWaitingCard).map((r) => r.id), ["n"]);
+	assert.equal(render(Transcript, { rows: resumed, mode: "home", status: "idle", onAnswer: noop, splits }).split(">Approve split<").length - 1, 1);
+});
+
 test("ConnectionCard: approved, it asks for each sign-in its servers need, until the user has signed in; from the log it only says so", () => {
 	const end = (...signIn: string[]): ChatEvent => ({ type: "connectionsEnded", id: "c", state: "approved", needs: ["KEY"], ...(signIn.length ? { signIn } : {}) });
 	const show = (rows: readonly ChatRow[]) => render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, connections: actions });
@@ -778,7 +822,7 @@ test("M10b T7: the Reply box: its label, a textarea, Send to planner or Send to 
 	assert.match(planner, /disabled="">Send to planner/, "blank: Send is disabled");
 	assert.deepEqual(buttons(render(work.ReplyBox, { kind: "Build", title: "T", onSend: asyncNoop, onClose: noop })), ["Send to Build", "Cancel"]);
 	const source = readFileSync(new URL("./Work.tsx", import.meta.url), "utf8");
-	assert.ok(source.includes('{sending ? "Sending…" : kind === "Piece" ? "Send" : kind === "Planner" ? "Send to planner" : "Send to Build"}'));
+	assert.ok(source.includes('{sending ? "Sending…" : kind === "Piece" || kind === "Split" ? "Send" : kind === "Planner" ? "Send to planner" : "Send to Build"}'));
 	assert.ok(source.includes("aria-busy={sending || undefined}"));
 	assert.ok(source.includes("if (refused === undefined) onClose(true);\n\t\telse setError(refused);"), "the text stays on failure; the box closes on success");
 	assert.ok(source.includes('{problem && <p id={`${id}-error`} className="error" role="alert">{problem}</p>}'));

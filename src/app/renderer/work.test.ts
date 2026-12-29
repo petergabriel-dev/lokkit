@@ -937,6 +937,8 @@ test("a conversation's own cards that wait for a click count on its row, beside 
 	assert.deepEqual(withCards({}, chats), { a: 1 });
 	const change = (id: string): ChatEvent => ({ type: "connections", id, changes: [{ what: "Turn on Gmail", where: "tidepool", note: "" }] });
 	assert.deepEqual(withCards({}, { a: chatFrom([change("c1"), change("c2"), { type: "connectionsEnded", id: "c2", state: "approved" }]) }), { a: 1 });
+	const split = (id: string): ChatEvent => ({ type: "split", id, title: "trip planner", branch: "trip-planner", base: "main", build: true, merge: true, pieces: [{ title: "a", line: "b", after: [] }, { title: "c", line: "d", after: [1] }] });
+	assert.deepEqual(withCards({}, { a: chatFrom([split("s1"), { type: "splitEnded", id: "s1", state: "notStarted" }, split("s2")]) }), { a: 1 });
 });
 
 test("tab report: a conversation with a card that waits counts once, idle or waiting", () => {

@@ -453,6 +453,16 @@ export function App() {
 		return result.ok ? undefined : result.error;
 	});
 
+	/** The one click that starts a large feature: its card's id alone. A message in its place ends the card. */
+	const approveSplit = (id: string, card: string) => answerCard(id, card, async () => {
+		const result = await window.lokkit.approveSplit(card).catch(() => ({ ok: false as const, error: "Lokkit couldn't take your answer. Try again." }));
+		return result.ok ? undefined : result.error;
+	});
+	const replySplit = async (id: string, text: string): Promise<string | undefined> => {
+		const sent = sentResult(await window.lokkit.send(id, text).catch(() => false as const), "Lokkit couldn't send your reply: the session isn't running.");
+		return sent.ok ? undefined : sent.error;
+	};
+
 	/** Reads the open screen's list; one that can't be read again keeps the last one shown, with the reason. */
 	async function readRecents() {
 		const next = await window.lokkit.recentProjects();
@@ -1611,7 +1621,7 @@ export function App() {
 				onField={(handle) => (handle ? fields.current.set(session.key, handle) : fields.current.delete(session.key))}
 				attachments={attachmentsFor(session.key)} drop={dropFor(session.key)}
 				{...(session.id ? { mentions: mentionsFor(session.id) } : {})}
-				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)} onEmail={answerEmail} onConnections={answerConnections} onOpenConnections={() => openSettings("connections")} onSignInServer={signInServer}
+				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)} onEmail={answerEmail} onConnections={answerConnections} onOpenConnections={() => openSettings("connections")} onSignInServer={signInServer} onApproveSplit={approveSplit} onReplySplit={replySplit}
 				onSetModel={(key, model, effort) => void setModel(key, model, effort)}
 				savedModels={state.models} connected={connected} missing={missing} {...(session.id && !build ? resumeFor(session, session.id) : {})} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
 				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps} plans={renderPlan}

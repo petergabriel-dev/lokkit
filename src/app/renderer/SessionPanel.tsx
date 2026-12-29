@@ -366,6 +366,9 @@ interface Props extends PlanChangeActions {
 	onEmail?(id: string, emailId: string, send: boolean): Promise<unknown>;
 	/** Approve or Don't change, for the connection card `cardId`; and Settings, once it's approved. */
 	onConnections?(id: string, cardId: string, approve: boolean): Promise<unknown>;
+	/** The user's one click on a large feature's split, by the card's id; and a message in its place, which answers with the refusal or nothing. */
+	onApproveSplit?(id: string, cardId: string): Promise<unknown>;
+	onReplySplit?(id: string, text: string): Promise<string | undefined>;
 	onOpenConnections?(): void;
 	/** Opens the sign-in to `server` in Settings, and comes back to the session `key` once it is closed. */
 	onSignInServer?(key: string, server: string): void;
@@ -421,7 +424,7 @@ export function headerName(name: string): string {
 }
 
 export function SessionPanel({ checking,
-	session, label: name, active, rows, hidden, questionErrors, sendError, onEdited, onSend, onStop, onAnswer, onEmail, onConnections, onOpenConnections, onSignInServer, onSetModel, build,
+	session, label: name, active, rows, hidden, questionErrors, sendError, onEdited, onSend, onStop, onAnswer, onEmail, onConnections, onOpenConnections, onSignInServer, onApproveSplit, onReplySplit, onSetModel, build,
 	savedModels, connected, missing, resume, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers, plans,
 	login, onSignIn, onCheckSignIn, work, groups, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, objects, actions, snippets, commands, onSaveSnippet, onField, drop, inWindow = false, ...planActions
 }: Props) {
@@ -517,6 +520,11 @@ export function SessionPanel({ checking,
 					<Transcript rows={rows} hidden={hidden} mode={session.mode} status={chatStatus} questionErrors={questionErrors} sent={sent} {...(attachments?.thumbs ? { thumbs: attachments.thumbs } : {})}
 						onAnswer={(questionId, answers) => id && onAnswer(id, questionId, answers)} {...(id && onEmail ? { onEmail: (emailId, send) => onEmail(id, emailId, send) } : {})}
 						{...(id && onConnections && onOpenConnections && onSignInServer ? { connections: { onApprove: (card) => onConnections(id, card, true), onDecline: (card) => onConnections(id, card, false), onOpenSettings: onOpenConnections, onSignIn: (server) => onSignInServer(session.key, server) } } : {})}
+						{...(id && onApproveSplit && onReplySplit ? { splits: { onApprove: (card) => onApproveSplit(id, card), onReply: async (text) => {
+							const refused = await onReplySplit(id, text);
+							if (refused === undefined) setSent((n) => n + 1);
+							return refused;
+						} } } : {})}
 						cards={!build && onProposal && onDismissProposal ? {
 							cli: session.cli, lists: { ...savedModels, ...(session.models ? { [session.cli]: session.models } : {}) },
 							...(connected ? { connected } : {}), ...(plannerDefault ? { plannerDefault } : {}),

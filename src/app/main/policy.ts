@@ -2515,6 +2515,8 @@ export type ChatRow =
 	/** A connection change an agent proposed, and how it ended; it takes the user's click only while it waits. `replayed`: from an earlier run's log. */
 	| { kind: "connections"; id: string; changes: ConnectionChange[]; state: "waiting" | ConnectionsEnd; needs?: string[]; signIn?: string[]; replayed?: true }
 	| { kind: "connectionsRefused"; id: string; action: ConnectionAction; name: string }
+	/** A large feature's split (ADR-0050), and how its card ended; it takes the user's click only while it waits. */
+	| { kind: "split"; id: string; split: Split; state: "waiting" | "approved" | "notStarted" }
 	| { kind: "signIn"; id: string; name: string; state: "needed" | "signedIn"; replayed?: true }
 	| { kind: "notice"; id: string; level: "info" | "error"; text: string; plan?: string }
 	/** M11c: an agent command Lokkit ran: Lokkit's row, never the user's message. */

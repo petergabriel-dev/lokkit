@@ -4,9 +4,11 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ChatRow, Mode } from "../main/policy.ts";
 import { Icon } from "./Icon.tsx";
+import { ReplyBox } from "./Work.tsx";
 
 export type EmailRow = Extract<ChatRow, { kind: "email" }>;
 export type ConnectionRow = Extract<ChatRow, { kind: "connections" }>;
+export type SplitRow = Extract<ChatRow, { kind: "split" }>;
 
 /** The shell: a badge, a title and how it ended, then the content, then the buttons it has. `live`: it waits for the user's click. */
 function ApprovalCard({ label, badge, title, end, live, busy, error, actions, children }: { label: string; badge: string; title: string; end: string; live: boolean; busy: boolean; error?: string; actions?: ReactNode; children: ReactNode }) {
@@ -143,6 +145,67 @@ export function ConnectionCard({ row: { id, changes, state, needs, signIn, repla
 				))}
 			</ul>
 			{state === "approved" && needs && <p className="connection-needs">Needs {list.format(needs)}. Add {needs.length > 1 ? "them" : "it"} in Settings.</p>}
+		</ApprovalCard>
+	);
+}
+
+export interface SplitActions {
+	/** The user's one click, by the card's id alone. Settles once Lokkit has started the feature, or refused. */
+	onApprove(id: string): Promise<unknown>;
+	/** Sends the text as the user's next message, which ends the card. Answers with the refusal, or nothing. */
+	onReply(text: string): Promise<string | undefined>;
+}
+
+export interface SplitCardProps {
+	row: SplitRow;
+	/** Without it the card is a record. */
+	actions?: SplitActions;
+	/** Why the last click started nothing. */
+	error?: string;
+}
+
+const SPLIT_ENDS: Readonly<Record<SplitRow["state"], string>> = { waiting: "", approved: "Approved", notStarted: "Not started" };
+/** 2 to 8 pieces, in words, after "when". */
+const ALL_IN = ["", "", "both", "all three", "all four", "all five", "all six", "all seven", "all eight"];
+const splitStarts = ({ build, merge }: SplitRow["split"]) => merge ? "You already asked to build and merge, so this starts it. You're asked again only if tests fail or two plans disagree."
+	: build ? "This starts the planning, and each Build when its plan is ready. Nothing is merged until you say so."
+	: "This starts the planning. Nothing is merged until you say so.";
+
+/** A large feature in pieces, before anything has started (ADR-0050): one click starts exactly this, and any message in its place starts nothing. */
+export function SplitCard({ row: { id, split, state }, actions, error }: SplitCardProps) {
+	const [approving, setApproving] = useState(false);
+	const [replying, setReplying] = useState(false);
+	const words = useRef<HTMLButtonElement>(null);
+	const { title, branch, base, pieces } = split;
+	const waiting = state === "waiting";
+	const live = waiting && actions !== undefined;
+	const approve = () => {
+		if (approving || !live) return;
+		setApproving(true);
+		void actions.onApprove(id).finally(() => setApproving(false));
+	};
+	return (
+		<ApprovalCard label="Split to approve" badge="Split" title={waiting ? `Split the ${title} into ${pieces.length} pieces?` : `The ${title}, in ${pieces.length} pieces`} end={live && approving ? "Starting…" : SPLIT_ENDS[state]} live={live} busy={live && approving} {...(error && live && !replying ? { error } : {})}
+			actions={live && (replying ? (
+				<ReplyBox kind="Split" title={title} onSend={actions.onReply} onClose={(sent) => {
+					setReplying(false);
+					if (!sent) requestAnimationFrame(() => words.current?.focus());
+				}} />
+			) : <>
+				<button type="button" className="button button-primary" aria-disabled={approving || undefined} onClick={approve}>Approve split</button>
+				<button ref={words} type="button" className="button button-quiet" aria-disabled={approving || undefined} onClick={() => !approving && setReplying(true)}>Reply in your own words</button>
+			</>)}>
+			<ol className="split-pieces">
+				{pieces.map((piece, i) => (
+					<li key={i}>
+						<p className="split-title">{i + 1}. {piece.title}</p>
+						<span className="split-after">{piece.after.length ? `After ${list.format(piece.after.map(String))}` : "First"}</span>
+						<p className="split-line">{piece.line}</p>
+					</li>
+				))}
+			</ol>
+			<p className="split-words">They come together on their own branch, {branch}. It goes into {base} once, when {ALL_IN[pieces.length]} are in and the tests pass.</p>
+			{waiting && <p className="split-words split-starts">{splitStarts(split)}</p>}
 		</ApprovalCard>
 	);
 }

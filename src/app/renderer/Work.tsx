@@ -69,8 +69,8 @@ const encoder = new TextEncoder();
 export const MAX_ANSWER = 2000;
 
 interface ReplyBoxProps {
-	/** A reply to the worker itself, or the user's answer about a piece, which the conversation asked for (GroupCard.md). */
-	kind: "Planner" | "Build" | "Piece";
+	/** A reply to the worker itself, the user's answer about a piece, which the conversation asked for (GroupCard.md), or a message in place of approving a split (ApprovalCards.md). */
+	kind: "Planner" | "Build" | "Piece" | "Split";
 	title: string;
 	onSend(text: string): Promise<string | undefined>;
 	/** `sent`: the text went out; otherwise the user took it back. */
@@ -108,14 +108,14 @@ export function ReplyBox({ kind, title, onSend, onClose }: ReplyBoxProps) {
 	const problem = tooLong ? (kind === "Piece" ? "This answer is too long." : "This reply is too long.") : error;
 	return (
 		<div className="work-reply" onKeyDown={onKeyDown}>
-			<label className="work-reply-label" htmlFor={id}>{kind === "Piece" ? `Your answer about ${title}` : `Reply to ${kind} · ${title}`}</label>
+			<label className="work-reply-label" htmlFor={id}>{kind === "Split" ? "What should change?" : kind === "Piece" ? `Your answer about ${title}` : `Reply to ${kind} · ${title}`}</label>
 			<textarea ref={field} id={id} className="work-reply-field" rows={3} value={text} disabled={sending}
 				aria-invalid={problem ? true : undefined} aria-describedby={problem ? `${id}-error` : undefined}
 				onChange={(event) => setText(event.target.value)} />
 			{problem && <p id={`${id}-error`} className="error" role="alert">{problem}</p>}
 			<div className="work-reply-actions">
 				<button type="button" className="button button-small" disabled={!canSend && !sending} aria-disabled={sending || undefined} aria-busy={sending || undefined} onClick={() => void send()}>
-					{sending ? "Sending…" : kind === "Piece" ? "Send" : kind === "Planner" ? "Send to planner" : "Send to Build"}
+					{sending ? "Sending…" : kind === "Piece" || kind === "Split" ? "Send" : kind === "Planner" ? "Send to planner" : "Send to Build"}
 				</button>
 				<button type="button" className="button button-small" disabled={sending} onClick={() => onClose()}>Cancel</button>
 			</div>
