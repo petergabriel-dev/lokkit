@@ -476,3 +476,16 @@ Frozen in the worker window plan (`p-e0c76082914d`), task 2 (2026-12-27), for ta
 ### Cleanup (2026-12-28)
 
 Worker window plan, task 12. Removed because nothing used them once the window had no panel header: `SessionPicker`, the panel header's choice and progress (`.panel-choice`, `.panel-progress`), its Review, Stop Build and Switch… buttons, the `onStopBuild`, `onReview` and `onSwitchMenu` props, and the page's `showSwitchMenu` (App and the preload). Main's `menu:switch` handler stays, unused by the page. `onSetModel` stays for the planner's bare picker; `.picker-label` and `.picker-select` stayed for the DefaultsDialog and Approve Build; since 2026-12-28 `.picker-select` is Settings'.
+
+## The group card (2026-12-29)
+
+Frozen in the Part 3 plan (`p-5544a65368e4`), task 2 (2026-12-29). A conversation with an open order for several features shows its [GroupCard](GroupCard.md).
+
+- **File path:** `src/app/renderer/SessionPanel.tsx` (`SessionPanel`, `PastThreadPanel`).
+- **Base component:** reuse both panels. **Design delta:** between the transcript and the message box: nothing → the card, or the stack of cards. Transcript, message box and the ended conversation's bar: unchanged.
+- **Where:** a live conversation: after the transcript, before the message box. An ended one: after the transcript, above "This conversation has ended." and Resume. Never in the worker window.
+- **Props/types:** both panels gain `groups?: ReactNode`, which `App.tsx` supplies, as it does the plans; without it nothing changes.
+- **Room:** the transcript gives way first, then the stack of cards, which scrolls by itself. The message box is always whole: with eight pieces and three questions at 900 × 600 too.
+- **Following:** a transcript that follows stays at its last row when the card appears, folds or changes its height ([§28 fixes](#28-fixes-2026-12-22) and [Chat](Chat.md#28-fixes-2026-12-22)).
+- **States, tokens, motion, accessibility:** the card's own. The panel adds none.
+- **Verification viewports:** 900 × 600, 900 × 701 and 1440 × 900, in light, dark and Reduce transparency.

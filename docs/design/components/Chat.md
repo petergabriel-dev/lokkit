@@ -1083,3 +1083,39 @@ Frozen in the Part 2 plan (`p-846681066274`), task 2 (2026-12-29), from the hand
 ### WorkRow: the state words
 
 A Build's row reads "Next to merge", "Waits to merge", "Fixing a conflict" or "Done" with an order in `line`, `behind`, `conflict` or `update` ([OrderLine](OrderLine.md#the-merge-line-2026-12-29)). Such a row doesn't need the user and ranks with one that is building.
+
+## Several features (2026-12-29)
+
+Frozen in the Part 3 plan (`p-5544a65368e4`), task 2 (2026-12-29), from the handoff's sections 7.2 and 7.4 ([`reference/several-builds/images/10-separate-features.png`](../reference/several-builds/images/10-separate-features.png)). One order for several features, whose pieces are on the [GroupCard](GroupCard.md) above the message box. Everything not named here stays as above.
+
+### WorkRow: no second copy
+
+- **While its group is open,** a piece's planner, Build request and Build have no row in the transcript, and "What now?" doesn't gather them. The rows come back when the group ends, open work placed as any new row.
+- **Counting:** a piece that needs the user (`needs`, or `ready`) counts once in the conversation's count, the project's tab and "‹n› others need you", as a row does. After the user answered, it doesn't until it asks again.
+- **In "‹n› others need you"** it reads as its worker does. A piece without a planner is named by its title, and stands for its conversation.
+- **What a row shows under its line** (a planner's questions, the last reply, a plan change's buttons, the Reply box) is one part that WorkRow and the card share. The row's look, words and order don't change.
+- **Announcements:** the transcript's status region says nothing for a piece; the card has its own.
+
+### Transcript: the group's notices
+
+- **File path:** `src/app/renderer/Chat.tsx` (`Transcript`), unchanged. **Base component:** the plain notice (`chat-row chat-notice chat-muted`). **Design delta:** none; only the messages are new.
+- **Variants** (‹title› is the piece's title, ‹said› the user's message, each on one line):
+
+  | When | Notice |
+  |---|---|
+  | The order is taken | Order: plan, build and merge ‹n› features. From your message: “‹said›” |
+  | the same, to plan and build | Order: plan and build ‹n› features. From your message: “‹said›” |
+  | the same, to plan only | Order: plan ‹n› features. From your message: “‹said›” |
+  | A piece is merged | Merged “‹title›” into ‹branch› as ‹sha7›. |
+  | Its tests failed | The tests failed, so “‹title›” wasn't merged. |
+  | Any other hold | “‹title›” can't go on: ‹reason› |
+  | The user answered | You answered “‹title›”: ‹answer› |
+  | A piece is left out | “‹title›” is left out of the order. The others go on. |
+  | Cancel order | Order canceled. Nothing more is merged. Builds that are running keep going. |
+
+  - A reason that lacks a full stop gets one. After a failed test command its row with the end of the output comes first, as today.
+  - A Build that starts on the order, and one brought up to date again, keep the notices of a single order.
+  - "The others go on" is left out when no other piece is still at work.
+- **States:** default a muted paragraph; hover, focus-visible, active and disabled none; loading none; empty no notice; error the existing error notice.
+- **Tokens, layout, motion, accessibility:** as "Lokkit tells the conversation" above. No motion, no new token.
+- **Verification viewports:** 900 × 600 and 1440 × 900, in light, dark and Reduce transparency.

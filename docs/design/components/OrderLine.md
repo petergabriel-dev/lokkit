@@ -144,3 +144,31 @@ Builds ordered ahead merge one at a time, each brought up to date first. The ord
 - **Contrast:** the pairs of the order line's tests in `tokens.test.ts` cover the four phases: `--ink` and `--ink-muted` on `--order-fill`.
 - **Tokens (by name):** `--order-fill`, `--glass-stroke`, `--radius-md`, `--ink`, `--ink-muted`, `--danger`, `--focus`, `--space-1`, `--space-2`, `--space-3`, `--size-button-large`, `--size-icon-line`, `--type-body`, `--type-body-strong`, `--duration-spin`, `--surface-solid`. No new token.
 - **Verification viewports:** 900 × 600 and 1440 × 900 (a desktop-only window), light, dark, Reduce transparency and Reduce motion.
+
+## A piece of a larger order (2026-12-29)
+
+Frozen in the Part 3 plan (`p-5544a65368e4`), task 2 (2026-12-29), from the handoff's section 7.3. For the task "Send each group's state to the window". A *piece* is one feature of an order for several ([GroupCard](GroupCard.md)); its order line shows in its own window only, since its row isn't in the transcript. A single order doesn't change.
+
+- **File path:** `src/app/renderer/OrderLine.tsx`.
+- **Base component:** reuse OrderLine.
+- **Design delta:** words and Cancel order for a piece as here; every other phase and all visual properties unchanged.
+- **Props/types:** `OrderView` gains `group?: string` and the phases `held` and `place`, and a piece's always has `branch`.
+- **No Cancel order on a piece's line:** it would end the whole order, so it is on the card. `waits` keeps Open conversation.
+
+| Phase of a piece | Icon | Words | Beside them |
+|---|---|---|---|
+| `open`, planner, build only | `git-merge` | Builds when the plan is saved | “‹said›” |
+| `open`, planner, build and merge | `git-merge` | Builds when the plan is saved, then merges into ‹branch› | “‹said›” |
+| `open`, Build | `git-merge` | Merges into ‹branch› when it's done | “‹said›” |
+| `place` | `clock` | Builds when another is done | “‹said›” |
+| `held`, before a Build | `circle-alert` | Can't build until you decide | ‹the question or the reason› |
+| `held`, with a Build | `circle-alert` | Can't merge until you decide | ‹the question or the reason› |
+
+- `held` has the `waits` look: `--attention` border, icon and words on `--attention-tint`, and the text beside it in `--ink`, wrapping. It has no buttons: the answer is given on the card.
+- Every other phase (`next`, `checks`, `line`, `behind`, `update`, `conflict`, `tests`, `waits`) reads as for a single order.
+- **States:** default as its phase; hover, focus-visible and active on "Open conversation" as today; disabled none, since there is no Cancel order; loading the turning icon as today; empty no order, no line; error `held` in words.
+- **Tokens:** `--order-fill`, `--attention`, `--attention-tint`, `--ink`, `--ink-muted`, `--type-body`, `--type-body-strong`, `--size-button-large`. No new token.
+- **Layout per breakpoint:** unchanged at every size; the text beside the words is cut first.
+- **Motion:** `--duration-spin` for the existing loader, none under `prefers-reduced-motion`.
+- **Accessibility:** `role="status"` as today, the state in words. Question and reason are plain React text (invariant 10).
+- **Verification viewports:** 900 × 600 and 1440 × 900.

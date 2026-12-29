@@ -223,3 +223,15 @@ Frozen in the Orders plan (`p-5f7496e2275b`), task 2 (2026-12-27), from the hand
 - **Tokens:** OrderLine's, plus `--space-6` and `--space-2` for its margins.
 - **Motion:** OrderLine's only.
 - **Verification viewports:** 900 × 600 and 1440 × 900, dark and light, Reduce transparency and Reduce motion.
+
+## A piece of a larger order (2026-12-29)
+
+Frozen in the Part 3 plan (`p-5544a65368e4`), task 2 (2026-12-29). The window of a planner or a Build that is one feature of an order for several ([GroupCard](GroupCard.md)). Everything not named here stays as above.
+
+- **Opened from** its row on the card: on Review when its Build is finished, on Chat otherwise. Close and Escape give the focus back to that row.
+- **The order line** has the words of a piece and no Cancel order ([OrderLine](OrderLine.md#a-piece-of-a-larger-order-2026-12-29)). `held` says that the user has to decide; the question is answered on the card.
+- **The header's state word** is the worker's own, as with a single order: "Done" for a finished Build whose order merges it, also while the piece is held.
+- **The buttons stay:** Approve Build…, Merge…, Request changes… and Discard Build… act on this piece only, with their native confirmation. A discarded piece is left out of the order, and the others go on.
+- **"‹n› others need you"** counts and lists the other pieces that need the user, as rows do ([Chat](Chat.md#several-features-2026-12-29)).
+- **Tokens, motion:** none new.
+- **Verification viewports:** 900 × 600 and 1440 × 900, light and dark.

@@ -199,6 +199,8 @@
 	--float-hover: var(--steel-950-a05);
 	/* The order line's ground (OrderLine.md), in the worker window and on a chat card. */
 	--order-fill: var(--steel-950-a04);
+	/* The tallest the pieces of a group's card grow before they scroll (GroupCard.md), the same in both themes. */
+	--size-group-list: 40vh;
 	--glass-edge: var(--white-a95);
 	--glass-stroke: var(--steel-950-a10);
 	--scrim: var(--steel-950-a30);
