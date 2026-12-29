@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import type { CommandSpec } from "./commands.ts";
-import { CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AddedServer, type AgentInput, type ChatEvent, type Cli, type Connector, type ProjectStateView, type SessionInfo, type SignInResult, type UsageInput, type UsageResult } from "./policy.ts";
+import { CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, WORK_CHANGED, WORK_TURN, type AddedServer, type AgentInput, type ChatEvent, type Cli, type Connector, type ProjectStateView, type SessionInfo, type SignInResult, type UsageInput, type UsageResult } from "./policy.ts";
 import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type ReadConnectors, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { readCodexUsage } from "./codex.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
@@ -86,6 +86,8 @@ interface Launch {
 	overlapped: boolean;
 	/** Sends an event as the agent would. */
 	emit(event: ChatEvent): void;
+	/** Says its turn ended, as the real drivers do before a message that waited starts the next one. */
+	turnEnd(): void;
 	/** Says how one of the user's MCP servers is. */
 	server(name: string, now: "ready" | "failed" | "signIn"): void;
 	/** Ends the agent's process on its own, as a crash or the agent quitting does. */
@@ -140,7 +142,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	// What each driver's history() returns, and the sessions it was asked for.
 	const history: { events: ChatEvent[]; fail: boolean; asked: string[] } = { events: [{ type: "user", id: "earlier", text: "an earlier message" }], fail: false, asked: [] };
 
-	const fake = (cli: Cli): StartDriver => (input, onEvent, onServer) => {
+	const fake = (cli: Cli): StartDriver => (input, onEvent, onServer, onTurnEnd) => {
 		if (typeof failStart === "function" ? failStart() : failStart) throw new Error("the agent didn't start");
 		// The real drivers build their options first, and refuse what policy.ts refuses.
 		const env = cli === "claude" ? claudeOptions(input).options.env as Record<string, string> : codexLaunch(input).env;
@@ -160,6 +162,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			cli, input, token: input.mcp.env.LOKKIT_TOKEN!, pid: child.pid!, sent: [], extras: [], models: [], instructed: [], stops: 0, answers: [], emails: [], closed: false, done: false,
 			overlapped: launches.some((l) => l.input.session === id && !l.done),
 			emit: onEvent,
+			turnEnd: () => onTurnEnd?.(),
 			server: (name, now) => onServer?.(name, now),
 			end: () => child.stdin.end(),
 			listed: [], ran: [], retried: [], runAnswer: async () => ({ ok: true }),
@@ -663,10 +666,10 @@ test("servers changed since the launch: each message of Lokkit's own waits for t
 		// An order's: not now, and its idle has the orders look again.
 		list.length = 0;
 		const before = idles.length;
-		assert.equal(sessions.orderWake(id, "WAKE", "Your order is due."), false);
-		assert.equal(sessions.orderWake(id, "WAKE", "Your order is due."), false, "it is starting again: no second restart");
+		assert.equal(sessions.orderWake(id, "WAKE", "Your order is due.", "due"), false);
+		assert.equal(sessions.orderWake(id, "WAKE", "Your order is due.", "due"), false, "it is starting again: no second restart");
 		await until(() => idles.length > before, "no idle");
-		assert.equal(sessions.orderWake(id, "WAKE", "Your order is due."), true);
+		assert.equal(sessions.orderWake(id, "WAKE", "Your order is due.", "due"), true);
 		assert.deepEqual([launches.length, last(id).input.form, last(id).sent], [3, "resume", ["WAKE"]], cli);
 		assert.equal(events.get(id)!.filter((e) => e.type === "user").length, 1, "neither shows as the user's");
 
@@ -706,9 +709,9 @@ test("servers changed since the launch: when the agent doesn't start again, the 
 		assert.deepEqual(await sessions.whatNow(1, id), { ok: false, error: `${words}the agent didn't start` });
 		assert.deepEqual([alive(launches[0]!.pid), sessions.live(id), exits.length, launches.length], [false, true, 0, 1], "held, for the next message");
 		// An order's says so once, and isn't tried again and again.
-		assert.equal(sessions.orderWake(id, "WAKE", "Due."), false);
+		assert.equal(sessions.orderWake(id, "WAKE", "Due.", "due"), false);
 		await until(() => events.get(id)!.some((e) => e.type === "notice" && e.text === `Lokkit couldn't tell the conversation about your order. ${words}the agent didn't start`), "no notice");
-		assert.equal(sessions.orderWake(id, "WAKE", "Due."), false);
+		assert.equal(sessions.orderWake(id, "WAKE", "Due.", "due"), false);
 		await pause(20);
 		assert.equal(events.get(id)!.filter((e) => e.type === "notice").length, 1);
 
@@ -3676,20 +3679,20 @@ test("Orders T6: orderWake sends only to a live, idle conversation with nothing 
 		const home = await sessions.start(1, PROJECT, { cli });
 		assert.ok(home.ok);
 		const { id } = home.session;
-		assert.equal(sessions.orderWake(id, "WAKE", "Lokkit asked this conversation to check the Build."), false, "no message yet");
+		assert.equal(sessions.orderWake(id, "WAKE", "Lokkit asked this conversation to check the Build.", "due"), false, "no message yet");
 		sessions.send(1, id, "merge it when it's done");
 		const launch = last(id);
 		launch.emit({ type: "status", status: "working" });
-		assert.equal(sessions.orderWake(id, "WAKE", "n"), false, "working");
+		assert.equal(sessions.orderWake(id, "WAKE", "n", "due"), false, "working");
 		launch.emit({ type: "status", status: "waiting" });
-		assert.equal(sessions.orderWake(id, "WAKE", "n"), false, "waiting");
+		assert.equal(sessions.orderWake(id, "WAKE", "n", "due"), false, "waiting");
 		launch.emit({ type: "status", status: "idle" });
 		const queued = sessions.sendParts(1, id, [{ type: "text", text: "held" }]);
-		assert.equal(sessions.orderWake(id, "WAKE", "n"), false, "something queued");
+		assert.equal(sessions.orderWake(id, "WAKE", "n", "due"), false, "something queued");
 		await queued;
 		launch.emit({ type: "status", status: "idle" });
 		const before = events.get(id)!.length;
-		assert.equal(sessions.orderWake(id, "WAKE", "Lokkit asked this conversation to check the Build."), true, cli);
+		assert.equal(sessions.orderWake(id, "WAKE", "Lokkit asked this conversation to check the Build.", "due"), true, cli);
 		assert.equal(launch.sent.at(-1), "WAKE");
 		const added = events.get(id)!.slice(before);
 		assert.deepEqual(added.map((e) => [e.type, (e as { text?: string }).text]), [["notice", "Lokkit asked this conversation to check the Build."]]);
@@ -3705,9 +3708,9 @@ test("Orders T6: orderWake sends only to a live, idle conversation with nothing 
 		const plan = await sessions.resume(1, PROJECT, savedThread({ cli, mode: "plan", ...(cli === "claude" ? { claudeSessionId: randomUUID() } : { codexThreadId: randomUUID() }) }), "go");
 		assert.ok(plan.ok);
 		last(plan.session.id).emit({ type: "status", status: "idle" });
-		assert.equal(sessions.orderWake(plan.session.id, "WAKE", "n"), false, "a planner");
+		assert.equal(sessions.orderWake(plan.session.id, "WAKE", "n", "due"), false, "a planner");
 		await sessions.close(1, id);
-		assert.equal(sessions.orderWake(id, "WAKE", "n"), false, "closed");
+		assert.equal(sessions.orderWake(id, "WAKE", "n", "due"), false, "closed");
 	}
 });
 
@@ -3748,7 +3751,7 @@ test("Orders T15: what orders.ts reads: liveSessions gives a planner's status (w
 	sessions.send(1, home.session.id, "build it when it's saved");
 	last(home.session.id).emit({ type: "status", status: "working" });
 	last(home.session.id).emit({ type: "status", status: "idle" });
-	assert.equal(sessions.orderWake(home.session.id, ORDER_PLAN_READY, ORDER_PLAN_NOTICE), true);
+	assert.equal(sessions.orderWake(home.session.id, ORDER_PLAN_READY, ORDER_PLAN_NOTICE, "due"), true);
 	assert.equal(last(home.session.id).sent.at(-1), ORDER_PLAN_READY);
 });
 
@@ -4045,4 +4048,242 @@ test("a card whose servers need no sign-in says only that it was approved", asyn
 	sessions.endConnections(id, card, "approved", [], ["github"]);
 	await until(() => last(id).sent.includes(CONNECTIONS_APPROVED));
 	assert.equal(events.get(id)!.filter((e) => e.type === "connectionsEnded").length, 1);
+});
+
+// ── Lokkit tells a conversation what changed in its work (ADR-0047) ──
+
+const TOLD = "“Quiet hours” finished. Lokkit told this conversation.";
+const CHANGED = [{ plan: "p-0123456789ab", key: "a".repeat(40) }];
+const told = () => ({ changed: CHANGED, notice: TOLD });
+const never = () => assert.fail("nothing may be recorded");
+/** The turn's end, as the real drivers report it: the signal, then idle. */
+const ends = (launch: Launch) => {
+	launch.turnEnd();
+	launch.emit({ type: "status", status: "idle" });
+};
+
+test("told: a work wake goes only to a live, idle conversation with nothing queued, records before it sends, and shows one logged notice and no user row", async (t) => {
+	for (const cli of ["claude", "codex"] as const) {
+		const { sessions, last, events, store, threads } = setup(t);
+		const home = await sessions.start(1, PROJECT, { cli });
+		assert.ok(home.ok);
+		const { id } = home.session;
+		assert.equal(sessions.workWake(id, ["k"], never), false, "no message yet");
+		sessions.send(1, id, "build it");
+		const launch = last(id);
+		for (const status of ["working", "waiting"] as const) {
+			launch.emit({ type: "status", status });
+			assert.equal(sessions.workWake(id, ["k"], never), false, status);
+		}
+		ends(launch);
+		const queued = sessions.sendParts(1, id, [{ type: "text", text: "held" }]);
+		assert.equal(sessions.workWake(id, ["k"], never), false, "something queued");
+		await queued;
+		launch.emit({ type: "status", status: "working" });
+		ends(launch);
+		assert.equal(sessions.workWake(id, [], never), false, "nothing to tell");
+		assert.equal(sessions.workWake(id, ["k"], () => undefined), false, "what there was no longer stands");
+		assert.equal(sessions.byToken(launch.token)!.changed, undefined);
+		const before = events.get(id)!.length;
+		const title = threads.at(-1)!.thread.title;
+		const steps: string[] = [];
+		assert.equal(sessions.workWake(id, ["k"], () => {
+			steps.push(`recorded with ${launch.sent.length} sent`);
+			// A change that comes from the record itself can't start a second one.
+			assert.equal(sessions.workWake(id, ["other"], never), false);
+			assert.equal(sessions.orderWake(id, "WAKE", "n", "due"), false);
+			return told();
+		}), true, cli);
+		assert.deepEqual([steps, launch.sent.slice(2)], [["recorded with 2 sent"], [WORK_CHANGED]]);
+		assert.deepEqual(events.get(id)!.slice(before).map((e) => [e.type, (e as { text?: string }).text, (e as { level?: string }).level, "plan" in e]), [["notice", TOLD, "info", false]]);
+		const logged = store.readConversation(PROJECT, id);
+		assert.equal(logged.filter((e) => e.type === "notice" && e.text === TOLD).length, 1);
+		assert.equal(logged.filter((e) => e.type === "user").length, 2);
+		assert.equal(threads.at(-1)!.thread.title, title);
+		assert.deepEqual(sessions.byToken(launch.token)!.changed, CHANGED);
+		const plan = await sessions.resume(1, PROJECT, savedThread({ cli, mode: "plan", ...(cli === "claude" ? { claudeSessionId: randomUUID() } : { codexThreadId: randomUUID() }) }), "go");
+		assert.ok(plan.ok);
+		ends(last(plan.session.id));
+		assert.equal(sessions.workWake(plan.session.id, ["k"], never), false, "a planner");
+		await sessions.close(1, id);
+		assert.equal(sessions.workWake(id, ["k"], never), false, "closed");
+	}
+});
+
+test("told: the summary turn never takes the checkout or a place in its queue, even with the user's next message waiting; that message's own turn has its ordinary rights", async (t) => {
+	for (const cli of ["claude", "codex"] as const) {
+		const { sessions, last, events } = setup(t);
+		const home = await sessions.start(1, PROJECT, { cli, message: "build it" });
+		assert.ok(home.ok);
+		const { id } = home.session;
+		const launch = last(id);
+		launch.emit({ type: "status", status: "working" });
+		ends(launch);
+		assert.equal(sessions.workWake(id, ["k"], told), true);
+		launch.emit({ type: "status", status: "working" });
+		const refused = () => {
+			assert.deepEqual(sessions.claim(id), { ok: false, error: WORK_TURN }, cli);
+			assert.deepEqual(sessions.checkout(PROJECT), { waiting: [], merges: [] });
+			assert.deepEqual(sessions.byToken(launch.token)!.changed, CHANGED);
+		};
+		refused();
+		launch.emit({ type: "status", status: "waiting" });
+		refused();
+		// Lokkit's own action has the checkout at once, while the reply is still being written.
+		launch.emit({ type: "status", status: "working" });
+		const release = await sessions.waitForCheckout(PROJECT, { build: "b-0123456789ab" }, 1);
+		assert.ok(release);
+		assert.deepEqual(sessions.checkout(PROJECT).holder, { lokkit: "merge" });
+		assert.deepEqual(sessions.claim(id), { ok: false, error: WORK_TURN });
+		assert.deepEqual(sessions.checkout(PROJECT).waiting, []);
+		release();
+		refused();
+		// The user's next message waits behind this turn: it doesn't make this turn theirs.
+		sessions.send(1, id, "now rename the button");
+		refused();
+		// It starts with no idle between: the drivers signal the end first.
+		launch.turnEnd();
+		assert.equal(sessions.byToken(launch.token)!.changed, undefined);
+		assert.equal((sessions.orderMessage(id) as { said: string }).said, "now rename the button");
+		assert.equal(sessions.claim(id).ok, true);
+		assert.equal(sessions.holds(id), true);
+		assert.equal(events.get(id)!.filter((e) => e.type === "user").length, 2);
+		ends(launch);
+	}
+});
+
+test("told: a conversation told that the checkout is free may still claim it, and hears of its work only after", async (t) => {
+	const { sessions, last } = setup(t);
+	const one = await sessions.start(1, PROJECT, { cli: "claude", message: "edit" });
+	const two = await sessions.start(1, PROJECT, { cli: "codex", message: "edit too" });
+	assert.ok(one.ok && two.ok);
+	for (const { session } of [one, two]) last(session.id).emit({ type: "status", status: "working" });
+	assert.equal(sessions.claim(one.session.id).ok, true);
+	assert.equal(sessions.claim(two.session.id).ok, false);
+	ends(last(two.session.id));
+	// It is told of its work while it waits, and keeps its place.
+	assert.equal(sessions.workWake(two.session.id, ["k"], told), true);
+	last(two.session.id).emit({ type: "status", status: "working" });
+	ends(last(one.session.id));
+	assert.deepEqual(sessions.checkout(PROJECT).waiting, [two.session.id]);
+	ends(last(two.session.id));
+	assert.deepEqual(last(two.session.id).sent.slice(1), [WORK_CHANGED, CHECKOUT_FREE]);
+	last(two.session.id).emit({ type: "status", status: "working" });
+	assert.equal(sessions.workWake(two.session.id, ["k2"], never), false);
+	assert.equal(sessions.claim(two.session.id).ok, true);
+	ends(last(two.session.id));
+});
+
+test("told: the mark ends with its turn: at a Stop, an exit, a close and a switch, and an old agent's end never touches the new one's", async (t) => {
+	const { sessions, last, launches } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude", message: "build it" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	const marked = () => sessions.byToken(last(id).token)?.changed !== undefined;
+	const summarize = () => {
+		assert.equal(sessions.workWake(id, ["k"], told), true);
+		last(id).emit({ type: "status", status: "working" });
+		assert.equal(marked(), true);
+	};
+	last(id).emit({ type: "status", status: "working" });
+	ends(last(id));
+	summarize();
+	assert.equal(sessions.stop(1, id), true);
+	assert.equal(marked(), true, "until the agent says it stopped");
+	ends(last(id));
+	assert.equal(marked(), false);
+	// Switched to the other agent: a late end from the first one says nothing about this turn.
+	const old = last(id);
+	assert.ok((await sessions.switchSession(1, id, { cli: "codex" })).ok);
+	assert.equal(marked(), false);
+	sessions.send(1, id, "go on");
+	last(id).emit({ type: "status", status: "working" });
+	ends(last(id));
+	summarize();
+	old.turnEnd();
+	assert.equal(marked(), true);
+	// Closed and opened again in the middle of it.
+	const count = launches.length;
+	await sessions.close(1, id);
+	const again = await sessions.resume(1, PROJECT, savedThread({ id, cli: "claude", mode: "home", claudeSessionId: randomUUID() }));
+	assert.ok(again.ok);
+	assert.deepEqual([launches.length, marked(), sessions.workWake(id, ["k"], () => undefined)], [count + 1, false, false]);
+	// Its process ends by itself in the middle of it.
+	summarize();
+	last(id).end();
+	await until(() => !sessions.live(id), "still running");
+	assert.equal(sessions.workWake(id, ["k"], never), false);
+});
+
+test("told: a receipt that can't be saved sends nothing, says so once, and isn't tried again for the same work until the user writes; other work is", async (t) => {
+	const { sessions, last, events } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude", message: "build it" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	last(id).emit({ type: "status", status: "working" });
+	ends(last(id));
+	const fails = () => {
+		throw new Error("Lokkit couldn't save this project (ENOSPC).");
+	};
+	assert.equal(sessions.workWake(id, ["k"], fails), false);
+	assert.equal(sessions.workWake(id, ["k"], never), false, "not again and again");
+	const said = () => events.get(id)!.filter((e) => e.type === "notice").map((e) => (e as { text: string }).text);
+	assert.deepEqual(said(), ["Lokkit couldn't tell the conversation what changed in its work. Ask it what's open. Lokkit couldn't save this project (ENOSPC)."]);
+	assert.deepEqual([last(id).sent.length, sessions.byToken(last(id).token)!.changed], [1, undefined]);
+	assert.equal(sessions.orderWake(id, "WAKE", "n", "due"), true, "an order's wake doesn't depend on it");
+	last(id).emit({ type: "status", status: "working" });
+	ends(last(id));
+	assert.equal(sessions.workWake(id, ["k", "new"], told), true, "new work");
+	last(id).emit({ type: "status", status: "working" });
+	ends(last(id));
+	assert.equal(sessions.workWake(id, ["k"], never), false);
+	sessions.send(1, id, "go on");
+	last(id).emit({ type: "status", status: "working" });
+	ends(last(id));
+	assert.equal(sessions.workWake(id, ["k"], told), true);
+	assert.deepEqual(said().slice(1), ["n", TOLD, TOLD]);
+});
+
+test("told: servers changed since the launch: nothing is recorded before the agent is ready again, its idle has the work looked at again, and a failed start is tried once for each order or work", async (t) => {
+	t.mock.method(console, "error", () => {});
+	for (const cli of ["claude", "codex"] as const) {
+		let fail = false;
+		const { sessions, launches, last, list, idles, events } = serverSetup(t, { failStart: () => fail });
+		const home = await sessions.start(1, PROJECT, { cli, message: "one" });
+		assert.ok(home.ok);
+		const { id } = home.session;
+		list.push("weather");
+		assert.equal(sessions.workWake(id, ["k"], never), false, cli);
+		assert.equal(sessions.workWake(id, ["k"], never), false, "it is starting again");
+		await until(() => idles.length === 1, "no idle");
+		assert.equal(sessions.workWake(id, ["k"], told), true);
+		assert.deepEqual(launches.map((l) => l.sent), [["one"], [WORK_CHANGED]], "never to the old process");
+		last(id).emit({ type: "status", status: "working" });
+		ends(last(id));
+
+		// It can't start again: said once for this work, and its idle comes so what arrived meanwhile has its own try.
+		fail = true;
+		list.length = 0;
+		const failures = () => events.get(id)!.filter((e) => e.type === "notice" && e.text.startsWith("Lokkit couldn't tell")).length;
+		const tries = async (wake: () => boolean, more: number) => {
+			const [before, looked] = [failures(), idles.length];
+			assert.equal(wake(), false);
+			await pause(more ? 0 : 50);
+			if (more) await until(() => idles.length > looked, "no second look");
+			assert.equal(failures() - before, more);
+		};
+		await tries(() => sessions.workWake(id, ["k2"], never), 1);
+		await tries(() => sessions.workWake(id, ["k2"], never), 0);
+		await tries(() => sessions.workWake(id, ["k2", "k3"], never), 1);
+		await tries(() => sessions.workWake(id, ["k3"], never), 0);
+		await tries(() => sessions.orderWake(id, "WAKE", "n", "due"), 1);
+		await tries(() => sessions.orderWake(id, "WAKE", "n", "due"), 0);
+		// The user's message starts it, and everything has its try again.
+		fail = false;
+		assert.equal(await sessions.send(1, id, "two"), true);
+		last(id).emit({ type: "status", status: "working" });
+		ends(last(id));
+		assert.equal(sessions.workWake(id, ["k2"], told), true);
+		assert.deepEqual(last(id).sent, ["two", WORK_CHANGED]);
+	}
 });

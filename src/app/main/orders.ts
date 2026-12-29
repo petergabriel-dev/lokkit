@@ -18,7 +18,7 @@ export interface OrderSessions {
 	live(id: string): boolean;
 	postNotice(id: string, text: string): void;
 	liveSessions(project: string): { thread: string; status: string }[];
-	orderWake(id: string, message: string, notice: string): boolean;
+	orderWake(id: string, message: string, notice: string, key: string): boolean;
 }
 
 export interface OrdersOptions {
@@ -357,9 +357,9 @@ export class Orders {
 			keys.add(due.key);
 			this.#woken.set(conversation, keys);
 			const sent = due.kind === "plan"
-				? this.#o.sessions.orderWake(conversation, ORDER_PLAN_READY, ORDER_PLAN_NOTICE)
+				? this.#o.sessions.orderWake(conversation, ORDER_PLAN_READY, ORDER_PLAN_NOTICE, due.key)
 				// Lokkit runs the tests itself for an order given ahead, in a project with a test command.
-				: this.#o.sessions.orderWake(conversation, state.testCommand !== undefined && order.head === undefined ? ORDER_BUILD_READY_TESTED : ORDER_BUILD_READY, ORDER_BUILD_NOTICE);
+				: this.#o.sessions.orderWake(conversation, state.testCommand !== undefined && order.head === undefined ? ORDER_BUILD_READY_TESTED : ORDER_BUILD_READY, ORDER_BUILD_NOTICE, due.key);
 			if (!sent) {
 				keys.delete(due.key);
 				continue;

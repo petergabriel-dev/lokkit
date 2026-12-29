@@ -6,7 +6,7 @@ import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "n
 import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { sentText, userEvent } from "./attachments.ts";
-import type { DriverSession, OnServer } from "./claude.ts";
+import type { DriverSession, OnServer, OnTurnEnd } from "./claude.ts";
 import type { AgentSignIn } from "./signins.ts";
 import { checkArgs, codexCommands, COMMAND_REFUSALS, COMMAND_TIMEOUT_MS, commandSpec, type RunningCommand } from "./commands.ts";
 import {
@@ -18,6 +18,7 @@ export interface CodexDeps {
 	/** Every event, already checked by chatEvent. */
 	onEvent(event: ChatEvent): void;
 	onServer?: OnServer;
+	onTurnEnd?: OnTurnEnd;
 	/** Tests start a fake app-server; Lokkit uses node's spawn. */
 	spawn?: (command: string, args: string[], options: { cwd: string; env: Record<string, string>; stdio: ["pipe", "pipe", "pipe"]; detached: true }) => ChildProcessWithoutNullStreams;
 	/** Lokkit's version, sent as clientInfo. */
@@ -187,6 +188,7 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		stopping = false;
 		relaying = false;
 		streamed.clear();
+		deps.onTurnEnd?.();
 		const next = held.shift();
 		if (next !== undefined) startTurn(next.text, next.instructions);
 		// L20: the turn is over and its question isn't: still waiting for the user, but holding nothing of a turn's.

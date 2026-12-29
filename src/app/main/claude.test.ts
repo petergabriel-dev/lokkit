@@ -1293,3 +1293,28 @@ test("invariant 1: two emails at once are two cards, each with its own click; a 
 	assert.deepEqual([back.decided?.behavior, statuses(events).at(-1), fake.interrupts], ["deny", "idle", 0]);
 	await session.close();
 });
+
+test("told: each turn's end is signaled once, before a message that waited starts the next and before idle; a Stop's too, and none for a session that ends", async () => {
+	const { fake, query } = fakeSdk();
+	const events: ChatEvent[] = [];
+	const seen: string[] = [];
+	const session = startClaude(INPUT, { query, launch: "L", onEvent: (e) => events.push(e), onTurnEnd: () => seen.push(`end after ${statuses(events).join(" ")}`) });
+	session.send("Hello?");
+	session.send("And again?");
+	await tick();
+	fake.push(result());
+	await tick();
+	assert.deepEqual([seen, fake.prompts], [["end after idle working"], ["Hello?", "And again?"]]);
+	fake.push(result());
+	await tick();
+	assert.deepEqual([seen.at(-1), statuses(events)], ["end after idle working working", ["idle", "working", "working", "idle"]]);
+	session.send("Long job.");
+	await session.stop();
+	fake.push(result({ subtype: "error_during_execution", is_error: true, errors: [] }));
+	await tick();
+	assert.equal(seen.length, 3);
+	session.send("Bye.");
+	fake.push(new Error("Claude Code process exited with code 1"));
+	await session.exited;
+	assert.equal(seen.length, 3);
+});

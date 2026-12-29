@@ -65,10 +65,17 @@ export interface DriverSession {
 /** What became of one of the user's MCP servers as the agent started it. Its error stays in the driver: it can hold what the server printed. */
 export type OnServer = (name: string, now: "ready" | "failed" | "signIn") => void;
 
+/**
+ * A turn ended, the user's Stop included, before a message that waited for it starts the next one: that one starts with
+ * no idle between them. Not called when the process ends first.
+ */
+export type OnTurnEnd = () => void;
+
 export interface ClaudeDeps {
 	/** Every event, already checked by chatEvent. */
 	onEvent(event: ChatEvent): void;
 	onServer?: OnServer;
+	onTurnEnd?: OnTurnEnd;
 	/** Tests shorten it: the wait between two reads while a server is still starting. */
 	serverWaitMs?: number;
 	/** Tests inject fakes; Lokkit uses the SDK's. */
@@ -271,6 +278,7 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 		if (stopping) loseSending();
 		working = false;
 		stopping = false;
+		deps.onTurnEnd?.();
 		void checkServers();
 		const next = held.shift();
 		if (next !== undefined) push(next.text, next.images);

@@ -9,21 +9,21 @@ import { promisify } from "node:util";
 import { checkAttachments, fileName, type Checked, type SendExtras } from "./attachments.ts";
 import { authStatus, loginCommand, runLogin, STATUS_TIMEOUT_MS } from "./auth.ts";
 import { newToken } from "./channel.ts";
-import { readClaudeUsage, readConnectors, startClaude, type DriverSession, type OnServer } from "./claude.ts";
+import { readClaudeUsage, readConnectors, startClaude, type DriverSession, type OnServer, type OnTurnEnd } from "./claude.ts";
 import { readCodexUsage, startCodex, type UsageDeps } from "./codex.ts";
 import { checkArgs, COMMAND_REFUSALS, commandInfo, COMMANDS, type CommandSpec } from "./commands.ts";
 import { buildHandoff } from "./handoff.ts";
 import {
 	CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_MERGE, CHECKOUT_DOCS, CHECKOUT_COMMIT, OFFER_ID, type CheckoutWait, type CheckoutView,
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, summaryLine, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
-	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
+	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, WORK_CHANGED, WORK_TURN, type WhatNowResult,
 	skillsConfirmation, commandConfirmation, type CommandListResult, type CommandRunResult, type Confirmation, type MessagePart, type SendResult, type StartParts,
 	type AddedServer, type OpenServer, type ServerTrouble, type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type ConnectionAction, type ConnectionChange, type ConnectionRequest, type ConnectionsEnd, type Connector, type ConnectorRead, type ListedConnector, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type SignInInput, type SignInResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
 } from "./policy.ts";
 import type { PlannerKind } from "./notify.ts";
 import type { ModelLists, ProposalContext } from "./proposals.ts";
 import { needsConsent, promptText, readableText, resolveSkills, sameSkills, type FoundSkill, type ResolvedSkills, type SkillWhere } from "./skills.ts";
-import { LOG_FULL, MAX_ORDER_SAID, projectKey, type Store } from "./store.ts";
+import { LOG_FULL, MAX_ORDER_SAID, projectKey, type Store, type WorkEvent } from "./store.ts";
 
 /** Where each conversation's log is kept: the store (ADR-0024). */
 export type ConversationLog = Pick<Store, "appendConversation" | "hasConversation" | "importConversation" | "readConversation">;
@@ -148,7 +148,7 @@ export interface HandoffChoice {
 }
 
 /** Starts an agent: claude.ts's startClaude or codex.ts's startCodex, or a test's fake. */
-export type StartDriver = (input: AgentInput, onEvent: (event: ChatEvent) => void, onServer?: OnServer) => DriverSession;
+export type StartDriver = (input: AgentInput, onEvent: (event: ChatEvent) => void, onServer?: OnServer, onTurnEnd?: OnTurnEnd) => DriverSession;
 
 /** Lists the claude.ai account's connectors: claude.ts's, or a test's. */
 export type ReadConnectors = (input: UsageInput, deps: Pick<UsageDeps, "signal">) => Promise<ConnectorRead>;
@@ -233,8 +233,8 @@ const CONNECTORS_STOPPED: ConnectorRead = { ok: false, error: "Lokkit stopped re
 const USAGE_STOPPED: UsageResult = { ok: false, error: "Lokkit stopped reading the limits." };
 
 const DRIVERS: Readonly<Record<Cli, StartDriver>> = {
-	claude: (input, onEvent, onServer) => startClaude(input, { onEvent, onServer }),
-	codex: (input, onEvent, onServer) => startCodex(input, { onEvent, onServer, processes: { below: commandsBelow, end: (pids) => endProcesses(pids) } }),
+	claude: (input, onEvent, onServer, onTurnEnd) => startClaude(input, { onEvent, onServer, onTurnEnd }),
+	codex: (input, onEvent, onServer, onTurnEnd) => startCodex(input, { onEvent, onServer, onTurnEnd, processes: { below: commandsBelow, end: (pids) => endProcesses(pids) } }),
 };
 
 /** What the channel needs to act for a session: its thread id and its checked project. */
@@ -247,7 +247,12 @@ export interface TokenSession {
 	cwd: string;
 	/** A Build session's Build. */
 	build?: string;
+	/** ADR-0047: the work its turn now tells the user about, while Lokkit's work message is being answered. */
+	changed?: readonly WorkKey[];
 }
+
+/** Which event of a conversation's work: store.ts's workEvents names them. */
+export type WorkKey = Pick<WorkEvent, "plan" | "key">;
 
 interface Session {
 	title?: string;
@@ -358,8 +363,10 @@ interface Session {
 	stopped?: string;
 	/** Its agent ended for a restart and no other runs yet: the next message starts one. The window still shows it idle. */
 	gone: boolean;
-	/** A restart for an order's wake failed and was said: none is tried again until the user's next message. */
-	unwakeable: boolean;
+	/** What a wake couldn't tell it, and said so: not tried again for the same order or work until the user's next message. */
+	unwakeable: Set<string>;
+	/** ADR-0047: the work this very turn tells the user about, until the turn itself ends: a user message can wait behind it. */
+	summary: readonly WorkKey[] | undefined;
 }
 
 type Release = () => void;
@@ -957,6 +964,8 @@ export class Sessions {
 	claim(id: string): { ok: true; text: string; fresh?: { project: string } } | { ok: false; error: string } {
 		const s = this.#sessions.get(id);
 		if (!s || s.mode !== "home" || !this.#inTurn(s)) return { ok: false, error: "Only a running conversation can claim the checkout during its turn." };
+		// Before any lock or place in the queue: a merge never waits for this turn.
+		if (s.summary) return { ok: false, error: WORK_TURN };
 		const project = s.project;
 		this.#advance(project);
 		const lock = this.#lock(project);
@@ -1154,7 +1163,7 @@ export class Sessions {
 		// One being saved right now keeps its yes.
 		if (!session.proposed?.applying) this.#dropConnections(session);
 		session.userTurns += 1;
-		session.unwakeable = false;
+		session.unwakeable.clear();
 		// Orders: what this message holds, for this message only.
 		session.named = named;
 		session.messageText = text;
@@ -1419,23 +1428,61 @@ export class Sessions {
 	/**
 	 * Wakes a conversation for a due order with Lokkit's fixed message: only a live one, idle, with nothing queued.
 	 * Shown as `notice`, it counts no user message and sets lokkitTurn, so the woken turn can't give an order.
-	 * One whose servers changed starts again first: false now, and its idle has the orders looked at again.
+	 * One whose servers changed starts again first: false now, and its idle has the orders looked at again. `key`: what
+	 * is due.
 	 */
-	orderWake(id: string, text: string, notice: string): boolean {
-		const s = this.#sessions.get(id);
-		if (!s || s.mode !== "home" || !s.driver || s.ended || s.unwakeable || !this.#commandReady(s)) return false;
-		if (this.#stale(s)) {
-			void this.#queue(s, () => this.#freshen(s)).then((failed) => {
-				if (this.#sessions.get(id) !== s) return;
-				if (failed === undefined) return this.#options.events.idle?.(s.owner, s.project, id, s.mode);
-				s.unwakeable = true;
-				this.postNotice(id, `Lokkit couldn't tell the conversation about your order. ${failed}`);
-			}).catch((error: unknown) => console.error(`lokkit: couldn't wake a conversation: ${message(error)}`));
-			return false;
-		}
-		this.#retryServers(s);
+	orderWake(id: string, text: string, notice: string, key: string): boolean {
+		const s = this.#wakeable(id, [key], ORDER_UNTOLD);
+		if (!s) return false;
 		this.#lokkitMessage(s, text, notice);
 		return true;
+	}
+
+	/**
+	 * ADR-0047: tells a conversation that its work changed, with one fixed message, exactly when orderWake would send one.
+	 * `record` runs once it is ready, with no await before the send: it saves that this was told and answers what the turn
+	 * is about and its notice, or undefined when that no longer stands; then nothing is sent. A crash between the two
+	 * loses this one summary, and never sends a second. `keys`: what there is to tell. True when it was sent.
+	 */
+	workWake(id: string, keys: readonly string[], record: () => { changed: readonly WorkKey[]; notice: string } | undefined): boolean {
+		const s = this.#wakeable(id, keys, WORK_UNTOLD);
+		if (!s) return false;
+		// Its turn from here on, before a tool call or another wake can come.
+		s.summary = [];
+		try {
+			const told = record();
+			if (told) {
+				s.summary = told.changed;
+				this.#lokkitMessage(s, WORK_CHANGED, told.notice);
+				return true;
+			}
+		} catch (error) {
+			this.#untold(s, keys, WORK_UNTOLD, message(error));
+		}
+		s.summary = undefined;
+		return false;
+	}
+
+	/** The conversation, when Lokkit can message it at once; else undefined. One to start again first does so now, and its idle has everything looked at again. */
+	#wakeable(id: string, keys: readonly string[], untold: string): Session | undefined {
+		const s = this.#sessions.get(id);
+		if (!s || s.mode !== "home" || !s.driver || s.ended || keys.every((key) => s.unwakeable.has(key)) || !this.#commandReady(s)) return undefined;
+		if (!this.#stale(s)) {
+			this.#retryServers(s);
+			return s;
+		}
+		void this.#queue(s, () => this.#freshen(s)).then((failed) => {
+			if (this.#sessions.get(id) !== s) return;
+			if (failed !== undefined) this.#untold(s, keys, untold, failed);
+			// After a failure too: what came meanwhile has a try of its own.
+			this.#options.events.idle?.(s.owner, s.project, id, s.mode);
+		}).catch((error: unknown) => console.error(`lokkit: couldn't wake a conversation: ${message(error)}`));
+		return undefined;
+	}
+
+	#untold(s: Session, keys: readonly string[], untold: string, why: string): void {
+		for (const key of keys) s.unwakeable.add(key);
+		this.postNotice(s.id, `${untold} ${why}`);
 	}
 
 	/** `text`: its notice in the chat; none when what is shown there already says it. */
@@ -1510,7 +1557,7 @@ export class Sessions {
 
 	/** Idle, messaged, nothing queued, not stopping and no other run: a command may start. */
 	#commandReady(session: Session): boolean {
-		return session.status === "idle" && session.messaged && session.sending === undefined && !session.stopping && session.commanding === undefined;
+		return session.status === "idle" && session.messaged && session.sending === undefined && !session.stopping && session.commanding === undefined && session.summary === undefined;
 	}
 
 	/** Answers the session's pending question. False when it isn't running or has no such question. */
@@ -1622,7 +1669,7 @@ export class Sessions {
 		if (!session || this.#sessions.get(session.id) !== session) return undefined;
 		return {
 			id: session.id, project: session.project, cli: session.cli, mode: session.mode, cwd: folder(session),
-			...(session.build ? { build: session.build.id } : {}),
+			...(session.build ? { build: session.build.id } : {}), ...(session.summary ? { changed: session.summary } : {}),
 		};
 	}
 
@@ -2220,6 +2267,8 @@ export class Sessions {
 			if (now === "failed" || !on.includes(name) || this.#serversOn(session).key !== key) return;
 			this.#options.serverHeard?.(name, session.cli, now === "signIn");
 			if (now === "signIn") this.#needsSignIn(session, name);
+		}, () => {
+			if (session.driver === driver) session.summary = undefined;
 		});
 		session.driver = driver;
 		session.gone = false;
@@ -2243,6 +2292,7 @@ export class Sessions {
 			if (session.driver === driver) {
 				session.driver = undefined;
 				session.ended = true;
+				session.summary = undefined;
 				this.#dropConnections(session);
 				this.#advance(session.project, session);
 			}
@@ -2383,7 +2433,7 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, named: [], messageText: "", connectionTurn: -1, connectionRefused: "", proposed: undefined, telling: undefined, signIns: new Map(), signInsTold: new Set(), signInsLater: new Set(), signInCard: undefined, signInsOnCard: new Set(), said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: false };
+	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, named: [], messageText: "", connectionTurn: -1, connectionRefused: "", proposed: undefined, telling: undefined, signIns: new Map(), signInsTold: new Set(), signInsLater: new Set(), signInCard: undefined, signInsOnCard: new Set(), said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: new Set(), summary: undefined };
 }
 
 /**
@@ -2394,6 +2444,8 @@ function relayEnv(socket: string, token: string): Record<string, string> {
 	return { ELECTRON_RUN_AS_NODE: "1", LOKKIT_SOCKET: socket, LOKKIT_TOKEN: token };
 }
 
+const ORDER_UNTOLD = "Lokkit couldn't tell the conversation about your order.";
+const WORK_UNTOLD = "Lokkit couldn't tell the conversation what changed in its work. Ask it what's open.";
 const ONLY_CONVERSATIONS = "Only a conversation can start here. A Build starts when you approve its plan.";
 
 /** Orders: a message as one line of at most MAX_ORDER_SAID characters, cut visibly; control characters become spaces. */

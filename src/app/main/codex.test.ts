@@ -176,7 +176,7 @@ function input(extra: Partial<AgentInput> = {}): AgentInput {
 	};
 }
 
-function run(extra: Partial<AgentInput> = {}, deps: Pick<CodexDeps, "processes" | "commandTimeoutMs" | "onServer"> = {}, serverArgs: string[] = []) {
+function run(extra: Partial<AgentInput> = {}, deps: Pick<CodexDeps, "processes" | "commandTimeoutMs" | "onServer" | "onTurnEnd"> = {}, serverArgs: string[] = []) {
 	const events: ChatEvent[] = [];
 	const spawned: { command: string; args: string[] }[] = [];
 	const session = startCodex(input(extra), {
@@ -1055,4 +1055,23 @@ test("usage: Codex on an API key has no limits; an error, a malformed answer, an
 	}
 	const missing = await readCodexUsage({ bin: "/x/codex", cwd: dir, dataDir: DATA, env: {} }, { spawn: (_c, _a, options) => spawn("/nowhere/codex", [], options) });
 	assert.deepEqual(missing, failed, "a program that can't start");
+});
+
+test("told: each turn's end is signaled once, before a message that waited starts the next and before idle; a Stop's too, and none for a process that ends", async () => {
+	const seen: string[] = [];
+	const { events, session, until, idle } = run({}, { onTurnEnd: () => seen.push(`end after ${statuses(events).join(" ")}`) });
+	await idle(1);
+	session.send("hello");
+	session.send("hello");
+	await idle(2);
+	assert.deepEqual(seen, ["end after starting idle working", "end after starting idle working working"]);
+	session.send("long");
+	await until(() => statuses(events).at(-1) === "working", "working");
+	await new Promise((r) => setTimeout(r, 50));
+	await session.stop();
+	await idle(3);
+	assert.equal(seen.length, 3);
+	session.send("die");
+	await session.exited;
+	assert.equal(seen.length, 3);
 });

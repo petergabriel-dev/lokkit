@@ -10,7 +10,7 @@ import { applyInit, planInit } from "../../docs/docs.ts";
 import { TOOL_NAMES, TOOLS } from "../../mcp/tools.ts";
 import { ALL_DONE, Builds } from "./builds.ts";
 import { Git } from "./git.ts";
-import { worktreesRoot, type Mode, type SessionResult } from "./policy.ts";
+import { WORK_TURN, worktreesRoot, type Mode, type SessionResult } from "./policy.ts";
 import { callTool, handlers, MAX_EDITS, NOT_OWN_WORKER, OTHER_CONVERSATION, WORK_CAP, WORK_TEXT, type ConnectionSink, type LiveConversation, type OrderSink, type PlanSink, type ProposalSink, type ToolResult, type ToolSession, type WorkSink } from "./tools.ts";
 import type { ProposalContext } from "./proposals.ts";
 import { MAX_PLAN_CHANGE_PROPOSAL, PLAN_CHANGE_WAITING, Store, StoreError, workEvents } from "./store.ts";
@@ -1326,4 +1326,30 @@ test("told: get_work marks as changed only the work a summary turn is about, fro
 	store.tick(project, build.id, store.tracker(project, build.id).tasks[0]!.id, "b".repeat(40));
 	store.savePlan(project, B, plan("draft again"));
 	assert.deepEqual(await marked(events), []);
+});
+
+test("told: in the turn that tells the user what changed, no tool claims, takes an order, starts a plan or shows a card, before anything of it runs; the reads and an order's own tools stay", async (t) => {
+	const { store, project, session } = setup(t);
+	conversations(store, project);
+	const reached: string[] = [];
+	const answer = async () => (reached.push("order"), { ok: true as const, text: "x" });
+	const orders: OrderSink = { take: () => assert.fail("take"), approvePlan: answer, mergeChecked: answer, end: () => (reached.push("order"), { ok: true, text: "x" }), list: () => [] };
+	const proposals: ProposalSink = { context: () => assert.fail("context"), post: () => assert.fail("post"), offer: () => assert.fail("offer") };
+	const connections: ConnectionSink = { read: async () => (reached.push("read"), { ok: true, text: "x" }), propose: () => assert.fail("propose") };
+	const call = (name: string, args: unknown, changed: ToolSession["changed"] = []) => callTool(store, { ...session(A, "home"), changed }, name, args, undefined, proposals,
+		{ handoff: () => assert.fail("handoff") }, workSink([]), { claim: () => assert.fail("claim") }, undefined, orders, connections);
+	const before = JSON.stringify(store.snapshot(project));
+	const planId = "p-0123456789ab";
+	for (const [name, args] of [
+		["claim_checkout", {}], ["take_order", { what: "build", plan: planId }], ["start_plan", {}], ["propose", {}],
+		["propose", { ui: 'root = ProposalCard("Done", [CommitOffer(["a.txt"], "Fix a")])' }],
+		["connections", { changes: [{ action: "turn_on", name: "github", where: "this_project" }] }], ["connections", { changes: null }],
+	] as const) assert.equal(error(await call(name, args)), WORK_TURN, name);
+	assert.deepEqual(reached, []);
+	assert.equal(JSON.stringify(store.snapshot(project)), before);
+	for (const [name, args] of [["get_work", {}], ["read_conversation", {}], ["connections", {}], ["approve_build", { plan: planId }],
+		["merge_build", { plan: planId, checked: "a".repeat(40), tests: "none", note: "" }], ["stop_order", { plan: planId, why: "problem", reason: "x" }]] as const) {
+		assert.equal((await call(name, args)).isError, undefined, name);
+	}
+	assert.deepEqual(reached, ["read", "order", "order", "order"]);
 });
