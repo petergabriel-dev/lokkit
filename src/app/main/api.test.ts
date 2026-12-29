@@ -5,14 +5,14 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { after, before, describe, mock, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { applyInit, planInit } from "../../docs/docs.ts";
 import { confirmOver, secretsOver, serve } from "./api.ts";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
-import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, FIRST_MESSAGES, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PLANNER_FIRST_MESSAGES, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WORK_CHANGED, WORK_TURN, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type GroupView, type SecretStorage, type SignInInput, type WindowMethod } from "./policy.ts";
+import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, FEATURE_READY, FEATURE_READY_TESTED, FEATURE_STUCK, FIRST_MESSAGES, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PLANNER_FIRST_MESSAGES, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WORK_CHANGED, WORK_TURN, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type GroupView, type SecretStorage, type SignInInput, type WindowMethod } from "./policy.ts";
 import type { AgentSignIn } from "./signins.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
@@ -2395,12 +2395,25 @@ test("the line, end to end: three Builds ordered in three messages finish togeth
 // --- Orders for several pieces, end to end (ADR-0049) ---------------------------------------------------
 
 const REAL_GIT = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
-/** git, which writes down each update of a Build's worktree and each merge into the project folder, and waits once before or after one when `hold-…` is in `gate`. */
+/**
+ * git, which writes down each update of a Build's worktree and each merge into the project folder, and waits once before or
+ * after one when `hold-…` is in `gate`. A large feature's folder (`g-…`) has steps of its own: `branch` makes it, `bring` brings
+ * main in, `join` merges a piece into it, `commit` makes the commit for main and `remove` ends it. `build` makes a Build's folder, the
+ * first time or again, and isn't written down. `landed.log` has the commit after each merge.
+ */
 const gatedGit = (gate: string) => `#!/bin/sh
 case " $* " in
 	*" --no-autostash "*) at=update ;;
 	*" --ff-only "*) at=merge ;;
+	*" worktree add -b "*/g-*) at=branch ;;
+	*" worktree add -b "*) at=build ;;
+	*" worktree remove "*/g-*) at=remove ;;
+	*" commit-tree "*) at=commit ;;
 	*) exec "${REAL_GIT}" "$@" ;;
+esac
+case "$at $PWD" in
+	"update "*/g-*) at=bring ;;
+	"merge "*/g-*) at=join ;;
 esac
 hold() {
 	mv "${gate}/hold-$at-$1" "${gate}/held-$$" 2>/dev/null || return 0
@@ -2408,26 +2421,33 @@ hold() {
 	while [ -e "${gate}/held-$$" ]; do sleep 0.02; done
 }
 hold before
-echo "$at" >> "${gate}/git.log"
+[ $at = build ] || echo "$at" >> "${gate}/git.log"
 "${REAL_GIT}" "$@"
 code=$?
+case $at in merge|join) echo "$at $("${REAL_GIT}" rev-parse HEAD)" >> "${gate}/landed.log" ;; esac
 hold after
 exit $code
 `;
 
 interface PieceWork { piece: number; title: string; state: string; planner?: string; plan?: string; reason?: string; question?: string; answer?: { from: string; text: string } }
 interface BuildWork { head: string; from: string; conflicts: { files: string[]; otherBuilds: string[] }[] }
+/** A large feature as get_work gives it: `head` and the rest once every piece is in. */
+interface FeatureWork { title: string; branch: string; open: boolean; state: string; from?: string; head?: string; folder?: string; conflicts?: { commit: string; piece: string; files: string[] }[]; reason?: string; question?: string; answer?: { from: string; text: string } }
 type Asks = { ask: { reason: string; question: string; options?: { label: string; note?: string }[] } };
-const WORDS: ReadonlySet<string> = new Set([...Object.values(FIRST_MESSAGES), ...Object.values(PLANNER_FIRST_MESSAGES), PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, ORDER_PLAN_READY, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, WORK_CHANGED]);
+type GitStep = "update" | "merge" | "branch" | "bring" | "join" | "build" | "commit";
+/** What Lokkit runs at a step: git, or a command of the project's in a Build's folder (`tests`) or in the feature's. */
+type Step = `${GitStep}-${"before" | "after"}` | "tests" | "setup" | "whole-tests";
+const WORDS: ReadonlySet<string> = new Set([...Object.values(FIRST_MESSAGES), ...Object.values(PLANNER_FIRST_MESSAGES), PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, ORDER_PLAN_READY, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, FEATURE_READY, FEATURE_READY_TESTED, FEATURE_STUCK, WORK_CHANGED]);
 const fileOf = (title: string) => `${title.toLowerCase()}.txt`;
 
 /**
  * The real server, real git and one conversation, with agents that do by themselves what Lokkit's messages ask: a planner
  * saves its plan, a Build commits its task and keeps both sides of a conflict, and the conversation approves and merges
  * with its own tools. `does` is what a test has them do instead, `stop` holds one of them at a step, and `freeze` holds git
- * there. Nobody writes to an agent but Lokkit and `says`, and each test's end checks that (`log`).
+ * there. Nobody writes to an agent but Lokkit and `says`, and each test's end checks that (`log`). `setup`: the project has a
+ * setup command too, which leaves a file in a feature's folder.
  */
-async function crew(t: TestContext, { tests = false }: { tests?: boolean } = {}) {
+async function crew(t: TestContext, { tests = false, setup: prepares = false }: { tests?: boolean; setup?: boolean } = {}) {
 	const gate = realpathSync(mkdtempSync(join(tmpdir(), "lk-gate-")));
 	t.after(async () => {
 		// The git of a Lokkit that was killed there: it goes nowhere until now.
@@ -2441,8 +2461,14 @@ async function crew(t: TestContext, { tests = false }: { tests?: boolean } = {})
 	writeFileSync(join(gate, "git.log"), "");
 	const l = await telling(t, { alone: true, env: () => ({ PATH: `${gate}:${process.env.PATH}` }) });
 	const { path, store, id, works, tool, status, build, git, userData } = l;
+	const waiting = (step: string) => `touch "${gate}/${step}"; while [ -e "${gate}/hold-${step}" ]; do sleep 0.02; done; rm "${gate}/${step}"`;
+	if (prepares) {
+		const command = `case $PWD in */g-*) ${waiting("setup")}; echo x > left.txt ;; esac`;
+		assert.deepEqual(await l.call("settings:setup-command", 1, { key: projectKey(path), command }), { ok: true, setupCommand: command });
+	}
 	if (tests) {
-		const command = `touch "${gate}/tests"; while [ -e "${gate}/hold-tests" ]; do sleep 0.02; done; rm "${gate}/tests"; test ! -e broken.txt`;
+		// strict.txt is a rule of main's that no piece knows.
+		const command = `case $PWD in */g-*) ${waiting("whole-tests")} ;; *) ${waiting("tests")} ;; esac; test ! -e broken.txt && { test ! -e strict.txt || grep -q UTC alpha.txt; }`;
 		assert.deepEqual(await l.call("settings:test-command", 1, { key: projectKey(path), command }), { ok: true, testCommand: command });
 	}
 	type Run = Pick<typeof l, "call" | "launches" | "events" | "sending"> & { over?: true };
@@ -2458,6 +2484,10 @@ async function crew(t: TestContext, { tests = false }: { tests?: boolean } = {})
 	const asked: { title: string; conversation: string; run: Run; at: number }[] = [];
 	/** Each commit a conversation read and had merged. */
 	const checked = new Map<string, BuildWork>();
+	/** Every commit a conversation read and had merged, a whole feature's too. */
+	const heads = new Set<string>();
+	/** Where each piece was planned, and which files were there. */
+	const planned = new Map<string, { cwd: string; files: string[] }>();
 	const does = {
 		writes: (title: string): Record<string, string> => ({ [fileOf(title)]: `${title}\n` }),
 		plan: (_piece: PieceWork): "approve" | Asks | { back: string } => "approve",
@@ -2466,17 +2496,20 @@ async function crew(t: TestContext, { tests = false }: { tests?: boolean } = {})
 		/** The Build's agent on a conflict: by default it keeps both sides. */
 		fixes: (_title: string, text: string) => text.replace(/^(<{7}|={7}|>{7}).*\n/gm, ""),
 		corrects: (_title: string, _worktree: string, _note: string): void => {},
+		/** A whole feature: `piece` is the merged one that has to change. */
+		whole: (_feature: FeatureWork): "merge" | Asks | { back: string; piece: string } => "merge",
+		wholeStuck: (_feature: FeatureWork): Asks | undefined => undefined,
 	};
 
 	const shown = () => now.events.findLast((e) => e.event === "state:changed" && e.payload.project === path)?.payload.state as { groups?: GroupView[]; orders?: { plan?: string; planner?: string; phase: string }[] } | undefined;
 	const card = () => shown()?.groups?.at(-1);
-	const pieceOn = (title: string) => card()?.pieces.find((p) => p.title === title);
+	const pieceOn = (title: string) => shown()?.groups?.flatMap((g) => g.pieces).findLast((p) => p.title === title);
 	/** Its place in the line is behind another. */
 	const waits = (title: string) => ["next", "behind"].includes(pieceOn(title)?.state ?? "");
 	const until = async (check: () => unknown, what: string) => {
 		for (const deadline = Date.now() + 20_000; !check();) {
 			if (failed.length) throw failed[0];
-			if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}: ${JSON.stringify([card()?.folder, card()?.pieces.map((p) => [p.title, p.state, p.reason]), now.launches.map((a) => [a.input.mode, a.sent.map((m) => m.slice(0, 60))])])}`);
+			if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}: ${JSON.stringify([refused, card()?.folder, card()?.whole, card()?.pieces.map((p) => [p.title, p.state, p.reason]), now.launches.map((a) => [a.input.mode, a.sent.map((m) => m.slice(0, 60))])])}`);
 			await new Promise((r) => setTimeout(r, 10));
 		}
 	};
@@ -2496,11 +2529,12 @@ async function crew(t: TestContext, { tests = false }: { tests?: boolean } = {})
 		await here?.gone;
 	};
 	/** Holds git, or the test command, at a step until `go`. A git that never goes on is ended with the test. */
-	const freeze = (step: "update-before" | "update-after" | "merge-before" | "merge-after" | "tests") => {
-		const [hold, there] = [join(gate, `hold-${step}`), join(gate, step === "tests" ? "tests" : `at-${step}`)];
+	const freeze = (step: Step) => {
+		const runs = !/-(before|after)$/.test(step);
+		const [hold, there] = [join(gate, `hold-${step}`), join(gate, runs ? step : `at-${step}`)];
 		rmSync(there, { force: true });
 		writeFileSync(hold, "");
-		return { reached: () => until(() => existsSync(there), step), go: () => rmSync(step === "tests" ? hold : join(gate, `held-${readFileSync(there, "utf8").trim()}`), { force: true }) };
+		return { reached: () => until(() => existsSync(there), step), go: () => rmSync(runs ? hold : join(gate, `held-${readFileSync(there, "utf8").trim()}`), { force: true }) };
 	};
 
 	const titleAt = (cwd: string) => {
@@ -2508,6 +2542,8 @@ async function crew(t: TestContext, { tests = false }: { tests?: boolean } = {})
 		return state.plans.find((p) => p.id === state.builds.find((b) => b.worktree === cwd)?.plan)!.title;
 	};
 	const plans = async (agent: Launch, title: string, more = "") => {
+		const { cwd } = agent.input;
+		planned.set(title, { cwd, files: readdirSync(cwd).filter((f) => f.endsWith(".txt")).sort() });
 		await at(`plan ${title}`);
 		await works(agent, "save_plan", { text: PLAN_TEXT.replace("# Build it", `# ${title}`).replace("\nx\n", `\nx\n${more}`) });
 	};
@@ -2537,8 +2573,9 @@ async function crew(t: TestContext, { tests = false }: { tests?: boolean } = {})
 		}
 	};
 	/** The conversation's pieces, and what it ordered alone, as get_work gives them. */
+	const reads = async (agent: Launch) => JSON.parse(await works(agent, "get_work", {})) as { groups?: { group: string; feature?: FeatureWork; pieces: PieceWork[] }[]; builds: PieceWork[]; drafts: PieceWork[] };
 	const pieces = async (agent: Launch): Promise<PieceWork[]> => {
-		const work = JSON.parse(await works(agent, "get_work", {})) as { groups?: { pieces: PieceWork[] }[]; builds: PieceWork[]; drafts: PieceWork[] };
+		const work = await reads(agent);
 		return work.groups?.flatMap((g) => g.pieces) ?? [...work.builds, ...work.drafts.map((d) => ({ ...d, state: "plan saved" }))];
 	};
 	/** Lokkit waits for the conversation's word on this plan or its Build. */
@@ -2573,7 +2610,10 @@ async function crew(t: TestContext, { tests = false }: { tests?: boolean } = {})
 					continue;
 				}
 				const answer = does.check(piece, read);
-				if (answer === "merge") checked.set(piece.title, read);
+				if (answer === "merge") {
+					checked.set(piece.title, read);
+					heads.add(read.head);
+				}
 				await what(piece, answer, read);
 			}
 		} else if (text === PIECE_STUCK) {
@@ -2581,6 +2621,19 @@ async function crew(t: TestContext, { tests = false }: { tests?: boolean } = {})
 				const asks = does.stuck(piece);
 				if (asks) await what(piece, asks);
 			}
+		} else if ([FEATURE_READY, FEATURE_READY_TESTED, FEATURE_STUCK].includes(text)) {
+			const { group, feature, pieces: all } = (await reads(agent)).groups!.findLast((g) => g.feature?.open && g.feature.state === (text === FEATURE_STUCK ? "waits for the user" : "every piece is merged"))!;
+			if (text !== FEATURE_STUCK) {
+				asked.push({ title: feature!.title, conversation: agent.input.session, run: now, at: now.events.length });
+				await at("check whole");
+			}
+			const act = text === FEATURE_STUCK ? does.wholeStuck(feature!) : does.whole(feature!);
+			if (!act) return;
+			if (act === "merge") heads.add(feature!.head!);
+			const [name, args] = act === "merge" ? ["merge_build", { group, checked: feature!.head, tests: text === FEATURE_READY_TESTED ? "none" : "passed", note: "Read it." }]
+				: "back" in act ? ["send_back", { plan: all.find((p) => p.title === act.piece)!.plan, note: act.back }] : ["ask_about_piece", { group, ...act.ask }];
+			const reply = await tool(agent, name as string, args);
+			if (reply.isError) refused.push(`${name} ${feature!.title}: ${reply.text}`);
 		}
 	};
 	/** Each agent's turns, one after the other. What one does after its Lokkit ended counts for nothing. */
@@ -2612,6 +2665,15 @@ async function crew(t: TestContext, { tests = false }: { tests?: boolean } = {})
 	};
 	const several = (titles: readonly (string | { title: string; plan: string })[], what = "plan_build_and_merge", text = "Build these and merge each one when it's ready") =>
 		says(text, "order_several", { what, pieces: titles.map((x) => typeof x === "string" ? { title: x, line: `What ${x} is for` } : { title: x.title, plan: x.plan, line: `What ${x.title} is for` }) });
+	/** The user's message, the split the conversation shows for it, and the click that starts it. `after`: the pieces' numbers that each one waits for. */
+	const splits = async (list: Record<string, number[]>, { what = "plan_build_and_merge", text = "Plan the trip planner, build it and merge it when it's done", feature = { title: "trip planner", name: "trip-planner" }, where = id } = {}) => {
+		await says(text, "order_several", { what, feature, pieces: Object.entries(list).map(([title, after]) => ({ title, line: `What ${title} is for`, after })) }, where);
+		const split = store.readConversation(path, where).findLast((e) => e.type === "split")!;
+		return () => now.call("split:approve", 1, { id: split.id }, path);
+	};
+	const feature = async (...args: Parameters<typeof splits>) => assert.deepEqual(await (await splits(...args))(), { ok: true });
+	/** The user has a feature that was canceled, or ordered for less, go on: a message, and no card. */
+	const goesOn = (text: string, what = "plan_build_and_merge") => says(text, "order_several", { what, group: group().id });
 	/** A finished Build that nothing orders yet, from a planner and Approve Build. */
 	const finished = async (...titles: string[]) => {
 		const made: { title: string; plan: string; buildId: string }[] = [];
@@ -2644,7 +2706,18 @@ async function crew(t: TestContext, { tests = false }: { tests?: boolean } = {})
 	const closes = () => until(() => group().state !== "open", "the order ends");
 	const answers = async (title: string, answer: string) => {
 		const { id: which, pieces: all } = group();
+		// It may be built from the same plan again.
+		approved.delete(pieceOn(title)?.plan ?? "");
 		assert.deepEqual(await now.call("group:answer", 1, { id: which, piece: all.findIndex((p) => p.title === title) + 1, answer }, path), { ok: true });
+	};
+	/** The user's answer about the whole feature. */
+	const decides = async (answer: string) => assert.deepEqual(await now.call("group:answer", 1, { id: group().id, answer }, path), { ok: true });
+	/** The user commits to main themselves. */
+	const commits = async (files: Record<string, string>) => {
+		for (const [file, words] of Object.entries(files)) writeFileSync(join(path, file), words);
+		await git(path, "add", "-A");
+		await git(path, "commit", "-q", "-m", "by hand");
+		return main();
 	};
 	const gits = () => readFileSync(join(gate, "git.log"), "utf8").split("\n").filter(Boolean);
 	const main = () => git(path, "rev-parse", "main");
@@ -2652,13 +2725,15 @@ async function crew(t: TestContext, { tests = false }: { tests?: boolean } = {})
 	/**
 	 * What must be true at each test's end: every merge moved main straight to the commit that was checked, onto all that
 	 * was merged before it; git's own log of main has nothing else; and no session ever got a word but Lokkit's fixed
-	 * messages and what the user said. Gives what merged, in order. `byHand`: the user's own commits.
+	 * messages and what the user said. Gives what merged, in order: a large feature is one of them. `byHand`: the user's own commits.
 	 */
 	const log = async ({ byHand = 0, refusals = [] }: { byHand?: number; refusals?: RegExp[] } = {}) => {
 		if (failed.length) throw failed[0];
 		assert.equal(refused.length, refusals.length, refused.join("\n"));
 		for (const [i, refusal] of refusals.entries()) assert.match(refused[i]!, refusal);
-		const done = store.snapshot(path).builds.filter((b) => b.status === "merged").sort((a, b) => a.mergedAt! < b.mergedAt! ? -1 : 1);
+		const state = store.snapshot(path);
+		const wholes = new Map((state.groups ?? []).flatMap(({ feature }) => feature?.mergeCommit ? [[feature.mergeCommit, feature.title] as const] : []));
+		const done = state.builds.filter((b) => b.status === "merged" && b.baseBranch === "main").sort((a, b) => a.mergedAt! < b.mergedAt! ? -1 : 1);
 		// The last thing Lokkit does with a merged Build is to remove its branch.
 		for (const { branch } of done) for (const end = Date.now() + 10_000; await git(path, "branch", "--list", branch) !== "";) assert.ok(Date.now() < end, `${branch} is still there`);
 		for (const [i, b] of done.entries()) {
@@ -2667,12 +2742,47 @@ async function crew(t: TestContext, { tests = false }: { tests?: boolean } = {})
 			if (i) await git(path, "merge-base", "--is-ancestor", done[i - 1]!.mergeCommit!, b.mergeCommit!);
 		}
 		const moves = (await git(path, "reflog", "show", "--format=%H %gs", "main")).split("\n").reverse().slice(1);
-		assert.deepEqual(moves.filter((m) => /merge/.test(m)).map((m) => m.slice(0, 40)), done.map((b) => b.mergeCommit), "git log: one move for each merge");
+		const merged = moves.filter((m) => /merge/.test(m)).map((m) => m.slice(0, 40));
+		assert.deepEqual(merged.filter((m) => !wholes.has(m)), done.map((b) => b.mergeCommit), "git log: one move for each merge");
 		assert.ok(moves.every((m) => /Fast-forward$/.test(m) || /commit: by hand$/.test(m)), moves.join("\n"));
-		assert.equal(moves.length, done.length + byHand);
+		assert.equal(moves.length, done.length + wholes.size + byHand);
 		assert.equal(await git(path, "status", "--porcelain"), "");
 		for (const run of runs) for (const a of run.launches) for (const m of a.sent) assert.ok(WORDS.has(m) || said.includes(m), `a session got: ${m}`);
-		return done.map((b) => titleAt(b.worktree));
+		return merged.map((m) => wholes.get(m) ?? titleAt(done.find((b) => b.mergeCommit === m)!.worktree));
+	};
+	/**
+	 * What must be true besides once a large feature is in main: one commit there for the whole, with exactly the files that
+	 * were checked; every merge on the way was of a commit that was checked; its folders and branches are gone, and so are its
+	 * pieces'; and reverting that commit gives main back as it was. Gives main's files, but for the one it began with.
+	 */
+	const landed = async (options: Parameters<typeof log>[0] = {}) => {
+		await until(() => store.snapshot(path).groups!.every((g) => g.state !== "open"), "the feature is in main");
+		await quiet();
+		const merged = await log(options);
+		const features = store.snapshot(path).groups!.filter((g) => g.feature);
+		const joined = existsSync(join(gate, "landed.log")) ? readFileSync(join(gate, "landed.log"), "utf8").trim().split("\n") : [];
+		for (const line of joined) {
+			const sha = line.split(" ")[1]!;
+			assert.ok(heads.has(sha) || features.some((g) => g.feature!.mergeCommit === sha), `${line} was never checked`);
+		}
+		for (const { feature } of features) {
+			const { mergeCommit, head } = feature!;
+			const [before, second, ...more] = (await git(path, "log", "-1", "--format=%P", mergeCommit!)).split(" ");
+			assert.deepEqual([second, more, heads.has(head)], [head, [], true], "one merge commit, of the commit that was checked");
+			assert.equal(await git(path, "rev-parse", `${mergeCommit}^{tree}`), await git(path, "rev-parse", `${head}^{tree}`));
+			await git(path, "merge-base", "--is-ancestor", before!, head);
+		}
+		const key = join(l.dir, "worktrees");
+		const folders = readdirSync(key, { recursive: true, encoding: "utf8" }).filter((f) => /(^|\/)[bg]-[0-9a-f]+$/.test(f));
+		assert.deepEqual([await git(path, "branch", "--format=%(refname:short)"), (await git(path, "worktree", "list")).split("\n").length, folders, await git(path, "stash", "list")], ["main", 1, [], ""], "nothing is left of it");
+		const text = Object.fromEntries((await git(path, "ls-tree", "--name-only", "main")).split("\n").filter((f) => f.endsWith(".txt")).map((f) => [f, readFileSync(join(path, f), "utf8").trim()]));
+		const last = features.at(-1)!.feature!.mergeCommit!;
+		if (await main() === last) {
+			await git(path, "revert", "-m", "1", "--no-edit", last);
+			assert.equal(await git(path, "rev-parse", "main^{tree}"), await git(path, "rev-parse", `${last}^1^{tree}`), "a revert gives the old files back");
+			await git(path, "reset", "-q", "--hard", last);
+		}
+		return { merged, files: text };
 	};
 	/** The most that was planned or built at once, in what the windows were told. */
 	const most = () => Math.max(...runs.flatMap((r) => r.events).filter((e) => e.event === "state:changed" && e.payload.project === path).map((e) => {
@@ -2724,7 +2834,14 @@ async function crew(t: TestContext, { tests = false }: { tests?: boolean } = {})
 		t.after(() => rmSync(kept, { recursive: true, force: true }));
 		const folders = [userData, join(l.dir, "worktrees"), path].filter((f) => existsSync(f));
 		const copy = (from: string, to: string) => cpSync(from, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, filter: (f) => !f.endsWith(".sock") });
-		for (const [i, folder] of folders.entries()) copy(folder, join(kept, String(i)));
+		for (const [i, folder] of folders.entries()) for (let tries = 0; ; tries++) try {
+			copy(folder, join(kept, String(i)));
+			break;
+		} catch (error) {
+			// A merged Build's folder may be going just now.
+			if (tries === 20) throw error;
+			rmSync(join(kept, String(i)), { recursive: true, force: true });
+		}
 		return () => {
 			for (const [i, folder] of folders.entries()) {
 				rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
@@ -2742,7 +2859,7 @@ async function crew(t: TestContext, { tests = false }: { tests?: boolean } = {})
 		assert.deepEqual([next.launches.length, await main(), readFileSync(join(userData, "projects", projectKey(path), "state.json"), "utf8"), gits().length], [0, ...before], "nothing starts before the conversation is opened");
 		return next;
 	};
-	return { ...l, gate, said, does, card, pieceOn, waits, until, stop, freeze, says, several, finished, existing, group, buildOf, merges, closes, answers, gits, main, log, most, got, notices, planners, turns, copies, again, quiet, resumes, now: () => now };
+	return { ...l, gate, said, does, planned, splits, feature, goesOn, decides, commits, landed, shown, heads, card, pieceOn, waits, until, stop, freeze, says, several, finished, existing, group, buildOf, merges, closes, answers, gits, main, log, most, got, notices, planners, turns, copies, again, quiet, resumes, now: () => now };
 }
 
 test("several, end to end: one message for three new features gives three planners, three Builds and three merges of combined code, and nobody writes again", async (t) => {
@@ -3190,4 +3307,577 @@ test("several, end to end: Lokkit ends during a planner's start, an update, a fi
 	const notices = await c.notices();
 	for (const title of ["Alpha", "Beta", "Gamma"]) assert.ok(notices.filter((n) => n.startsWith(`Merged “${title}”`)).length <= 1, title);
 	assert.equal(c.said.length, 2, "the user wrote the order, and nothing after it");
+});
+
+// --- Large features, end to end (ADR-0050) ----------------------------------------------------------------
+
+/** One that the others need, and three that go side by side after it. */
+const FOUR = { Alpha: [], Beta: [1], Gamma: [1], Delta: [1] };
+const PAIR = { Alpha: [], Beta: [1] };
+const FEATURE = "trip planner";
+
+// Each has a folder, a server and agents of its own, so they run side by side: three at a time, for the machine's sake.
+describe("a feature, end to end", { concurrency: 3 }, () => {
+	// Lokkit logs each end that a test makes up.
+	before(() => void mock.method(console, "error", () => {}));
+	after(() => mock.restoreAll());
+
+	test("one message and one click for four pieces: the first alone, three side by side planned with it, and one commit on main, which a revert takes back", async (t) => {
+		const c = await crew(t);
+		const first = c.stop("check Alpha");
+		const beside = ["Beta", "Gamma", "Delta"].map((x) => c.stop(`plan ${x}`));
+		const old = await c.main();
+		const click = await c.splits(FOUR);
+		assert.deepEqual([c.store.snapshot(c.path).groups, c.now().launches.length, await c.git(c.path, "branch", "--format=%(refname:short)")], [undefined, 1, "main"], "nothing starts before the click");
+		assert.deepEqual(await click(), { ok: true });
+		await first.reached();
+		assert.deepEqual([c.got("plan").length, c.card()!.pieces.map((p) => p.state)], [1, ["check", "after", "after", "after"]]);
+		first.go();
+		await Promise.all(beside.map((s) => s.reached()));
+		assert.deepEqual(c.card()!.pieces.map((p) => p.state), ["done", "planning", "planning", "planning"]);
+		for (const s of beside) s.go();
+		const { merged, files } = await c.landed();
+		assert.deepEqual([merged, files], [[FEATURE], { "alpha.txt": "Alpha", "beta.txt": "Beta", "delta.txt": "Delta", "gamma.txt": "Gamma", "tracked.txt": "1" }]);
+		assert.equal(await c.git(c.path, "rev-list", "--first-parent", `${old}..main`), c.group().feature!.mergeCommit, "one new commit");
+		const { worktree } = c.group().feature!;
+		for (const [title, from] of [["Alpha", ["tracked.txt"]], ...["Beta", "Gamma", "Delta"].map((x) => [x, ["alpha.txt", "tracked.txt"]] as const)] as const) assert.deepEqual(c.planned.get(title), { cwd: worktree, files: from }, title);
+		const state = c.store.snapshot(c.path);
+		assert.deepEqual([c.group().state, state.groups!.length, state.orders!.map((o) => o.state), state.builds.map((b) => [b.status, b.baseBranch]), c.planners().length], ["done", 1, Array(4).fill("done"), Array(4).fill(["merged", "trip-planner"]), 4]);
+		assert.deepEqual([c.got("plan"), c.got("build")], [Array(4).fill(PLANNER_FIRST_MESSAGES.featurePiece), Array(4).fill(FIRST_MESSAGES.start)], "no conflict");
+		assert.deepEqual([PIECE_READY, FEATURE_READY, FEATURE_STUCK].map((m) => c.got("home").filter((x) => x === m).length), [4, 1, 0], "each piece is checked once, and the whole once");
+		assert.deepEqual(c.said.slice(1), ["Plan the trip planner, build it and merge it when it's done"], "one message");
+		assert.equal(c.most(), 3);
+		const notices = await c.notices();
+		assert.deepEqual([notices.filter((n) => n.startsWith("Merged “") && n.includes(" into trip-planner as ")).length, notices.filter((n) => /^Merged “Trip planner” into main as /.test(n)).length], [4, 1]);
+		assert.equal(c.now().events.filter((e) => e.event === "notify" && e.payload.kind === "orderMerged").length, 1);
+
+		// Its folder is gone: a planner of a piece that is opened again works in the project folder, and so does a new one.
+		const [planner] = c.planners();
+		assert.equal((await c.now().call("thread:resume", 1, { id: planner!.id }, c.path) as { ok: boolean }).ok, true);
+		assert.equal(c.now().launches.at(-1)!.input.cwd, c.path);
+		await c.finished("Epsilon");
+		assert.deepEqual(c.planned.get("Epsilon")!.cwd, c.path);
+	});
+
+	test("two pieces that change the same line: the second one's Build keeps both, the conversation checks it, and the feature reaches main", async (t) => {
+		const c = await crew(t);
+		c.does.writes = (title): Record<string, string> => title === "Alpha" ? { "alpha.txt": "Alpha\n" } : { "tracked.txt": `${title}\n` };
+		const read: string[][] = [];
+		c.does.check = ({ title }, { conflicts }) => {
+			read.push([title, ...conflicts.flatMap((x) => [...x.files, ...x.otherBuilds])]);
+			return "merge";
+		};
+		const [beta, gamma] = [c.stop("check Beta"), c.stop("build Gamma")];
+		await c.feature({ Alpha: [], Beta: [1], Gamma: [1] });
+		await beta.reached();
+		gamma.go();
+		await c.until(() => c.waits("Gamma"), "Gamma waits");
+		beta.go();
+		const { merged, files } = await c.landed();
+		assert.deepEqual([merged, files], [[FEATURE], { "alpha.txt": "Alpha", "tracked.txt": "Gamma\nBeta" }]);
+		assert.deepEqual(read, [["Alpha"], ["Beta"], ["Gamma", "tracked.txt", "Beta"]]);
+		assert.deepEqual(c.got("build", (a) => a.input.cwd === c.buildOf("Gamma")!.worktree), [FIRST_MESSAGES.start, FIRST_MESSAGES.update]);
+		assert.deepEqual(c.gits(), ["branch", "join", "join", "update", "join", "commit", "merge", "remove"]);
+	});
+
+	test("main changes the same line meanwhile: the merged piece that wrote it opens again and keeps both, and the feature reaches main with them", async (t) => {
+		const c = await crew(t);
+		c.does.writes = (title) => title === "Alpha" ? { "tracked.txt": "Alpha\n" } : { [fileOf(title)]: `${title}\n` };
+		const wholes: FeatureWork[] = [];
+		c.does.whole = (feature) => {
+			wholes.push(feature);
+			return "merge";
+		};
+		const beta = c.stop("build Beta");
+		await c.feature(PAIR);
+		await beta.reached();
+		const session = c.buildOf("Alpha")!.thread;
+		const byHand = await c.commits({ "tracked.txt": "main\n" });
+		beta.go();
+		const { merged, files } = await c.landed({ byHand: 1 });
+		assert.deepEqual([merged, files], [[FEATURE], { "beta.txt": "Beta", "tracked.txt": "Alpha\nmain" }]);
+		assert.equal(await c.git(c.path, "rev-parse", "main^1"), byHand);
+		const { worktree, thread } = c.buildOf("Alpha")!;
+		assert.deepEqual([thread, c.got("build", (a) => a.input.cwd === worktree)], [session, [FIRST_MESSAGES.start, FIRST_MESSAGES.update]], "the same agent fixed it");
+		assert.deepEqual(wholes.map((w) => w.conflicts!.map(({ piece, files: f }) => [piece, f])), [[["Alpha", ["tracked.txt"]]]]);
+		assert.deepEqual(c.turns().filter((x) => x.startsWith("asked")), ["asked Alpha", "asked Beta", "asked Alpha", `asked ${FEATURE}`]);
+		assert.equal((await c.notices()).filter((n) => n === "main and “Trip planner” changed the same files, so “Alpha” is fixing that.").length, 1);
+		assert.deepEqual([c.store.snapshot(c.path).builds.length, c.planners().length], [2, 2]);
+	});
+
+	test("a piece's tests fail: the one that doesn't need it is in, the one that does waits, and main gets nothing until the user answers", async (t) => {
+		const c = await crew(t, { tests: true });
+		c.does.writes = (title) => ({ [fileOf(title)]: `${title}\n`, ...(title === "Beta" ? { "broken.txt": "x\n" } : {}) });
+		c.does.stuck = () => ({ ask: { reason: "broken.txt stops the tests", question: "Take it out?" } });
+		c.does.check = ({ title, answer }) => title === "Beta" && answer ? { back: "Take broken.txt out" } : "merge";
+		c.does.corrects = (_title, worktree) => rmSync(join(worktree, "broken.txt"));
+		const old = await c.main();
+		await c.feature({ Alpha: [], Beta: [1], Gamma: [1], Delta: [2] });
+		await c.merges("Gamma");
+		await c.until(() => c.pieceOn("Beta")?.question !== undefined, "the question");
+		await c.quiet();
+		assert.deepEqual([c.card()!.pieces.map((p) => p.state), c.card()!.whole, await c.main(), c.group().state], [["done", "needs", "done", "after"], undefined, old, "open"]);
+		assert.deepEqual([c.got("home").filter((m) => m === PIECE_STUCK).length, c.planned.has("Delta")], [1, false]);
+		await c.answers("Beta", "Take it out");
+		const { merged, files } = await c.landed();
+		assert.deepEqual([merged, files], [[FEATURE], { "alpha.txt": "Alpha", "beta.txt": "Beta", "delta.txt": "Delta", "gamma.txt": "Gamma", "tracked.txt": "1" }]);
+		assert.deepEqual(c.planned.get("Delta")!.files, ["alpha.txt", "beta.txt", "gamma.txt", "tracked.txt"]);
+		assert.deepEqual(c.got("build", (a) => a.input.cwd === c.buildOf("Beta")!.worktree), [FIRST_MESSAGES.start, FIRST_MESSAGES.correction]);
+		assert.equal((await c.notices()).filter((n) => n === "The tests failed, so “Beta” wasn't merged.").length, 1);
+	});
+
+	test("every piece passed its tests and the whole doesn't: asked, answered, the merged piece corrected, and merged", async (t) => {
+		const c = await crew(t, { tests: true });
+		c.does.wholeStuck = ({ reason }) => ({ ask: { reason: reason!, question: "Which clock?", options: [{ label: "UTC" }, { label: "The user's own" }] } });
+		c.does.whole = ({ answer }) => answer ? { back: answer.text, piece: "Alpha" } : "merge";
+		c.does.corrects = (_title, worktree, note) => {
+			assert.equal(note, "UTC");
+			writeFileSync(join(worktree, "alpha.txt"), "Alpha UTC\n");
+		};
+		const last = c.stop("check Beta");
+		await c.feature(PAIR);
+		await last.reached();
+		const byHand = await c.commits({ "strict.txt": "UTC only\n" });
+		last.go();
+		await c.until(() => c.card()?.whole?.question !== undefined, "the question");
+		await c.quiet();
+		assert.deepEqual([c.card()!.whole!.state, c.card()!.whole!.question, c.card()!.pieces.map((p) => p.state), await c.main()], ["needs", "Which clock?", ["done", "done"], byHand]);
+		await c.decides("UTC");
+		const { merged, files } = await c.landed({ byHand: 1 });
+		assert.deepEqual([merged, files], [[FEATURE], { "alpha.txt": "Alpha UTC", "beta.txt": "Beta", "strict.txt": "UTC only", "tracked.txt": "1" }]);
+		assert.deepEqual([FEATURE_READY_TESTED, FEATURE_STUCK, PIECE_READY_TESTED].map((m) => c.got("home").filter((x) => x === m).length), [3, 1, 3], "each answer is one turn, and what changed is checked again");
+		assert.deepEqual(c.got("build", (a) => a.input.cwd === c.buildOf("Alpha")!.worktree), [FIRST_MESSAGES.start, FIRST_MESSAGES.correction]);
+		const notices = await c.notices();
+		for (const notice of ["The tests failed, so “Trip planner” wasn't merged.", "You answered “Trip planner”: UTC"]) assert.equal(notices.filter((n) => n === notice).length, 1, notice);
+	});
+
+	/** The user's answers about a discarded piece that the one after it needs. */
+	const DISCARDED: Record<string, { files: string[]; planned: string[]; builds: number; asks: number }> = {
+		"Finish without it": { files: ["alpha", "gamma"], planned: ["alpha"], builds: 3, asks: 2 },
+		"Build it again": { files: ["alpha", "beta", "gamma"], planned: ["alpha", "beta"], builds: 4, asks: 2 },
+		"Keep it, but in blue": { files: ["alpha", "beta", "gamma"], planned: ["alpha", "beta"], builds: 4, asks: 3 },
+	};
+	test("a piece discarded: the one that needs it waits for the answer, and each of the three answers brings the feature to main", async (t) => void await Promise.all(Object.entries(DISCARDED).map(async ([answer, then]) => {
+		const c = await crew(t);
+		c.does.plan = ({ answer: said }) => said?.text.startsWith("Keep") ? { back: said.text } : "approve";
+		const beta = c.stop("check Beta");
+		await c.feature({ Alpha: [], Beta: [1], Gamma: [2] });
+		await beta.reached();
+		const old = c.buildOf("Beta")!;
+		assert.deepEqual(await c.now().call("build:discard", 1, { buildId: old.id }, c.path), { ok: true });
+		beta.go();
+		await c.quiet();
+		const held = c.pieceOn("Beta")!;
+		assert.deepEqual([held.state, held.question, held.options, c.planned.has("Gamma")], ["needs", "You discarded its Build. Finish the trip planner without it?", [{ label: "Finish without it" }, { label: "Build it again" }], false]);
+		await c.answers("Beta", answer);
+		const { merged, files } = await c.landed({ refusals: [/^merge_build Beta: /] });
+		assert.deepEqual([merged, Object.keys(files), c.planned.get("Gamma")!.files], [[FEATURE], [...then.files, "tracked"].map((f) => `${f}.txt`), [...then.planned, "tracked"].map((f) => `${f}.txt`)], answer);
+		assert.deepEqual([c.store.snapshot(c.path).builds.length, c.planners().length, c.group().pieces.map((p) => p.dropped)], [then.builds, 3, [undefined, then.builds === 3 ? true : undefined, undefined]]);
+		assert.deepEqual(c.got("plan", (a) => a.input.session === held.planner), [PLANNER_FIRST_MESSAGES.featurePiece, ...(answer.startsWith("Keep") ? [PLANNER_FIRST_MESSAGES.answered] : [])]);
+		assert.equal(c.store.snapshot(c.path).builds.find((b) => b.id === old.id)!.status, "discarded");
+		assert.deepEqual((await c.notices()).filter((n) => n.startsWith("You answered")), [`You answered “Beta”: ${answer}`]);
+	})));
+
+	test("main moves during the last check, the last tests and the wait for the project folder: each time it comes in and everything is checked again, and one commit reaches main", async (t) => {
+		const c = await crew(t, { tests: true, setup: true });
+		c.said.push("Tidy up here");
+		let check = c.stop("check whole");
+		await c.feature(PAIR);
+		await check.reached();
+		await c.commits({ "one.txt": "1\n" });
+		const again = c.stop("check whole");
+		check.go();
+		await again.reached();
+		const tests = c.freeze("whole-tests");
+		again.go();
+		await tests.reached();
+		await c.commits({ "two.txt": "2\n" });
+		check = c.stop("check whole");
+		tests.go();
+		await check.reached();
+		// Another conversation works in the project folder as this one's merge comes.
+		const started = await c.now().call("session:start", 1, { cli: "claude", message: "Tidy up here" }, c.path) as { ok: true; session: { id: string } };
+		const other = c.now().launches.at(-1)!;
+		assert.equal(other.input.session, started.session.id);
+		c.status(other, "working");
+		await c.works(other, "claim_checkout", {});
+		check.go();
+		await c.until(() => c.card()?.whole?.state === "merge", "it waits for the project folder");
+		const moved = await c.commits({ "three.txt": "3\n" });
+		await c.settle();
+		assert.deepEqual([await c.main(), c.group().state], [moved, "open"]);
+		c.status(other, "idle");
+		const { merged, files } = await c.landed({ byHand: 3 });
+		assert.deepEqual([merged, Object.keys(files)], [[FEATURE], ["alpha.txt", "beta.txt", "one.txt", "three.txt", "tracked.txt", "two.txt"]]);
+		assert.equal(await c.git(c.path, "rev-parse", "main^1"), moved);
+		assert.deepEqual([c.got("home").filter((m) => m === FEATURE_READY_TESTED).length, c.gits().filter((x) => x === "merge").length, c.got("build").length], [4, 1, 2], "no Build is asked for anything");
+	});
+
+	test("another conversation's single order and a third one's separate features in the same line: all finish, one at a time", async (t) => {
+		const c = await crew(t);
+		const talks = async (text: string) => {
+			c.said.push(text);
+			const started = await c.now().call("session:start", 1, { cli: "claude", message: text }, c.path) as { ok: true; session: { id: string } };
+			assert.equal(started.ok, true, JSON.stringify(started));
+			const agent = c.now().launches.at(-1)!;
+			c.status(agent, "working");
+			return agent;
+		};
+		/** Its Build is finished, and waits. */
+		const finished = (title: string) => c.until(() => {
+			const build = c.buildOf(title);
+			return build && c.store.tracker(c.path, build.id).ready;
+		}, `${title} is finished`);
+		const [alpha, beta, zeta] = [c.stop("check Alpha"), c.stop("check Beta"), c.stop("plan Zeta")];
+		await c.feature(PAIR);
+		await alpha.reached();
+		const plan = c.stop("plan Delta");
+		const single = await talks("Plan Delta, build it and merge it");
+		const { planner } = JSON.parse(await c.works(single, "start_plan", {})) as { planner: string };
+		await c.works(single, "take_order", { what: "build_and_merge", planner });
+		c.status(single, "idle");
+		plan.go();
+		await finished("Delta");
+		const several = await talks("Build Epsilon and Zeta and merge them");
+		await c.works(several, "order_several", { what: "plan_build_and_merge", pieces: ["Epsilon", "Zeta"].map((title) => ({ title, line: "x" })) });
+		c.status(several, "idle");
+		await finished("Epsilon");
+		const old = await c.main();
+		await c.settle();
+		assert.deepEqual([await c.main(), c.turns()], [old, ["asked Alpha"]], "Alpha's turn: nobody else's Build is touched");
+		zeta.go();
+		alpha.go();
+		await beta.reached();
+		const before = c.turns();
+		await c.settle();
+		assert.deepEqual(c.turns(), before, "and Beta's");
+		beta.go();
+		await c.until(() => c.store.snapshot(c.path).orders!.every((o) => o.state === "done"), "every order ends");
+		const { merged, files } = await c.landed();
+		assert.deepEqual([[...merged].sort(), Object.keys(files)], [["Delta", "Epsilon", "Zeta", FEATURE], ["alpha.txt", "beta.txt", "delta.txt", "epsilon.txt", "tracked.txt", "zeta.txt"]]);
+		const turns = c.turns();
+		for (const [i, turn] of turns.entries()) if (turn.startsWith("asked ") && turn !== `asked ${FEATURE}`) assert.equal(turns[i + 1], turn.replace("asked", "merged"), turns.join(", "));
+		assert.equal(turns.filter((x) => x.startsWith("asked ")).length, 6);
+		assert.deepEqual([single, several].map((agent) => c.got("home", (a) => a === agent).filter((m) => /^Lokkit: every piece/.test(m))), [[], []], "each conversation is asked about its own");
+		assert.deepEqual(c.got("home", (a) => a === single), [ORDER_PLAN_READY, ORDER_BUILD_READY]);
+	});
+
+	type Crew = Awaited<ReturnType<typeof crew>>;
+	/** Where a feature of two pieces is as the user cancels it, how it gets there, and what the conversation is refused then. `byHand`: the user's commits to main meanwhile. */
+	const STOPPED: Record<string, { reach: (c: Crew) => Promise<() => void>; refusals?: RegExp[]; byHand?: true; runs?: true }> = {
+		"the first plan": { reach: (c) => stopsAt(c, "plan Alpha") },
+		"a plan's check": { refusals: [/^approve_build Alpha: There's no open order/], reach: (c) => stopsAt(c, "read Alpha") },
+		"the second plan": { reach: (c) => stopsAt(c, "plan Beta") },
+		"a Build at work": { reach: (c) => stopsAt(c, "build Beta") },
+		"a piece's check": { refusals: [/^merge_build Beta: There's no open order/], reach: (c) => stopsAt(c, "check Beta") },
+		"a piece's correction": { reach: async (c) => {
+			let sent = false;
+			c.does.check = ({ title }) => title === "Beta" && !sent ? (sent = true, { back: "Gamma's line is gone" }) : "merge";
+			const [held, build] = [c.stop("correct Beta"), c.stop("build Beta")];
+			await c.feature({ Alpha: [], Gamma: [1], Beta: [1] });
+			await c.merges("Gamma");
+			build.go();
+			await held.reached();
+			return held.go;
+		} },
+		"a piece's question": { reach: async (c) => {
+			c.does.plan = ({ title, answer }) => title === "Beta" && !answer ? { ask: { reason: "Unclear", question: "Which one?" } } : "approve";
+			await c.feature(PAIR);
+			await c.until(() => c.pieceOn("Beta")?.state === "needs", "the question");
+			return () => { c.does.plan = () => "approve"; };
+		} },
+		"a piece's tests": { runs: true, reach: (c) => runsAt(c, "check Beta", "tests") },
+		"a piece's merge": { reach: (c) => runsAt(c, "check Beta", "join-before") },
+		"main coming in": { byHand: true, reach: (c) => runsAt(c, "build Beta", "bring-before", { "main.txt": "main\n" }) },
+		"a merged piece opening again": { byHand: true, reach: (c) => runsAt(c, "build Beta", "build-before", { "tracked.txt": "main\n" }) },
+		"a merged piece's fix": { byHand: true, reach: async (c) => {
+			const [held, build] = [c.stop("fix Alpha"), c.stop("build Beta")];
+			await c.feature(PAIR);
+			await build.reached();
+			await c.commits({ "tracked.txt": "main\n" });
+			build.go();
+			await held.reached();
+			return held.go;
+		} },
+		"the setup command": { runs: true, reach: (c) => runsAt(c, "check Beta", "setup") },
+		"the last check": { refusals: [/^merge_build trip planner: There's no open order/], reach: (c) => stopsAt(c, "check whole") },
+		"the last tests": { runs: true, reach: (c) => runsAt(c, "check whole", "whole-tests") },
+		"the last merge": { reach: (c) => runsAt(c, "check whole", "commit-before") },
+	"a question about the whole": { reach: async (c) => {
+			c.does.whole = ({ answer }) => answer ? "merge" : { ask: { reason: "Two clocks", question: "Which one?" } };
+			await c.feature(PAIR);
+			await c.until(() => c.card()?.whole?.state === "needs", "the question");
+			return () => { c.does.whole = () => "merge"; };
+		} },
+	};
+	/** Holds an agent there. */
+	async function stopsAt(c: Crew, step: string) {
+		const held = c.stop(step);
+		await c.feature(PAIR);
+		await held.reached();
+		return held.go;
+	}
+	/** Holds what Lokkit runs next after an agent's step; the user commits `files` to main before that. */
+	async function runsAt(c: Crew, step: string, next: Step, files?: Record<string, string>) {
+		const go = await stopsAt(c, step);
+		if (files) await c.commits(files);
+		const held = c.freeze(next);
+		go();
+		await held.reached();
+		return held.go;
+	}
+
+	for (const half of [0, 1]) test(`canceled in every state, then "finish it" (${half + 1}): what is merged stays, main gets nothing until then, and it goes on without a new card`, async (t) => {
+		const left = Object.entries(STOPPED).filter((_, i) => i % 2 === half);
+		await Promise.all(Array.from({ length: 3 }, async () => {
+			for (let next = left.shift(); next; next = left.shift()) {
+				const [state, { reach, refusals = [], byHand, runs }] = next;
+				const c = await crew(t, { tests: runs, setup: runs });
+				c.does.writes = (title) => ({ [title === "Alpha" ? "tracked.txt" : title === "Gamma" ? "beta.txt" : fileOf(title)]: `${title}\n` });
+				const go = await reach(c);
+				const before = { main: await c.main(), launches: c.now().launches.length, merged: c.store.snapshot(c.path).builds.filter((b) => b.mergeCommit).length, asks: c.got("home").filter((m) => m !== WORK_CHANGED).length };
+				assert.deepEqual(await c.now().call("order:cancel", 1, { id: c.group().id }, c.path), { ok: true }, state);
+				go();
+				await c.quiet();
+				const now = { main: await c.main(), launches: c.now().launches.length, merged: c.store.snapshot(c.path).builds.filter((b) => b.mergeCommit).length, asks: c.got("home").filter((m) => m !== WORK_CHANGED).length };
+				// git was already at that one: it ends as any does.
+				assert.deepEqual([c.group().state, now], ["canceled", state === "a piece's merge" ? { ...before, merged: before.merged + 1 } : before], `${state}: nothing starts, merges or is asked`);
+				assert.equal(await c.git(c.path, "rev-parse", "trip-planner"), c.group().feature!.head, state);
+				await c.goesOn("Finish the trip planner");
+				const { merged, files } = await c.landed({ refusals, byHand: byHand ? 1 : 0 });
+				assert.deepEqual([merged, Object.keys(files).filter((f) => f !== "main.txt")], [[FEATURE], ["beta.txt", "tracked.txt"]], state);
+				const { groups, builds } = c.store.snapshot(c.path);
+				const count = state === "a piece's correction" ? 3 : 2;
+				assert.deepEqual([groups!.length, groups![0]!.state, builds.length, c.planners().length], [1, "done", count, count], `${state}: nothing is planned or built twice`);
+				const chat = c.store.readConversation(c.path, c.id);
+				assert.deepEqual([chat.filter((e) => e.type === "split").length, chat.filter((e) => e.type === "notice" && e.text.startsWith("Order: go on with “Trip planner”.")).length], [1, 1], state);
+			}
+		}));
+	});
+
+	test("ordered as plans only, then built, then merged, each with a message: what is there is used, and nothing goes further than the user said", async (t) => {
+		await Promise.all([
+			(async () => {
+				const c = await crew(t);
+				const old = await c.main();
+				await c.feature({ Alpha: [], Beta: [], Gamma: [1] }, { what: "plan", text: "Plan the trip planner" });
+				await c.closes();
+				await c.quiet();
+				assert.deepEqual([c.planners().length, c.store.snapshot(c.path).builds, c.got("home").filter((m) => m !== WORK_CHANGED)], [3, [], []]);
+				await c.goesOn("Merge it when it's built");
+				const { merged, files } = await c.landed();
+				assert.deepEqual([merged, Object.keys(files), c.planners().length], [[FEATURE], ["alpha.txt", "beta.txt", "gamma.txt", "tracked.txt"], 3]);
+				assert.equal(await c.git(c.path, "rev-parse", "main^1"), old);
+			})(),
+			(async () => {
+				const c = await crew(t);
+				const old = await c.main();
+				await c.feature(PAIR, { what: "plan_and_build", text: "Plan the trip planner and build it" });
+				const ready = (title: string) => c.until(() => c.buildOf(title) && c.store.tracker(c.path, c.buildOf(title)!.id).ready, `${title} is built`);
+				await ready("Alpha");
+				await c.quiet();
+				assert.deepEqual([c.planned.has("Beta"), c.group().state, await c.git(c.path, "rev-parse", "trip-planner"), c.got("home").filter((m) => m !== WORK_CHANGED)], [false, "open", old, [PIECE_PLAN_READY]], "nothing is merged until the user says so");
+				// The user's own Merge puts it on the feature's branch, and the one that needs it starts.
+				const { id: buildId } = c.buildOf("Alpha")!;
+				const { review } = await c.now().call("build:review", 1, { buildId }, c.path) as Reviewed;
+				c.heads.add(review.head);
+				const merged = await within(c.now().call("build:merge", 1, { buildId, head: review.head }, c.path) as Promise<Merged>, "the user's merge");
+				assert.equal(merged.ok, true, JSON.stringify(merged));
+				await ready("Beta");
+				await c.closes();
+				await c.quiet();
+				assert.deepEqual([c.planned.get("Beta")!.files, await c.main(), await c.git(c.path, "rev-parse", "trip-planner")], [["alpha.txt", "tracked.txt"], old, review.head]);
+				await c.goesOn("Merge the trip planner");
+				const end = await c.landed();
+				assert.deepEqual([end.merged, Object.keys(end.files), c.got("home").filter((m) => m === PIECE_READY).length], [[FEATURE], ["alpha.txt", "beta.txt", "tracked.txt"], 1], "what the user merged isn't asked about");
+			})(),
+		]);
+	});
+
+	/** The conversation is opened again, and what it ordered goes on. */
+	const goesOnIn = async (c: Crew, next: Awaited<ReturnType<Crew["again"]>>) => {
+		await next.opens(c.id);
+		await c.until(() => c.card() && !c.card()!.waits, "the card goes on");
+	};
+
+	test("Lokkit ends before the click is recorded: nothing of it was started, opening the conversation starts nothing, and the user approves a new card", async (t) => {
+		const c = await crew(t);
+		const old = await c.main();
+		const click = await c.splits(PAIR);
+		const made = c.freeze("branch-after");
+		void click().catch(() => {});
+		await made.reached();
+		const next = await c.again(c.copies());
+		await next.opens(c.id);
+		await c.quiet();
+		assert.deepEqual([c.store.snapshot(c.path).groups, next.launches.length, await c.main()], [undefined, 1, old]);
+		assert.deepEqual(await click(), { ok: false, error: "This card takes no answer any more, so nothing was changed." });
+		// git's branch of that name is still there, so the next one has another.
+		const plan = c.stop("plan Alpha");
+		await c.feature(PAIR, { text: "Go on with the trip planner", feature: { title: "trip planner", name: "trips" } });
+		await plan.reached();
+		assert.deepEqual([c.store.snapshot(c.path).groups!.map((g) => g.feature!.branch), c.planners().length, c.planned.get("Alpha")!.cwd], [["trips"], 1, c.group().feature!.worktree]);
+		plan.go();
+		await c.merges("Alpha");
+		assert.equal(await c.main(), old);
+	});
+
+	test("Lokkit ends right after the click, during a planner's start, a piece's merge, an update and a fix: nothing starts until the conversation is opened, then it goes on, with one planner for each piece and nothing merged twice", async (t) => {
+		const c = await crew(t);
+		c.does.writes = (title): Record<string, string> => title === "Alpha" ? { "alpha.txt": "Alpha\n" } : { "tracked.txt": `${title}\n` };
+		// Killed as the card says it was approved.
+		let left: (() => void) | undefined;
+		c.events.push = (...all) => {
+			if (!left && all.some((e) => (e.payload.event as ChatEvent | undefined)?.type === "splitEnded")) left = c.copies();
+			return Array.prototype.push.apply(c.events, all);
+		};
+		await c.feature({ Alpha: [], Beta: [1], Gamma: [1] });
+		let next = await c.again(left);
+		assert.deepEqual([c.group().state, c.planners()], ["open", []]);
+
+		// Killed once a planner is saved, before it has its message.
+		left = undefined;
+		next.sending.before = (text) => {
+			if (text !== PLANNER_FIRST_MESSAGES.featurePiece || left) return;
+			left = c.copies();
+			throw new Error("killed");
+		};
+		await goesOnIn(c, next);
+		await c.until(() => left !== undefined, "a planner's start");
+		next = await c.again(left);
+		const saved = c.group().pieces[0]!.planner;
+		assert.ok(saved);
+		const check = c.stop("check Alpha");
+		await goesOnIn(c, next);
+		await c.resumes();
+		await check.reached();
+
+		// Killed at the merge into the feature's branch: before git did it, and once it's done and not saved.
+		let join = c.freeze("join-before");
+		check.go();
+		await join.reached();
+		next = await c.again(c.copies());
+		join = c.freeze("join-after");
+		await goesOnIn(c, next);
+		await join.reached();
+		next = await c.again(c.copies());
+		assert.equal(c.buildOf("Alpha")!.status, "active");
+		const gamma = c.stop("build Gamma");
+		await goesOnIn(c, next);
+		await gamma.reached();
+		assert.deepEqual([c.planners().length, c.group().pieces[0]!.planner], [3, saved], "one planner for each piece, the saved one again");
+		await c.merges("Beta");
+
+		// Killed while git brings Gamma up to date with the feature, before and after.
+		const update = c.freeze("update-before");
+		gamma.go();
+		await update.reached();
+		next = await c.again(c.copies());
+		const updated = c.freeze("update-after");
+		await goesOnIn(c, next);
+		await updated.reached();
+		next = await c.again(c.copies());
+		const fix = c.stop("fix Gamma");
+		await goesOnIn(c, next);
+		await fix.reached();
+		assert.equal(c.pieceOn("Gamma")!.state, "conflict");
+		next = await c.again();
+		await goesOnIn(c, next);
+		const { merged, files } = await c.landed();
+		assert.deepEqual([merged, files], [[FEATURE], { "alpha.txt": "Alpha", "tracked.txt": "Gamma\nBeta" }]);
+		const state = c.store.snapshot(c.path);
+		assert.deepEqual([c.planners().length, state.plans.filter((p) => c.planners().some((x) => x.id === p.thread)).length, state.builds.map((b) => b.status), state.orders!.map((o) => o.state)], [3, 3, Array(3).fill("merged"), Array(3).fill("done")]);
+		assert.equal(c.said.length, 2, "the user wrote the order, and nothing after it");
+	});
+
+	test("Lokkit ends while main comes in, while a merged piece opens again, and during its fix and its correction: nothing starts until the conversation is opened, and nothing merges twice", async (t) => {
+		const c = await crew(t);
+		c.does.writes = (title) => ({ [title === "Alpha" ? "tracked.txt" : fileOf(title)]: `${title}\n` });
+		const build = c.stop("build Beta");
+		await c.feature(PAIR);
+		await build.reached();
+		await c.commits({ "main.txt": "main\n" });
+		let bring = c.freeze("bring-before");
+		build.go();
+		await bring.reached();
+		let next = await c.again(c.copies());
+		bring = c.freeze("bring-after");
+		await goesOnIn(c, next);
+		await bring.reached();
+		next = await c.again(c.copies());
+		const beta = c.stop("check Beta");
+		await goesOnIn(c, next);
+		await beta.reached();
+		assert.equal(readFileSync(join(c.buildOf("Beta")!.worktree, "main.txt"), "utf8"), "main\n", "Beta is checked with it");
+
+		const byHand = await c.commits({ "tracked.txt": "main\n" });
+		let opens = c.freeze("build-before");
+		beta.go();
+		await opens.reached();
+		next = await c.again(c.copies());
+		assert.deepEqual(["Alpha", "Beta"].map((x) => c.buildOf(x)!.status), ["merged", "merged"]);
+		opens = c.freeze("build-after");
+		await goesOnIn(c, next);
+		await opens.reached();
+		next = await c.again(c.copies());
+		const fix = c.stop("fix Alpha");
+		await goesOnIn(c, next);
+		await fix.reached();
+		assert.deepEqual([c.pieceOn("Alpha")!.state, c.buildOf("Alpha")!.status], ["conflict", "active"]);
+		next = await c.again();
+
+		let sent = false;
+		c.does.check = ({ title }) => title === "Alpha" && !sent ? (sent = true, { back: "Main's line comes first" }) : "merge";
+		const correct = c.stop("correct Alpha");
+		await goesOnIn(c, next);
+		await correct.reached();
+		next = await c.again();
+		await goesOnIn(c, next);
+		const { merged, files } = await c.landed({ byHand: 2 });
+		assert.deepEqual([merged, files], [[FEATURE], { "beta.txt": "Beta", "main.txt": "main", "tracked.txt": "Alpha\nmain" }]);
+		assert.equal(await c.git(c.path, "rev-parse", "main^1"), byHand);
+		assert.deepEqual([c.store.snapshot(c.path).builds.length, c.planners().length, c.buildOf("Alpha")!.followUps.length], [2, 2, 2]);
+	});
+
+	test("Lokkit ends during the setup command, the last check, the last tests, and around each step of the last merge: nothing starts until the conversation is opened, and main gets it once", async (t) => {
+		const c = await crew(t, { tests: true, setup: true });
+		const old = await c.main();
+		let setup = c.freeze("setup");
+		await c.feature(PAIR);
+		await setup.reached();
+		let next = await c.again();
+		setup.go();
+		let check = c.stop("check whole");
+		await goesOnIn(c, next);
+		await check.reached();
+		next = await c.again();
+		check = c.stop("check whole");
+		await goesOnIn(c, next);
+		await check.reached();
+		const tests = c.freeze("whole-tests");
+		check.go();
+		await tests.reached();
+		next = await c.again();
+		tests.go();
+		for (const step of ["commit-before", "commit-after", "merge-before"] as const) {
+			const git = c.freeze(step);
+			await goesOnIn(c, next);
+			await git.reached();
+			assert.deepEqual([await c.main(), c.group().state], [old, "open"], step);
+			next = await c.again(c.copies());
+		}
+		const merge = c.freeze("merge-after");
+		await goesOnIn(c, next);
+		await merge.reached();
+		const last = await c.main();
+		assert.notEqual(last, old);
+		next = await c.again(c.copies());
+		assert.deepEqual([c.group().state, c.group().feature!.mergeCommit], ["open", undefined]);
+		await next.opens(c.id);
+		const { merged, files } = await c.landed();
+		assert.equal(c.group().feature!.mergeCommit, last, "main had it: it's recorded, and nothing merges twice");
+		assert.deepEqual([merged, files, await c.main()], [[FEATURE], { "alpha.txt": "Alpha", "beta.txt": "Beta", "tracked.txt": "1" }, last]);
+		assert.equal((await c.notices()).filter((n) => n.startsWith("Merged “Trip planner” into main")).length, 1);
+		assert.equal(c.said.length, 2, "the user wrote the order, and nothing after it");
+	});
 });

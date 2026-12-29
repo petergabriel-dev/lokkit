@@ -1492,10 +1492,10 @@ export class Orders {
 		return groupViews(state, { status: this.#statuses(project), orders, starting: this.#starting, recorded: (thread) => this.#o.store.hasConversation(project, thread), folder: (id) => this.#folders.get(id)?.why.reason, whole: (group) => this.#wholeState(group) });
 	}
 
-	/** Where a whole feature is, as `views` says it of an order. Its approved merge takes on what's left after the tests. */
+	/** Where a whole feature is, as `views` says it of an order. Its approved merge takes on what's left after the tests, also once the turn that approved it ended. */
 	#wholeState({ id, conversation }: FeatureGroup): WholeView["state"] {
 		if (this.#tests.has(id)) return "tests";
-		if (this.#flying.has(id)) return this.#acted.has(id) ? "merge" : "check";
+		if (this.#flying.has(id)) return this.#acted.has(id) || !this.#checking.get(conversation)?.has(id) ? "merge" : "check";
 		if (this.#moving.has(id)) return "update";
 		return this.#checking.get(conversation)?.has(id) ? "check" : "next";
 	}

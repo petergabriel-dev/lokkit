@@ -162,6 +162,17 @@ test("a large feature ordered as plans only: a piece starts once the plans it ne
 	assert.deepEqual(next(), [3]);
 });
 
+test("a large feature ordered without a merge: a piece starts once the user merged the ones it needs, not as their Builds start", (t) => {
+	const f = fixture(t);
+	const { project, store, feature, next, start, build } = f;
+	const id = feature([[], [1]], { merge: false });
+	const made = build(start(id, 1), "trip-planner");
+	const states = () => shown(f).pieces.map((p) => [p.state, p.after]);
+	assert.deepEqual([next(), states()[1], store.snapshot(project).groups![0]!.state], [[], ["after", [1]], "open"]);
+	store.finishMerge(project, made.id, "e".repeat(40));
+	assert.deepEqual([next(), states()], [[2], [["done", undefined], ["place", undefined]]]);
+});
+
 test("a closed conversation starts none, the older order goes first, and named work takes a place", (t) => {
 	const { project, store, live, group, next, others, build } = fixture(t);
 	const [other] = others(1);

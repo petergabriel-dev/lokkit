@@ -1934,6 +1934,7 @@ test("a whole feature with a setup and a test command: Lokkit runs both in its f
 	assert.deepEqual([w.wholes, w.card()!.whole], [["update", "check", "update", "check", "tests", "merge"], { state: "merge" }], "each step reached the windows, and it waits for the project folder");
 	assert.equal(lines().at(-1), `test ${second}`);
 	w.idle(H);
+	assert.deepEqual(w.card()!.whole, { state: "merge" }, "also once its turn is over");
 	const moved = await w.advance({ "two.txt": "2\n" });
 	w.release();
 	const third = await w.checks();

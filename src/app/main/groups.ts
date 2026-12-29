@@ -22,10 +22,14 @@ function started({ group, piece, number, order }: GroupPiece, { live, recorded, 
 	return starting.has(pieceKey(group.id, number)) || (order?.plan ?? piece.plan) !== undefined || (planner !== undefined && (live.has(planner) || recorded(planner)));
 }
 
-/** The pieces it needs that aren't in yet: merged into the feature, saved as a plan in an order for plans only, or left out (ADR-0050). */
+/**
+ * The pieces it needs that aren't in yet: merged into the feature, saved as a plan in an order for plans only, or left out
+ * (ADR-0050). An order without a merge is finished as the Build starts, and its code is there only once the user merged it.
+ */
 const waitsFor = (state: ProjectState, group: GroupRecord, { after = [] }: PieceRecord): number[] => after.filter((n) => {
 	const piece = group.pieces[n - 1]!;
-	return !piece.dropped && !pieceFinished(state, group, piece);
+	const isIn = () => !group.build || group.merge || state.builds.find((b) => b.id === state.orders?.find((o) => o.id === piece.order)?.buildId)?.mergeCommit !== undefined;
+	return !piece.dropped && !(pieceFinished(state, group, piece) && isIn());
 });
 
 /**
