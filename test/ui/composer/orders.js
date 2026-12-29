@@ -1,6 +1,6 @@
 // Orders (OrderLine.md): the order line in the whole window on fixtures (app.tsx's window.lk.orders): every phase's
 // icon, words and buttons on each row kind and on each worker-window tab, Cancel order's focus, no Cancel order once
-// stopped, a long reason wrapping and a long message cut, the turning icon stopping under reduced motion, and the
+// stopped, a piece of a larger order in its window, a long reason wrapping and a long message cut, the turning icon stopping under reduced motion, and the
 // screenshots at 900×600 and 1440×900, light and dark, glass and Reduce transparency, in out/ui-composer/shots. Run by
 // run.sh; returns one PASS or FAIL line per check.
 async page => {
@@ -135,6 +135,41 @@ async page => {
   await page.keyboard.press("Escape");
   await wait(250);
 
+  // ── A piece of an order for several (ADR-0049): its words in its own window, and no Cancel order there. ──
+  const PIECE = { group: "g-0123456789ab", branch: "main" };
+  const why = `Which clock should both use? ${"The two plans read the time in different ways. ".repeat(5)}`.trim();
+  const said = { build: "“merge it when it's done”", request: "“build it”", planner: "“plan it, build it and merge it”" };
+  const pieces = {
+    open: { build: ["git-merge", "Merges into main when it's done", said.build, []], request: ["git-merge", "Builds when the plan is saved", said.request, []], planner: ["git-merge", "Builds when the plan is saved, then merges into main", said.planner, []] },
+    place: { request: ["clock", "Builds when another is done", said.request, []] },
+    held: { build: ["circle-alert", "Can't merge until you decide", why, []], request: ["circle-alert", "Can't build until you decide", why, []] },
+    line: { build: ["clock", "Next to merge into main", "After Day view", []] },
+    tests: { build: ["loader-circle", "Lokkit is running the tests before it merges", said.build, []] },
+    waits: { build: ["clock", `Waits until you open ${C}`, "It checks the Build there, then merges it.", ["Open conversation"]] },
+  };
+  const openWindow = async (kind) => {
+    await row(kind).getByRole("button", { name: "Open", exact: true }).click();
+    await wait(250);
+  };
+  for (const phase of Object.keys(pieces)) {
+    for (const kind of Object.keys(pieces[phase])) {
+      await orders(phase, phase === "held" ? { ...PIECE, reason: why } : PIECE);
+      await wait();
+      await openWindow(kind);
+      check(`a piece, ${phase}, ${kind} window`, await line(modal), pieces[phase][kind]);
+      if (phase === "held") check(`a piece, held, ${kind}: the waits look, its question whole, nothing widens`, await modal.locator(".order-line").evaluate((el) => {
+        const beside = el.querySelector(".order-beside"), color = (e) => getComputedStyle(e).color, probe = document.createElement("i");
+        probe.style.color = "var(--attention)";
+        el.append(probe);
+        const attention = color(probe);
+        probe.remove();
+        return [color(el.querySelector(".order-words")) === attention, color(el.querySelector(".icon")) === attention, getComputedStyle(el).borderTopColor === attention, beside.getBoundingClientRect().height > parseFloat(getComputedStyle(beside).lineHeight) * 1.5, beside.scrollWidth <= beside.clientWidth, el.scrollWidth <= el.clientWidth];
+      }), [true, true, true, true, true, true]);
+      await page.keyboard.press("Escape");
+      await wait(250);
+    }
+  }
+
   // ── The turning icon stops under reduced motion. ──
   const spin = () => row("build").locator(".order-line > .icon").evaluate((el) => getComputedStyle(el).animationName);
   for (const phase of ["checks", "tests", "update", "conflict"]) {
@@ -191,10 +226,19 @@ async page => {
           await page.keyboard.press("Escape");
           await wait(250);
         }
+        for (const [phase, kind] of [["held", "build"], ["place", "request"], ["open", "planner"]]) {
+          await orders(phase, phase === "held" ? { ...PIECE, reason: why } : PIECE);
+          await wait();
+          await openWindow(kind);
+          await page.screenshot({ path: `shots/orders-${tag}-piece-${phase}.png` });
+          shots += 1;
+          await page.keyboard.press("Escape");
+          await wait(250);
+        }
       }
     }
   }
   await media([]);
-  check("screenshots taken", shots, 112);
+  check("screenshots taken", shots, 136);
   return out.join("\n");
 }

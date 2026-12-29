@@ -22,7 +22,8 @@ export type WorkerKind = "planner" | "build";
 export interface WaitingItem {
 	key: string;
 	conversation: string;
-	kind: "Planner" | "Build" | "Build requested";
+	/** "Feature": a piece of an order for several that has no planner yet. */
+	kind: "Planner" | "Build" | "Build requested" | "Feature";
 	title: string;
 	state: string;
 }

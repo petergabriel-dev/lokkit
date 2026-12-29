@@ -74,7 +74,8 @@ function fixture(t: TestContext) {
 	/** Each piece whose planner Lokkit was asked to start; `begin.with` answers it. None is started without it. */
 	const begun: string[] = [];
 	const begin: { with?: (project: string, group: string, piece: number) => Promise<string | undefined> } = {};
-	const make = () => new Orders({ store, sessions, now: () => clock, notify: (...args) => void notified.push(args), startPiece: async (...args) => {
+	const pushed: string[] = [];
+	const make = () => new Orders({ store, sessions, now: () => clock, push: (p) => void pushed.push(p), notify: (...args) => void notified.push(args), startPiece: async (...args) => {
 		if (!begin.with) return new Promise(() => {});
 		begun.push(`${args[1]}:${args[2]}`);
 		return begin.with(...args);
@@ -105,7 +106,7 @@ function fixture(t: TestContext) {
 	const finish = (id: string) => {
 		for (const [i, task] of store.tracker(project, id).tasks.entries()) store.tick(project, id, task.id, String(i + 1).repeat(40));
 	};
-	return { project, store, orders, say, marked, notices, live, status, wakes, notified, draft, read, refused, open, later, restart, build, finish, told, begun, begin };
+	return { project, store, orders, say, marked, notices, live, status, wakes, notified, draft, read, refused, open, later, restart, build, finish, told, begun, begin, pushed };
 }
 
 test("Orders T7: an immediate build order on the conversation's one draft is recorded, marks the message, and posts its notice", (t) => {
@@ -1477,4 +1478,31 @@ test("pieces: once for each hold its conversation is asked to find out why, when
 	await free(f);
 	assert.deepEqual(wakes.slice(3).map((w) => w.message), [PIECE_STUCK]);
 	assert.deepEqual(f.told, []);
+});
+
+test("the card hears once of all that changes at once with nothing saved: a session's status, an end; never without an open order for several, nor for another project's session", async (t) => {
+	const f = fixture(t);
+	const { project, store, orders, draft, live, pushed } = f;
+	const [one, two] = [draft(P1, "Add search"), draft(P2, "Fix login")];
+	live.add(H);
+	live.add(P1);
+	orders.look(project);
+	const count = async (run: () => void) => {
+		const before = pushed.length;
+		run();
+		await pass();
+		await pass();
+		return pushed.length - before;
+	};
+	assert.equal(await count(() => orders.moved(P1)), 0, "no group");
+	const { id } = all(f, [{ title: "Search", plan: one.id }, { title: "Login", plan: two.id }]);
+	assert.equal(await count(() => [P1, H, P1].forEach((s) => orders.moved(s))), 1);
+	assert.equal(await count(() => orders.moved(Q)), 0, "not a session of this project");
+	assert.equal(await count(() => {
+		live.delete(P1);
+		orders.exited(P1);
+	}), 1);
+	store.cancelGroup(project, id);
+	assert.equal(await count(() => orders.moved(H)), 0);
+	orders.quit();
 });

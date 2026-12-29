@@ -2,7 +2,7 @@
 // approve item per draft plan a planner asked to build, derived from the window's own state. Lokkit
 // writes them, never an agent; they're never logged or sent to Home's agent. Pure, so `npm test`
 // covers it: no React and no I/O.
-import type { ChatRow, Cli, OrderPhase, ProjectStateView, TabReport } from "../main/policy.ts";
+import type { ChatRow, Cli, GroupView, OrderPhase, PieceState, PieceView, ProjectStateView, TabReport } from "../main/policy.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { endsStopped, isOpenQuestion, isWaitingCard, type ChatState } from "./chat.ts";
 import { AWAY_MINUTES, buildState, CLIS, isAwayMinutes, planThreadName, threadLabel, type BuildState } from "./labels.ts";
@@ -24,7 +24,7 @@ export type WorkOrder = { id: string; phase: OrderPhase };
  * Each item's `attention` is what it wants from the user: when it changes to a new non-empty value
  * the row moves to the bottom. Building, working and idle have none.
  */
-export type WorkItem = ({
+export type WorkerItem = ({
 	/** Orders: the user's order for this row's work: a planner's by `planner` or its latest plan, a Build request's by `plan`, a Build's by `buildId`. */
 	order?: WorkOrder;
 }) & (
@@ -56,6 +56,29 @@ export type WorkItem = ({
 		attention: string;
 	});
 
+/**
+ * One piece of an open order for several (ADR-0049). It stands for the worker's own item, which is on the card and not in
+ * the transcript while the order is open: `worker` is that item, if the piece has one yet, and `covers` the keys of every
+ * item it stands for (its planner's, Build request's and Build's).
+ */
+export interface PieceItem {
+	kind: "piece";
+	key: string;
+	group: string;
+	number: number;
+	title: string;
+	state: PieceState;
+	worker?: WorkerItem;
+	covers: string[];
+	attention: string;
+	order?: undefined;
+}
+
+export type WorkItem = WorkerItem | PieceItem;
+
+/** The worker's own item: a piece's, or the item itself. */
+export const workerOf = (item: WorkItem): WorkerItem | undefined => (item.kind === "piece" ? item.worker : item);
+
 /** Orders: an order in any other phase than `waits` and `stopped` takes the user's step for them, so its row doesn't ask. */
 export const orderCovers = (order: WorkOrder | undefined): boolean => order !== undefined && order.phase !== "waits" && order.phase !== "stopped";
 /** Orders: an order in `waits` or `stopped` asks for the user. */
@@ -77,6 +100,7 @@ export type WorkerTab = "chat" | "plan" | "notes" | "tasks" | "review";
  * thread, and a closed one only if it was saved. A Build request opens its planner.
  */
 export function canOpen(item: WorkItem): boolean {
+	if (item.kind === "piece") return item.worker !== undefined && canOpen(item.worker);
 	if (item.kind !== "planner") return true;
 	return item.session !== null && (item.state !== "closed" || item.saved);
 }
@@ -85,7 +109,7 @@ export function canOpen(item: WorkItem): boolean {
  * M10b: Reply shows on every row whose worker hasn't ended: not a merged or discarded Build, not a planner still
  * starting, and an ended or closed planner only when it was saved (Reply resumes it). Not a Build request.
  */
-export function canReply(item: WorkItem): boolean {
+export function canReply(item: WorkerItem): boolean {
 	if (item.kind === "approve") return false;
 	if (item.kind === "build") return item.state !== "merged" && item.state !== "discarded";
 	if (item.session === null) return false;
@@ -94,7 +118,7 @@ export function canReply(item: WorkItem): boolean {
 
 /** A work row's place in Home's transcript: after `at` of its rows (hidden ones counted). */
 export interface PlacedWork {
-	item: WorkItem;
+	item: WorkerItem;
 	at: number;
 }
 
@@ -214,7 +238,7 @@ export function replyPreview(chat: ChatState | undefined): { id: string; text: s
 	return { id: reply.id, text: cut ? `${text.trimEnd()}…` : text };
 }
 
-function buildItem(build: BuildView, plans: readonly PlanRecord[], orders: Orders): WorkItem {
+function buildItem(build: BuildView, plans: readonly PlanRecord[], orders: Orders): WorkerItem {
 	const state = buildState(build, build.live ?? false);
 	const revision = build.planChange?.revision;
 	const waiting = revision !== undefined && plans.some((p) => p.id === revision && p.status === "draft") ? revision : undefined;
@@ -244,7 +268,7 @@ function isUnbuilt(thread: string, state: Pick<ProjectStateView, "builds" | "pla
 }
 
 /** L24, L29: a planner this project saved that has no session in the window, as after a restart: one row, Closed. */
-const closedPlanner = (record: SavedThread, project: Pick<ProjectStateView, "plans" | "orders">): WorkItem => {
+const closedPlanner = (record: SavedThread, project: Pick<ProjectStateView, "plans" | "orders">): WorkerItem => {
 	const order = plannerOrder(record.id, project);
 	return { kind: "planner", key: `planner:${record.id}`, session: record.id, saved: true, label: savedLabel(record), state: "closed", questions: [], unbuilt: true, ...(order ? { order } : {}), attention: orderAttention(order, "", false) };
 };
@@ -271,7 +295,7 @@ function repliedSince(chat: ChatState | undefined, plan: string): boolean {
 	return saved >= 0 && chat!.rows.slice(saved).some((r) => r.kind === "user");
 }
 
-function plannerItem(session: SessionView, chat: ChatState | undefined, project: Pick<ProjectStateView, "builds" | "plans" | "threads" | "orders">): WorkItem {
+function plannerItem(session: SessionView, chat: ChatState | undefined, project: Pick<ProjectStateView, "builds" | "plans" | "threads" | "orders">): WorkerItem {
 	const record = session.id === null ? undefined : project.threads.find((t) => t.id === session.id);
 	const label = record ? savedLabel(record) : planThreadName({ cli: session.cli, mode: session.mode });
 	const questions = pendingQuestions(chat, session.status);
@@ -306,31 +330,51 @@ const signature = (item: WorkItem): string => {
 };
 
 /**
+ * A piece's item. What it wants is a held piece's own question or reason, else what its worker wants. One left out no longer
+ * says anything itself, so a planner of it that still asks counts as it would in a row.
+ */
+function pieceItem(group: GroupView, piece: PieceView, own: ReadonlyMap<string, WorkerItem>, plans: readonly PlanRecord[]): PieceItem {
+	const planner = `planner:${piece.planner}`;
+	// A planner whose Build runs may already plan something else, which is a row of its own.
+	const planned = piece.planner !== undefined && (piece.buildId === undefined || latestPlan(plans, piece.planner)?.id === piece.plan);
+	const covers = [...(piece.buildId !== undefined ? [`build:${piece.buildId}`] : []), ...(planned ? [planner] : []), ...(piece.plan !== undefined ? [`approve:${piece.plan}`] : [])];
+	const worker = own.get(covers[0] ?? "");
+	const attention = piece.state === "needs" ? (piece.at !== undefined ? `hold:${piece.at}` : worker?.attention || piece.state)
+		: piece.state === "ready" ? worker?.attention || piece.state
+		: piece.state === "out" && worker && needsYou(worker) ? worker.attention : "";
+	return { kind: "piece", key: `piece:${group.id}:${piece.number}`, group: group.id, number: piece.number, title: piece.title, state: piece.state, ...(worker ? { worker } : {}), covers, attention };
+}
+
+/**
  * The conversation's own Builds, its planners in the window, its saved ones with no Build yet (L29) and its Build
- * requests, in that order (M10a: none for no conversation). An item equal to one in `previous` is that object, and with nothing changed `previous` itself comes back.
+ * requests, in that order (M10a: none for no conversation), after the pieces of its open orders for several, which stand for theirs. An item equal to one in `previous` is that object, and with nothing changed `previous` itself comes back.
  */
 export function workItems(
 	sessions: readonly SessionView[],
 	chats: Readonly<Record<string, ChatState>>,
-	state: Pick<ProjectStateView, "builds" | "plans" | "threads" | "orders">,
+	state: Pick<ProjectStateView, "builds" | "plans" | "threads" | "orders" | "groups">,
 	conversation: string | undefined,
 	previous: readonly WorkItem[] = [],
 ): readonly WorkItem[] {
 	// M10a: only this conversation's own workers: the planners it started, and the Builds and Build requests of its plans.
 	if (conversation === undefined) return previous.length ? [] : previous;
 	const startedBy = new Map(state.threads.map((t) => [t.id, t.startedBy]));
-	const fresh: WorkItem[] = [
+	const own: WorkerItem[] = [
 		...state.builds.filter((b) => b.conversation === conversation).map((b) => buildItem(b, state.plans, state.orders)),
 		...sessions.filter((s) => s.mode === "plan" && (s.startedBy ?? (s.id === null ? undefined : startedBy.get(s.id))) === conversation)
 			.map((s) => plannerItem(s, s.id === null ? undefined : chats[s.id], state)),
 		...state.threads.filter((t) => t.mode === "plan" && t.startedBy === conversation && !sessions.some((s) => s.id === t.id) && isUnbuilt(t.id, state)).map((t) => closedPlanner(t, state)),
 		...state.plans
 			.filter((p) => p.conversation === conversation && p.status === "draft" && p.buildRequest && !revisionOf(state.builds, p))
-			.map((p): WorkItem => {
+			.map((p): WorkerItem => {
 				const order = workOrder(state.orders, (o) => o.buildId === undefined && o.plan === p.id);
 				return { kind: "approve", key: `approve:${p.id}`, plan: p.id, title: p.title, request: p.buildRequest!, record: p, ...(order ? { order } : {}), attention: orderAttention(order, `request:${p.buildRequest!.at}`, true) };
 			}),
 	];
+	const byKey = new Map(own.map((i) => [i.key, i]));
+	const pieces = (state.groups ?? []).filter((g) => g.conversationId === conversation).flatMap((g) => g.pieces.map((p) => pieceItem(g, p, byKey, state.plans)));
+	const covered = new Set(pieces.flatMap((p) => p.covers));
+	const fresh: WorkItem[] = [...pieces, ...own.filter((i) => !covered.has(i.key))];
 	const before = new Map(previous.map((i) => [i.key, i]));
 	const items = fresh.map((item) => {
 		const old = before.get(item.key);
@@ -344,9 +388,10 @@ export function workItems(
  * a draft the user hasn't replied to; a Build that needs you, has a plan change (a revision waiting included)
  * or is ready to review; and a Build request. Replied and paused update in place and count nothing. Orders: an
  * order in `waits` or `stopped` needs the user; one in any other phase takes a draft's, a Build
- * request's or a finished Build's step for them.
+ * request's or a finished Build's step for them. ADR-0049: a piece that waits for the user, or is ready for their review.
  */
 export function needsYou(item: WorkItem): boolean {
+	if (item.kind === "piece") return item.attention !== "";
 	if (orderAsks(item.order)) return true;
 	if (item.kind === "approve") return !orderCovers(item.order);
 	if (item.kind === "planner") return item.state === "asking" || item.attention.startsWith(PLAN_READY);
@@ -362,7 +407,8 @@ export type Answered = ReadonlyMap<string, string>;
  * row asks again (`pruneAnswered`).
  */
 export const isAnswered = (item: WorkItem, answered: Answered): boolean => {
-	const at = answered.get(item.key);
+	// A piece's worker is answered as itself, on the card or where it is open.
+	const at = answered.get(item.key) ?? (item.kind === "piece" && item.worker ? answered.get(item.worker.key) : undefined);
 	return at !== undefined && (item.attention === at || item.attention === "");
 };
 
@@ -370,7 +416,8 @@ export const isAnswered = (item: WorkItem, answered: Answered): boolean => {
 export function pruneAnswered(answered: Answered, items: Iterable<WorkItem>): Answered {
 	let next: Map<string, string> | undefined;
 	for (const item of items) {
-		if (answered.has(item.key) && !isAnswered(item, answered)) (next ??= new Map(answered)).delete(item.key);
+		const key = item.kind === "piece" && item.worker ? item.worker.key : item.key;
+		if (answered.has(key) && !isAnswered(item, answered)) (next ??= new Map(answered)).delete(key);
 	}
 	return next ?? answered;
 }
@@ -397,7 +444,7 @@ export const needsCount = (items: readonly WorkItem[], answered: Answered): numb
 export function workByConversation(
 	sessions: readonly SessionView[],
 	chats: Readonly<Record<string, ChatState>>,
-	state: Pick<ProjectStateView, "builds" | "plans" | "threads" | "orders">,
+	state: Pick<ProjectStateView, "builds" | "plans" | "threads" | "orders" | "groups">,
 	previous: Readonly<Record<string, readonly WorkItem[]>> = {},
 ): Readonly<Record<string, readonly WorkItem[]>> {
 	const startedBy = new Map(state.threads.map((t) => [t.id, t.startedBy]));
@@ -409,6 +456,7 @@ export function workByConversation(
 	}
 	for (const p of state.plans) if (p.conversation !== undefined && p.status === "draft" && p.buildRequest) conversations.add(p.conversation);
 	for (const t of state.threads) if (t.mode === "plan" && t.startedBy !== undefined) conversations.add(t.startedBy);
+	for (const g of state.groups ?? []) conversations.add(g.conversationId);
 	const next: Record<string, readonly WorkItem[]> = {};
 	let same = Object.keys(previous).length === conversations.size;
 	for (const c of conversations) {
@@ -422,7 +470,7 @@ export function workByConversation(
 export function othersNeedingYou(all: Readonly<Record<string, readonly WorkItem[]>>, answered: Answered, open?: string): { conversation: string; item: WorkItem }[] {
 	const out: { conversation: string; item: WorkItem }[] = [];
 	for (const [conversation, items] of Object.entries(all)) {
-		for (const item of items) if (item.key !== open && needsYou(item) && !isAnswered(item, answered)) out.push({ conversation, item });
+		for (const item of items) if ((open === undefined || (item.key !== open && workerOf(item)?.key !== open)) && needsYou(item) && !isAnswered(item, answered)) out.push({ conversation, item });
 	}
 	return out;
 }
@@ -437,7 +485,9 @@ type Plan = ProjectStateView["plans"][number];
  */
 export function plansNeedingYou(all: Readonly<Record<string, readonly WorkItem[]>>, answered: Answered, { plans, builds }: Pick<ProjectStateView, "plans" | "builds">): ReadonlyMap<string, string | undefined> {
 	const out = new Map<string, string | undefined>();
-	for (const { item } of othersNeedingYou(all, answered)) {
+	for (const needing of othersNeedingYou(all, answered)) {
+		const item = workerOf(needing.item);
+		if (!item) continue;
 		if (item.kind === "planner") {
 			const plan = latestPlan(plans, item.session ?? undefined);
 			if (plan) out.set(plan.id, plan === waitingDraft(item.session, { plans, builds }) ? PLANNER_STATE_WORDS[item.state] : out.get(plan.id));
@@ -497,7 +547,7 @@ export function notesByPlan({ notes, plans, builds, threads }: Pick<ProjectState
 }
 
 /** Open work is added to Home; ended work only updates a row already there. L29: a saved planner with no Build yet is open work. */
-const isOpen = (item: WorkItem): boolean =>
+const isOpen = (item: WorkerItem): boolean =>
 	item.kind === "approve" || (item.kind === "build" ? item.state !== "merged" && item.state !== "discarded" : item.unbuilt === true || (item.state !== "ended" && item.state !== "closed"));
 
 /**
@@ -505,6 +555,8 @@ const isOpen = (item: WorkItem): boolean =>
  * Build requested or plan ready, paused, replied, then building or planning, then idle.
  */
 export function workRank(item: WorkItem): number {
+	// On the card, never among the rows.
+	if (item.kind === "piece") return 8;
 	// Orders: waiting or stopped ranks with ready to review (a planner's question still first); a finished Build an
 	// order merges, with building.
 	if (orderAsks(item.order) && !(item.kind === "planner" && item.state === "asking")) return 3;
@@ -543,7 +595,8 @@ export function gatherWork(previous: WorkPlacement, count: number): WorkPlacemen
  * after row `count`. A placed item updates in place, and moves to `count` only when its attention
  * turns to a new value that needs the user (M10b: replied and paused update in place): a task done never
  * moves it. A placed planner that's gone reads "closed" and stays; a placed approve item that's gone is
- * removed; a merged or discarded Build stays. With nothing changed, `previous` itself comes back.
+ * removed; a merged or discarded Build stays. A piece of an open order for several has no row (ADR-0049): the rows it stands
+ * for go, and come back as new ones once that order is over. With nothing changed, `previous` itself comes back.
  *
  * M10b: while `busy` (the conversation's turn runs) no row lands inside its reply: a new item waits unplaced,
  * a row that turns to need the user updates in place and is held, and a first gather waits. When the turn
@@ -559,11 +612,16 @@ export function placeWork(previous: WorkPlacement, host: string | undefined, ite
 	const start = previous.host === host ? previous.placed : [];
 	const wasHeld = new Set(previous.host === host ? previous.held : []);
 	const held: string[] = [];
-	const byKey = new Map(items.map((i) => [i.key, i]));
+	const byKey = new Map(items.flatMap((i) => (i.kind === "piece" ? [] : [[i.key, i] as const])));
+	const onCard = new Set(items.flatMap((i) => (i.kind === "piece" ? i.covers : [])));
 	let changed = start !== previous.placed;
 	const kept: PlacedWork[] = [];
 	const moved: PlacedWork[] = [];
 	for (const placed of start) {
+		if (onCard.has(placed.item.key)) {
+			changed = true;
+			continue;
+		}
 		const item = byKey.get(placed.item.key);
 		byKey.delete(placed.item.key);
 		if (!item) {
@@ -632,7 +690,7 @@ export function newlyNeedingYou(previous: readonly PlacedWork[], next: readonly 
 	return key;
 }
 
-export type TranscriptEntry = { kind: "row"; row: ChatRow } | { kind: "work"; item: WorkItem } | { kind: "heading" };
+export type TranscriptEntry = { kind: "row"; row: ChatRow } | { kind: "work"; item: WorkerItem } | { kind: "heading" };
 
 /**
  * Home's rows with each work row after the row count it was placed at, in placement order. Rows

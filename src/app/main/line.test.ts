@@ -283,6 +283,12 @@ async function harness(t: TestContext) {
 		return raw(project, "rev-parse", "HEAD");
 	};
 	const phase = (work: Work) => orders!.views(project, store.snapshot(project)).find((v) => v.id === orderOf(work).id);
+	/** Where each piece stands on the card. */
+	const card = () => {
+		const state = store.snapshot(project);
+		return orders!.groups(project, state, orders!.views(project, state)).at(-1);
+	};
+	const stands = () => card()?.pieces.map((p) => p.state);
 	const phases = (...works: Work[]) => works.map((w) => phase(w)?.phase);
 	const until = async (check: () => boolean, what: string | (() => string)) => {
 		for (const end = Date.now() + 10_000; Date.now() < end && !check();) await new Promise((r) => setTimeout(r, 5));
@@ -319,7 +325,7 @@ async function harness(t: TestContext) {
 		Object.assign(lokkit, make());
 	};
 	live.set(H, "idle");
-	return { base, project, raw, put, store, lokkit, gits, live, wakes, told, notices, kicks, ended, pushed, notified, group, draft, pieceOf, control, idle, close, release, say, begin, record, orderOf, finish, resolve, advance, phase, phases, until, asked, approve, merged, why, main, show, restart };
+	return { base, project, raw, put, store, lokkit, gits, live, wakes, told, notices, kicks, ended, pushed, notified, group, draft, pieceOf, control, idle, close, release, say, begin, record, orderOf, finish, resolve, advance, phase, phases, until, asked, approve, merged, why, card, stands, main, show, restart };
 }
 type Line = Awaited<ReturnType<typeof harness>>;
 const both = (own: string) => ({ "shared.txt": `one\n${own}\nthree\n` });
@@ -1074,6 +1080,7 @@ test("pieces: a third correction of a conflict holds the piece; it is refused ev
 	l.group([b, c]);
 	l.idle(H);
 	await l.until(() => l.kicks.length === 1, "the conflict goes to its agent");
+	assert.deepEqual([l.stands(), l.card()!.pieces[0]!.files, l.card()!.pieces[0]!.with], [["conflict", "next"], ["shared.txt"], []]);
 	await l.resolve(b, both("beta"));
 	const send = () => l.lokkit.actions.sendBack(l.project, H, b.plan, "main's word is gone");
 	for (const n of [1, 2]) {
@@ -1125,6 +1132,7 @@ test("pieces: what the user asks of one Build takes it out of the line, also whi
 	await l.asked(a);
 	await l.approve(a);
 	await l.until(() => existsSync(join(a.build.worktree, "started")), "the tests run");
+	assert.deepEqual([l.stands(), l.phases(a, b, c)], [["tests", "next", "behind"], ["tests", "line", "behind"]]);
 	// Request changes ends them; nothing is held, and Beta goes ahead.
 	const at = Date.now();
 	const asked = await l.lokkit.builds.requestChanges(l.project, a.build.id, "Faster, please");
@@ -1141,6 +1149,7 @@ test("pieces: what the user asks of one Build takes it out of the line, also whi
 	assert.ok(l.lokkit.builds.needsUser(l.project, b.build.id, "Which colour?").ok);
 	l.idle(H);
 	await l.until(() => l.told.length === 1, "the question is told, as for any Build");
+	assert.equal(l.stands()![1], "needs");
 	l.idle(H);
 	await l.asked(c);
 	assert.equal(l.wakes.length, asks + 1);
@@ -1179,6 +1188,8 @@ test("pieces: a project folder that isn't ready holds nothing: the line waits be
 	await l.until(() => reads() === start + 1, "it looks once");
 	// Gamma's plan doesn't wait for the line, and uncommitted files don't keep a Build from starting.
 	await l.until(() => l.wakes.length === 1, "the plan is asked about");
+	await l.until(() => l.card()!.folder !== undefined, "the card says why");
+	assert.deepEqual([l.card()!.folder, l.stands()], ["The project folder has changes that aren't committed. Commit them, then try again.", ["next", "next", "plan-check"]]);
 	assert.deepEqual(await quiet(), [start + 1, 1, 0], "nothing is updated, and nothing is read while nothing changes");
 	assert.equal(l.wakes[0]!.message, PIECE_PLAN_READY);
 	touched();
@@ -1193,6 +1204,7 @@ test("pieces: a project folder that isn't ready holds nothing: the line waits be
 	touched();
 	await l.until(() => reads() === before[0]! + 1, "looked at again");
 	assert.deepEqual(await quiet(), [before[0]! + 1, 1, 0], "still the wrong branch: nobody is asked, nothing starts");
+	assert.deepEqual([l.card()!.folder, l.stands()![2]], ["The project is on side, not main. Check out main, then try again.", "plan-check"]);
 	assert.deepEqual([l.store.snapshot(l.project).builds.length, l.pieceOf(a).hold, l.pieceOf(c).hold], [2, undefined, undefined]);
 
 	// Ready again: Lokkit's own commit or Try again says so.
@@ -1268,6 +1280,7 @@ test("pieces: a saved plan waits for a free place, also when the last one is tak
 	l.idle(H);
 	await new Promise((r) => setTimeout(r, 60));
 	assert.deepEqual([l.wakes.length, l.pieceOf(waits).hold, l.told], [1, undefined, []], "it isn't due, not held, and not told as finished");
+	assert.deepEqual([l.stands()!.filter((s) => s === "place").length, l.phase({ plan: waits.plan } as Work)!.phase], [1, "place"]);
 	assert.deepEqual(await l.lokkit.actions.approveOrdered(OWNER, l.project, H, waits.plan), { ok: true, text: "Nothing was started: as many Builds as Lokkit allows are already open. Lokkit asks you about this piece again once there is a free place." });
 	// A place is free: it's due again.
 	assert.ok((await l.lokkit.builds.discard(l.project, a.build.id)).ok);
@@ -1313,7 +1326,9 @@ test("pieces: two contradicting plans: the user is asked and the others go on; t
 	await l.until(() => l.wakes.length === 1, "asked about the plans");
 	// Nothing goes back to a planner without the user's answer.
 	assert.deepEqual(await send(), { ok: false, error: "There's no answer from the user about this piece, so nothing was sent back. If something is wrong with its plan, call ask_about_piece." });
+	assert.deepEqual(l.stands(), ["plan-check", "plan-check", "plan-check"]);
 	assert.ok(l.lokkit.orders.ask(l.project, H, { plan: c.plan, ...question }).ok);
+	assert.deepEqual([l.stands()![0], l.phase({ plan: c.plan } as Work)], ["needs", { ...l.phase({ plan: c.plan } as Work)!, phase: "held", reason: question.question, group: id, branch: "main" }]);
 	assert.deepEqual([l.pieceOf(c).hold!.question, l.notified, l.notices.at(-1)!.text], [question.question, ["Gamma needsUser"], "“Gamma” can't go on: Two plans contradict each other."]);
 	for (const refused of [await send(), await actions.approveOrdered(OWNER, l.project, H, c.plan)]) assert.deepEqual(refused, { ok: false, error: "That piece waits for the user, so nothing was done. The others go on. End your turn." });
 	for (const work of [d, e]) {
@@ -1375,6 +1390,7 @@ test("pieces, invariant 1: failed tests: asked, answered, corrected by its Build
 	const send = () => l.lokkit.actions.sendBack(l.project, H, a.plan, "Take broken.txt out");
 	l.idle(H);
 	await l.asked(a);
+	assert.deepEqual(l.stands(), ["check", "next"]);
 	const refused = { ok: false, error: "This Build had no conflict to resolve, and there's no answer from the user about it, so nothing was sent back. If something is wrong, call ask_about_piece." };
 	assert.deepEqual(await send(), refused, "neither a conflict nor an answer");
 	await l.approve(a);
@@ -1396,6 +1412,7 @@ test("pieces, invariant 1: failed tests: asked, answered, corrected by its Build
 	assert.equal(l.pieceOf(a).hold, undefined, "used up");
 	l.idle(H);
 	await l.until(() => l.kicks.at(-1)?.kick === "correction", "its agent gets it");
+	assert.deepEqual(l.stands(), ["fixing", "done"]);
 	rmSync(join(a.build.worktree, "broken.txt"));
 	await l.resolve(a, {});
 	await l.asked(a);

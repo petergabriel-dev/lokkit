@@ -656,7 +656,7 @@ test("M10a T12: File → New Session and the list's button show the bare compose
 
 test("M9a T9: a planner Home opened joins the list without focus; a past conversation resumes beside the live ones (M10a)", () => {
 	assert.ok(app.includes("window.lokkit.onOpened((session) => opened.current(session)),"));
-	assert.ok(app.includes("if (!current.current.sessions.some((s) => s.id === session.id)) addSession(session, false, true);"), "not selected; its first message loads from the log");
+	assert.ok(app.includes("if (!current.current.sessions.some((s) => s.id === session.id && s.status !== \"exited\" && s.status !== \"error\")) addSession(session, false, true);"), "not selected; its first message loads from the log; one that ended is started again (ADR-0049)");
 	assert.doesNotMatch(app, /const fresh = current\.current\.sessions\.find/);
 	// M10b: a conversation has no colour: its panel and row are neutral, its turns ruled in the border colour.
 	// M10d: nor does a worker's panel: no mode colour anywhere in a panel; every user turn takes the --control-stroke rule.
@@ -718,7 +718,7 @@ test("M10b T11: F6 and ⇧F6 do nothing while the WorkerModal is open", () => {
 });
 
 test("M10b T11: Reply sends to a running worker's own session, else resumes it with the text as its first message; the row reads answered; a failure keeps the text", () => {
-	const reply = app.slice(app.indexOf("const replyTo = async (item: WorkItem, text: string)"), app.indexOf("// Drawn once per change"));
+	const reply = app.slice(app.indexOf("const replyTo = async (item: WorkerItem, text: string)"), app.indexOf("// Drawn once per change"));
 	assert.ok(reply.includes("sentResult(await window.lokkit.send(id, text), \"Lokkit couldn't send your reply: the session isn't running.\");"));
 	assert.ok(reply.includes("if (!sent.ok) return sent.error;"));
 	assert.ok(reply.includes("const result = await window.lokkit.resumeThread(id, text);"));

@@ -9,9 +9,9 @@
 // themselves for what they are due for.
 import { conversationName } from "../renderer/labels.ts";
 import type { FolderTrouble } from "./builds.ts";
-import { goesOn, nextPieces, pieceKey } from "./groups.ts";
+import { currentDraft, goesOn, groupViews, nextPieces, pieceKey } from "./groups.ts";
 import { finishedBuild, fixKey, givenAhead, line, type Place } from "./line.ts";
-import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, buildCap, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PIECE_STUCK_NOTICE, seen, type OrderPhase, type OrderView } from "./policy.ts";
+import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, buildCap, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PIECE_STUCK_NOTICE, seen, type GroupView, type OrderPhase, type OrderView } from "./policy.ts";
 import type { OrderMessage, WorkKey } from "./sessions.ts";
 import { buildViews, conversationOf, IN_GROUP, isHeld, lastRecorded, openPieces, pieceOf, StoreError, titlesOf, workEvents, workInGroup, type BuildRecord, type GroupInput, type GroupRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type WorkEvent } from "./store.ts";
 
@@ -163,12 +163,6 @@ interface Due {
 /** The due key of the order that would say this itself; only a saved plan and a finished Build have one. */
 const orderKey = (event: WorkEvent): string | undefined => event.kind === "draft" ? `plan:${event.plan}` : event.kind === "ready" ? `head:${event.key}` : undefined;
 
-/** A planner's current draft: its newest plan, while that's a draft. */
-const currentDraft = (state: ProjectState, planner: string | undefined): PlanRecord | undefined => {
-	const plan = state.plans.findLast((p) => p.thread === planner);
-	return plan?.status === "draft" ? plan : undefined;
-};
-
 /** One piece of work an order could be for: a plan, a running planner with no draft, or a Build. */
 interface Candidate {
 	plan?: PlanRecord;
@@ -246,6 +240,8 @@ export class Orders {
 	readonly #projects = new Set<string>();
 	/** Projects whose untold work is looked at on the next pass of the event loop, so what changes at once is told at once. */
 	readonly #telling = new Set<string>();
+	/** Projects whose windows get the state again on the next pass, because a session's status changed under an open group. */
+	readonly #showing = new Set<string>();
 
 	constructor(options: OrdersOptions) {
 		this.#o = options;
@@ -840,6 +836,7 @@ export class Orders {
 		this.#checking.delete(sessionId);
 		this.#taken.delete(sessionId);
 		for (const project of this.#projects) this.look(project);
+		this.moved();
 	}
 
 	/** Lokkit is quitting: what closes from here on asks no other conversation and starts nothing. */
@@ -1077,13 +1074,10 @@ export class Orders {
 	#due(project: string, state: ProjectState, order: OrderRecord, status: ReadonlyMap<string, string>): Due | undefined {
 		if (!goesOn(state, order) || this.#flying.has(order.id) || this.#moving.has(order.id)) return undefined;
 		if (order.buildId === undefined) {
-			if (!order.build) return undefined;
-			// A piece's Build waits for a place, for the branch it starts from, and for its planner to save what the user's answer changed.
-			if (order.group !== undefined && (pieceOf(state, order)?.piece.note !== undefined || this.#full(project, state) || this.#folders.get(order.group)?.why.branch)) return undefined;
-			const plan = order.plan !== undefined ? state.plans.find((p) => p.id === order.plan) : currentDraft(state, order.planner);
-			if (plan?.status !== "draft") return undefined;
-			const planner = order.plan === undefined ? status.get(order.planner!) : undefined;
-			return planner === undefined || planner === "idle" ? { kind: "plan", key: `plan:${plan.id}` } : undefined;
+			// A piece's Build waits for a place, and for the branch it starts from.
+			if (order.group !== undefined && (this.#full(project, state) || this.#folders.get(order.group)?.why.branch)) return undefined;
+			const plan = this.#saved(state, order, status);
+			return plan && { kind: "plan", key: `plan:${plan.id}` };
 		}
 		if (!order.merge) return undefined;
 		const build = state.builds.find((b) => b.id === order.buildId);
@@ -1091,6 +1085,14 @@ export class Orders {
 		const head = lastRecorded(build);
 		if (givenAhead(order) && status.has(order.conversation) && this.#current.get(order.id)?.head !== head) return undefined;
 		return { kind: "build", key: `head:${head}` };
+	}
+
+	/** The saved plan an order would build now. Not while its planner is in its turn, or has yet to save what the user's answer changed. */
+	#saved(state: ProjectState, order: OrderRecord, status: ReadonlyMap<string, string>): PlanRecord | undefined {
+		if (!order.build || pieceOf(state, order)?.piece.note !== undefined) return undefined;
+		const plan = order.plan !== undefined ? state.plans.find((p) => p.id === order.plan) : currentDraft(state, order.planner);
+		const planner = order.plan === undefined ? status.get(order.planner!) : undefined;
+		return plan?.status === "draft" && (planner === undefined || planner === "idle") ? plan : undefined;
 	}
 
 	#full(project: string, state: ProjectState): boolean {
@@ -1162,7 +1164,8 @@ export class Orders {
 	 * Build; open ones "checks" while the conversation is on it (in the turn that took it while it's due, unless it was given ahead, in the turn
 	 * Lokkit woke it for it, or with its approve or merge in flight), "tests" while Lokkit runs the test command, "waits" when it's due and the conversation
 	 * isn't live (D10), "next" when it's due and the live conversation hasn't been woken for it yet (D11), else
-	 * "open". A finished Build ordered ahead has its place in the line instead while its conversation is open (#place).
+	 * "open". A finished Build ordered ahead has its place in the line instead while its conversation is open (#place). A
+	 * piece (ADR-0049) is "held" while it waits for the user, and "place" while its saved plan waits for a free place.
 	 * Ended otherwise, an order isn't sent.
 	 */
 	views(project: string, state: ProjectState): OrderView[] {
@@ -1176,11 +1179,17 @@ export class Orders {
 			const thread = state.threads.find((t) => t.id === order.conversation);
 			const due = this.#due(project, state, order, status) !== undefined;
 			const place: Partial<OrderView> = order.state === "open" ? this.#place(state, order, places, status) : {};
+			const at = pieceOf(state, order);
+			const hold = at && isHeld(at.piece) ? at.piece.hold : undefined;
+			// A piece's saved plan that isn't due waits for a place, or else for the project folder: it's checked next.
+			const saved = at && !due && order.buildId === undefined && this.#saved(state, order, status) !== undefined;
 			const phase: OrderPhase = order.state === "stopped" ? "stopped"
 				: this.#tests.has(order.id) ? "tests"
 				: this.#flying.has(order.id) || (due && (woken.has(order.id) || (taken.has(order.id) && !givenAhead(order)))) ? "checks"
+				: hold ? "held"
 				: place.phase ? place.phase
-				: !due ? "open"
+				: saved && this.#full(project, state) ? "place"
+				: !due && !saved ? "open"
 				: status.has(order.conversation) ? "next" : "waits";
 			views.push({
 				id: order.id, phase, build: order.build, merge: order.merge,
@@ -1190,9 +1199,38 @@ export class Orders {
 				...(order.reason !== undefined ? { reason: order.reason } : {}),
 				...(order.state === "stopped" && order.build && order.buildId !== undefined ? { built: true as const } : {}),
 				...(phase === place.phase ? place : {}),
+				...(at ? { group: at.group.id, branch: at.group.baseBranch } : {}), ...(phase === "held" ? { reason: hold!.question ?? hold!.reason } : {}),
 			});
 		}
 		return views;
+	}
+
+	/** The open orders for several pieces, each with where its pieces stand (groups.ts). `orders`: what `views` answered. */
+	groups(project: string, state: ProjectState, orders: readonly OrderView[]): GroupView[] {
+		if (!state.groups?.some((g) => g.state === "open")) return [];
+		return groupViews(state, { status: this.#statuses(project), orders, starting: this.#starting, recorded: (thread) => this.#o.store.hasConversation(project, thread), folder: (id) => this.#folders.get(id)?.why.reason });
+	}
+
+	/**
+	 * A session's status changed, which saves nothing: a card may show it (a planner asks, a conversation begins its check).
+	 * The windows of its project hear of it, once for all that changes at once. A project without an open group sends nothing.
+	 * Without `sessionId`, one has just ended, and with it what names its project.
+	 */
+	moved(sessionId?: string): void {
+		for (const project of this.#projects) {
+			if (this.#showing.has(project) || !this.#o.push) continue;
+			try {
+				const groups = this.#o.store.snapshot(project).groups;
+				if (!groups?.some((g) => g.state === "open") || (sessionId !== undefined && !this.#statuses(project).has(sessionId))) continue;
+			} catch {
+				continue;
+			}
+			this.#showing.add(project);
+			setImmediate(() => {
+				this.#showing.delete(project);
+				if (!this.#quitting) this.#o.push?.(project);
+			});
+		}
 	}
 
 	/** Where a finished Build ordered ahead is in the line, for its window; nothing for any other order, or once it's due. */

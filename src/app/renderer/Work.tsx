@@ -11,10 +11,10 @@ import { IconButton } from "./Icon.tsx";
 import { buildWords } from "./labels.ts";
 import { OrderLine } from "./OrderLine.tsx";
 import { ApproveBuild, TaskBar, type BuildChoice } from "./PlansPane.tsx";
-import { canOpen, canReply, needsYou, PLANNER_STATE_WORDS, type WorkerTab, type WorkItem } from "./work.ts";
+import { canOpen, canReply, needsYou, PLANNER_STATE_WORDS, type WorkerItem, type WorkerTab, type WorkItem } from "./work.ts";
 
 export interface WorkRowProps {
-	item: WorkItem;
+	item: WorkerItem;
 	/** M10b: the user answered this row (a QuestionCard or a Reply) and it hasn't asked again. */
 	answered?: boolean;
 	connected: readonly Cli[];
@@ -29,7 +29,7 @@ export interface WorkRowProps {
 	/** M10b: opens the row's worker in the WorkerModal, on Chat unless a tab is given. */
 	onOpen(item: WorkItem, tab?: WorkerTab): void;
 	/** M10b: the user's reply to the row's worker; resolves to the refusal in words, or nothing once sent. */
-	onReply(item: WorkItem, text: string): Promise<string | undefined>;
+	onReply(item: WorkerItem, text: string): Promise<string | undefined>;
 	/** M10b: a waiting revision's Approve revision…: main asks in its native confirmation. */
 	onApproveRevision(buildId: string, planId: string): void | Promise<unknown>;
 	/** M10b: dismisses the Build's plan change. */
@@ -45,9 +45,11 @@ export interface WorkRowProps {
 	onOpenConversation?(id: string): void;
 }
 
-/** One work row's state in words, as its group's label says it. */
+/** One work row's state in words, as its group's label says it. A piece that waits for the user itself says so; else it reads as its worker does. */
 export function workStateWords(item: WorkItem): string {
 	switch (item.kind) {
+		case "piece":
+			return item.worker && !item.attention.startsWith("hold:") ? workStateWords(item.worker) : "Needs you";
 		case "build":
 			return `${buildWords(item.state, item.order?.phase)} · ${item.done}/${item.total}`;
 		case "planner":

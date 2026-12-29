@@ -221,9 +221,10 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const cap = buildCap(state.builds);
 			const offers = offerViews(state);
 			const orders = ready.orders.views(project, state);
+			const groups = ready.orders.groups(project, state, orders);
 			return {
 				checkout: ready.sessions.checkout(project), threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(defaults !== undefined ? { defaults } : {}), ...(docsMissing ? { docsMissing } : {}),
-				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}), ...(orders.length ? { orders } : {}),
+				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}), ...(orders.length ? { orders } : {}), ...(groups.length ? { groups } : {}),
 			};
 		} catch (error) {
 			return { ...EMPTY_PROJECT_STATE, error: errorText(error) };
@@ -309,6 +310,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 						// ADR-0042: get_work lists the orders that ended since the user's last message.
 						if (event.type === "user") orders?.messaged(id);
 						peer.emit("session:event", { owner, id, event });
+						// ADR-0049: a card shows what a planner or its conversation is at.
+						if (event.type === "status") orders?.moved(id);
 					},
 					exit: (owner, id, exitCode) => {
 						// ADR-0042: its wakes are forgotten, and a due order whose conversation closed now waits for the user.

@@ -1091,7 +1091,7 @@ Frozen in the Part 3 plan (`p-5544a65368e4`), task 2 (2026-12-29), from the hand
 ### WorkRow: no second copy
 
 - **While its group is open,** a piece's planner, Build request and Build have no row in the transcript, and "What now?" doesn't gather them. The rows come back when the group ends, open work placed as any new row.
-- **Counting:** a piece that needs the user (`needs`, or `ready`) counts once in the conversation's count, the project's tab and "‹n› others need you", as a row does. After the user answered, it doesn't until it asks again.
+- **Counting:** a piece that needs the user (`needs`, or `ready`) counts once in the conversation's count, the project's tab and "‹n› others need you", as a row does. After the user answered, it doesn't until it asks again. A piece left out says nothing on the card, so its worker counts as its own row would.
 - **In "‹n› others need you"** it reads as its worker does. A piece without a planner is named by its title, and stands for its conversation.
 - **What a row shows under its line** (a planner's questions, the last reply, a plan change's buttons, the Reply box) is one part that WorkRow and the card share. The row's look, words and order don't change.
 - **Announcements:** the transcript's status region says nothing for a piece; the card has its own.

@@ -22,8 +22,8 @@ import { checkoutWait, CLI_LABELS, CLIS, conversationName, MODE_LIMITS, threadLa
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
 import {
-	gatherWork, needsCount, needsYou, NO_WORK, othersNeedingYou, placeWork, plansNeedingYou, pruneAnswered, returnAction, savedLabel, tabReport, withCards, workAnnouncement, workByConversation, workItems,
-	isAnswered as isAnsweredIn, type Answered, type WorkerTab, type WorkItem, type WorkPlacement,
+	gatherWork, needsCount, needsYou, NO_WORK, othersNeedingYou, placeWork, plansNeedingYou, pruneAnswered, returnAction, savedLabel, tabReport, withCards, workAnnouncement, workByConversation, workerOf, workItems,
+	isAnswered as isAnsweredIn, type Answered, type WorkerItem, type WorkerTab, type WorkItem, type WorkPlacement,
 } from "./work.ts";
 import { WorkRow, workStateWords } from "./Work.tsx";
 import { BuildActions, buildEndedLine, BuildResume, BuildTasksTab, PlannerActions, PlannerEnded, PlannerNotes, PlannerPlan, SavedLog, shownPlan, WorkerModal, workerTab, type WaitingItem, type WorkerDetails } from "./WorkerModal.tsx";
@@ -1200,7 +1200,8 @@ export function App() {
 	events.current = onAgentEvent;
 	const opened = useRef<(session: SessionInfo) => void>(() => {});
 	opened.current = (session: SessionInfo) => {
-		if (!current.current.sessions.some((s) => s.id === session.id)) addSession(session, false, true);
+		// One that has ended is started again: a planner Lokkit reopens for the user's answer about its piece (ADR-0049).
+		if (!current.current.sessions.some((s) => s.id === session.id && s.status !== "exited" && s.status !== "error")) addSession(session, false, true);
 	};
 
 	// M10a: New Session focuses the bare composer's field once it shows.
@@ -1392,7 +1393,9 @@ export function App() {
 		// A fresh open of the review: no refusal to keep.
 		if (worker.kind === "build" && selected === "review") void loadReview(worker.build);
 	};
-	const openWork = (item: WorkItem, tab?: WorkerTab) => {
+	const openWork = (item: WorkItem, tab?: WorkerTab): void => {
+		// A piece opens its worker; one that has none yet can't be opened.
+		if (item.kind === "piece") return item.worker ? openWork(item.worker, tab) : undefined;
 		if (item.kind === "build") return openWorker({ kind: "build", build: item.build }, tab);
 		if (item.kind === "planner") return item.session === null ? undefined : openWorker({ kind: "planner", thread: item.session }, tab);
 		// A Build request opens its planner: on Plan for Read the plan.
@@ -1409,7 +1412,7 @@ export function App() {
 	 * with the text as its one first message (thread:resume with message). The conversation's agent gets nothing. On
 	 * success the row reads answered; on failure the box keeps the text and shows the reason.
 	 */
-	const replyTo = async (item: WorkItem, text: string): Promise<string | undefined> => {
+	const replyTo = async (item: WorkerItem, text: string): Promise<string | undefined> => {
 		if (item.kind === "approve") return undefined;
 		const id = item.kind === "planner" ? item.session : item.thread;
 		if (id === null) return "Lokkit couldn't send your reply: the planner hasn't started yet.";
@@ -1449,7 +1452,7 @@ export function App() {
 		return undefined;
 	};
 	// Drawn once per change of what a row shows; its handlers read the latest state through refs and setters.
-	const renderWork = useCallback((item: WorkItem) => (
+	const renderWork = useCallback((item: WorkerItem) => (
 		<WorkRow item={item} answered={isAnsweredIn(item, answered)} connected={connected} models={state.models} approving={approving} buildCap={state.buildCap}
 			approveError={item.kind === "approve" && approveError?.plan === item.plan ? approveError.text : undefined}
 			questionErrors={item.kind === "planner" && item.session ? questionErrors[item.session] : undefined}
@@ -1608,14 +1611,17 @@ export function App() {
 
 	const workerModal = modal && renderWorker(modal.worker, modal.tab);
 	const openKey = workerModal?.key;
-	const others: WaitingItem[] = workerModal ? othersNeedingYou(allWork, answered, openKey).map(({ conversation: c, item }) => ({
-		key: item.key, conversation: conversationTitle(c) ?? "A conversation", state: workStateWords(item),
-		kind: item.kind === "build" ? "Build" : item.kind === "planner" ? "Planner" : "Build requested", title: item.kind === "planner" ? item.label : item.title,
-	})) : [];
+	const others: WaitingItem[] = workerModal ? othersNeedingYou(allWork, answered, openKey).map(({ conversation: c, item: needing }) => {
+		const item = workerOf(needing);
+		return {
+			key: needing.key, conversation: conversationTitle(c) ?? "A conversation", state: workStateWords(needing),
+			kind: !item ? "Feature" : item.kind === "build" ? "Build" : item.kind === "planner" ? "Planner" : "Build requested", title: !item ? needing.kind === "piece" ? needing.title : "" : item.kind === "planner" ? item.label : item.title,
+		};
+	}) : [];
 
 	/** M10b: the open worker's header, "…", tabs and panel; undefined when it's gone. */
 	function renderWorker(worker: ModalWorker, tab: WorkerTab): { key: string; kind: "planner" | "build"; state: string; attention: boolean; title: string; details: WorkerDetails; menu?: ReactNode; resume?: ReactNode; status?: ReactNode; error?: string; order?: OrderView; panel: ReactNode } | undefined {
-		const flat = Object.values(allWork).flat();
+		const flat = Object.values(allWork).flat().flatMap((i) => workerOf(i) ?? []);
 		const orders = state.orders ?? [];
 		if (worker.kind === "planner") {
 			const thread = worker.thread;

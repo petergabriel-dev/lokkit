@@ -17,6 +17,7 @@ const parts = (html: string) => [html.match(/\[([a-z-]+)\]/)?.[1], html.match(/<
 
 test("Orders T13: every phase's icon, words, the text beside them and its buttons, exactly as the table says", () => {
 	const planner = { buildId: undefined, plan: undefined, planner: "s1" };
+	const piece = { group: "g-0123456789ab", branch: "trips" };
 	const cases: [Partial<OrderView>, unknown[]][] = [
 		[{ ...planner, build: true, merge: false }, ["git-merge", "Builds when the plan is saved", "“merge it”", ["Cancel order"]]],
 		[{ ...planner, build: true, merge: true }, ["git-merge", "Builds when the plan is saved, then merges when it&#x27;s done", "“merge it”", ["Cancel order"]]],
@@ -33,11 +34,20 @@ test("Orders T13: every phase's icon, words, the text beside them and its button
 		[{ phase: "waits", buildId: undefined, build: true }, ["clock", "Waits until you open Tide alerts", "It checks the plan there, then builds it.", ["Open conversation", "Cancel order"]]],
 		[{ phase: "stopped", reason: "The Build needs you" }, ["circle-alert", "Order stopped", "The Build needs you. Nothing was merged.", []]],
 		[{ phase: "stopped", reason: "You discarded the Build.", build: true, merge: false }, ["circle-alert", "Order stopped", "You discarded the Build. Nothing was built.", []]],
+		// ADR-0049: one piece of an order for several names its branch, and has no Cancel order: that's on the card.
+		[{ ...piece, ...planner, build: true, merge: false }, ["git-merge", "Builds when the plan is saved", "“merge it”", []]],
+		[{ ...piece, ...planner, build: true }, ["git-merge", "Builds when the plan is saved, then merges into trips", "“merge it”", []]],
+		[{ ...piece }, ["git-merge", "Merges into trips when it&#x27;s done", "“merge it”", []]],
+		[{ ...piece, buildId: undefined, build: true, phase: "place" }, ["clock", "Builds when another is done", "“merge it”", []]],
+		[{ ...piece, buildId: undefined, build: true, phase: "held", reason: "Which clock?" }, ["circle-alert", "Can&#x27;t build until you decide", "Which clock?", []]],
+		[{ ...piece, phase: "held", reason: "<b>The tests failed</b>" }, ["circle-alert", "Can&#x27;t merge until you decide", "&lt;b&gt;The tests failed&lt;/b&gt;", []]],
+		[{ ...piece, phase: "waits" }, ["clock", "Waits until you open Tide alerts", "It checks the Build there, then merges it.", ["Open conversation"]]],
+		[{ ...piece, phase: "line", after: "Day view" }, ["clock", "Next to merge into trips", "After Day view", []]],
 	];
 	for (const [extra, expected] of cases) assert.deepEqual(parts(render(OrderLine, { ...props, order: order(extra) })), expected, JSON.stringify(extra));
 	// Waits and stopped take the attention colours; the others don't.
-	for (const phase of ["waits", "stopped"] as const) assert.equal(orderWords(order({ phase })).attention, true);
-	for (const phase of ["open", "line", "behind", "update", "conflict", "next", "checks", "tests"] as const) assert.equal(orderWords(order({ phase })).attention, undefined);
+	for (const phase of ["waits", "stopped", "held"] as const) assert.equal(orderWords(order({ phase })).attention, true);
+	for (const phase of ["open", "place", "line", "behind", "update", "conflict", "next", "checks", "tests"] as const) assert.equal(orderWords(order({ phase })).attention, undefined);
 });
 
 test("the line (ADR-0048): beside a conflict by what is known, the same on a row, and a long title or path is whole and plain text", () => {

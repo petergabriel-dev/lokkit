@@ -678,21 +678,25 @@ export interface ProjectStateView {
 	offers?: OfferView[];
 	/** ADR-0042: the project's orders the window shows, each with its phase, which main works out; absent when none. */
 	orders?: OrderView[];
+	/** ADR-0049: the project's open orders for several pieces, oldest first; absent when none. */
+	groups?: GroupView[];
 	error?: string;
 }
 
 /** Orders: where an order stands, as the order line draws it (OrderLine.md). The window never works one out. */
 /**
  * `line`, `behind`, `update` and `conflict` (ADR-0048): a Build ordered ahead waits right behind the one that merges now,
- * or further back; Lokkit brings it up to date; its agent fixes a conflict or a correction.
+ * or further back; Lokkit brings it up to date; its agent fixes a conflict or a correction. `held` and `place` (ADR-0049):
+ * a piece waits for the user, or its saved plan for a free place.
  */
-export type OrderPhase = "open" | "line" | "behind" | "update" | "conflict" | "next" | "checks" | "tests" | "waits" | "stopped";
+export type OrderPhase = "held" | "place" | "open" | "line" | "behind" | "update" | "conflict" | "next" | "checks" | "tests" | "waits" | "stopped";
 
 /**
  * ADR-0042: an order as a window draws it. `conversation` is the conversation's name, `conversationId` its thread;
  * `said` is the user's own message line; `reason` is Lokkit's, or a one-line stop_order reason, plain text. `built`:
  * a stopped order's Build was started. In the line: `branch`, the branch it merges into; `after`, the title just before it;
- * and what conflicts: `files`, repository paths, and `with`, the titles of the Builds on the other side.
+ * and what conflicts: `files`, repository paths, and `with`, the titles of the Builds on the other side. `group`: it is one
+ * piece of an order for several, which always has its `branch`; while it is `held`, `reason` is its question or why.
  */
 export interface OrderView {
 	id: string;
@@ -711,6 +715,47 @@ export interface OrderView {
 	after?: string;
 	files?: string[];
 	with?: string[];
+	group?: string;
+}
+
+/** ADR-0049: where one piece stands, as the card words it (GroupCard.md). Main works it out from saved records and sessions; the window never does. */
+export type PieceState = "place" | "planning" | "plan-check" | "building" | "paused" | "next" | "behind" | "update" | "conflict" | "fixing" | "check" | "tests" | "ready" | "needs" | "done" | "out";
+
+/**
+ * One piece of an order for several. `title`, `with` (titles), `files`, `reason`, `question` and `options` are agent text or
+ * Lokkit's: plain text. `with` and `files`: a conflict's other side, or, while the tests run, what else is already on the
+ * branch. A held piece has its `reason` and since when (`at`), and its `question` once there is one.
+ */
+export interface PieceView {
+	/** Its place in the order, from 1. */
+	number: number;
+	title: string;
+	state: PieceState;
+	planner?: string;
+	plan?: string;
+	buildId?: string;
+	done?: number;
+	total?: number;
+	with?: string[];
+	files?: string[];
+	reason?: string;
+	question?: string;
+	options?: { label: string; note?: string }[];
+	at?: string;
+}
+
+/** An open order for several pieces as a window draws it. `waits`: its conversation is closed. `folder`: why the project folder isn't ready. */
+export interface GroupView {
+	id: string;
+	conversation: string;
+	conversationId: string;
+	said: string;
+	build: boolean;
+	merge: boolean;
+	branch: string;
+	waits?: true;
+	folder?: string;
+	pieces: PieceView[];
 }
 
 /**

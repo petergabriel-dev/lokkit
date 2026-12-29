@@ -1,12 +1,12 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import type { BuildView, ChatEvent, ChatRow, ProjectStateView } from "../main/policy.ts";
+import type { BuildView, ChatEvent, ChatRow, GroupView, PieceView, ProjectStateView } from "../main/policy.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { applyChatEvent, chatFrom, EMPTY_CHAT, withHistory, type ChatState } from "./chat.ts";
 import { buildWords, when } from "./labels.ts";
 import type { SessionView } from "./SessionPanel.tsx";
-import { canOpen, canReply, gatherWork, groupPlans, interleave, isAnswered, pruneAnswered, needsCount, needsYou, notesByPlan, NO_WORK, othersNeedingYou, pendingQuestions, plainWords, placeWork, planConversation, plansNeedingYou, replyPreview, TAB_COUNT_CAP, tabReport, withCards, workAnnouncement, workByConversation, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
+import { canOpen, canReply, gatherWork, groupPlans, interleave, isAnswered, pruneAnswered, needsCount, needsYou, notesByPlan, NO_WORK, othersNeedingYou, pendingQuestions, plainWords, placeWork, planConversation, plansNeedingYou, replyPreview, TAB_COUNT_CAP, tabReport, withCards, workAnnouncement, workByConversation, workItems, workRank, type PieceItem, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
 
 const chat = (...rows: ChatRow[]): ChatState => ({ rows, hidden: 0 });
 const user = (id: string): ChatRow => ({ kind: "user", id, text: id });
@@ -942,4 +942,70 @@ test("a conversation's own cards that wait for a click count on its row, beside 
 test("tab report: a conversation with a card that waits counts once, idle or waiting", () => {
 	const needs = (sessions: SessionView[]) => tabReport(sessions, {}, [], false, false, [], ["c1"]).needs;
 	assert.deepEqual([needs([home("c1", "idle")]), needs([home("c1", "waiting")]), needs([home("c2", "idle")]), needs([home("c1", "idle"), home("c2", "waiting")])], [1, 1, 0, 2]);
+});
+
+// ── Orders for several pieces (ADR-0049) ──
+
+const group = (...pieces: Partial<PieceView>[]): GroupView => ({ id: "g-0123456789ab", conversation: "Trips", conversationId: "C", said: "build these", build: true, merge: true, branch: "main", pieces: pieces.map((p, i) => ({ number: i + 1, title: `Piece ${i + 1}`, state: "building", ...p })) });
+const cardKey = (n: number) => `piece:g-0123456789ab:${n}`;
+
+test("a piece stands for its planner, its Build request and its Build: one item, with what it wants; anything else of theirs keeps its row", () => {
+	const drafts = [plan("p-ask", { thread: "a", status: "draft", buildRequest: { cli: "claude", at: "t1" } }), plan("p-b", { thread: "b" }), plan("p-new", { thread: "other", status: "draft", createdAt: "2026-12-17T00:00:00.000Z" }), plan("p-c", { thread: "other" })];
+	const state = { ...project([build("b", { ready: true, done: 3 }), build("c")], []), groups: [group(
+		{ state: "plan-check", planner: "a", plan: "p-ask" }, { state: "check", planner: "b", plan: "p-b", buildId: "b" }, { state: "building", planner: "other", plan: "p-c", buildId: "c" }, { state: "place" },
+	)] };
+	state.plans = drafts.map((p) => ({ conversation: "C", ...p }));
+	const sessions = [planner("a", "idle"), planner("b", "idle"), planner("other", "idle"), planner("free", "working")];
+	const items = workItems(sessions, {}, state, "C");
+	assert.deepEqual(items.map((i) => i.key), [cardKey(1), cardKey(2), cardKey(3), cardKey(4), "planner:other", "planner:free"], "a planner that plans something else since keeps its row");
+	const pieces = items.filter((i): i is PieceItem => i.kind === "piece");
+	assert.deepEqual(pieces.map((p) => p.worker?.key), ["planner:a", "build:b", "build:c", undefined]);
+	assert.deepEqual(pieces[0]!.covers, ["planner:a", "approve:p-ask"]);
+	assert.deepEqual(pieces.map((p) => canOpen(p)), [true, true, true, false]);
+	assert.equal(workItems(sessions, {}, structuredClone(state), "C", items), items, "the same objects while nothing changes");
+	assert.deepEqual(workItems(sessions, {}, state, "D"), []);
+	assert.deepEqual(Object.keys(workByConversation([], {}, { builds: [], plans: [], threads: [], groups: [group({ state: "place" })] })), ["C"], "a conversation whose pieces haven't started");
+});
+
+test("a piece that waits for the user counts once, in the list, the tab, others need you and the plans; answered, not until it asks again", () => {
+	const chats = { a: chat(user("u"), question("q1")) };
+	const make = (piece: Partial<PieceView>, builds: BuildView[] = [], sessions: SessionView[] = [], all: typeof chats | object = {}) =>
+		workByConversation(sessions, all as typeof chats, { ...project(builds, [plan("p-1", { thread: "a", status: "draft" })]), groups: [group(piece)] });
+	const count = (all: ReturnType<typeof make>, answered = new Map<string, string>()) => needsCount(all.C!, answered);
+	// The conversation's question: about the piece itself.
+	const held = make({ state: "needs", reason: "x", at: "t5", planner: "a", plan: "p-1" }, [], [planner("a", "idle")]);
+	assert.deepEqual([count(held), othersNeedingYou(held, new Map()).map(({ conversation, item }) => [conversation, item.key]), othersNeedingYou(held, new Map(), "planner:a")], [1, [["C", cardKey(1)]], []]);
+	assert.deepEqual([...plansNeedingYou(held, new Map(), project([], [plan("p-1", { thread: "a", status: "draft" })])).keys()], ["p-1"]);
+	assert.equal(tabReport([], { C: count(held) }, [], false).needs, 1);
+	// Its planner asks: answered on the card or in its window, as itself.
+	const asks = make({ state: "needs", planner: "a" }, [], [planner("a", "waiting")], chats);
+	const [item] = asks.C as [PieceItem];
+	assert.deepEqual([item.attention, count(asks), count(asks, new Map([["planner:a", "ask:q1"]]))], ["ask:q1", 1, 0]);
+	const quiet = make({ state: "planning", planner: "a" }, [], [planner("a", "working")], chats);
+	const again = make({ state: "needs", planner: "a" }, [], [planner("a", "waiting")], { a: chat(question("q2")) });
+	const answered = new Map([["planner:a", "ask:q1"]]);
+	assert.deepEqual([count(quiet), pruneAnswered(answered, quiet.C!) === answered, count(again, answered), pruneAnswered(answered, again.C!).size], [0, true, 1, 0]);
+	// A Build that needs the user, or is ready with no merge ordered; not one the conversation checks. One left out asks as its row would.
+	const at = (state: PieceView["state"], extra: Partial<BuildView>) => count(make({ state, buildId: "b", planner: "z", plan: "p-b" }, [build("b", extra)]));
+	assert.deepEqual([at("needs", { needsUser: { reason: "r", at: "t1" } }), at("ready", { ready: true, done: 3 }), at("check", { ready: true, done: 3 }), at("building", {}), at("done", { status: "merged" })], [1, 1, 0, 0, 0]);
+	assert.deepEqual([count(make({ state: "out", planner: "a" }, [], [planner("a", "waiting")], chats)), count(make({ state: "out", planner: "a" }, [], [planner("a", "working")]))], [1, 0]);
+	// One with no planner yet stands for its conversation.
+	assert.deepEqual(othersNeedingYou(make({ state: "needs", reason: "x", at: "t1" }), new Map()).map((o) => [o.conversation, (o.item as PieceItem).title]), [["C", "Piece 1"]]);
+	assert.equal(count(make({ state: "place" })), 0);
+});
+
+test("the transcript has no row of a piece while its order is open, also one it had before; the rows come back when it ends", () => {
+	const state = (open: boolean) => ({ ...project([build("b"), build("free")]), ...(open ? { groups: [group({ state: "building", buildId: "b", plan: "p-b", planner: "t" })] } : {}) });
+	const items = (open: boolean) => workItems([], {}, state(open), "C");
+	const keys = (p: WorkPlacement) => p.placed.map((x) => x.item.key);
+	const before = placeWork(NO_WORK, "C", items(false), 1);
+	assert.deepEqual(keys(before), ["build:b", "build:free"]);
+	const onCard = items(true);
+	const during = placeWork(before, "C", onCard, 4, true);
+	assert.deepEqual(keys(during), ["build:free"], "at once, also during a turn");
+	assert.equal(placeWork(during, "C", onCard, 6), during);
+	assert.deepEqual([keys(gatherWork(during, 6)), workAnnouncement(before, during)], [["build:free"], undefined]);
+	const after = placeWork(during, "C", items(false), 9);
+	assert.deepEqual(after.placed.map((p) => [p.item.key, p.at]), [["build:free", 1], ["build:b", 9]]);
+	assert.deepEqual(keys(placeWork(NO_WORK, "C", items(true), 1)), ["build:free"], "and in one that opens with it");
 });

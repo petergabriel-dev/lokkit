@@ -25,12 +25,17 @@ function conflictWith({ with: others = [], files = [], conversation }: OrderView
 	return `${place ? `${place[0]!.toUpperCase()}${place.slice(1)}. ` : ""}Then ${conversation} checks it.`;
 }
 
-/** A phase's icon, words and the text of its own beside them, if it has one; `attention` for waits and stopped. */
+/** A phase's icon, words and the text of its own beside them, if it has one; `attention` for waits, held and stopped. A piece of an order for several names its branch. */
 export function orderWords(order: OrderView): { icon: IconName; words: string; beside?: string; attention?: true } {
 	const onBuild = order.buildId !== undefined;
 	switch (order.phase) {
 		case "open":
-			return { icon: "git-merge", words: onBuild ? "Merges when it's done" : order.merge ? "Builds when the plan is saved, then merges when it's done" : "Builds when the plan is saved" };
+			if (onBuild) return { icon: "git-merge", words: order.group ? `Merges into ${order.branch} when it's done` : "Merges when it's done" };
+			return { icon: "git-merge", words: `Builds when the plan is saved${!order.merge ? "" : order.group ? `, then merges into ${order.branch}` : ", then merges when it's done"}` };
+		case "place":
+			return { icon: "clock", words: "Builds when another is done" };
+		case "held":
+			return { icon: "circle-alert", words: `Can't ${onBuild ? "merge" : "build"} until you decide`, beside: order.reason ?? "", attention: true };
 		case "line":
 			return { icon: "clock", words: `Next to merge into ${order.branch}`, beside: `After ${order.after}` };
 		case "behind":
@@ -79,7 +84,7 @@ export function OrderLine({ order, withSaid, onCancel, onOpen, focusAfter }: Ord
 				<span className="order-words">{words}</span>
 				{text !== undefined && <span className="order-beside">{text}</span>}
 				<span id={`${id}-said`} className="visually-hidden">{said}</span>
-				{order.phase !== "stopped" && (
+				{order.phase !== "stopped" && (order.group === undefined || order.phase === "waits") && (
 					<span className="order-actions">
 						{order.phase === "waits" && (
 							<button type="button" className="button button-quiet" onClick={() => {
@@ -87,7 +92,8 @@ export function OrderLine({ order, withSaid, onCancel, onOpen, focusAfter }: Ord
 								focusAfter();
 							}}>Open conversation</button>
 						)}
-						<button type="button" className="button button-quiet" aria-disabled={pending || undefined} aria-busy={pending || undefined} onClick={() => void cancel()}>Cancel order</button>
+						{/* A piece's would end the whole order: that button is on the card (GroupCard.md). */}
+						{order.group === undefined && <button type="button" className="button button-quiet" aria-disabled={pending || undefined} aria-busy={pending || undefined} onClick={() => void cancel()}>Cancel order</button>}
 					</span>
 				)}
 			</div>
