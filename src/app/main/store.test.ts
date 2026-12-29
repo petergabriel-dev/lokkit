@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { AWAY_MINUTES } from "../renderer/labels.ts";
 import { PART_LIMITS } from "./policy.ts";
-import { buildViews, conversationOf, planView, workEvents, type BuildRecord, DEFAULT_ROLES, fitBytes, foreignRef, objectSnapshot, STATE_VERSION, type ProjectState, MAX_OFFER_MESSAGE, MAX_OFFERS, MAX_CONVERSATION_BYTES, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, MAX_PLAN_CHANGE_PROPOSAL, MAX_SETUP_COMMAND, PLAN_CHANGE_WAITING, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
+import { buildViews, conversationOf, IN_GROUP, isHeld, MAX_GROUPS, MAX_ORDERS, planView, workEvents, type BuildRecord, DEFAULT_ROLES, fitBytes, foreignRef, objectSnapshot, STATE_VERSION, type GroupInput, type ProjectState, MAX_OFFER_MESSAGE, MAX_OFFERS, MAX_CONVERSATION_BYTES, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, MAX_PLAN_CHANGE_PROPOSAL, MAX_SETUP_COMMAND, PLAN_CHANGE_WAITING, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -2786,4 +2786,376 @@ test("a Build discarded during an update keeps none of it, and a failed write le
 	store.startUpdate(project, build.id, sha("c"));
 	store.discardBuild(project, build.id);
 	assert.equal(store.snapshot(project).builds[0]!.pendingUpdate, undefined);
+});
+
+// ── Groups (ADR-0049): version 11 ──
+
+const Q = "55555555-5555-4555-8555-555555555555";
+const R = "66666666-6666-4666-8666-666666666666";
+const NOW = "2026-12-10T12:00:00.000Z";
+
+/** `ordering`'s project with two more planners, Q and R, that have a draft each. `group` orders all three drafts, or `pieces`. */
+function grouping(t: TestContext) {
+	const fx = ordering(t);
+	const { store, project, path } = fx;
+	const drafts = [fx.draft];
+	for (const [id, body] of [[Q, "zoom"], [R, "quiet"]] as const) {
+		store.upsertThread(project, thread(id, { mode: "plan", startedBy: H }));
+		drafts.push(store.savePlan(project, id, plan(body)).plan);
+	}
+	const piece = (n: number, extra: Partial<GroupInput["pieces"][number]> = {}) => ({ title: `Piece ${n}`, line: `What ${n} does`, ...extra });
+	const input = (extra: Partial<GroupInput> = {}): GroupInput =>
+		({ conversation: H, said: "Build these and merge each", build: true, merge: true, baseBranch: "main", pieces: drafts.map((d, i) => piece(i + 1, { plan: d.id })), ...extra });
+	const group = (extra: Partial<GroupInput> = {}) => store.takeGroup(project, input(extra));
+	const now = (id: string) => store.snapshot(project).groups!.find((g) => g.id === id)!;
+	const orderOf = (id: string, number: number) => store.snapshot(project).orders!.find((o) => o.id === now(id).pieces[number - 1]!.order)!;
+	const build = (index: number) => store.createBuild(project, buildInput(drafts[index]!.id, index + 1)).build;
+	const finish = (id: string) => store.tracker(project, id).tasks.forEach((task, i) => store.tick(project, id, task.id, sha(String(i + 1))));
+	const merge = (id: string) => store.finishMerge(project, id, sha("e"));
+	const saved = () => JSON.parse(readFileSync(path, "utf8")) as ProjectState;
+	/** One write that leaves every piece but `number` and its order as they were. */
+	const only = (id: string, number: number, step: () => unknown) => {
+		const others = () => now(id).pieces.map((p, i) => i === number - 1 ? null : [p, orderOf(id, i + 1)]);
+		const [before, writes] = [others(), fx.changes.length];
+		step();
+		assert.equal(fx.changes.length, writes + 1, "one write");
+		assert.deepEqual(others(), before, "the other pieces stay as they were");
+	};
+	return { ...fx, drafts, piece, input, group, now, orderOf, build, finish, merge, saved, only };
+}
+
+test("version 11: files of version 1 to 10 read as 11 with no groups and nothing else changed, and refuse groups", (t) => {
+	const { store, project, path, group, saved } = grouping(t);
+	const taken = group();
+	const full = saved();
+	assert.equal(full.version, 11);
+	const plain = { ...full, orders: full.orders!.map(({ group: _, ...o }) => o) } as ProjectState;
+	delete plain.groups;
+	for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
+		const old = JSON.parse(JSON.stringify(plain), (key, value) => (key === "told" && version < 9) || (key === "startedBy" && version < 5) ? undefined : value) as Record<string, unknown>;
+		if (version < 7) delete old.orders;
+		if (version < 4) old.threads = plain.threads.filter((x) => x.mode !== "home").map(({ startedBy: _, ...x }) => x);
+		if (version === 1) delete old.builds;
+		const text = JSON.stringify({ ...old, version });
+		writeFileSync(path, text);
+		const read = store.snapshot(project);
+		assert.equal(read.version, STATE_VERSION);
+		assert.equal("groups" in read, false);
+		// Version 9 brought the receipts, which older files get when read.
+		const bare = (state: unknown) => JSON.parse(JSON.stringify(state), (key, value) => key === "told" ? undefined : value);
+		assert.deepEqual(bare(read), bare({ builds: [], ...old, version: STATE_VERSION }), `version ${version}`);
+		assert.equal(readFileSync(path, "utf8"), text, "a read writes nothing");
+		for (const bad of [{ ...old, version, groups: [] }, { ...old, version, groups: [taken] }, ...(version >= 7 ? [{ ...old, version, orders: full.orders }] : [])]) {
+			const held = JSON.stringify(bad);
+			writeFileSync(path, held);
+			assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, `version ${version}`);
+			assert.throws(() => store.cancelGroup(project, taken.id), StoreError);
+			assert.equal(readFileSync(path, "utf8"), held);
+		}
+	}
+});
+
+test("takeGroup records the group and the orders of existing work in one write; every refusal writes nothing", (t) => {
+	const { store, project, drafts, piece, input, group, now, take, order, orderOf, build, refused, changes } = grouping(t);
+	const running = build(1);
+	const single = take();
+	const elsewhere = store.savePlan(project, P, plan("later")).plan;
+	assert.equal(order(single.id).reason, "The plan was replaced");
+	const open = take({ plan: elsewhere.id });
+	const bad: [Partial<GroupInput>, RegExp][] = [
+		[{ pieces: [piece(1)] }, /isn't|aren't in the form/],
+		[{ pieces: Array.from({ length: 9 }, (_, i) => piece(i)) }, /aren't in the form/],
+		[{ pieces: [piece(1), piece(2, { title: "x".repeat(81) })] }, /title is one line of 1 to 80/],
+		[{ pieces: [piece(1), piece(2, { title: " " })] }, /title is one line/],
+		[{ pieces: [piece(1), piece(2, { line: "x".repeat(201) })] }, /line is one line of 1 to 200/],
+		[{ said: "x".repeat(201) }, /aren't in the form/],
+		[{ build: false }, /aren't in the form/],
+		[{ build: false, merge: false }, /plans only/],
+		[{ baseBranch: "" }, /aren't in the form/],
+		[{ conversation: P }, /aren't in the form/],
+		[{ conversation: B }, /aren't in the form/],
+		[{ pieces: [piece(1), piece(2, { plan: "p-000000000000" })] }, /no plan/],
+		[{ pieces: [piece(1), piece(2, { planner: H })] }, /no such planner/],
+		[{ pieces: [piece(1), piece(2, { plan: drafts[1]!.id, buildId: "b-999999999999" })] }, /no Build/],
+		[{ pieces: [piece(1, { planner: R }), piece(2, { plan: drafts[2]!.id })] }, /same work/],
+	];
+	for (const [extra, message] of bad) refused(() => group(extra), message);
+
+	const writes = changes.length;
+	const taken = group({ pieces: [piece(1, { title: " Two\n lines " }), piece(2, { plan: drafts[1]!.id, buildId: running.id }), piece(3, { planner: P })] });
+	assert.equal(changes.length, writes + 1, "one write");
+	assert.match(taken.id, /^g-[0-9a-f]{12}$/);
+	const { pieces, ...head } = now(taken.id);
+	assert.deepEqual(head, { id: taken.id, conversation: H, said: "Build these and merge each", build: true, merge: true, baseBranch: "main", state: "open", at: NOW });
+	assert.deepEqual(pieces, [
+		{ title: "Two lines", line: "What 1 does" },
+		{ title: "Piece 2", line: "What 2 does", plan: drafts[1]!.id, order: pieces[1]!.order },
+		{ title: "Piece 3", line: "What 3 does", planner: P, order: pieces[2]!.order },
+	]);
+	const common = { conversation: H, merge: true, said: "Build these and merge each", state: "open", at: NOW, group: taken.id };
+	assert.deepEqual(orderOf(taken.id, 2), { id: pieces[1]!.order, build: false, plan: drafts[1]!.id, buildId: running.id, ...common });
+	assert.deepEqual(orderOf(taken.id, 3), { id: pieces[2]!.order, build: true, planner: P, ...common });
+	assert.equal(order(open.id).reason, "Replaced by a newer order", "the open single order for the same planner");
+
+	// Work in an open group takes no other order, single or in a group.
+	refused(() => take({ plan: elsewhere.id }), new RegExp(IN_GROUP.slice(0, 40)));
+	refused(() => take({ build: false, merge: true, plan: drafts[1]!.id, buildId: running.id }), /part of an order for several/);
+	refused(() => group({ pieces: [piece(1), piece(2, { plan: elsewhere.id })] }), /part of an order for several/);
+	refused(() => store.endOrder(project, pieces[1]!.order!, "stopped", "Gone"), /one piece of a larger one/);
+	// Q's Build is a piece; what Q plans next isn't.
+	const next = store.savePlan(project, Q, plan("next")).plan;
+	assert.equal(take({ plan: next.id }).state, "open");
+	assert.equal(input().pieces.length, 3);
+});
+
+test("startPiece saves the planner and its order in one write, and a start that never got through is replaced", (t) => {
+	const { store, project, piece, group, now, orderOf, only, refused, build } = grouping(t);
+	const { id } = group({ pieces: [piece(1), piece(2), piece(3, { planner: P })] });
+	const planners = [A, B].map((x) => (store.upsertThread(project, thread(x, { mode: "plan", startedBy: H })), x));
+	refused(() => store.startPiece(project, id, 1, H), /no such planner/);
+	refused(() => store.startPiece(project, id, 4, A), /no piece 4/);
+	refused(() => store.startPiece(project, id, 0, A), /no piece 0/);
+	refused(() => store.startPiece(project, "g-000000000000", 1, A), /no longer kept/);
+	store.startPiece(project, id, 1, A);
+	const first = orderOf(id, 1);
+	assert.deepEqual([now(id).pieces[0]!.planner, first.planner, first.group, first.build, first.merge, first.state], [A, A, id, true, true, "open"]);
+	only(id, 1, () => store.startPiece(project, id, 1, planners[1]!));
+	assert.deepEqual([now(id).pieces[0]!.planner, orderOf(id, 1)], [B, { ...first, planner: B }], "the same order, the new planner");
+	assert.equal(store.snapshot(project).orders!.filter((o) => o.group === id).length, 2);
+	// P's draft became a Build: its piece starts no planner.
+	build(0);
+	refused(() => store.startPiece(project, id, 3, A), /already has a plan/);
+});
+
+test("a group for plans only has no orders, and is done when each planner saved its plan", (t) => {
+	const { store, project, piece, group, now, changes } = grouping(t);
+	const { id } = group({ build: false, merge: false, pieces: [piece(1), piece(2)] });
+	for (const x of [A, B]) store.upsertThread(project, thread(x, { mode: "plan", startedBy: H }));
+	store.startPiece(project, id, 1, A);
+	store.startPiece(project, id, 2, B);
+	assert.equal(store.snapshot(project).orders, undefined);
+	const first = store.savePlan(project, A, plan("one")).plan;
+	assert.deepEqual([now(id).state, now(id).pieces.map((p) => p.plan)], ["open", [first.id, undefined]]);
+	const writes = changes.length;
+	const second = store.savePlan(project, B, plan("two")).plan;
+	assert.equal(changes.length, writes + 1, "the write that finishes the last piece closes the group");
+	assert.deepEqual([now(id).state, now(id).endedAt, now(id).pieces[1]!.plan], ["done", NOW, second.id]);
+});
+
+test("a hold: a reason, then a question, then one answer that starts the corrections again, then cleared; each one write", (t) => {
+	const { store, project, group, now, orderOf, only, build, finish, refused, changes } = grouping(t);
+	const { id } = group();
+	const hold = (extra = {}) => store.holdPiece(project, id, 1, { reason: "The tests failed", ...extra });
+	const piece = () => now(id).pieces[0]!;
+	const running = build(0);
+	finish(running.id);
+	store.startUpdate(project, running.id, sha("c"));
+	store.setUpdateConflict(project, running.id, { files: ["src/a.ts"], with: [] });
+	store.finishUpdate(project, running.id, sha("d"), "Kept both");
+	store.sendBack(project, orderOf(id, 1).id, "Keep main's line too");
+	store.clearPendingChange(project, running.id);
+	assert.equal(orderOf(id, 1).sentBack, 1);
+	refused(() => store.answerPiece(project, id, 1, "Yes"), /isn't waiting/);
+	const options = [{ label: "Fix it", note: "Slower" }, { label: "Leave it" }];
+	for (const [extra, message] of [
+		[{ reason: "" }, /reason is one line/], [{ reason: "x".repeat(201) }, /1 to 200/], [{ question: "x".repeat(501) }, /1 to 500/], [{ question: "Which?", options: options.slice(1) }, /2 to 4/],
+		[{ question: "Which?", options: [1, 2, 3, 4, 5].map((n) => ({ label: `${n}` })) }, /2 to 4/], [{ question: "Which?", options: [options[1]!, options[1]!] }, /different/], [{ options }, /question has/],
+		[{ question: "Which?", options: [{ label: "x".repeat(81) }, options[1]!] }, /1 to 80/], [{ question: "Which?", options: [{ label: "a", note: "x".repeat(201) }, options[1]!] }, /1 to 200/],
+	] as const) refused(() => hold(extra), message);
+	only(id, 1, () => hold());
+	assert.deepEqual(piece().hold, { reason: "The tests failed", at: NOW });
+	assert.equal(isHeld(piece()), true);
+	refused(() => hold(), /already waits/);
+	only(id, 1, () => hold({ reason: "The clock is wrong", question: "Which clock?", options }));
+	assert.deepEqual(piece().hold, { reason: "The clock is wrong", at: NOW, question: "Which clock?", options });
+	refused(() => hold({ question: "Another?" }), /already waits/);
+	for (const answer of ["", "  ", "x".repeat(2001), "a\u0000b", 7 as never]) refused(() => store.answerPiece(project, id, 1, answer), /1 to 2000 characters/);
+	only(id, 1, () => store.answerPiece(project, id, 1, " Fix it.\nUse UTC. "));
+	assert.deepEqual([piece().hold!.answer, piece().hold!.answeredAt, isHeld(piece()), orderOf(id, 1).sentBack], ["Fix it.\nUse UTC.", NOW, false, undefined]);
+	refused(() => store.answerPiece(project, id, 1, "Again"), /isn't waiting/);
+	only(id, 1, () => store.clearHold(project, id, 1));
+	assert.equal(piece().hold, undefined);
+	const writes = changes.length;
+	store.clearHold(project, id, 1);
+	assert.equal(changes.length, writes, "nothing to clear writes nothing");
+	assert.equal(now(id).state, "open");
+});
+
+test("a note stays until the planner saves a new version, and the order follows that version", (t) => {
+	const { store, project, drafts, group, now, orderOf, only, refused, changes } = grouping(t);
+	const { id } = group();
+	refused(() => store.setPieceNote(project, id, 2, "x".repeat(MAX_CHANGE_NOTE + 1)), /./);
+	only(id, 2, () => store.setPieceNote(project, id, 2, "Use one clock"));
+	assert.equal(now(id).pieces[1]!.note, "Use one clock");
+	only(id, 2, () => store.setPieceNote(project, id, 2));
+	assert.equal(now(id).pieces[1]!.note, undefined);
+	const writes = changes.length;
+	store.setPieceNote(project, id, 2);
+	assert.equal(changes.length, writes);
+	store.setPieceNote(project, id, 2, "Use one clock");
+	const next = store.savePlan(project, Q, plan("one clock")).plan;
+	assert.deepEqual([now(id).pieces[1]!.note, now(id).pieces[1]!.plan, orderOf(id, 2).plan, orderOf(id, 2).state], [undefined, next.id, next.id, "open"]);
+	only(id, 2, () => store.restorePlan(project, drafts[1]!.id, { thread: Q }));
+	assert.equal(orderOf(id, 2).plan, drafts[1]!.id, "and an older version brought back");
+});
+
+test("what ends a single order holds or leaves alone a piece, and the second piece never changes", (t) => {
+	const { store, project, drafts, group, now, orderOf, only, build, finish } = grouping(t);
+	const { id } = group();
+	// The plan cleared: held, until there is one again.
+	only(id, 1, () => store.clearPlan(project, drafts[0]!.id, { thread: P }));
+	assert.deepEqual([now(id).pieces[0]!.hold, orderOf(id, 1).state], [{ reason: "The plan was cleared", at: NOW }, "open"]);
+	only(id, 1, () => store.restorePlan(project, drafts[0]!.id, { thread: P }));
+	assert.deepEqual([now(id).pieces[0]!.hold, orderOf(id, 1).plan], [undefined, drafts[0]!.id]);
+	// The user's own Approve Build.
+	let running!: BuildRecord;
+	only(id, 1, () => { running = build(0); });
+	const started = orderOf(id, 1);
+	assert.deepEqual([started.state, started.buildId], ["open", running.id]);
+	// The Build's own record says it: no hold, and the order stays.
+	const kept = (step: () => unknown) => {
+		only(id, 1, step);
+		assert.deepEqual([orderOf(id, 1), now(id).pieces[0]!.hold], [started, undefined]);
+	};
+	kept(() => store.setNeedsUser(project, running.id, "Which table?"));
+	kept(() => store.clearNeedsUser(project, running.id));
+	kept(() => store.setPlanChange(project, running.id, "Split it", "Do it in two."));
+	kept(() => store.clearPlanChange(project, running.id));
+	finish(running.id);
+	store.holdPiece(project, id, 1, { reason: "The tests failed" });
+	kept(() => store.setPendingChange(project, running.id, "Another colour"));
+	// Merged by the user's own click.
+	store.clearPendingChange(project, running.id);
+	only(id, 1, () => store.finishMerge(project, running.id, sha("e")));
+	assert.deepEqual([orderOf(id, 1).state, now(id).state], ["done", "open"]);
+});
+
+test("Discard leaves the piece out and cancels its order; the write that finishes or leaves out the last piece closes the group", (t) => {
+	const { store, project, group, now, orderOf, only, build, finish, merge, refused, take } = grouping(t);
+	const { id } = group();
+	const [first, second] = [build(0), build(1)];
+	store.holdPiece(project, id, 1, { reason: "The tests failed" });
+	only(id, 1, () => store.discardBuild(project, first.id));
+	const dropped = now(id).pieces[0]!;
+	assert.deepEqual([dropped.dropped, dropped.hold, orderOf(id, 1).state, orderOf(id, 1).endedAt, orderOf(id, 1).reason], [true, undefined, "canceled", NOW, undefined]);
+	for (const step of [() => store.holdPiece(project, id, 1, { reason: "x" }), () => store.startPiece(project, id, 1, A), () => store.leaveOutPiece(project, id, 1)]) refused(step, /left out/);
+	const plan1 = orderOf(id, 1).plan;
+	assert.equal(take({ plan: plan1 }).state, "open", "its plan is free for another order");
+	finish(second.id);
+	merge(second.id);
+	refused(() => store.leaveOutPiece(project, id, 2), /already finished/);
+	assert.equal(now(id).state, "open");
+	store.leaveOutPiece(project, id, 3);
+	assert.deepEqual([now(id).state, now(id).endedAt, orderOf(id, 3).state], ["done", NOW, "canceled"]);
+	refused(() => store.cancelGroup(project, id), /already ended/);
+});
+
+test("a group that only builds is done when each Build has started", (t) => {
+	const { group, now, build, orderOf } = grouping(t);
+	const { id } = group({ merge: false });
+	build(0);
+	build(1);
+	assert.deepEqual([now(id).state, orderOf(id, 1).state, orderOf(id, 3).state], ["open", "done", "open"]);
+	build(2);
+	assert.equal(now(id).state, "done");
+});
+
+test("cancelGroup ends every open order in one write and keeps what is merged", (t) => {
+	const { store, project, group, now, orderOf, build, finish, merge, changes, take } = grouping(t);
+	const other = take({ plan: undefined, planner: P });
+	const { id } = group();
+	assert.equal(store.snapshot(project).orders!.find((o) => o.id === other.id)!.state, "stopped");
+	const first = build(0);
+	finish(first.id);
+	merge(first.id);
+	const writes = changes.length;
+	store.cancelGroup(project, id);
+	assert.equal(changes.length, writes + 1);
+	assert.deepEqual([now(id).state, now(id).endedAt, [1, 2, 3].map((n) => orderOf(id, n).state)], ["canceled", NOW, ["done", "canceled", "canceled"]]);
+	assert.equal(take({ plan: orderOf(id, 2).plan }).state, "open");
+});
+
+test("the oldest ended group goes at 50, and no order of an open group is trimmed", (t) => {
+	const { store, project, path, group, piece, saved, orderOf, build, finish, merge, refused, take, now } = grouping(t);
+	const first = group();
+	store.cancelGroup(project, first.id);
+	const { id } = group();
+	const done = build(0);
+	finish(done.id);
+	merge(done.id);
+	const state = saved();
+	const spare = (n: number) => ({ ...state.groups![0]!, id: `g-${String(n).padStart(12, "0")}`, state: "open", endedAt: undefined, pieces: [piece(1), piece(2)] });
+	writeFileSync(path, JSON.stringify({ ...state, groups: [...state.groups!, ...Array.from({ length: MAX_GROUPS - 2 }, (_, i) => spare(i))] }));
+	const next = group({ pieces: [piece(1), piece(2)] });
+	const read = store.snapshot(project);
+	assert.equal(read.groups!.length, MAX_GROUPS);
+	assert.equal(read.groups!.some((g) => g.id === first.id), false);
+	assert.ok(read.groups!.some((g) => g.id === next.id));
+	assert.equal(read.orders!.filter((o) => o.group === first.id).length, 0, "its ended orders name it no more");
+	refused(() => group({ pieces: [piece(1), piece(2)] }), /already has 50/);
+
+	// The merged piece's order is the oldest ended one of an open group: the next oldest goes instead.
+	const now11 = saved();
+	const kept = orderOf(id, 1);
+	assert.equal(kept.state, "done");
+	const { group: _, ...plain } = kept;
+	const filler = Array.from({ length: MAX_ORDERS - 3 }, (_, i) => ({ ...plain, id: `r-${String(i).padStart(12, "0")}` }));
+	writeFileSync(path, JSON.stringify({ ...now11, orders: [...now11.orders!.filter((o) => o.group === id), ...filler] }));
+	const free = store.savePlan(project, P, plan("free")).plan;
+	take({ plan: free.id });
+	const orders = store.snapshot(project).orders!;
+	assert.equal(orders.length, MAX_ORDERS);
+	assert.ok(orders.some((o) => o.id === kept.id));
+	assert.equal(orders.some((o) => o.id === filler[0]!.id), false);
+	assert.equal(now(id).state, "open");
+});
+
+test("relink ends the moved project's open groups and keeps their records", (t) => {
+	const { base, store, project, group, now } = grouping(t);
+	const { id } = group();
+	store.holdPiece(project, id, 1, { reason: "The tests failed" });
+	const pieces = now(id).pieces;
+	const moved = join(base, "work", "moved");
+	renameSync(project, moved);
+	const merged = store.relink(projectKey(project), moved);
+	assert.deepEqual([merged.groups!.length, merged.groups![0]!.state, merged.groups![0]!.pieces], [1, "canceled", pieces]);
+	assert.deepEqual(merged.orders!.map((o) => o.state), ["canceled", "canceled", "canceled"]);
+	assert.deepEqual(store.snapshot(moved).groups, merged.groups);
+});
+
+test("version 11 round-trips; a damaged group, or an order without its group, refuses the whole file, which is never overwritten", (t) => {
+	const { store, project, path, group, saved } = grouping(t);
+	const { id } = group();
+	store.holdPiece(project, id, 1, { reason: "Why", question: "Which?", options: [{ label: "a", note: "b" }, { label: "c" }] });
+	store.answerPiece(project, id, 1, "a");
+	store.setPieceNote(project, id, 2, "Use one clock");
+	store.leaveOutPiece(project, id, 3);
+	const good = saved();
+	assert.deepEqual(store.snapshot(project), good);
+	const g = good.groups![0]!;
+	const [one, two, three] = g.pieces as [typeof g.pieces[0], typeof g.pieces[0], typeof g.pieces[0]];
+	const hold = one.hold!;
+	const withPiece = (extra: Record<string, unknown>) => ({ ...g, pieces: [{ ...one, ...extra }, two, three] });
+	const withHold = (extra: Record<string, unknown>) => withPiece({ hold: { ...hold, ...extra } });
+	const groups = [
+		{ ...g, id: "r-000000000000" }, { ...g, conversation: P }, { ...g, conversation: B }, { ...g, said: "" }, { ...g, said: "x".repeat(201) }, { ...g, build: 1 }, { ...g, build: false }, { ...g, baseBranch: undefined },
+		{ ...g, state: "stopped" }, { ...g, endedAt: NOW }, { ...g, state: "done" }, { ...g, at: undefined }, { ...g, extra: 1 }, { ...g, pieces: [one] }, { ...g, pieces: [one, two, three, ...Array(6).fill({ title: "x", line: "y" })] },
+		withPiece({ title: "" }), withPiece({ title: "x".repeat(81) }), withPiece({ title: "a\nb" }), withPiece({ line: "x".repeat(201) }), withPiece({ planner: "x" }), withPiece({ plan: "../x" }), withPiece({ order: "x" }),
+		withPiece({ order: "r-999999999999" }), withPiece({ order: two.order }), withPiece({ order: undefined }), withPiece({ note: "" }), withPiece({ note: "x".repeat(MAX_CHANGE_NOTE + 1) }), withPiece({ dropped: false }), withPiece({ state: "held" }), withPiece({ hold: null }),
+		withHold({ reason: "x".repeat(201) }), withHold({ at: undefined }), withHold({ question: undefined }), withHold({ question: "x".repeat(501) }), withHold({ options: [{ label: "a" }] }), withHold({ options: [{ label: "a" }, { label: "a" }] }),
+		withHold({ options: [{ label: "a", extra: 1 }, { label: "b" }] }), withHold({ options: [{ label: "x".repeat(81) }, { label: "b" }] }), withHold({ answer: "x".repeat(2001) }), withHold({ answer: undefined }), withHold({ answeredAt: undefined }), withHold({ extra: 1 }),
+	].map((x) => ({ ...good, groups: [x] }));
+	const order = good.orders![0]!;
+	const orders = [{ ...order, group: "g-999999999999" }, { ...order, group: "x" }, { ...order, group: undefined }, { ...order, state: "stopped", endedAt: NOW, reason: "Gone" }].map((o) => ({ ...good, orders: [o, ...good.orders!.slice(1)] }));
+	const files = [...groups, ...orders, { ...good, groups: "x" }, { ...good, groups: [g, g] }, { ...good, groups: undefined }, { ...good, orders: undefined },
+		{ ...good, groups: [{ ...g, state: "canceled", endedAt: NOW }] }, { ...good, groups: Array.from({ length: 51 }, (_, i) => ({ ...g, id: `g-${String(i).padStart(12, "0")}`, state: "canceled", endedAt: NOW })) }];
+	for (const bad of files) {
+		const text = JSON.stringify(bad);
+		writeFileSync(path, text);
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, text.slice(-700));
+		assert.throws(() => store.cancelGroup(project, id), StoreError);
+		assert.equal(readFileSync(path, "utf8"), text);
+	}
+	writeFileSync(path, JSON.stringify(good));
+	assert.deepEqual(store.snapshot(project), good);
 });

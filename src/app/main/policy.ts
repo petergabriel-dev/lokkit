@@ -735,6 +735,8 @@ export const OFFER_ID = /^o-[0-9a-f]{12}$/;
 
 /** Orders (ADR-0042): an order's id, as store.ts makes it (o- is taken by commit offers). */
 export const ORDER_ID = /^r-[0-9a-f]{12}$/;
+/** An order for several pieces of work (ADR-0049). */
+export const GROUP_ID = /^g-[0-9a-f]{12}$/;
 
 /** At most this many open (active) Builds per project, so at most this many Build sessions. No queue (M6). */
 export const MAX_OPEN_BUILDS = 3;

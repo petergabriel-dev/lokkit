@@ -5,7 +5,7 @@
 //
 // <root>/<first 32 hex of sha256(project path)>/
 //   project.json   { version, path }
-//   state.json     { version, threads, plans, notes, builds, setupCommand?, testCommand?, mcpAllowlist?, connectors?, defaults?, offers?, orders? }, replaced atomically
+//   state.json     { version, threads, plans, notes, builds, setupCommand?, testCommand?, mcpAllowlist?, connectors?, defaults?, offers?, orders?, groups? }, replaced atomically
 //   plans/<id>.md  each plan body, written once and never changed (invariant 9)
 //   conversations/<thread>.jsonl   each conversation's log, one chat event per line, appended (M8b)
 // <root>/models.json   { version, claude?, codex? }: each agent's last reported model list (M8b)
@@ -17,7 +17,7 @@ import { basename, isAbsolute, join } from "node:path";
 import { applyEdits, carryOver, checkPlan, type PlanEdit, type PlanTask } from "./plans.ts";
 import type { NotifyKind } from "./notify.ts";
 import { AWAY_MINUTES, conversationName, isAwayMinutes } from "../renderer/labels.ts";
-import { chatEvent, EFFORT, isAppSetting, isServerList, isConnectorList, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOWLIST, MODEL_ID, ORDER_ID, PART_LIMITS, START_SETTINGS, type AddedServer, type AppSetting, type AppSettings, type AppSettingsView, type BuildView, type ChatEvent, type Connector, type LoggedEvent, type MessagePart, type ModelOption, type ObjectKind, type ObjectSnapshot } from "./policy.ts";
+import { chatEvent, EFFORT, GROUP_ID, isAppSetting, isServerList, isConnectorList, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOWLIST, MODEL_ID, ORDER_ID, PART_LIMITS, START_SETTINGS, type AddedServer, type AppSetting, type AppSettings, type AppSettingsView, type BuildView, type ChatEvent, type Connector, type LoggedEvent, type MessagePart, type ModelOption, type ObjectKind, type ObjectSnapshot } from "./policy.ts";
 
 /**
  * state.json's version. Version 1 (M3) had no Builds; version 2 had no Code threads and no
@@ -28,9 +28,10 @@ import { chatEvent, EFFORT, isAppSetting, isServerList, isConnectorList, isLogge
  * Orders refuses version 7 whole. Version 8 (Settings) adds the test command and the connectors; an older
  * file is read as 8 with neither. Version 9 (ADR-0047) adds what each conversation was told of its work; an
  * older file is read as 9 with everything finished or stuck in it told already (seedTold). Version 10 (ADR-0048)
- * adds a Build's updates and what the conversation sent back; an older file is read as 10 with none.
+ * adds a Build's updates and what the conversation sent back; an older file is read as 10 with none. Version 11
+ * (ADR-0049) adds the groups, orders for several pieces of work; an older file is read as 11 with none.
  */
-export const STATE_VERSION = 10;
+export const STATE_VERSION = 11;
 /** models.json's version. */
 const MODELS_VERSION = 1;
 /** settings.json's version. */
@@ -73,6 +74,19 @@ export const MAX_OPEN_ORDERS = 50;
 export const MAX_ORDERS = 500;
 export const MAX_ORDER_SAID = 200;
 export const MAX_ORDER_REASON = 200;
+/** Groups (ADR-0049): pieces in one, groups kept per project, and the characters of what a piece and its hold say. */
+export const MIN_PIECES = 2;
+export const MAX_PIECES = 8;
+export const MAX_GROUPS = 50;
+export const MAX_PIECE_TITLE = 80;
+export const MAX_PIECE_LINE = 200;
+export const MAX_HOLD_REASON = 200;
+export const MAX_HOLD_QUESTION = 500;
+export const MAX_HOLD_OPTIONS = 4;
+export const MAX_OPTION_LABEL = 80;
+export const MAX_OPTION_NOTE = 200;
+export const MAX_HOLD_ANSWER = 2000;
+export const PLAN_CLEARED = "The plan was cleared";
 /** An update of a Build (ADR-0048): conflicting files at most, and how often one order's fix may be sent back. */
 export const MAX_UPDATE_FILES = 500;
 export const MAX_SENT_BACK = 2;
@@ -211,6 +225,8 @@ export interface ProjectState {
 	offers?: OfferRecord[];
 	/** Orders (ADR-0042): what the user ordered a conversation to build or merge, oldest first. Absent means none. */
 	orders?: OrderRecord[];
+	/** Groups (ADR-0049): orders for several pieces of work, oldest first. Absent means none. */
+	groups?: GroupRecord[];
 }
 
 export type OrderState = "open" | "done" | "stopped" | "canceled";
@@ -240,7 +256,63 @@ export interface OrderRecord {
 	reason?: string;
 	/** ADR-0048: how often its conversation sent a conflict's fix back to the Build. Only on a merge given ahead. */
 	sentBack?: 1 | 2;
+	/** ADR-0049: the group this order is one piece of. Trouble holds that piece; only a merge, Discard or a cancel ends this order. */
+	group?: string;
 }
+
+/**
+ * One order for several pieces of work (ADR-0049), from one user message. With `build` and `merge` both false it's for the
+ * plans only. Each piece's work has an order of its own, so what builds and merges a single order does so here too.
+ */
+export interface GroupRecord {
+	/** `g-<12 hex>`. */
+	id: string;
+	/** The conversation (a home thread) it was given to. */
+	conversation: string;
+	said: string;
+	build: boolean;
+	merge: boolean;
+	/** The branch the project folder was on when it was given: every piece starts from it and merges into it. */
+	baseBranch: string;
+	state: "open" | "done" | "canceled";
+	/** In the order they're shown; a piece's number is its place, from 1. */
+	pieces: PieceRecord[];
+	at: string;
+	endedAt?: string;
+}
+
+/** One piece. Its state is worked out from the records it names and never saved. */
+export interface PieceRecord {
+	/** Agent text, one line each. */
+	title: string;
+	line: string;
+	/** The planner Lokkit started for it, or the one the message named. */
+	planner?: string;
+	/** The saved plan the message named, or, in a group for plans only, the plan its planner saved. */
+	plan?: string;
+	/** Its order, once its work exists; none in a group for plans only. */
+	order?: string;
+	hold?: Hold;
+	/** What goes back to its planner, until that saves a new version. */
+	note?: string;
+	/** Left out of the order; the others go on. */
+	dropped?: true;
+}
+
+/** Why a piece waits for the user: it is held while there's no answer. An answer stays until the conversation's next decision about the piece. */
+export interface Hold {
+	reason: string;
+	at: string;
+	/** The conversation's question and the choices, as agent text. */
+	question?: string;
+	options?: { label: string; note?: string }[];
+	/** The user's own words. */
+	answer?: string;
+	answeredAt?: string;
+}
+
+/** What takeGroup records; a piece names work that exists by its planner, its plan, or its plan and Build. */
+export type GroupInput = Pick<GroupRecord, "conversation" | "said" | "build" | "merge" | "baseBranch"> & { pieces: readonly { title: string; line: string; planner?: string; plan?: string; buildId?: string }[] };
 
 /** What takeOrder records: the order's target and its words; the id, state and time are the store's. */
 export type OrderInput = Pick<OrderRecord, "conversation" | "build" | "merge" | "planner" | "plan" | "buildId" | "head" | "said">;
@@ -397,7 +469,10 @@ export const OFFER_ID = /^o-[0-9a-f]{12}$/;
 const STOP_ID = /^s-[0-9a-f]{12}$/;
 const OFFER_STATES: readonly string[] = ["offered", "declined", "committed", "empty"];
 const ORDER_STATES: readonly string[] = ["open", "done", "stopped", "canceled"];
-const ORDER_KEYS: readonly string[] = ["id", "conversation", "build", "merge", "planner", "plan", "buildId", "head", "said", "state", "at", "endedAt", "reason", "sentBack"];
+const ORDER_KEYS: readonly string[] = ["id", "conversation", "build", "merge", "planner", "plan", "buildId", "head", "said", "state", "at", "endedAt", "reason", "sentBack", "group"];
+const GROUP_KEYS: readonly string[] = ["id", "conversation", "said", "build", "merge", "baseBranch", "state", "pieces", "at", "endedAt"];
+const PIECE_KEYS: readonly string[] = ["title", "line", "planner", "plan", "order", "hold", "note", "dropped"];
+const HOLD_KEYS: readonly string[] = ["reason", "at", "question", "options", "answer", "answeredAt"];
 const DECISION = /^ADR-\d{1,9}$/;
 const TASK_ID = /^task-[0-9a-f]{16}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
@@ -484,6 +559,7 @@ export class Store {
 			this.#endOrders(state, (o) => o.plan === previous.id && o.buildId === undefined, "stopped", "The plan was replaced");
 		}
 		state.plans.push(plan);
+		followPlan(state, plan);
 		if (waiting?.planChange) waiting.planChange.revision = id;
 		this.#write(project, state);
 		this.#refused.delete(held);
@@ -534,7 +610,10 @@ export class Store {
 		if (plan.status !== "draft") throw new StoreError(`Plan ${plan.id} is ${plan.status}; only a draft can be cleared.`);
 		plan.status = "cleared";
 		delete plan.buildRequest;
-		this.#endOrders(state, (o) => o.plan === plan.id && o.buildId === undefined, "stopped", "The plan was cleared");
+		this.#endOrders(state, (o) => o.plan === plan.id && o.buildId === undefined, "stopped", PLAN_CLEARED);
+		for (const { piece, order } of openPieces(state)) {
+			if (order?.state === "open" && order.buildId === undefined && (order.plan ?? plan.id) === plan.id && (order.plan !== undefined || order.planner === plan.thread)) piece.hold = { reason: PLAN_CLEARED, at: this.#now() };
+		}
 		this.#write(project, state);
 		return plan;
 	}
@@ -553,6 +632,7 @@ export class Store {
 			this.#endOrders(state, (o) => o.plan === other.id && o.buildId === undefined, "stopped", "The plan was replaced");
 		}
 		plan.status = "draft";
+		followPlan(state, plan);
 		// Back again isn't a new save: nothing to tell (ADR-0047).
 		plan.told = plan.id;
 		delete plan.replacedBy;
@@ -615,6 +695,8 @@ export class Store {
 			if (order.state !== "open" || order.buildId !== undefined || (order.plan !== plan.id && (order.plan !== undefined || order.planner !== plan.thread))) continue;
 			Object.assign(order, { plan: plan.id, buildId: build.id });
 			if (!order.merge) endOrder(order, "done", at);
+			// It was decided: by the user's own click, or by the conversation, which uses an answer up.
+			delete pieceOf(state, order)?.piece.hold;
 		}
 		this.#write(project, state);
 		return { build, thread };
@@ -816,6 +898,8 @@ export class Store {
 		return this.#change(project, buildId, (build, state) => {
 			build.pendingChange = { note: change, at: this.#now() };
 			this.#endOrders(state, ofBuild(build), "stopped", "You asked for changes");
+			// The user decided about the piece here.
+			for (const { piece, order } of openPieces(state)) if (order?.buildId === build.id) delete piece.hold;
 		});
 	}
 
@@ -871,6 +955,7 @@ export class Store {
 			const plan = state.plans.find((p) => p.id === build.plan);
 			if (plan) Object.assign(plan, { status: state.plans.some((p) => p.thread === plan.thread && p.status === "draft") ? "cleared" : "draft", told: plan.id });
 			this.#endOrders(state, ofBuild(build), "stopped", "You discarded the Build");
+			for (const { piece, order } of openPieces(state)) if (order?.buildId === build.id) leaveOut(piece, order, this.#now());
 		});
 	}
 
@@ -1357,7 +1442,8 @@ export class Store {
 		}
 		const state = this.#read(project);
 		if (state.plans.length + old.plans.length > MAX_PLANS || state.notes.length + old.notes.length > MAX_NOTES || state.builds.length + old.builds.length > MAX_BUILDS
-			|| (state.offers?.length ?? 0) + (old.offers?.length ?? 0) > MAX_OFFERS || (state.orders?.length ?? 0) + (old.orders?.length ?? 0) > MAX_ORDERS) {
+			|| (state.offers?.length ?? 0) + (old.offers?.length ?? 0) > MAX_OFFERS || (state.orders?.length ?? 0) + (old.orders?.length ?? 0) > MAX_ORDERS
+			|| (state.groups?.length ?? 0) + (old.groups?.length ?? 0) > MAX_GROUPS) {
 			throw new StoreError("Together the two projects would pass Lokkit's limits on plans, notes, Builds, commit offers or orders.");
 		}
 		const dir = this.#dir(project, true);
@@ -1401,6 +1487,9 @@ export class Store {
 		const offers = merge(state.offers ?? [], old.offers ?? []);
 		if (offers.length) merged.offers = offers;
 		// A Build doesn't survive a move, so no order from the old folder goes on.
+		for (const group of old.groups ?? []) if (group.state === "open") cancelGroup(old, group, this.#now());
+		const groups = merge(state.groups ?? [], old.groups ?? []);
+		if (groups.length) merged.groups = groups;
 		this.#endOrders(old, () => true, "stopped", "The project moved, so its Builds can't go on");
 		const orders = merge(state.orders ?? [], old.orders ?? []);
 		if (orders.length) merged.orders = orders;
@@ -1559,32 +1648,40 @@ export class Store {
 	takeOrder(project: string, input: OrderInput): OrderRecord {
 		const state = this.#read(project);
 		const at = this.#now();
+		if (workInGroup(state, input)) throw new StoreError(IN_GROUP);
+		const order = this.#addOrder(state, input, at);
+		this.#write(project, state);
+		return order;
+	}
+
+	/** Checks a new open order and adds it, in the caller's write: it replaces an open single order for the same work. */
+	#addOrder(state: ProjectState, input: OrderInput & { group?: string }, at: string): OrderRecord {
 		let id: string;
 		do id = `r-${randomBytes(6).toString("hex")}`; while (state.orders?.some((o) => o.id === id));
 		const order: OrderRecord = {
 			id, conversation: input.conversation, build: input.build, merge: input.merge,
 			...(input.planner !== undefined ? { planner: input.planner } : {}), ...(input.plan !== undefined ? { plan: input.plan } : {}),
 			...(input.buildId !== undefined ? { buildId: input.buildId } : {}), ...(input.head !== undefined ? { head: input.head } : {}),
-			said: input.said, state: "open", at,
+			said: input.said, state: "open", at, ...(input.group !== undefined ? { group: input.group } : {}),
 		};
 		if (!isOrder(order) || !state.threads.some((t) => t.id === order.conversation && t.mode === "home")) throw new StoreError("Lokkit can't record this order: its details aren't in the form Lokkit expects.");
 		if (order.planner !== undefined && !state.threads.some((t) => t.id === order.planner && t.mode === "plan")) throw new StoreError("There's no such planner in this project.");
 		if (order.plan !== undefined && !state.plans.some((p) => p.id === order.plan)) throw new StoreError(`There's no plan ${JSON.stringify(order.plan)} in this project.`);
 		if (order.buildId !== undefined && !state.builds.some((b) => b.id === order.buildId && b.plan === order.plan)) throw new StoreError(`There's no Build ${JSON.stringify(order.buildId)} of that plan in this project.`);
 		const orders = [...(state.orders ?? [])];
-		const replaced = orders.filter((o) => o.state === "open" && sameWork(state, o, order));
+		const replaced = orders.filter((o) => o.state === "open" && o.group === undefined && sameWork(state, o, order));
 		if (orders.filter((o) => o.state === "open").length - replaced.length >= MAX_OPEN_ORDERS) {
 			throw new StoreError(`This project already has ${MAX_OPEN_ORDERS} open orders. Cancel or finish some first.`);
 		}
 		if (orders.length >= MAX_ORDERS) {
-			const ended = orders.findIndex((o) => o.state !== "open");
+			// Never one of an open group: its piece still names it.
+			const ended = orders.findIndex((o) => o.state !== "open" && !pieceOf(state, o));
 			if (ended < 0) throw new StoreError(`This project already keeps ${MAX_ORDERS} orders. Cancel or finish some first.`);
 			orders.splice(ended, 1);
 		}
 		for (const old of replaced) endOrder(old, "stopped", at, "Replaced by a newer order");
 		orders.push(order);
 		state.orders = orders;
-		this.#write(project, state);
 		return order;
 	}
 
@@ -1612,15 +1709,140 @@ export class Store {
 		const state = this.#read(project);
 		const order = findOrder(state, id);
 		if (order.state !== "open") throw new StoreError("That order has already ended.");
+		if (order.group !== undefined) throw new StoreError("That order is one piece of a larger one, so it doesn't end by itself.");
 		endOrder(order, to, this.#now(), line);
 		this.#write(project, state);
 		return order;
 	}
 
-	// Ends every open order `match` picks, in the caller's write.
+	// ── Groups (ADR-0049) ──
+
+	/**
+	 * Records an order for several pieces of work, with an order of its own for each piece that names existing work, in one
+	 * write. It replaces an open single order for the same work; work in another open group is refused. At MAX_GROUPS the
+	 * oldest ended one goes. A refusal writes nothing.
+	 */
+	takeGroup(project: string, input: GroupInput): GroupRecord {
+		const state = this.#read(project);
+		const at = this.#now();
+		const groups = [...(state.groups ?? [])];
+		let id: string;
+		do id = `g-${randomBytes(6).toString("hex")}`; while (groups.some((g) => g.id === id));
+		const { conversation, said, build, merge, baseBranch } = input;
+		const group: GroupRecord = {
+			id, conversation, said, build, merge, baseBranch, state: "open", at,
+			pieces: input.pieces.map(({ title, line, planner, plan }) => ({
+				title: words(title, MAX_PIECE_TITLE, "A piece's title"), line: words(line, MAX_PIECE_LINE, "A piece's line"),
+				...(planner !== undefined ? { planner } : {}), ...(plan !== undefined ? { plan } : {}),
+			})),
+		};
+		if (!isGroup(group) || !state.threads.some((t) => t.id === conversation && t.mode === "home")) throw new StoreError("Lokkit can't record this order: its details aren't in the form Lokkit expects.");
+		if (!build && input.pieces.some((p) => p.planner !== undefined || p.plan !== undefined)) throw new StoreError("An order for plans only is for work that has no planner and no plan yet.");
+		if (input.pieces.some((p) => workInGroup(state, p))) throw new StoreError(IN_GROUP);
+		if (input.pieces.some((p, i) => input.pieces.slice(0, i).some((other) => samePiece(state, p, other)))) throw new StoreError("Two pieces name the same work. Name each once.");
+		const orders = (state.orders ?? []).filter((o) => o.state === "open").length;
+		if (build && orders + group.pieces.length > MAX_OPEN_ORDERS) throw new StoreError(`This project may have ${MAX_OPEN_ORDERS} open orders and has ${orders}. Cancel or finish some first.`);
+		if (groups.length >= MAX_GROUPS) {
+			const ended = groups.findIndex((g) => g.state !== "open");
+			if (ended < 0) throw new StoreError(`This project already has ${MAX_GROUPS} open orders for several pieces. Cancel or finish some first.`);
+			for (const order of state.orders ?? []) if (order.group === groups[ended]!.id) delete order.group;
+			groups.splice(ended, 1);
+		}
+		state.groups = [...groups, group];
+		input.pieces.forEach(({ planner, plan, buildId }, i) => {
+			if (planner === undefined && plan === undefined) return;
+			group.pieces[i]!.order = this.#addOrder(state, {
+				conversation, said, group: id, build: buildId === undefined, merge,
+				...(planner !== undefined ? { planner } : {}), ...(plan !== undefined ? { plan } : {}), ...(buildId !== undefined ? { buildId } : {}),
+			}, at).id;
+		});
+		this.#write(project, state);
+		return group;
+	}
+
+	/**
+	 * The planner Lokkit started for a piece, with the piece's order, saved before its first message goes out. A piece whose
+	 * planner never got that far gets the new one in its place.
+	 */
+	startPiece(project: string, groupId: string, number: number, planner: string): GroupRecord {
+		return this.#piece(project, groupId, number, ({ group, piece, order, state }) => {
+			if (piece.plan !== undefined || (order && (order.plan !== undefined || order.buildId !== undefined))) throw new StoreError("That piece already has a plan.");
+			if (!state.threads.some((t) => t.id === planner && t.mode === "plan")) throw new StoreError("There's no such planner in this project.");
+			piece.planner = planner;
+			if (order) order.planner = planner;
+			else if (group.build) piece.order = this.#addOrder(state, { conversation: group.conversation, said: group.said, group: group.id, build: true, merge: group.merge, planner }, this.#now()).id;
+		});
+	}
+
+	/** Holds a piece: it waits for the user, with why and perhaps a question. A question joins a hold that has none. */
+	holdPiece(project: string, groupId: string, number: number, input: { reason: string; question?: string; options?: readonly { label: string; note?: string }[] }): GroupRecord {
+		const reason = words(input.reason, MAX_HOLD_REASON, "A reason");
+		const question = input.question === undefined ? undefined : words(input.question, MAX_HOLD_QUESTION, "A question");
+		const options = input.options?.map(({ label, note }) => ({ label: words(label, MAX_OPTION_LABEL, "An option's label"), ...(note !== undefined ? { note: words(note, MAX_OPTION_NOTE, "An option's note") } : {}) }));
+		return this.#piece(project, groupId, number, ({ piece }) => {
+			if (isHeld(piece) && (piece.hold!.question !== undefined || question === undefined)) throw new StoreError("That piece already waits for the user.");
+			const next: Hold = { reason, at: isHeld(piece) ? piece.hold!.at : this.#now(), ...(question !== undefined ? { question } : {}), ...(options ? { options } : {}) };
+			if (!isHold(next)) throw new StoreError(`A question has either no options or 2 to ${MAX_HOLD_OPTIONS} different ones.`);
+			piece.hold = next;
+		});
+	}
+
+	/** The user's answer about a held piece. The two corrections its order allows start again. A second answer is refused. */
+	answerPiece(project: string, groupId: string, number: number, answer: string): GroupRecord {
+		const text = typeof answer === "string" ? answer.trim() : "";
+		if (!isAnswer(text)) throw new StoreError(`An answer is 1 to ${MAX_HOLD_ANSWER} characters of text.`);
+		return this.#piece(project, groupId, number, ({ piece, order }) => {
+			if (!isHeld(piece)) throw new StoreError("That piece isn't waiting for an answer.");
+			Object.assign(piece.hold!, { answer: text, answeredAt: this.#now() });
+			if (order) delete order.sentBack;
+		});
+	}
+
+	/** The hold is over: the user tries again, or the conversation used the answer. With none, nothing is written. */
+	clearHold(project: string, groupId: string, number: number): GroupRecord {
+		return this.#piece(project, groupId, number, ({ piece }) => piece.hold !== undefined && delete piece.hold);
+	}
+
+	/** What goes back to the piece's planner; without one it's cleared. A new version of the plan clears it too. */
+	setPieceNote(project: string, groupId: string, number: number, note?: string): GroupRecord {
+		const text = note === undefined ? undefined : this.#changeNote(note);
+		return this.#piece(project, groupId, number, ({ piece }) => {
+			if (text === undefined) return piece.note !== undefined && delete piece.note;
+			piece.note = text;
+		});
+	}
+
+	/** A piece is left out of the order, whose own order ends as canceled. The others go on. */
+	leaveOutPiece(project: string, groupId: string, number: number): GroupRecord {
+		return this.#piece(project, groupId, number, ({ piece, order }) => leaveOut(piece, order, this.#now()));
+	}
+
+	/** Cancels the whole order: every open order of it, in one write. What runs keeps running. */
+	cancelGroup(project: string, groupId: string): GroupRecord {
+		const state = this.#read(project);
+		const group = openGroup(state, groupId);
+		cancelGroup(state, group, this.#now());
+		this.#write(project, state);
+		return group;
+	}
+
+	// One change to an unfinished piece of an open group. `change` returns false when there was nothing to change.
+	#piece(project: string, groupId: string, number: number, change: (at: GroupPiece & { state: ProjectState }) => boolean | void): GroupRecord {
+		const state = this.#read(project);
+		const group = openGroup(state, groupId);
+		const piece = Number.isInteger(number) ? group.pieces[number - 1] : undefined;
+		if (!piece) throw new StoreError(`That order has no piece ${JSON.stringify(number)}.`);
+		if (piece.dropped) throw new StoreError(`“${piece.title}” was left out of the order.`);
+		if (pieceFinished(state, group, piece)) throw new StoreError(`“${piece.title}” is already finished.`);
+		const order = state.orders?.find((o) => o.id === piece.order);
+		if (change({ state, group, piece, number, ...(order ? { order } : {}) }) !== false) this.#write(project, state);
+		return group;
+	}
+
+	// Ends every open order `match` picks, in the caller's write. What stops a single order never stops a piece's.
 	#endOrders(state: ProjectState, match: (order: OrderRecord) => boolean, to: "done" | "stopped", reason?: string): void {
 		const at = this.#now();
-		for (const order of state.orders ?? []) if (order.state === "open" && match(order)) endOrder(order, to, at, reason);
+		for (const order of state.orders ?? []) if (order.state === "open" && match(order) && (to === "done" || order.group === undefined)) endOrder(order, to, at, reason);
 	}
 
 	// A commit recorded past an order's head: that order covered older code.
@@ -1729,6 +1951,7 @@ export class Store {
 	}
 
 	#write(project: string, state: ProjectState): void {
+		settleGroups(state, () => this.#now());
 		this.#save(project, state);
 		this.#options.onChange?.(project);
 	}
@@ -1798,6 +2021,8 @@ function parseState(text: string): ProjectState {
 	if (version < 9 && [...data.plans, ...(Array.isArray(data.builds) ? data.builds : [])].some(hasTold)) throw new Error("unknown state.json");
 	// A Build's updates and what was sent back came with version 10.
 	if (version < 10 && ((Array.isArray(data.builds) && data.builds.some(hasUpdate)) || (Array.isArray(data.orders) && data.orders.some((o) => isObject(o) && o.sentBack !== undefined)))) throw new Error("unknown state.json");
+	// Groups came with version 11.
+	if (version < 11 && (data.groups !== undefined || (Array.isArray(data.orders) && data.orders.some((o) => isObject(o) && o.group !== undefined)))) throw new Error("unknown state.json");
 	const builds = old ? [] : data.builds;
 	if (!Array.isArray(builds) || !data.threads.every(isThread) || !data.plans.every(isPlan) || !data.notes.every(isNote) || !builds.every(isBuild)
 		|| !optional(data.setupCommand, isSetupCommand) || !optional(data.testCommand, isSetupCommand) || !optional(data.connectors, isConnectorList) || !optional(data.mcpAllowlist, isMcpAllowlist) || !optional(data.defaults, isDefaults)) throw new Error("bad record in state.json");
@@ -1813,6 +2038,15 @@ function parseState(text: string): ProjectState {
 		if (version < 7 || !Array.isArray(data.orders) || data.orders.length > MAX_ORDERS || !data.orders.every((o) => isOrder(o) && homes.has(o.conversation))
 			|| new Set(data.orders.map((o) => o.id)).size !== data.orders.length) throw new Error("bad order in state.json");
 	}
+	// Each group names a conversation of this file, and ids are unique. A piece's order names its group, an open group's orders are
+	// all here, and an open order is the one of one piece: nothing builds or merges for a group that has ended.
+	const groups: unknown = data.groups ?? [];
+	const orders = data.orders ?? [];
+	if (!Array.isArray(groups) || groups.length > MAX_GROUPS || !groups.every((g) => isGroup(g) && data.threads!.some((t) => t.mode === "home" && t.id === g.conversation))
+		|| new Set(groups.map((g) => g.id)).size !== groups.length
+		|| !orders.every((o) => o.group === undefined || groups.some((g) => g.id === o.group))
+		|| !groups.every((g) => g.state !== "open" || g.pieces.every((p: PieceRecord) => p.order === undefined || orders.some((o) => o.id === p.order && o.group === g.id)))
+		|| !orders.every((o) => o.group === undefined || o.state !== "open" || groups.flatMap((g) => g.state === "open" ? g.pieces : []).filter((p: PieceRecord) => p.order === o.id && !p.dropped).length === 1)) throw new Error("bad group in state.json");
 	// A Build thread names a Build that names it back, and no two Builds share an id.
 	const ids = new Set(builds.map((b) => b.id));
 	if (ids.size !== builds.length || !data.threads.every((t) => t.mode !== "build" || builds.some((b) => b.id === t.build && b.thread === t.id))) {
@@ -1929,8 +2163,9 @@ export function planView<P extends PlanRecord>({ told: _told, ...plan }: P): Omi
 /** An order is for this Build: it names it, or names its plan before the Build was recorded. */
 const ofBuild = (build: BuildRecord) => (order: OrderRecord) => order.buildId === build.id || (order.buildId === undefined && order.plan === build.plan);
 
+type Work = Pick<OrderRecord, "planner" | "plan" | "buildId">;
 /** Two orders are for the same work: one planner, plan or Build, or a planner and a plan it saved. */
-function sameWork(state: ProjectState, a: OrderRecord, b: OrderRecord): boolean {
+function sameWork(state: ProjectState, a: Work, b: Work): boolean {
 	const savedBy = (planId: string | undefined) => state.plans.find((p) => p.id === planId)?.thread;
 	return (a.plan !== undefined && a.plan === b.plan) || (a.buildId !== undefined && a.buildId === b.buildId) || (a.planner !== undefined && a.planner === b.planner)
 		|| (a.planner !== undefined && a.planner === savedBy(b.plan)) || (b.planner !== undefined && b.planner === savedBy(a.plan));
@@ -1941,6 +2176,88 @@ function endOrder(order: OrderRecord, to: Exclude<OrderState, "open">, at: strin
 	order.endedAt = at;
 	if (to === "stopped" && reason !== undefined) order.reason = reason;
 	else delete order.reason;
+}
+
+// ── Groups (ADR-0049) ──
+
+export const IN_GROUP = "That work is part of an order for several pieces that is still open, so it takes no other order. The user can cancel that order, or act on the plan or the Build in Lokkit.";
+
+export interface GroupPiece {
+	group: GroupRecord;
+	piece: PieceRecord;
+	/** Its place in the group, from 1. */
+	number: number;
+	order?: OrderRecord;
+}
+
+/** The pieces of every open group, but those left out. */
+export function openPieces(state: ProjectState): GroupPiece[] {
+	return (state.groups ?? []).filter((g) => g.state === "open").flatMap((group) => group.pieces.flatMap((piece, i) => {
+		const order = piece.order === undefined ? undefined : state.orders?.find((o) => o.id === piece.order);
+		return piece.dropped ? [] : [{ group, piece, number: i + 1, ...(order ? { order } : {}) }];
+	}));
+}
+
+/** The piece of an open group this order is for. */
+export const pieceOf = (state: ProjectState, order: Pick<OrderRecord, "id" | "group">): GroupPiece | undefined =>
+	order.group === undefined ? undefined : openPieces(state).find((p) => p.piece.order === order.id);
+
+/** The piece waits for the user. */
+export const isHeld = (piece: PieceRecord): boolean => piece.hold !== undefined && piece.hold.answer === undefined;
+
+/** Merged; or its Build has started, when no merge was ordered; or its plan is saved, when only plans were. */
+export const pieceFinished = (state: ProjectState, group: GroupRecord, piece: PieceRecord): boolean =>
+	group.build ? piece.order !== undefined && state.orders?.find((o) => o.id === piece.order)?.state === "done" : piece.plan !== undefined;
+
+/** Two pieces are the same work. One with a Build is only that Build: its planner may plan other work. */
+const samePiece = (state: ProjectState, a: Work, b: Work): boolean =>
+	a.buildId === undefined && b.buildId === undefined ? sameWork(state, a, b) : a.plan !== undefined && a.plan === b.plan;
+
+/** The piece of an open group that this work is, if any. */
+export const workInGroup = (state: ProjectState, work: Work): GroupPiece | undefined => openPieces(state).find(({ piece, order }) => samePiece(state, order ?? piece, work));
+
+/** A thread's new draft: a piece whose plan it replaces follows it, and in a group for plans only its piece has its plan now. */
+function followPlan(state: ProjectState, plan: PlanRecord): void {
+	for (const { group, piece, order } of openPieces(state)) {
+		const own = order?.state === "open" && order.buildId === undefined && (order.planner === plan.thread || state.plans.find((p) => p.id === order.plan)?.thread === plan.thread);
+		if (own) {
+			if (order.plan !== undefined) order.plan = plan.id;
+			if (piece.plan !== undefined) piece.plan = plan.id;
+			if (piece.hold?.reason === PLAN_CLEARED && piece.hold.question === undefined) delete piece.hold;
+		} else if (group.build || piece.plan !== undefined || piece.planner !== plan.thread) continue;
+		else piece.plan = plan.id;
+		delete piece.note;
+	}
+}
+
+function leaveOut(piece: PieceRecord, order: OrderRecord | undefined, at: string): void {
+	piece.dropped = true;
+	if (order?.state === "open") endOrder(order, "canceled", at);
+}
+
+function cancelGroup(state: ProjectState, group: GroupRecord, at: string): void {
+	Object.assign(group, { state: "canceled", endedAt: at });
+	for (const order of state.orders ?? []) if (order.group === group.id && order.state === "open") endOrder(order, "canceled", at);
+}
+
+/** Before each write: nothing asks about a piece that is finished or left out, and a group with no other piece is done. */
+function settleGroups(state: ProjectState, now: () => string): void {
+	for (const group of state.groups ?? []) {
+		if (group.state !== "open") continue;
+		const over = group.pieces.filter((piece) => piece.dropped || pieceFinished(state, group, piece));
+		for (const piece of over) {
+			delete piece.hold;
+			delete piece.note;
+		}
+		if (over.length === group.pieces.length) Object.assign(group, { state: "done", endedAt: now() });
+	}
+}
+
+function openGroup(state: ProjectState, id: string): GroupRecord {
+	const group = typeof id === "string" && GROUP_ID.test(id) ? state.groups?.find((g) => g.id === id) : undefined;
+	if (!group) throw new StoreError("That order is no longer kept.");
+	if (group.state !== "open") throw new StoreError("That order has already ended.");
+	return group;
 }
 
 function findOrder(state: ProjectState, id: string): OrderRecord {
@@ -2081,7 +2398,35 @@ function isOrder(o: unknown): o is OrderRecord {
 		&& isLine(o.said, MAX_ORDER_SAID) && (o.said as string).isWellFormed() && ORDER_STATES.includes(o.state as string) && isText(o.at)
 		&& (o.state === "open") === (o.endedAt === undefined) && optional(o.endedAt, isText)
 		&& (o.state === "stopped") === (o.reason !== undefined) && optional(o.reason, (r) => isLine(r, MAX_ORDER_REASON) && (r as string).isWellFormed())
-		&& optional(o.sentBack, (n) => (n === 1 || n === 2) && o.merge === true && o.buildId !== undefined && o.head === undefined);
+		&& optional(o.sentBack, (n) => (n === 1 || n === 2) && o.merge === true && o.buildId !== undefined && o.head === undefined)
+		// A piece's order never binds a commit, and never stops.
+		&& optional(o.group, (id) => matches(GROUP_ID)(id) && o.head === undefined && o.state !== "stopped");
+}
+
+const hasOnly = (value: Fields, keys: readonly string[]) => Object.keys(value).every((key) => keys.includes(key) && value[key] !== undefined);
+/** One line of agent text, as `words` leaves it. */
+const isWords = (value: unknown, max: number) => isLine(value, max) && (value as string).isWellFormed();
+const isAnswer = (value: unknown) => typeof value === "string" && value.trim() !== "" && value.length <= MAX_HOLD_ANSWER && !UNSAFE.test(value) && value.isWellFormed();
+
+function isHold(h: unknown): h is Hold {
+	return isObject(h) && hasOnly(h, HOLD_KEYS) && isWords(h.reason, MAX_HOLD_REASON) && isText(h.at) && optional(h.question, (q) => isWords(q, MAX_HOLD_QUESTION))
+		&& optional(h.options, (o) => h.question !== undefined && Array.isArray(o) && o.length >= 2 && o.length <= MAX_HOLD_OPTIONS && new Set(o.map((x) => isObject(x) && x.label)).size === o.length
+			&& o.every((x) => isObject(x) && hasOnly(x, ["label", "note"]) && isWords(x.label, MAX_OPTION_LABEL) && optional(x.note, (n) => isWords(n, MAX_OPTION_NOTE))))
+		&& optional(h.answer, isAnswer) && (h.answer === undefined) === (h.answeredAt === undefined) && optional(h.answeredAt, isText);
+}
+
+function isPiece(p: unknown): p is PieceRecord {
+	return isObject(p) && hasOnly(p, PIECE_KEYS) && isWords(p.title, MAX_PIECE_TITLE) && isWords(p.line, MAX_PIECE_LINE)
+		&& optional(p.planner, matches(UUID)) && optional(p.plan, matches(PLAN_ID)) && optional(p.order, matches(ORDER_ID)) && optional(p.hold, isHold)
+		&& optional(p.note, (n) => isText(n) && (n as string).trim() !== "" && (n as string).length <= MAX_CHANGE_NOTE && !UNSAFE.test(n as string)) && optional(p.dropped, (d) => d === true);
+}
+
+/** A group as saved: exactly its keys, each in its form; a merge only with a build; `endedAt` exactly when it ended. */
+function isGroup(g: unknown): g is GroupRecord {
+	return isObject(g) && hasOnly(g, GROUP_KEYS) && matches(GROUP_ID)(g.id) && matches(UUID)(g.conversation) && isWords(g.said, MAX_ORDER_SAID)
+		&& typeof g.build === "boolean" && typeof g.merge === "boolean" && (g.build || !g.merge) && isLine(g.baseBranch, 255)
+		&& (g.state === "open" || g.state === "done" || g.state === "canceled") && Array.isArray(g.pieces) && g.pieces.length >= MIN_PIECES && g.pieces.length <= MAX_PIECES && g.pieces.every(isPiece)
+		&& isText(g.at) && (g.state === "open") === (g.endedAt === undefined) && optional(g.endedAt, isText);
 }
 
 /** An offer's files, checked: 1 to 100 distinct repository-relative paths, kept in the agent's order. */
