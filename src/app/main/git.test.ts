@@ -823,6 +823,7 @@ test("update: the Builds on the other side come from the trailers of commits tha
 	assert.deepEqual(await git.otherBuilds(tree, from, ["xa.md"]), ["b-00000000000c"]);
 	assert.deepEqual(await git.otherBuilds(tree, from, ["never.txt"]), []);
 	assert.deepEqual(await git.otherBuilds(tree, from, []), []);
+	assert.deepEqual(await git.otherBuilds(tree, from, ["xa.md", names[0]!], fx.from), ["b-00000000000c"], "only what the other side doesn't have");
 	assert.deepEqual((await git.leftoverMarkers(tree, from)).sort(), [...names].sort());
 });
 

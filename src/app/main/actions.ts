@@ -21,7 +21,7 @@ import { conversationName } from "../renderer/labels.ts";
 import { onBranch, type BuildChoice, type Builds, type MadeFeature, type UpdateResult } from "./builds.ts";
 import type { Git } from "./git.ts";
 import { goesOn, pieceBlock } from "./groups.ts";
-import { asideNotice, conflictNotice, correctionNotice, mergedNotice, nameOf, pieceMergedNotice, startedNotice, type Advanced, type LineStep, type Orders, type SeveralInput } from "./orders.ts";
+import { asideNotice, clashNotice, conflictNotice, correctionNotice, mergedNotice, nameOf, pieceMergedNotice, startedNotice, type Advanced, type LineStep, type Orders, type SeveralInput } from "./orders.ts";
 import {
 	approveConfirmation, CLI_NAMES, connectionChange, connectorError, discardConfirmation, docsInitConfirmation, CONNECTIONS_STALE, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, missingValues, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, seen as visible, serverViews, setupConfirmation, shownError, shownName, showsEmail, testConfirmation, unnamedChange,
 	type AddedServer, type Cli, type ConnectionCardResult, type ConnectionChange, type ConnectionRequest, type ConnectionResult, type ConnectionScope, type Connector, type ConnectorRow, type ListedConnector, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult, type SplitResult,
@@ -29,15 +29,15 @@ import {
 	type RevisionResult, type SessionResult, type SetupCommandResult, type TestCommandResult,
 } from "./policy.ts";
 import type { BuildTarget, Sessions } from "./sessions.ts";
-import { commandError, featureOn, intoBranch, lastRecorded, MAX_SENT_BACK, openPieces, pieceOf, StoreError, titlesOf, type BuildRecord, type Connections, type OrderRecord, type ProjectState, type Store } from "./store.ts";
+import { commandError, featureOn, intoBranch, lastRecorded, MAX_SENT_BACK, openPieces, pieceOf, StoreError, titlesOf, workSince, type BuildRecord, type Connections, type FeatureGroup, type OrderRecord, type ProjectState, type Store } from "./store.ts";
 
 export interface ActionsOptions {
 	store: Store;
-	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard" | "update" | "upToDate" | "takeBackUpdate"
+	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard" | "bringIn" | "update" | "upToDate" | "takeBackUpdate"
 		| "folder" | "featureFolder" | "featurePreflight" | "makeFeature" | "unmakeFeature" | "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
 	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "ownerOf" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests" | "orderMessage" | "startPiece" | "takeSplit" | "splitHeld" | "releaseSplit" | "approvedSplit">;
 	/** ADR-0042: what's in flight, and stopping an order with its notice. */
-	orders: Pick<Orders, "several" | "split" | "startFeature" | "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "again" | "updating" | "fixing" | "later" | "look" | "flying">;
+	orders: Pick<Orders, "several" | "split" | "startFeature" | "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "again" | "updating" | "fixing" | "later" | "look" | "flying" | "holdWhole">;
 	/** Docs setup's reads, and its one commit. */
 	git: Pick<Git, "repoState" | "untracked" | "commitPaths">;
 	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
@@ -310,7 +310,7 @@ export class BuildActions {
 				const state = store.snapshot(project);
 				const thread = state.threads.find((t) => t.id === conversation);
 				const who = thread ? conversationName(thread) : "The conversation";
-				sessions.postNotice(build.thread, kick === "update" ? conflictNotice(who, titlesOf(state, build.pendingUpdate!.with)[0] ?? build.baseBranch) : correctionNotice(who));
+				sessions.postNotice(build.thread, kick === "update" ? conflictNotice(who, titlesOf(state, build.pendingUpdate!.with)[0] ?? build.pendingUpdate!.branch ?? build.baseBranch) : correctionNotice(who));
 			}
 			return opened;
 		});
@@ -332,6 +332,15 @@ export class BuildActions {
 		// ADR-0049: a group waits for the project folder before anything is brought up to date or checked. A single order stops at its merge.
 		const folder = order.group !== undefined ? await builds.folder(project, this.#build(project, buildId).baseBranch) : undefined;
 		if (folder) return { folder };
+		// A large feature takes main in piece by piece, as long as that needs no fixing (ADR-0050): what can't come in now is
+		// fixed once every piece is in.
+		const feature = order.group !== undefined && store.snapshot(project).groups?.find((g) => g.id === order.group)?.feature;
+		if (feature) {
+			const brought = await builds.bringIn(project, order.group!, false, signal);
+			this.#putAside(project, feature.branch, brought.putAside);
+			if (brought.how === "folder") return { folder: brought.folder };
+			if (brought.how === "quit") return "wait";
+		}
 		if (await builds.upToDate(project, buildId)) return { head: lastRecorded(store.tracker(project, buildId).build) };
 		if (signal.aborted) return "again";
 		orders.updating(project, order.id);
@@ -340,6 +349,26 @@ export class BuildActions {
 		if (result.how === "current") return await builds.upToDate(project, buildId) ? { head: result.head } : "again";
 		if (result.how === "quit") return "wait";
 		return result.how !== "failed" || orders.stop(project, order.id, reasonLine(result.reason)).ok ? "again" : "wait";
+	}
+
+	/** One step of the line for a large feature whose pieces are all in (ADR-0050): main comes in, and a conflict goes to the piece that last changed those files. */
+	async whole(project: string, group: FeatureGroup, signal: AbortSignal): Promise<Advanced> {
+		const { store, builds, sessions, orders } = this.#o;
+		const brought = await builds.bringIn(project, group.id, true, signal);
+		this.#putAside(project, group.feature.branch, brought.putAside);
+		switch (brought.how) {
+			case "current": return { head: brought.head };
+			case "folder": return { folder: brought.folder };
+			case "conflict": {
+				const state = store.snapshot(project);
+				const order = state.orders?.find((o) => o.group === group.id && o.buildId === brought.build && o.state === "open");
+				sessions.postNotice(group.conversation, clashNotice(group.baseBranch, group.feature.title, order ? nameOf(state, order) : "a piece"));
+				return "again";
+			}
+			case "failed": return orders.holdWhole(project, group.id, reasonLine(brought.reason)) ? "again" : "wait";
+			case "quit": return "wait";
+			default: return "again";
+		}
 	}
 
 	/** Brings a finished Build up to date (ADR-0048), with its agent gone first: one writer per worktree (invariant 5), so nothing opens there meanwhile. */
@@ -581,7 +610,7 @@ export class BuildActions {
 				if (order.head === undefined) {
 					// D2 and D3: an order given ahead merges only code whose tests passed and whose every task was checked.
 					if (command === undefined && tests !== "passed") return this.#stopped(project, order, "The tests didn't pass or couldn't run");
-					if ([...build.ticks, ...build.followUps].some((c) => c.unverified)) return this.#stopped(project, order, order.group !== undefined ? "A task was committed unverified. Only you can merge it, in Review." : "A task was committed unverified");
+					if (Object.values(workSince(build)).flat().some((c) => c.unverified)) return this.#stopped(project, order, order.group !== undefined ? "A task was committed unverified. Only you can merge it, in Review." : "A task was committed unverified");
 				}
 				// A wrong commit, or a Build not finished yet, only refuses the call: the order stays open.
 				const tracker = store.tracker(project, build.id);
@@ -631,7 +660,7 @@ export class BuildActions {
 			if (!orders.fly(order.id)) return { ok: false, error: IN_FLIGHT };
 			try {
 				const answered = pieceOf(state, order)?.piece.hold?.answer !== undefined;
-				if (!answered && !build.followUps.some(({ update }) => update?.files.length)) return { ok: false, error: order.group !== undefined ? "This Build had no conflict to resolve, and there's no answer from the user about it, so nothing was sent back. If something is wrong, call ask_about_piece." : "This Build had no conflict to resolve, so nothing was sent back. If something is wrong, call stop_order and tell the user what you found." };
+				if (!answered && !workSince(build).followUps.some(({ update }) => update?.files.length)) return { ok: false, error: order.group !== undefined ? "This Build had no conflict to resolve, and there's no answer from the user about it, so nothing was sent back. If something is wrong, call ask_about_piece." : "This Build had no conflict to resolve, so nothing was sent back. If something is wrong, call stop_order and tell the user what you found." };
 				if (!await builds.upToDate(project, build.id)) {
 					orders.back(project, order);
 					return { ok: false, error: `${build.baseBranch} moved since you checked this Build, so nothing was sent back. Lokkit brings it up to date again, then asks you to check it again. End your turn.` };
@@ -750,7 +779,7 @@ export class BuildActions {
 			const build = this.#build(project, buildId);
 			if (build.status !== "active") return { ok: false, error: `Build ${build.id} is ${build.status}, so there's nothing to discard.` };
 			const title = store.snapshot(project).plans.find((plan) => plan.id === build.plan)?.title ?? build.plan;
-			if (!await confirm(owner, discardConfirmation(title, build.ticks.length + build.followUps.length))) return CANCELED;
+			if (!await confirm(owner, discardConfirmation(title, ...discards(build)))) return CANCELED;
 			await sessions.endBuild(build.thread);
 			const discarded = await builds.discard(project, buildId);
 			return discarded.ok ? { ok: true } : discarded;
@@ -1226,6 +1255,12 @@ export class BuildActions {
 		};
 	}
 }
+
+/** How many commits a Discard deletes, and the branch that already holds the Build when it was merged and is open again. */
+const discards = (build: BuildRecord): [commits: number, merged: string | undefined] => {
+	const { ticks, followUps } = workSince(build);
+	return [ticks.length + followUps.length, build.mergeCommit === undefined ? undefined : build.baseBranch];
+};
 
 /** The first message for what waits in a Build that Lokkit brings up to date: a conflict, or a correction to its fix. */
 const fixKick = (build: BuildRecord): "update" | "correction" | undefined =>

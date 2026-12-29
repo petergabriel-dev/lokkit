@@ -13,7 +13,7 @@ import { currentDraft, goesOn, groupViews, nextPieces, pieceKey } from "./groups
 import { finishedBuild, fixKey, givenAhead, line, type Place } from "./line.ts";
 import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, buildCap, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PIECE_STUCK_NOTICE, seen, type GroupView, type OrderPhase, type OrderView } from "./policy.ts";
 import type { OrderMessage, SplitProposal, WorkKey } from "./sessions.ts";
-import { buildViews, conversationOf, IN_GROUP, intoBranch, isHeld, lastRecorded, openPieces, pieceOf, StoreError, titlesOf, workEvents, workInGroup, type BuildRecord, type GroupInput, type GroupRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type WorkEvent } from "./store.ts";
+import { buildViews, conversationOf, IN_GROUP, intoBranch, isHeld, lastRecorded, openPieces, pieceOf, StoreError, titlesOf, workEvents, workInGroup, type BuildRecord, type FeatureGroup, type GroupInput, type GroupRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type WorkEvent } from "./store.ts";
 
 /**
  * The parts of Sessions an order needs: the message it comes from, whether a planner runs, Lokkit's notice, the
@@ -33,7 +33,7 @@ export interface OrderSessions {
 }
 
 export interface OrdersOptions {
-	store: Pick<Store, "snapshot" | "takeOrder" | "endOrder" | "takeGroup" | "leaveOutPiece" | "cancelGroup" | "holdPiece" | "answerPiece" | "clearHold" | "hasConversation" | "tracker" | "markTold" | "recordStop" | "clearStop">;
+	store: Pick<Store, "snapshot" | "takeOrder" | "endOrder" | "takeGroup" | "leaveOutPiece" | "cancelGroup" | "holdPiece" | "answerPiece" | "clearHold" | "holdFeature" | "hasConversation" | "tracker" | "markTold" | "recordStop" | "clearStop">;
 	sessions: OrderSessions;
 	now?: () => Date;
 	/** A notification: an order merged its Build, or stopped, or a piece of one waits for the user. Lokkit's words only, never the reason. */
@@ -45,6 +45,8 @@ export interface OrdersOptions {
 	 * the Build's agent the conflict or the correction that waits. Without it (tests), a finished Build counts as up to date.
 	 */
 	advance?(project: string, order: OrderRecord, step: LineStep, signal: AbortSignal): Promise<Advanced>;
+	/** The next step for a large feature whose pieces are all in, while it holds the line (ADR-0050): actions.ts. */
+	whole?(project: string, group: FeatureGroup, signal: AbortSignal): Promise<Advanced>;
 	/** Starts the planner of a piece that has a free place (ADR-0049): actions.ts. Answers why it couldn't, if it couldn't. */
 	startPiece?(project: string, group: string, piece: number): Promise<string | undefined>;
 	/** Gives a piece's planner what the conversation sent back after the user's answer: actions.ts. Answers why it couldn't, if it couldn't. */
@@ -119,6 +121,12 @@ export const leftOutNotice = (title: string, others: boolean) => `“${title}”
 /** `reason` as the card shows it, in Lokkit's words or the agent's. */
 export const holdNotice = (title: string, reason: string) => `“${title}” can't go on: ${sentence(reason)}`;
 
+/** A reason as the store keeps it: one line of at most 200 characters. */
+const oneReason = (reason: string): string => reason.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200).toWellFormed().trim() || "Lokkit couldn't do that";
+
+/** What stands in the line, as the one behind it names it. */
+const placeName = (state: ProjectState, { build, group }: Place): string => group ? featureTitle(group.feature.title) : titleOf(state, build.plan);
+
 /** The user's answer about a piece, on one line. The conversation gets it only through get_work. */
 export const answerNotice = (title: string, answer: string) => `You answered “${title}”: ${answer.replace(/\s+/g, " ").trim()}`;
 /** Ends the reason a piece is held for when its conversation decided nothing, twice: that one isn't asked why. */
@@ -132,6 +140,10 @@ export const featureTitle = (title: string) => title.charAt(0).toUpperCase() + t
 /** Files in a feature's folder that Lokkit didn't write (ADR-0050). */
 export const asideNotice = (title: string, files: readonly string[]) =>
 	`Files changed in the folder of “${featureTitle(title)}”, which only Lokkit changes: ${files[0]}${files.length > 1 ? ` and ${files.length - 1} more` : ""}. Lokkit put them aside with git stash.`;
+
+/** The branch the feature goes into changed what it did: the merged piece that has to fix it is open again. */
+export const clashNotice = (base: string, title: string, piece: string) => `${base} and “${featureTitle(title)}” changed the same files, so “${piece}” is fixing that.`;
+export const wholeStuckNotice = (title: string, base: string, reason: string) => `“${featureTitle(title)}” can't go into ${base}: ${sentence(reason)}`;
 
 export const startedNotice = (title: string) => `Build of “${title}” started on your order.`;
 export const pieceMergedNotice = (title: string, branch: string, sha: string) => `Merged “${title}” into ${branch} as ${sha.slice(0, 7)}.`;
@@ -660,14 +672,15 @@ export class Orders {
 			console.error(`lokkit: couldn't read the orders: ${describe(error)}`);
 		}
 		this.#later.set(order.id, project);
-		if (why) this.#unready(project, order, why);
+		if (why) this.#unready(project, order.group, why, order);
 	}
 
-	#unready(project: string, order: OrderRecord, why: FolderTrouble): void {
+	/** Without `order`, what waits is the whole feature. */
+	#unready(project: string, id: string | undefined, why: FolderTrouble, order?: OrderRecord): void {
 		const state = this.#o.store.snapshot(project);
-		const group = state.groups?.find((g) => g.id === order.group);
+		const group = state.groups?.find((g) => g.id === id);
 		if (group?.state !== "open" || !this.#o.sessions.live(group.conversation)) return;
-		this.#folders.set(group.id, { project, conversation: group.conversation, branch: intoBranch(state, group, order), why, reading: false, stale: false });
+		this.#folders.set(group.id, { project, conversation: group.conversation, branch: order ? intoBranch(state, group, order) : group.feature!.branch, why, reading: false, stale: false });
 		this.#o.push?.(project);
 	}
 
@@ -760,7 +773,8 @@ export class Orders {
 
 	#line(project: string, state: ProjectState, status: ReadonlyMap<string, string>): Place[] {
 		const holder = this.#holders.get(project);
-		return line(state, { live: status, busy: { has: (id) => this.#moving.has(id) || this.#flying.has(id) }, started: this.#started, ...(holder !== undefined ? { holder } : {}) });
+		return line(state, { live: status, busy: { has: (id) => this.#moving.has(id) || this.#flying.has(id) }, started: this.#started, ...(holder !== undefined ? { holder } : {}) })
+			.filter(({ id, group }) => !group || this.#current.get(id)?.head !== group.feature.head);
 	}
 
 	/**
@@ -774,16 +788,21 @@ export class Orders {
 			this.#holders.delete(project);
 			return;
 		}
-		const { order, build } = place;
+		const { id, order, build, group } = place;
 		const before = this.#holders.get(project);
-		if (before !== undefined && before !== order.id) this.#current.delete(before);
-		this.#holders.set(project, order.id);
-		if (this.#moving.has(order.id) || this.#flying.has(order.id)) return;
+		if (before !== undefined && before !== id && !state.groups?.some((g) => g.id === before)) this.#current.delete(before);
+		this.#holders.set(project, id);
+		if (this.#moving.has(id) || this.#flying.has(id)) return;
+		if (group) {
+			const { whole } = this.#o;
+			if (whole && !this.#folders.has(id)) this.#advance(project, id, "update", (signal) => whole(project, group, signal), (reason) => this.holdWhole(project, id, reason));
+			return;
+		}
 		const key = fixKey(build);
 		if (key !== undefined) {
 			if (this.#started.has(key) || !status.has(order.conversation)) return;
 			this.#started.add(key);
-			this.#advance(project, order, "fix", key);
+			this.#step(project, order, "fix", key);
 			return;
 		}
 		const head = lastRecorded(build);
@@ -792,29 +811,34 @@ export class Orders {
 		if ((status.get(build.thread) ?? "idle") !== "idle") return;
 		// The project folder isn't ready for its group: the whole line waits, and nothing is held.
 		if (order.group !== undefined && this.#folders.has(order.group)) return;
-		if (this.#o.advance) this.#advance(project, order, "update");
+		if (this.#o.advance) this.#step(project, order, "update");
 		else this.#current.set(order.id, { head, fresh: true });
 	}
 
-	#advance(project: string, order: OrderRecord, step: LineStep, key?: string): void {
+	#step(project: string, order: OrderRecord, step: LineStep, key?: string): void {
+		this.#advance(project, order.id, step, (signal) => this.#o.advance?.(project, order, step, signal) ?? Promise.resolve<Advanced>("again"), (reason) => this.stop(project, order.id, reason).ok, order, key);
+	}
+
+	/** Has one step done for what holds the line, `id`: an order's Build, or the whole feature of a group. `hold` stops it with a reason, and says whether that was saved. */
+	#advance(project: string, id: string, step: LineStep, work: (signal: AbortSignal) => Promise<Advanced>, hold: (reason: string) => boolean, order?: OrderRecord, key?: string): void {
 		const stop = new AbortController();
-		this.#moving.set(order.id, { step, stop, shown: step === "fix" });
+		this.#moving.set(id, { step, stop, shown: step === "fix" });
 		if (step === "fix") this.#o.push?.(project);
 		const done = (result: Advanced) => {
-			const shown = this.#moving.get(order.id)?.shown;
-			this.#moving.delete(order.id);
+			const shown = this.#moving.get(id)?.shown;
+			this.#moving.delete(id);
 			if (result === "wait") return;
 			if (result === "closed" && key !== undefined) this.#started.delete(key);
 			if (typeof result === "object") {
-				if ("folder" in result) this.#unready(project, order, result.folder);
-				else this.#current.set(order.id, { head: result.head, fresh: true });
+				if ("folder" in result) this.#unready(project, order ? order.group : id, result.folder, order);
+				else this.#current.set(id, { head: result.head, fresh: true });
 			}
 			this.look(project);
 			if (shown) this.#o.push?.(project);
 		};
-		const failed = (error: unknown): Advanced => this.stop(project, order.id, describe(error).slice(0, 200) || UNDECIDED).ok ? "again" : "wait";
+		const failed = (error: unknown): Advanced => hold(describe(error).slice(0, 200) || UNDECIDED) ? "again" : "wait";
 		// Never throws or rejects: actions.ts answers, and what it couldn't foresee stops the order.
-		(this.#o.advance?.(project, order, step, stop.signal) ?? Promise.resolve<Advanced>("again")).catch(failed).then(done).catch((error: unknown) => console.error(`lokkit: the line couldn't move on: ${describe(error)}`));
+		work(stop.signal).catch(failed).then(done).catch((error: unknown) => console.error(`lokkit: the line couldn't move on: ${describe(error)}`));
 	}
 
 	/**
@@ -1045,12 +1069,25 @@ export class Orders {
 
 	/** Lokkit stops one piece with its reason: it waits for the user, and the others go on. Nothing when it's no longer in the order. */
 	#hold(project: string, group: string, number: number, reason: string, tests = false): boolean {
-		const why = reason.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200).toWellFormed().trim() || "Lokkit couldn't do that";
+		const why = oneReason(reason);
 		try {
 			const now = this.#o.store.holdPiece(project, group, number, { reason: why });
 			const { title } = now.pieces[number - 1]!;
 			this.#o.sessions.postNotice(now.conversation, tests ? testsFailedNotice(title) : holdNotice(title, why));
 			this.#o.notify?.(project, title, "needsUser");
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	/** The same for a whole large feature: it goes nowhere until the user's answer. */
+	holdWhole(project: string, id: string, reason: string): boolean {
+		const why = oneReason(reason);
+		try {
+			const { conversation, feature, baseBranch } = this.#o.store.holdFeature(project, id, { reason: why });
+			this.#o.sessions.postNotice(conversation, wholeStuckNotice(feature!.title, baseBranch, why));
+			this.#o.notify?.(project, featureTitle(feature!.title), "needsUser");
 			return true;
 		} catch {
 			return false;
@@ -1200,6 +1237,7 @@ export class Orders {
 			if (over) this.#moving.get(order.id)?.stop.abort();
 			if (run && (over || lastRecorded(state.builds.find((b) => b.id === run.buildId)!) !== run.head)) run.stop.abort();
 		}
+		for (const group of state.groups ?? []) if (group.state !== "open" || isHeld(group)) this.#moving.get(group.id)?.stop.abort();
 		for (const [id, mark] of this.#folders) if (mark.project === project && !state.groups?.some((g) => g.id === id && g.state === "open")) this.#folders.delete(id);
 		this.look(project);
 		this.recheck(project);
@@ -1301,11 +1339,11 @@ export class Orders {
 		const build = finishedBuild(state, order);
 		if (!build || this.#flying.has(order.id)) return {};
 		if (!status.has(order.conversation)) return { phase: "waits" };
-		const at = places.findIndex((p) => p.order.id === order.id);
+		const at = places.findIndex((p) => p.id === order.id);
 		const branch = build.baseBranch;
 		// A paused fix lets the others go ahead: the Build's own words say it's paused.
 		if (at < 0) return { phase: "open" };
-		if (at > 0) return { phase: at === 1 ? "line" : "behind", branch, after: titleOf(state, places[at - 1]!.build.plan) };
+		if (at > 0) return { phase: at === 1 ? "line" : "behind", branch, after: placeName(state, places[at - 1]!) };
 		if (fixKey(build) !== undefined) {
 			const update = build.pendingUpdate;
 			return { phase: "conflict", branch, ...(update ? { files: [...update.files], with: titlesOf(state, update.with) } : {}) };

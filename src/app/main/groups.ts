@@ -3,7 +3,7 @@
 // This module only chooses and reads, from the saved state and the running sessions, as line.ts does; orders.ts has the work done.
 import { buildState, conversationName } from "../renderer/labels.ts";
 import { MAX_OPEN_BUILDS, takesPlace, type GroupView, type OrderPhase, type OrderView, type PieceState, type PieceView } from "./policy.ts";
-import { buildViews, isHeld, openPieces, pieceFinished, pieceOf, type GroupPiece, type GroupRecord, type OrderRecord, type PieceRecord, type PlanRecord, type ProjectState } from "./store.ts";
+import { buildViews, isHeld, openPieces, pieceFinished, pieceOf, type FeatureGroup, type GroupPiece, type GroupRecord, type OrderRecord, type PieceRecord, type PlanRecord, type ProjectState } from "./store.ts";
 
 export interface GroupContext {
 	/** Threads with a running agent. */
@@ -35,6 +35,10 @@ export function nextPieces(state: ProjectState, context: GroupContext): GroupPie
 	const taken = state.builds.filter(takesPlace).length + going.filter((p) => p.order?.buildId === undefined && started(p, context)).length;
 	return going.filter((p) => context.live.has(p.group.conversation) && !started(p, context) && isNext(state, p.group, p.piece)).slice(0, Math.max(0, MAX_OPEN_BUILDS - taken));
 }
+
+/** Every piece of an open feature ordered merged is in or left out, and nothing about the whole waits for the user: what is left is to take it into main (ADR-0050). */
+export const isWhole = (state: ProjectState, group: GroupRecord): group is FeatureGroup =>
+	group.feature !== undefined && group.state === "open" && group.merge && !isHeld(group) && group.pieces.some((p) => !p.dropped) && group.pieces.every((p) => p.dropped || pieceFinished(state, group, p));
 
 /**
  * Whether Lokkit may go on with this order: every gate before a start, an update, the tests and a merge asks this. A single

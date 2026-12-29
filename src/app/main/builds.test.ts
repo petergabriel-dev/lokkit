@@ -2425,3 +2425,260 @@ test("two pieces that each add a decision record merge in the feature's folder, 
 	rmSync(join(folder, ours));
 	assert.equal((await mergedOk(builds.merge(project, three.build.id, three.head))).kind, "merge");
 });
+
+/** A feature whose pieces can be merged, and main moving on by the user's own commits, made outside the project folder. */
+async function withMain(t: TestContext, options: Parameters<typeof featuring>[1] = {}) {
+	const fx = await featuring(t, options);
+	const { project, raw, builds, store, id } = fx;
+	const hand = join(fx.base, "by-hand");
+	await raw(project, "worktree", "add", "-q", hand, "main");
+	const advance = async (files: Record<string, string>) => {
+		put(hand, files);
+		await raw(hand, "add", "-A", "-f");
+		await raw(hand, "commit", "-q", "-m", "by hand");
+		return raw(project, "rev-parse", "main");
+	};
+	/** Piece `n` is in the feature, by its own merge. */
+	const land = async (n: number, files?: Record<string, string>) => {
+		const { build, head } = await fx.piece(n, files);
+		await mergedOk(builds.merge(project, build.id, head));
+		return build;
+	};
+	const bring = (last = true, on: Builds = builds) => on.bringIn(project, id, last, never());
+	const record = (build: { id: string }) => store.snapshot(project).builds.find((b) => b.id === build.id)!;
+	const orderOf = (build: { id: string }) => store.snapshot(project).orders!.find((o) => o.buildId === build.id)!;
+	const parents = (sha: string) => raw(project, "log", "-1", "--format=%P", sha);
+	const file = (path: string, at = "trip-planner") => raw(project, "show", `${at}:${path}`);
+	/** The feature's branch and folder, for "nothing changed". */
+	const stands = async () => [await fx.tip(), await raw(fx.folder, "status", "--porcelain"), await raw(fx.folder, "stash", "list"), fx.now().head, fx.now().pending];
+	/** Lokkit is gone just before or just after the `nth` call of this git method: the call never answers, and nothing after it runs. */
+	const dying = (at: string, when: "before" | "after", nth = 1) => {
+		const died = Promise.withResolvers<void>();
+		const git = new Proxy(fx.git, {
+			get(real, name) {
+				const value = Reflect.get(real, name, real) as unknown;
+				if (typeof value !== "function") return value;
+				return (...args: unknown[]) => {
+					const call = () => (value as (...a: unknown[]) => unknown).apply(real, args);
+					if (name !== at || --nth !== 0) return call();
+					const gone = () => {
+						died.resolve();
+						return new Promise(() => {});
+					};
+					return when === "before" ? gone() : Promise.resolve(call()).then(gone);
+				};
+			},
+		});
+		return { on: new Builds({ store, git, env: fx.env, root: fx.root, temps: [] }), died: died.promise };
+	};
+	return { ...fx, advance, land, bring, record, orderOf, parents, file, stands, dying };
+}
+
+test("invariant 4: main comes into a feature as one merge commit of Lokkit's in the feature's folder; main, the project folder and main's agent settings stay as they are", async (t) => {
+	const fx = await withMain(t);
+	const { raw, project } = fx;
+	const one = await fx.land(1);
+	const before = await fx.mine();
+	assert.deepEqual(await fx.bring(false), { how: "current", head: fx.now().head }, "main hasn't moved");
+	for (const last of [false, true]) {
+		const from = await fx.advance({ [`main-${last}.txt`]: "m\n", ".claude/settings.json": `{"by":"main ${last}"}\n` });
+		const head = fx.now().head;
+		const brought = await fx.bring(last);
+		assert.ok(brought.how === "current", JSON.stringify(brought));
+		assert.deepEqual([await fx.tip(), fx.now().head, fx.now().pending, await fx.parents(brought.head)], [brought.head, brought.head, undefined, `${head} ${from}`]);
+		assert.equal(await raw(project, "log", "-1", "--format=%s|%(trailers:only,unfold,separator=%x2C)", brought.head), `Bring up to date with main|Lokkit-Group: ${fx.id},Lokkit-Update: ${from}`);
+		assert.deepEqual([await fx.file(`main-${last}.txt`), await fx.file("1.txt"), await fx.file(".claude/settings.json")], ["m", "x", `{"by":"main ${last}"}`]);
+		assert.equal(await raw(project, "rev-parse", "main"), from);
+		assert.deepEqual(await fx.bring(last), { how: "current", head: brought.head }, "once");
+	}
+	assert.equal(await raw(fx.folder, "status", "--porcelain"), "");
+	const [after0, , , ...after] = await fx.mine();
+	assert.deepEqual([after0, ...after], [before[0], ...before.slice(3)]);
+	assert.equal(fx.record(one).status, "merged");
+	// The next piece starts with main's work in it.
+	const { build } = await fx.piece(2);
+	assert.equal(build.baseSha, fx.now().head);
+});
+
+test("before a piece's turn, main that conflicts, uses the same decision number or needs the index rebuilt stays out, and nothing changes; at the end the index alone is rebuilt", async (t) => {
+	const adr = (n: number, slug: string) => ({ [`${DECISIONS_DIR}/ADR-000${n}-${slug}.md`]: adrText(`ADR-000${n}`, slug) });
+	const apart = async (fx: Awaited<ReturnType<typeof withMain>>) => {
+		const was = [...await fx.stands(), await fx.raw(fx.folder, "reflog", "--format=%H %gs")];
+		assert.deepEqual(await fx.bring(false), { how: "apart" });
+		assert.deepEqual([...await fx.stands(), await fx.raw(fx.folder, "reflog", "--format=%H %gs")], was);
+	};
+	await Promise.all([
+		(async () => {
+			const fx = await withMain(t);
+			await fx.land(1, { "a.txt": "piece\n" });
+			await fx.advance({ "a.txt": "main\n" });
+			await apart(fx);
+		})(),
+		(async () => {
+			const fx = await withMain(t, { docs: true });
+			await fx.land(1, adr(1, "piece"));
+			await fx.advance(adr(1, "main"));
+			await apart(fx);
+			const brought = await fx.bring();
+			assert.ok(brought.how === "conflict", JSON.stringify(brought));
+			const { pendingUpdate } = fx.record({ id: brought.build });
+			assert.deepEqual([pendingUpdate!.numbers, pendingUpdate!.files], [["ADR-0001"], [`${DECISIONS_DIR}/ADR-0001-piece.md`]], "the piece's own record gets another number");
+		})(),
+		(async () => {
+			const fx = await withMain(t, { docs: true });
+			await fx.land(1, adr(1, "piece"));
+			// By hand, with its index written as Lokkit writes it.
+			const hand = join(fx.base, "by-hand");
+			put(hand, adr(2, "main"));
+			await updateDocs(hand);
+			await fx.advance({});
+			await apart(fx);
+			const brought = await fx.bring();
+			assert.ok(brought.how === "current", JSON.stringify(brought));
+			const index = await fx.file(`${DECISIONS_DIR}/README.md`);
+			assert.match(index, /ADR-0001[^]*ADR-0002/);
+			assert.doesNotMatch(index, /<<<<<<</);
+			assert.deepEqual([(await checkDocs(fx.folder)).errors, (await fx.stands())[1]], [[], ""]);
+		})(),
+	]);
+});
+
+test("a conflict once every piece is in: the piece that last changed the file is open again from the feature's branch, also with three Builds at work", async (t) => {
+	const fx = await withMain(t);
+	const { builds, project, raw, store } = fx;
+	store.setSetupCommand(project, "echo made > setup.log; echo setup.log >> \"$(git rev-parse --git-common-dir)/info/exclude\"");
+	const one = await fx.land(1, { "a.txt": "piece\n", "1.txt": "x\n" });
+	const two = await fx.land(2, { "a.txt": "two\n" });
+	const three = await fx.land(3);
+	const from = await fx.advance({ "a.txt": "main\n", "main.txt": "m\n" });
+	// Three other Builds take every place.
+	for (let i = 0; i < 3; i++) {
+		const thread = `55555555-5555-4555-8555-55555555555${i}`;
+		store.upsertThread(project, { id: thread, cli: "codex", mode: "plan", createdAt: "x", lastActiveAt: "x" });
+		const made = await builds.start(project, store.savePlan(project, thread, plan(`other ${i}`)).plan.id);
+		assert.ok(made.ok, JSON.stringify(made));
+	}
+	const head = fx.now().head;
+	assert.deepEqual(await fx.bring(), { how: "conflict", build: two.id });
+	const open = fx.record(two);
+	assert.deepEqual([open.status, open.pendingUpdate!.files, open.pendingUpdate!.from, open.pendingUpdate!.branch, open.setup?.exit], ["active", ["a.txt"], from, "main", 0]);
+	assert.deepEqual([fx.orderOf(two).state, store.snapshot(project).plans.find((p) => p.id === two.plan)!.status], ["open", "completed"]);
+	assert.deepEqual([fx.record(one).status, fx.record(three).status, await fx.tip(), fx.now().pending, await raw(fx.folder, "status", "--porcelain")], ["merged", "merged", head, undefined, ""], "nothing is left in the feature's folder");
+	assert.equal(await raw(two.worktree, "rev-parse", "HEAD"), head);
+	assert.match(readFileSync(join(two.worktree, "a.txt"), "utf8"), /<<<<<<<[^]*two[^]*main/);
+	assert.equal(readFileSync(join(two.worktree, "setup.log"), "utf8"), "made\n");
+});
+
+test("the fix of a piece that is open again: refused with markers, then one commit with main in it; Review and the merge count only that, and main is in", async (t) => {
+	const fx = await withMain(t);
+	const { builds, project, raw } = fx;
+	const one = await fx.land(1, { "a.txt": "piece\n", "1.txt": "x\n" });
+	await fx.land(2);
+	const from = await fx.advance({ "a.txt": "main\n", "main.txt": "m\n", ".claude/settings.json": "{\"by\":\"main\"}\n" });
+	const head = fx.now().head;
+	assert.deepEqual(await fx.bring(), { how: "conflict", build: one.id });
+	await refused(builds.changesDone(project, one.id, "Kept both"), /Conflict markers are left in a\.txt/);
+	await refused(builds.merge(project, one.id, head, true), /./);
+	put(one.worktree, { "a.txt": "piece\nmain\n" });
+	const done = await builds.changesDone(project, one.id, "Kept both");
+	assert.ok(done.ok && done.committed, JSON.stringify(done));
+	assert.match(done.message, /up to date with main\./);
+	assert.deepEqual([await fx.parents(done.commit!), await raw(project, "log", "-1", "--format=%s", done.commit!)], [`${head} ${from}`, "Bring up to date with main"]);
+	const review = await builds.review(project, one.id);
+	assert.ok(review.ok, JSON.stringify(review));
+	assert.deepEqual(review.review.commits.map((c) => [c.sha, c.kind, c.conflict, c.files.map((f) => f.path)]), [[done.commit, "update", true, ["a.txt"]]]);
+	const pre = await builds.mergePreflight(project, one.id, done.commit!, true);
+	assert.ok(pre.ok && pre.preflight.commits === 1 && pre.preflight.kind === "ff", JSON.stringify(pre));
+	const merged = await mergedOk(builds.merge(project, one.id, done.commit!, true));
+	assert.equal(merged.commit, done.commit);
+	assert.deepEqual(await fx.bring(), { how: "current", head: done.commit });
+	assert.deepEqual([await fx.file("a.txt"), await fx.file("main.txt"), await fx.file("1.txt"), await fx.file(".claude/settings.json"), await raw(project, "rev-parse", "main")], ["piece\nmain", "m", "x", "{\"by\":\"main\"}", from]);
+	assert.deepEqual([fx.record(one).status, fx.orderOf(one).state, existsSync(one.worktree), await fx.branches()], ["merged", "done", false, []]);
+});
+
+test("a discarded fix leaves the piece merged as it was; a conflict no piece touched goes to the one merged last; a feature or a main that isn't there is said", async (t) => {
+	const fx = await withMain(t);
+	const { builds, project, store, raw, git } = fx;
+	const one = await fx.land(1, { "a.txt": "piece\n" });
+	const two = await fx.land(2);
+	await fx.advance({ "a.txt": "main\n" });
+	const head = fx.now().head;
+	const none = new Proxy(git, { get: (real, name) => { const value = Reflect.get(real, name, real); return name === "otherBuilds" ? async () => [] : typeof value === "function" ? value.bind(real) : value; } });
+	assert.deepEqual(await fx.bring(true, new Builds({ store, git: none, env: fx.env, root: fx.root, temps: [] })), { how: "conflict", build: two.id });
+	assert.ok((await builds.discard(project, two.id)).ok);
+	assert.deepEqual([fx.record(two).status, existsSync(two.worktree), await fx.branches(), await fx.tip()], ["merged", false, [], head]);
+	assert.match(store.snapshot(project).groups![0]!.hold!.reason, /^You discarded the fix/);
+	assert.deepEqual(await fx.bring(), { how: "conflict", build: one.id });
+	assert.ok((await builds.discard(project, one.id)).ok);
+
+	await raw(project, "branch", "-m", "main", "trunk");
+	assert.deepEqual(await fx.bring(), { how: "failed", reason: "There's no branch main any more" });
+	await raw(project, "branch", "-m", "trunk", "main");
+	await raw(fx.folder, "commit", "-q", "--allow-empty", "-m", "someone's");
+	assert.deepEqual(await fx.bring(), { how: "folder", folder: { reason: FOREIGN(head), branch: true } });
+	await raw(fx.folder, "reset", "-q", "--hard", head);
+	store.cancelGroup(project, fx.id);
+	assert.deepEqual(await fx.bring(), { how: "stopped" });
+});
+
+test("opening a piece again ends with its order or with Lokkit during the setup command, and a setup command that changes files stops it: nothing is left", async (t) => {
+	const fx = await withMain(t);
+	const { builds, project, store, id } = fx;
+	const one = await fx.land(1, { "a.txt": "piece\n" });
+	await fx.advance({ "a.txt": "main\n" });
+	const nothing = async () => assert.deepEqual([fx.record(one), existsSync(one.worktree), await fx.branches(), fx.now().pending], [was, false, [], undefined]);
+	const was = fx.record(one);
+	store.setSetupCommand(project, "touch started; sleep 30");
+	const during = async (on: Builds, signal: AbortSignal, end: () => unknown) => {
+		const brought = on.bringIn(project, id, true, signal);
+		for (const until = Date.now() + 5000; Date.now() < until && !existsSync(join(one.worktree, "started"));) await new Promise((r) => setTimeout(r, 10));
+		await end();
+		return brought;
+	};
+	const stop = new AbortController();
+	assert.deepEqual(await during(builds, stop.signal, () => stop.abort()), { how: "stopped" });
+	await nothing();
+	const quits = new Builds({ store, git: fx.git, env: fx.env, root: fx.root, temps: [] });
+	assert.deepEqual(await during(quits, never(), () => quits.closeTests()), { how: "quit" });
+	await nothing();
+	store.setSetupCommand(project, "echo x >> 1.txt; echo y > a.txt");
+	assert.deepEqual(await fx.bring(), { how: "failed", reason: "The setup command changed files in the Build: a.txt, 1.txt" });
+	await nothing();
+	store.setSetupCommand(project, "exit 3");
+	assert.deepEqual(await fx.bring(), { how: "conflict", build: one.id });
+	assert.equal(fx.record(one).setup!.exit, 3, "one that fails is shown in Review, as at a start");
+});
+
+test("a quit at each step of bringing main in: what was committed is recorded, the rest is undone and begun again, and main comes in once", async (t) => {
+	await Promise.all((["startUpdate", "commitAll", "decisionClashes"] as const).flatMap((at) => (["before", "after"] as const).map(async (when) => {
+		const fx = await withMain(t);
+		await fx.land(1);
+		const from = await fx.advance({ "main.txt": "m\n" });
+		const head = fx.now().head;
+		const { on, died } = fx.dying(at, when);
+		void fx.bring(true, on);
+		await died;
+		assert.equal(fx.now().pending, from, `${at} ${when}: saved before git runs`);
+		assert.equal(await fx.builds.folder(fx.project, "trip-planner"), undefined, `${at} ${when}: Lokkit's own commit isn't foreign`);
+		const again = await fx.bring();
+		assert.ok(again.how === "current" && again.putAside === undefined, `${at} ${when}: ${JSON.stringify(again)}`);
+		assert.deepEqual([await fx.stands(), await fx.parents(again.head)], [[again.head, "", "", again.head, undefined], `${head} ${from}`]);
+		assert.equal(await fx.raw(fx.project, "rev-list", "--count", "--merges", "trip-planner"), "1");
+	})));
+});
+
+test("a quit at each step of opening a piece again leaves it merged until it is saved; begun again, it is open once with nothing left over", async (t) => {
+	await Promise.all(([["addWorktree", 1], ["startUpdate", 2], ["decisionClashes", 2], ["otherBuilds", 2]] as const).flatMap(([at, nth]) => (["before", "after"] as const).map(async (when) => {
+		const fx = await withMain(t);
+		const one = await fx.land(1, { "a.txt": "piece\n" });
+		await fx.advance({ "a.txt": "main\n" });
+		const was = fx.record(one);
+		const { on, died } = fx.dying(at, when, nth);
+		void fx.bring(true, on);
+		await died;
+		assert.deepEqual([fx.record(one), fx.now().pending], [was, undefined], `${at} ${when}`);
+		assert.deepEqual(await fx.bring(), { how: "conflict", build: one.id }, `${at} ${when}`);
+		assert.deepEqual([fx.record(one).pendingUpdate!.files, await fx.branches(), await fx.stands()], [["a.txt"], [one.branch], [fx.now().head, "", "", fx.now().head, undefined]]);
+		assert.equal(await fx.raw(one.worktree, "rev-parse", "MERGE_HEAD"), fx.record(one).pendingUpdate!.from);
+	})));
+});

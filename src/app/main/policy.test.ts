@@ -925,6 +925,7 @@ test("invariants 1 and 10: confirmations put Cancel first in line, and show agen
 	assert.deepEqual([buttons, defaultId, cancelId], [["Re-link", "Cancel"], 1, 1]);
 	assert.match(discardConfirmation("T", 0).detail, /^Lokkit deletes its 0 commits, .* This can't be undone\.$/);
 	assert.match(discardConfirmation("T", 1).detail, /^Lokkit deletes its 1 commit, /);
+	assert.match(discardConfirmation("T", 0, "trip-planner").detail, /What was merged into trip-planner before stays there\./, "a merged Build that is open again");
 	assert.match(setupConfirmation("make setup").detail, /^make setup\n\nLokkit runs it in every new Build worktree, outside any sandbox/);
 	assert.equal(setupConfirmation("").confirm, "Remove");
 	assert.equal(setupConfirmation("").detail, "New Build worktrees will start without one.");

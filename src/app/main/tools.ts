@@ -11,7 +11,7 @@ import { SPLIT_IS_NEW, type AskInput, type EndInput, type SeveralInput } from ".
 import { BUILD_STATE_WORDS, buildState } from "../renderer/labels.ts";
 import { connectionRequests, FEATURE_BRANCH, GROUP_ID, isAfter, MAX_FEATURE_TITLE, WORK_TURN, type AgentStatus, type Cli, type ConnectionRequest, type Mode, type SessionResult } from "./policy.ts";
 import { againSummary, offerSummary, parseProposal, proposalOptions, type ProposalContext } from "./proposals.ts";
-import { buildViews, conversationOf, isHeld, lastRecorded, MAX_CHANGE_NOTE, MAX_HOLD_OPTIONS, MAX_HOLD_QUESTION, MAX_HOLD_REASON, MAX_NEEDS_USER, MAX_OPTION_LABEL, MAX_OPTION_NOTE, MAX_PLAN_CHANGE_PROPOSAL, MAX_PIECE_LINE, MAX_PIECE_TITLE, MAX_PIECES, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, MIN_PIECES, openPieces, pieceFinished, pieceOf, planView, StoreError, titlesOf, type BuildRecord, type GroupRecord, type OrderRecord, type PieceRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker, type WorkEvent, workEvents } from "./store.ts";
+import { buildViews, conversationOf, isHeld, lastRecorded, MAX_CHANGE_NOTE, MAX_HOLD_OPTIONS, MAX_HOLD_QUESTION, MAX_HOLD_REASON, MAX_NEEDS_USER, MAX_OPTION_LABEL, MAX_OPTION_NOTE, MAX_PLAN_CHANGE_PROPOSAL, MAX_PIECE_LINE, MAX_PIECE_TITLE, MAX_PIECES, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, MIN_PIECES, openPieces, pieceFinished, pieceOf, planView, startOf, StoreError, titlesOf, type BuildRecord, type GroupRecord, type OrderRecord, type PieceRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker, type WorkEvent, workEvents, workSince } from "./store.ts";
 
 export interface ToolSession {
 	/** The Lokkit session id, which is also its thread id. */
@@ -323,7 +323,7 @@ export const handlers: Readonly<Record<string, Handler>> = {
 			changeRequest: build.pendingChange?.note ?? null,
 			...(build.pendingChange?.by ? { changeRequestFrom: "the conversation that checks this Build, not the user" } : {}),
 			...(update ? { update: {
-				branch: build.baseBranch, files: update.files, otherBuilds: titlesOf(store.snapshot(session.project), update.with),
+				branch: update.branch ?? build.baseBranch, files: update.files, otherBuilds: titlesOf(store.snapshot(session.project), update.with),
 				...(update.numbers ? { decisionNumbers: update.numbers, renumber: "Both sides used these decision numbers. Give this Build's own record, the one listed in files, a free number, in its name, its id and every mention of it." } : {}),
 			} } : {}),
 			planChange: build.planChange ? { reason: build.planChange.reason, at: build.planChange.at, delivered: build.planChange.deliveredAt !== undefined, ...(build.planChange.revision ? { revision: build.planChange.revision } : {}) } : null,
@@ -409,19 +409,22 @@ export const handlers: Readonly<Record<string, Handler>> = {
 			const order = listed.findLast((o) => o.plan === plan || (o.plan === undefined && o.planner === savedBy));
 			// What a merge check reads, from the store with no git: the base, the last recorded commit, the
 			// worktree, and the tasks committed "unverified" (a later commit doesn't clear one).
-			const marked = [...build.ticks.filter((t) => t.unverified).map((t) => tasks.find((task) => task.id === t.task)?.title ?? t.task),
-				...build.followUps.filter((f) => f.unverified).map((f) => `Requested changes: ${f.summary}`)];
+			const work = workSince(build);
+			const from = startOf(build);
+			const marked = [...work.ticks.filter((t) => t.unverified).map((t) => tasks.find((task) => task.id === t.task)?.title ?? t.task),
+				...work.followUps.filter((f) => f.unverified).map((f) => `Requested changes: ${f.summary}`)];
 			return ok({
 				plan: { id: plan, title: title(plan) }, thread: build.thread, agent: build.cli,
 				state: BUILD_STATE_WORDS[buildState(view, running.has(build.thread))], done: view.done, total: view.total,
 				tasks: tasks.map((task) => ({ title: task.title, done: task.done })),
 				current: build.status === "active" && next ? { title: next.title } : null,
 				needsYou: build.needsUser?.reason ?? null, planChange: build.planChange?.reason ?? null, changeRequest: build.pendingChange?.note ?? null,
-				order: order ? orderView(order) : null, base: build.baseSha,
+				order: order ? orderView(order) : null, base: from,
+				...(from !== build.baseSha ? { openedAgain: `This Build was merged into ${build.baseBranch}, and is open again to fix something. What it changed since then starts at from.` } : {}),
 				// ADR-0048: from the last commit merged in, so the diff has the Build's own work and nothing of the others'.
-				from: build.followUps.findLast((f) => f.update)?.update!.from ?? build.baseSha, head: lastRecorded(build), worktree: build.worktree, unverified: marked,
+				from: work.followUps.findLast((f) => f.update && f.update.branch === undefined)?.update!.from ?? from, head: lastRecorded(build), worktree: build.worktree, unverified: marked,
 				...(order?.group !== undefined ? pieceDetail(state, order) : {}),
-				conflicts: build.followUps.flatMap(({ commit, update }) => update?.files.length ? [{ commit, files: update.files, otherBuilds: titlesOf(state, update.with) }] : []),
+				conflicts: work.followUps.flatMap(({ commit, update }) => update?.files.length ? [{ commit, ...(update.branch !== undefined ? { branch: update.branch } : {}), files: update.files, otherBuilds: titlesOf(state, update.with) }] : []),
 			}, WORK_TEXT);
 		}
 		const open = views.filter((b) => b.status === "active" && own(b.plan)).reverse();

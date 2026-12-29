@@ -23,6 +23,8 @@
 // The pieces of a large feature start from that feature's own branch and merge into it, in a folder of the feature's own
 // beside the Builds' (ADR-0050). #target says which: the project folder isn't touched then. Everything Lokkit does in a
 // feature's folder is in one queue, and #ready comes first: files Lokkit didn't write are put aside, never deleted.
+// bringIn takes the branch the feature goes into into the feature's own. A conflict is never fixed in that folder: the merged
+// piece that wrote the code is open again in its own (#reopen), and its fix comes in as any piece does.
 //
 // A Build's agent can propose a change to its plan (M4b; ADR-0018); while one waits, the done signals
 // are refused. A planner saves the revision. Only the main process switches the Build to it, after
@@ -39,7 +41,7 @@ import { GitError, type BuildTree, type Git, type Where } from "./git.ts";
 import { BUILD_ID, buildCap, checkWorktree, childEnv, FEATURE_BRANCH, pickBin, type Cli, type ModelOption, type StoreResult } from "./policy.ts";
 import type { NotifyKind } from "./notify.ts";
 import type { PlanTask } from "./plans.ts";
-import { featureFor, featureOf, featureOn, lastRecorded, MAX_ORDER_REASON, MAX_SUMMARY, MAX_UPDATE_FILES, PLAN_CHANGE_WAITING, projectKey, type BuildRecord, type Feature, type FeatureGroup, type Store, type ThreadRecord, type Tracker } from "./store.ts";
+import { featureFor, featureOf, featureOn, lastRecorded, startOf, MAX_ORDER_REASON, MAX_SUMMARY, MAX_UPDATE_FILES, PLAN_CHANGE_WAITING, projectKey, type BuildRecord, type Feature, type FeatureGroup, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
 export const SETUP_TIMEOUT_MS = 10 * 60_000;
 /** How long a project's test command may run before a merge ordered ahead: the stop reason names it. */
@@ -114,6 +116,13 @@ export type TestRun = { how: "passed" | "stopped" | "quit" } | { how: "failed"; 
  * the order ended, or the Build was merged, discarded or sent back. `quit`: Lokkit quits.
  */
 export type UpdateResult = { how: "current"; head: string } | { how: "conflict" | "stopped" | "quit" } | { how: "failed"; reason: string };
+
+/**
+ * What bringIn came to. `current`: the feature's branch at `head` holds its base branch's last commit. `apart`: they don't
+ * merge by themselves, and nothing changed. `conflict`: the merged piece with this Build is open again to fix it. The rest
+ * as an update's, or the feature's folder isn't ready. `putAside`: as a merge's.
+ */
+export type BroughtIn = ({ how: "current"; head: string } | { how: "apart" | "stopped" | "quit" } | { how: "conflict"; build: string } | { how: "failed"; reason: string } | { how: "folder"; folder: FolderTrouble }) & { putAside?: string[] };
 
 export const ALL_DONE = "Every task is committed. Tell the user the Build is ready for review in Lokkit.";
 const CARRIES_ON = "Lokkit carries on from here, and the conversation that ordered the merge checks it: end your turn.";
@@ -443,6 +452,8 @@ export class Builds {
 		const tip = await git.branchTip(project, branch);
 		if (tip === head) return undefined;
 		if (tip === null) return `The branch ${branch} is gone. Lokkit goes on once it is back at ${head.slice(0, 7)}.`;
+		// The base branch's commits are in, and that is about to be recorded, here or after a quit.
+		if (group!.feature.pending !== undefined && typeof at !== "string" && (await this.#broughtIn(project, at, group!)) !== undefined) return undefined;
 		const merging = store.snapshot(project).builds.filter((b) => b.status === "active" && b.baseBranch === branch && store.tracker(project, b.id).next === undefined);
 		if (merging.some((b) => lastRecorded(b) === tip)) return undefined;
 		if (merging.length && typeof at !== "string" && await git.contains(project, tip, head)) {
@@ -468,9 +479,168 @@ export class Builds {
 			await git.remakeWorktree(project, { worktree, gitDir, branch });
 			target = await this.#target(project, branch);
 		}
+		if (await this.#settle(project, target)) target = await this.#target(project, branch);
 		const moved = await this.#moved(project, target);
 		if (moved !== undefined) return { trouble: { reason: moved, branch: true } };
 		return { target, putAside: await git.putAside({ worktree, gitDir }, `Lokkit: changed in the folder of ${branch}`) };
+	}
+
+	/** Lokkit's one commit that brought `pending` into the feature, when its branch is there but the record isn't yet. */
+	async #broughtIn(project: string, tree: BuildTree, { id, feature: { branch, head, pending } }: FeatureGroup): Promise<string | undefined> {
+		const { git } = this.#o;
+		const tip = await git.branchTip(project, branch);
+		if (tip === null || tip === head || !await git.contains(project, tip, head)) return undefined;
+		const [made, ...more] = await git.commits(tree, head);
+		return !more.length && made?.sha === tip && made.trailers["Lokkit-Group"] === id && made.trailers["Lokkit-Update"] === pending ? tip : undefined;
+	}
+
+	/**
+	 * After a quit while the base branch was coming in: the commit is recorded if it was made; else the merge is undone, and
+	 * the next bringIn begins it again. Whatever isn't that merge's is left for #ready to put aside. True when it wrote.
+	 */
+	async #settle(project: string, { at, group }: Target): Promise<boolean> {
+		const { git, store } = this.#o;
+		if (group?.feature.pending === undefined || typeof at === "string" || await git.branch(at) !== group.feature.branch) return false;
+		const commit = await this.#broughtIn(project, at, group);
+		if (commit === undefined) {
+			if (await git.branchTip(project, group.feature.branch) !== group.feature.head) return false;
+			if (await git.mergeHead(at) === group.feature.pending) await git.undoUpdate(at);
+		}
+		store.endBringIn(project, group.id, commit);
+		return true;
+	}
+
+	/**
+	 * Brings the branch a large feature goes into, main, into the feature's own (ADR-0050): a merge commit in the feature's
+	 * folder, in its queue. Main itself is only read. Before a piece's turn (`last` is false) only if that takes no fixing:
+	 * else nothing changes, and the piece goes on. Once every piece is in, a conflict opens the merged piece again that last
+	 * changed those files.
+	 */
+	async bringIn(project: string, id: string, last: boolean, signal: AbortSignal): Promise<BroughtIn> {
+		const putAside: string[] = [];
+		const ended = (): { how: "stopped" | "quit" } | undefined => this.#closing ? { how: "quit" } : signal.aborted ? { how: "stopped" } : undefined;
+		const failed = (error: unknown) => ({ how: "failed" as const, reason: line(refusal(error).error, MAX_ORDER_REASON) });
+		const found = await this.#serial(project, id, () => this.#bringIn(project, id, last, ended, putAside)).catch(failed);
+		// Out of the feature's queue: a Build's own comes first, as in a merge.
+		const result = "from" in found ? await this.#reopen(project, found.build, found.from, signal).catch(failed) : found;
+		return putAside.length ? { ...result, putAside } : result;
+	}
+
+	async #bringIn(project: string, id: string, last: boolean, ended: () => { how: "stopped" | "quit" } | undefined, putAside: string[]): Promise<BroughtIn | { build: string; from: string }> {
+		const { store, git } = this.#o;
+		const over = ended();
+		if (over) return over;
+		const branch = store.snapshot(project).groups?.find((g) => g.id === id && g.state === "open")?.feature?.branch;
+		if (branch === undefined) return { how: "stopped" };
+		const ready = await this.#ready(project, branch);
+		if ("trouble" in ready) return { how: "folder", folder: ready.trouble };
+		putAside.push(...ready.putAside);
+		const group = ready.target.group!;
+		const { feature: { worktree, gitDir, head }, baseBranch } = group;
+		const from = await git.branchTip(project, baseBranch);
+		if (!from) throw new Error(`There's no branch ${baseBranch} any more`);
+		if (await git.contains(project, head, from)) return { how: "current", head };
+		const tree = { worktree, gitDir, branch };
+		if (!last) {
+			const clashes = async (base: string, other: string) => (await git.duplicateDecisions(tree, base, other, DECISIONS)).join();
+			if ((await git.mergeCheck(tree, head, from)).kind === "conflict" || await clashes(head, from) !== await clashes(from, from)) return { how: "apart" };
+		}
+		store.startBringIn(project, id, from);
+		try {
+			const started = await git.startUpdate(tree, from);
+			if (started.kind === "refused") throw new Error(`git couldn't bring ${baseBranch} into the feature: ${started.reason}`);
+			const conflicted = started.kind === "conflict" ? started.files : [];
+			const { files } = await this.#byHand(tree, from, conflicted);
+			const now = ended();
+			if (now || files.length) {
+				await git.undoUpdate(tree);
+				store.endBringIn(project, id);
+				if (now) return now;
+				if (!last) return { how: "apart" };
+				if (files.length > MAX_UPDATE_FILES) throw new Error(`${files.length} files conflict with ${baseBranch}, more than Lokkit hands to a Build`);
+				return { build: await this.#lastToTouch(project, group, tree, from, files), from };
+			}
+			if (conflicted.length) await rebuildOnly(worktree);
+			await this.#docs(tree);
+			const { commit } = await git.commitAll(tree, message(`Bring up to date with ${baseBranch}`, "Bring up to date", undefined, [["Lokkit-Group", id], ["Lokkit-Update", from]]));
+			store.endBringIn(project, id, commit);
+			return { how: "current", head: commit };
+		} catch (error) {
+			// Once it's committed, #settle records it. Whatever can't be undone now is, the next time.
+			const now = store.snapshot(project).groups?.find((g) => g.id === id)?.feature;
+			if (now?.pending === from && await git.head(tree).catch(() => null) === head) {
+				await git.undoUpdate(tree).then(() => store.endBringIn(project, id)).catch(() => {});
+			}
+			throw error;
+		}
+	}
+
+	/** The merged piece whose commits, of those only the feature has, last touched these files; else the one merged last. */
+	async #lastToTouch(project: string, group: FeatureGroup, tree: BuildTree, from: string, files: readonly string[]): Promise<string> {
+		const { orders, builds } = this.#o.store.snapshot(project);
+		const ids = group.pieces.filter((p) => !p.dropped).map((p) => orders?.find((o) => o.id === p.order)?.buildId);
+		const merged = builds.filter((b) => b.status === "merged" && ids.includes(b.id)).sort((a, b) => a.mergedAt! < b.mergedAt! ? 1 : -1).map((b) => b.id);
+		const touched = await this.#o.git.otherBuilds(tree, group.feature.head, files, from);
+		const build = touched.find((id) => merged.includes(id)) ?? merged[0];
+		if (build === undefined) throw new Error(`${files[0]} conflicts with ${group.baseBranch}, and no piece is left to fix it`);
+		return build;
+	}
+
+	/**
+	 * Opens a merged piece's Build again to fix what conflicts with `from`, the base branch's commit (ADR-0050): its folder and
+	 * its branch again at the feature's head, the setup command, the merge that conflicts, and only then the record. So a quit
+	 * before that leaves the Build merged, and what it left at the Build's own path is removed here. Its agent starts later,
+	 * as for any conflict.
+	 */
+	#reopen(project: string, buildId: string, from: string, signal: AbortSignal): Promise<BroughtIn> {
+		return this.#serial(project, buildId, async (): Promise<BroughtIn> => {
+			const { store, git, env } = this.#o;
+			const { build } = store.tracker(project, buildId);
+			const group = featureOn(store.snapshot(project), build.baseBranch);
+			if (build.status !== "merged" || group?.state !== "open") return { how: "stopped" };
+			if (build.worktree !== await this.#expected(project, buildId)) throw new Error(`Lokkit won't work in ${build.worktree}: it isn't this Build's folder under Lokkit's worktrees.`);
+			const { head } = group.feature;
+			const stop = new AbortController();
+			let kept = false;
+			await this.#removeLeft(project, build);
+			try {
+				const tree = { ...await git.addWorktree(project, build.worktree, build.branch, head), branch: build.branch };
+				await this.#tree(project, { ...build, gitDir: tree.gitDir });
+				const command = store.snapshot(project).setupCommand;
+				let setup: SetupResult | undefined;
+				if (command !== undefined && !this.#closing) {
+					const run = runSetup(command, project, tree.worktree, env, this.#o.setupTimeoutMs ?? SETUP_TIMEOUT_MS, { signal: AbortSignal.any([signal, stop.signal]) });
+					this.#register(project, buildId, stop, run);
+					setup = await run;
+				}
+				if (this.#closing) return { how: "quit" };
+				if (signal.aborted || stop.signal.aborted) return { how: "stopped" };
+				const changed = await this.#uncommitted(tree);
+				if (changed.length) throw new Error(`The setup command changed files in the Build: ${changed.join(", ")}`);
+				const started = await git.startUpdate(tree, from);
+				if (started.kind === "refused") throw new Error(`git couldn't bring ${group.baseBranch} into the Build: ${started.reason}`);
+				const { files, numbers, theirs } = await this.#byHand(tree, from, started.kind === "conflict" ? started.files : []);
+				const others = (await git.otherBuilds(tree, from, theirs)).filter((id) => BUILD_ID.test(id) && id !== buildId);
+				store.reopenBuild(project, buildId, { head, gitDir: tree.gitDir, ...(setup ? { setup } : {}), update: { from, files, numbers, with: others, branch: group.baseBranch } });
+				kept = true;
+				return { how: "conflict", build: buildId };
+			} finally {
+				if (!kept) await this.#removeMade(project, build.worktree, build.branch);
+			}
+		});
+	}
+
+	/** What a merged Build left at its own path, or a quit left there: nothing in it is unmerged work. */
+	async #removeLeft(project: string, build: BuildRecord): Promise<void> {
+		if (await exists(build.worktree)) await this.#tree(project, build);
+		await this.#removeMade(project, build.worktree, build.branch);
+	}
+
+	/** What a merge of `from`, begun in `tree`, leaves to fix by hand. The decisions index is Lokkit's to rebuild, never an agent's to resolve (ADR-0009). `theirs`: what the other side changed there. */
+	async #byHand(tree: BuildTree, from: string, conflicted: readonly string[]): Promise<{ files: string[]; numbers: string[]; theirs: string[] }> {
+		const clashes = await this.#o.git.decisionClashes(tree, from, DECISIONS);
+		const byHand = conflicted.filter((file) => file !== GENERATED_INDEX);
+		return { files: [...new Set([...byHand, ...clashes.files])], numbers: clashes.numbers, theirs: [...byHand, ...clashes.theirs] };
 	}
 
 	/** The feature's folder one of its planners runs in, or undefined for any other planner. A folder that is gone is made again: the first merge there may still be far off. */
@@ -566,7 +736,7 @@ export class Builds {
 				const head = await git.head(tree);
 				let room = this.#o.reviewDiffCap ?? REVIEW_DIFF_CAP;
 				const updates = new Map(tracker.build.followUps.flatMap(({ commit, update }) => update ? [[commit, update.files.length > 0] as const] : []));
-				const commits = (await git.commits(tree, build.baseSha, new Set([...updates.keys()].filter((sha) => updates.get(sha))))).map((commit): ReviewCommit => {
+				const commits = (await git.commits(tree, startOf(build), new Set([...updates.keys()].filter((sha) => updates.get(sha))))).map((commit): ReviewCommit => {
 					const fits = Buffer.byteLength(commit.diff) <= room;
 					if (fits) room -= Buffer.byteLength(commit.diff);
 					return {
@@ -614,7 +784,7 @@ export class Builds {
 			try {
 				const { tracker, tree, state } = await this.#mergeable(project, buildId, reviewedHead, forward);
 				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}), ...(state.uncommitted ? { uncommitted: true as const } : {}), ...(state.moved ? { moved: true as const } : {}), ...(forward && state.folder ? { folder: state.folder } : {}) };
-				const commits = (await this.#o.git.commits(tree, tracker.build.baseSha)).length;
+				const commits = (await this.#o.git.commits(tree, startOf(tracker.build))).length;
 				return {
 					ok: true,
 					preflight: { title: tracker.plan.title, baseBranch: tracker.build.baseBranch, commits, kind: state.kind, head: reviewedHead, regenerate: state.regenerate, duplicateAdrs: state.duplicateAdrs },
@@ -833,11 +1003,8 @@ export class Builds {
 		try {
 			const started = await git.startUpdate(tree, from);
 			if (started.kind === "refused") throw new Error(`git couldn't bring the Build up to date: ${started.reason}`);
-			const clashes = await git.decisionClashes(tree, from, DECISIONS);
 			const conflicted = started.kind === "conflict" ? started.files : [];
-			// The index is Lokkit's to rebuild, never the agent's to resolve (ADR-0009).
-			const byHand = conflicted.filter((file) => file !== GENERATED_INDEX);
-			const files = [...new Set([...byHand, ...clashes.files])];
+			const { files, numbers, theirs } = await this.#byHand(tree, from, conflicted);
 			const over = ended();
 			if (over) {
 				await this.#takeBack(project, buildId, tree);
@@ -845,8 +1012,8 @@ export class Builds {
 			}
 			if (files.length > MAX_UPDATE_FILES) throw new Error(`${files.length} files conflict with ${build.baseBranch}, more than Lokkit hands to a Build`);
 			if (files.length) {
-				const others = (await git.otherBuilds(tree, from, [...byHand, ...clashes.theirs])).filter((id) => BUILD_ID.test(id) && id !== buildId);
-				store.setUpdateConflict(project, buildId, { files, numbers: clashes.numbers, with: others });
+				const others = (await git.otherBuilds(tree, from, theirs)).filter((id) => BUILD_ID.test(id) && id !== buildId);
+				store.setUpdateConflict(project, buildId, { files, numbers, with: others });
 				return { how: "conflict" };
 			}
 			if (conflicted.length) await rebuildOnly(tree.worktree);
@@ -884,7 +1051,7 @@ export class Builds {
 	/** Commits the merge in progress with both parents, and records it. */
 	async #commitUpdate(project: string, build: BuildRecord, tree: BuildTree & { branch: string }, summary?: string): Promise<{ commit: string; left: string[] }> {
 		const { store, git } = this.#o;
-		const subject = `Bring up to date with ${build.baseBranch}`;
+		const subject = `Bring up to date with ${build.pendingUpdate?.branch ?? build.baseBranch}`;
 		const unverified = isUnverified(summary);
 		const setupDue = store.snapshot(project).setupCommand !== undefined && (await this.#uncommitted(tree)).length > 0;
 		const made = await git.commitAll(tree, message(subject, "Bring up to date", summary, [["Lokkit-Build", build.id], ...unverifiedTrailer(unverified), ["Lokkit-Update", String(build.followUps.length + 1)]]));
@@ -1056,7 +1223,7 @@ export class Builds {
 		const { commit, left } = await this.#commitUpdate(project, build, tree, summary);
 		store.clearNeedsUser(project, build.id);
 		if (store.tracker(project, build.id).ready) this.#event(project, build.id, "ready");
-		return { ok: true, committed: true, commit, left, message: `Committed. This Build is up to date with ${build.baseBranch}. ${CARRIES_ON}` };
+		return { ok: true, committed: true, commit, left, message: `Committed. This Build is up to date with ${build.pendingUpdate!.branch ?? build.baseBranch}. ${CARRIES_ON}` };
 	}
 
 	/** The agent stopped and waits for the user, with its reason in one line. */

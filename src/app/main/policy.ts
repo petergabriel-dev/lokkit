@@ -1111,10 +1111,11 @@ export function mergeConfirmation(pre: MergePreflight): Confirmation {
 	};
 }
 
-export function discardConfirmation(title: string, commits: number): Confirmation {
+/** `merged`: the feature's branch that already holds this Build, which is open again to fix something (ADR-0050). */
+export function discardConfirmation(title: string, commits: number, merged?: string | undefined): Confirmation {
 	return {
 		message: `Discard the Build of “${shown(title)}”?`,
-		detail: `Lokkit deletes its ${count(commits, "commit")}, its worktree with anything uncommitted in it, and its branch. The plan becomes a draft again. This can't be undone.`,
+		detail: `Lokkit deletes its ${count(commits, "commit")}, its worktree with anything uncommitted in it, and its branch. ${merged === undefined ? "The plan becomes a draft again." : `What was merged into ${merged} before stays there.`} This can't be undone.`,
 		confirm: "Discard Build",
 	};
 }

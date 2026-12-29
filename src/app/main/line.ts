@@ -1,18 +1,16 @@
 // The line (ADR-0048): Builds that merge on an order given ahead merge one at a time in each project, so each one is
 // brought up to date with what merged before it, then checked and tested. This module only chooses, from the saved state
 // and the running sessions; orders.ts keeps who holds the line and asks for the work, and actions.ts does it.
-import { goesOn } from "./groups.ts";
-import { buildViews, pieceOf, type BuildRecord, type OrderRecord, type ProjectState } from "./store.ts";
+import { goesOn, isWhole } from "./groups.ts";
+import { buildViews, pieceOf, type BuildRecord, type FeatureGroup, type OrderRecord, type ProjectState } from "./store.ts";
 
-export interface Place {
-	order: OrderRecord;
-	build: BuildRecord;
-}
+/** One in the line, by the id of its order: a finished Build, or a whole large feature under its group's (ADR-0050). */
+export type Place = { id: string; order: OrderRecord; build: BuildRecord; group?: undefined } | { id: string; group: FeatureGroup; order?: undefined; build?: undefined };
 
 export interface LineContext {
 	/** Threads with a running agent. */
 	live: { has(thread: string): boolean };
-	/** Orders Lokkit is at work on: an update, a start of the Build's agent, the tests or the merge. */
+	/** Orders Lokkit is at work on, and whole features by their group's id: an update, a start of the Build's agent, the tests or the merge. */
 	busy: { has(order: string): boolean };
 	/** Conflicts and corrections (fixKey) whose agent was started since Lokkit opened. */
 	started: { has(key: string): boolean };
@@ -37,15 +35,17 @@ export function finishedBuild(state: ProjectState, order: OrderRecord): BuildRec
 	return view && view.total > 0 && view.done >= view.total ? build : undefined;
 }
 
+const latest = (...times: readonly (string | undefined)[]): string => times.map((at) => at ?? "").sort().at(-1)!;
+
 /**
  * The orders in the line, the one that holds it first. A finished Build stands in it while its conversation is open; one
  * with a conflict or a correction while its agent runs, or until that agent was started once. So a paused fix or a
  * closed conversation lets the next one go ahead. After the holder: what Lokkit is at work on, then a Build with an
  * update or a correction still open, then the one that finished first. A piece that can't go on has no place, and joins
- * again at the end (ADR-0049).
+ * again at the end (ADR-0049). A large feature stands in it as one Build does, from the moment its last piece is in (ADR-0050).
  */
 export function line(state: ProjectState, { live, busy, started, holder }: LineContext): Place[] {
-	const places: (Place & { rank: number })[] = [];
+	const places: { place: Place; rank: number; finished: string }[] = [];
 	for (const order of state.orders ?? []) {
 		// Its order has just ended, but Lokkit isn't done with the merge: nothing else moves until then.
 		const build = finishedBuild(state, order) ?? (order.id === holder && busy.has(order.id) ? state.builds.find((b) => b.id === order.buildId) : undefined);
@@ -53,12 +53,15 @@ export function line(state: ProjectState, { live, busy, started, holder }: LineC
 		const key = fixKey(build);
 		const stands = busy.has(order.id) || (key === undefined ? live.has(order.conversation) : live.has(build.thread) || (live.has(order.conversation) && !started.has(key)));
 		if (!stands) continue;
-		places.push({ order, build, rank: order.id === holder ? 0 : busy.has(order.id) ? 1 : key !== undefined || build.pendingUpdate ? 2 : 3 });
-	}
-	const finished = ({ order, build }: Place) => {
 		const last = build.ticks.at(-1)?.at ?? "";
-		if (order.group === undefined) return last;
-		return [last, build.followUps.findLast((f) => f.update === undefined)?.at ?? "", pieceOf(state, order)?.piece.hold?.answeredAt ?? ""].sort().at(-1)!;
-	};
-	return places.sort((a, b) => a.rank - b.rank || (finished(a) < finished(b) ? -1 : finished(a) > finished(b) ? 1 : 0)).map(({ order, build }) => ({ order, build }));
+		const finished = order.group === undefined ? last : latest(last, build.followUps.findLast((f) => f.update === undefined)?.at, pieceOf(state, order)?.piece.hold?.answeredAt);
+		places.push({ place: { id: order.id, order, build }, rank: order.id === holder ? 0 : busy.has(order.id) ? 1 : key !== undefined || build.pendingUpdate ? 2 : 3, finished });
+	}
+	for (const group of state.groups ?? []) {
+		const { id } = group;
+		if (group.feature === undefined || !(busy.has(id) || (isWhole(state, group) && live.has(group.conversation)))) continue;
+		const merged = state.builds.filter((b) => b.baseBranch === group.feature!.branch).map((b) => b.mergedAt);
+		places.push({ place: { id, group: group as FeatureGroup }, rank: id === holder ? 0 : busy.has(id) ? 1 : 3, finished: latest(...merged, group.hold?.answeredAt) });
+	}
+	return places.sort((a, b) => a.rank - b.rank || (a.finished < b.finished ? -1 : a.finished > b.finished ? 1 : 0)).map(({ place }) => place);
 }

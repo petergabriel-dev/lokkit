@@ -2344,6 +2344,12 @@ const reopenedAt = (build: Pick<BuildRecord, "followUps">): number => build.foll
 /** The commit a Build's own work starts at: where it was opened again, else where its branch started. */
 export const startOf = (build: BuildRecord): string => build.followUps[reopenedAt(build)]?.commit ?? build.baseSha;
 
+/** The Build's own work since then: all of it, unless it was merged and is open again, when what was merged before no longer counts. */
+export const workSince = (build: BuildRecord): Pick<BuildRecord, "ticks" | "followUps"> => {
+	const at = reopenedAt(build);
+	return { ticks: at < 0 ? build.ticks : [], followUps: build.followUps.slice(at + 1) };
+};
+
 /** Every task of the Build has its commit. A change or a marker may still be open. */
 const isRecorded = (plan: PlanRecord | undefined, build: BuildRecord) => plan !== undefined && build.ticks.length > 0 && build.ticks.length >= plan.taskCount;
 const isFinished = (plan: PlanRecord | undefined, build: BuildRecord) => isRecorded(plan, build) && !build.pendingChange && !build.pendingUpdate;

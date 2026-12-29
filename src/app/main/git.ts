@@ -386,13 +386,14 @@ export class Git {
 		};
 	}
 
-	/** The `Lokkit-Build` trailers of the commits `from` brings that touched these files, the newest first, each once. */
-	async otherBuilds(tree: BuildTree, from: string, files: readonly string[]): Promise<string[]> {
+	/** The `Lokkit-Build` trailers of the commits `from` brings that touched these files, the newest first, each once. Without `onto`, what it brings into the worktree. */
+	async otherBuilds(tree: BuildTree, from: string, files: readonly string[], onto = "HEAD"): Promise<string[]> {
 		checkSha(from);
+		if (onto !== "HEAD") checkSha(onto);
 		// The paths go over stdin, one a line, since hundreds could pass the system's limit on arguments.
 		const paths = files.filter((path) => !path.includes("\n"));
 		if (!paths.length) return [];
-		const out = await this.#run(tree, ["log", "-z", "--format=%(trailers:key=Lokkit-Build,valueonly,separator=%x1e)", "--stdin", `HEAD..${from}`], { stdin: `--\n${paths.map(literal).join("\n")}\n` });
+		const out = await this.#run(tree, ["log", "-z", "--format=%(trailers:key=Lokkit-Build,valueonly,separator=%x1e)", "--stdin", `${onto}..${from}`], { stdin: `--\n${paths.map(literal).join("\n")}\n` });
 		return [...new Set(out.stdout.split(/[\0\x1e]/).map((id) => id.trim()).filter(Boolean))];
 	}
 
