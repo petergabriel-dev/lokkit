@@ -137,6 +137,8 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	const hold: { ready?: Promise<void>; /** Called as an agent is asked to end, before it has. */ closing?: () => void } = {};
 	// Orders: each idle event, as "<owner> <id> <mode>".
 	const idles: string[] = [];
+	// Each time a conversation could take Lokkit's message with no turn's end, by project.
+	const frees: string[] = [];
 	// Each conversation's log, in a real store in the test's folder.
 	const store = new Store(join(dir, "store"));
 	// What each driver's history() returns, and the sessions it was asked for.
@@ -257,6 +259,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			},
 			approval: (owner, project) => approvals.push(`${owner} ${project}`),
 			idle: (owner, _project, id, mode) => idles.push(`${owner} ${id} ${mode}`),
+			free: (project) => frees.push(project),
 		},
 		log: store,
 		saveModels: (cli, models) => store.setModels(cli, models),
@@ -303,7 +306,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		assert.ok(found, `no launch of ${id}`);
 		return found;
 	};
-	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst, userLoggedFirst, opened, planner, plannerThrows, approvals, released, idles, hold };
+	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst, userLoggedFirst, opened, planner, plannerThrows, approvals, released, idles, frees, hold };
 }
 
 /** A Build of this project with an empty folder where Lokkit would have made its worktree. */
@@ -654,7 +657,7 @@ test("servers changed since the launch: a conversation with no message yet start
 
 test("servers changed since the launch: each message of Lokkit's own waits for the restart and goes once", async (t) => {
 	for (const cli of ["claude", "codex"] as const) {
-		const { sessions, launches, last, list, idles, events } = serverSetup(t);
+		const { sessions, launches, last, list, frees, events } = serverSetup(t);
 		const home = await sessions.start(1, PROJECT, { cli });
 		assert.ok(home.ok);
 		const { id } = home.session;
@@ -663,12 +666,12 @@ test("servers changed since the launch: each message of Lokkit's own waits for t
 		assert.deepEqual(await sessions.whatNow(1, id), { ok: true, asked: true });
 		assert.deepEqual([launches.length, last(id).input.form, last(id).sent], [2, "resume", [HOME_WHAT_NOW]], cli);
 
-		// An order's: not now, and its idle has the orders look again.
+		// An order's: not now, and the orders are looked at again once it is ready.
 		list.length = 0;
-		const before = idles.length;
+		const before = frees.length;
 		assert.equal(sessions.orderWake(id, "WAKE", "Your order is due.", "due"), false);
 		assert.equal(sessions.orderWake(id, "WAKE", "Your order is due.", "due"), false, "it is starting again: no second restart");
-		await until(() => idles.length > before, "no idle");
+		await until(() => frees.length > before, "not free");
 		assert.equal(sessions.orderWake(id, "WAKE", "Your order is due.", "due"), true);
 		assert.deepEqual([launches.length, last(id).input.form, last(id).sent], [3, "resume", ["WAKE"]], cli);
 		assert.equal(events.get(id)!.filter((e) => e.type === "user").length, 1, "neither shows as the user's");
@@ -4244,18 +4247,19 @@ test("told: a receipt that can't be saved sends nothing, says so once, and isn't
 	assert.deepEqual(said().slice(1), ["n", TOLD, TOLD]);
 });
 
-test("told: servers changed since the launch: nothing is recorded before the agent is ready again, its idle has the work looked at again, and a failed start is tried once for each order or work", async (t) => {
+test("told: servers changed since the launch: nothing is recorded before the agent is ready again, then the work is looked at again, and a failed start is tried once for each order or work", async (t) => {
 	t.mock.method(console, "error", () => {});
 	for (const cli of ["claude", "codex"] as const) {
 		let fail = false;
-		const { sessions, launches, last, list, idles, events } = serverSetup(t, { failStart: () => fail });
+		const { sessions, launches, last, list, frees, events } = serverSetup(t, { failStart: () => fail });
 		const home = await sessions.start(1, PROJECT, { cli, message: "one" });
 		assert.ok(home.ok);
 		const { id } = home.session;
 		list.push("weather");
+		frees.length = 0;
 		assert.equal(sessions.workWake(id, ["k"], never), false, cli);
 		assert.equal(sessions.workWake(id, ["k"], never), false, "it is starting again");
-		await until(() => idles.length === 1, "no idle");
+		await until(() => frees.length === 1, "not free");
 		assert.equal(sessions.workWake(id, ["k"], told), true);
 		assert.deepEqual(launches.map((l) => l.sent), [["one"], [WORK_CHANGED]], "never to the old process");
 		last(id).emit({ type: "status", status: "working" });
@@ -4266,10 +4270,10 @@ test("told: servers changed since the launch: nothing is recorded before the age
 		list.length = 0;
 		const failures = () => events.get(id)!.filter((e) => e.type === "notice" && e.text.startsWith("Lokkit couldn't tell")).length;
 		const tries = async (wake: () => boolean, more: number) => {
-			const [before, looked] = [failures(), idles.length];
+			const [before, looked] = [failures(), frees.length];
 			assert.equal(wake(), false);
 			await pause(more ? 0 : 50);
-			if (more) await until(() => idles.length > looked, "no second look");
+			if (more) await until(() => frees.length > looked, "no second look");
 			assert.equal(failures() - before, more);
 		};
 		await tries(() => sessions.workWake(id, ["k2"], never), 1);
@@ -4286,4 +4290,34 @@ test("told: servers changed since the launch: nothing is recorded before the age
 		assert.equal(sessions.workWake(id, ["k2"], told), true);
 		assert.deepEqual(last(id).sent, ["two", WORK_CHANGED]);
 	}
+});
+
+test("told: a conversation says it is free once it is opened with its history in, and when what was queued or a command sent nothing; never while busy, for a planner, or before its first message", async (t) => {
+	const { sessions, last, frees, history, store } = setup(t, {}, { skillsFolder: tmpdir() });
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	assert.deepEqual(frees, []);
+	sessions.send(1, id, "hi");
+	last(id).emit({ type: "status", status: "working" });
+	assert.equal((await sessions.sendParts(1, id, [{ type: "text", text: "held" }])).ok, true);
+	assert.deepEqual(frees, [], "busy");
+	ends(last(id));
+	assert.deepEqual(frees, [], "a turn's end is its idle");
+	// A message that couldn't go: nothing was sent, and nothing else would say so.
+	const refused = await sessions.sendParts(1, id, [{ type: "skill", id: "project:gone" } as unknown as MessagePart]);
+	assert.equal(refused.ok, false);
+	assert.deepEqual(frees, [PROJECT]);
+	assert.equal((await sessions.runCommand(1, id, "claude:nothing", {})).ok, false);
+	await sessions.close(1, id);
+	frees.length = 0;
+	// Opened again with no log: its history comes first, then Lokkit's message can.
+	const thread = savedThread({ cli: "claude", mode: "home", claudeSessionId: randomUUID() });
+	history.events = [{ type: "user", id: "earlier", text: "an earlier message" }];
+	assert.ok((await sessions.resume(1, PROJECT, thread)).ok);
+	assert.deepEqual(frees, [PROJECT]);
+	assert.equal(sessions.workWake(thread.id, ["k"], told), true);
+	assert.deepEqual(store.readConversation(PROJECT, thread.id).map((e) => (e as { text?: string }).text), ["an earlier message", TOLD]);
+	assert.ok((await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }))).ok);
+	assert.deepEqual(frees, [PROJECT]);
 });

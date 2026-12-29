@@ -52,7 +52,7 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 	const notices: { id: string; text: string; agent?: true }[] = [];
 	const failed: { id: string; command: string; output: string }[] = [];
 	const pushed: string[] = [];
-	const orders = new Orders({ store, sessions: { orderMessage: () => "not here", markOrder: () => {}, live: () => false, postNotice: (id, text) => void notices.push({ id, text }), liveSessions: () => [], orderWake: () => false }, push: (p) => void pushed.push(p) });
+	const orders = new Orders({ store, sessions: { orderMessage: () => "not here", markOrder: () => {}, live: () => false, postNotice: (id, text) => void notices.push({ id, text }), liveSessions: () => [], orderWake: () => false, workWake: () => false }, push: (p) => void pushed.push(p) });
 
 	// Every call that matters, in order.
 	const log: string[] = [];

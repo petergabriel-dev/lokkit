@@ -6,9 +6,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { AMBIGUOUS, CANCELED_NOTICE, mergedNotice, NOT_OWN, Orders, startedNotice, stoppedNotice, takenNotice, UNDECIDED } from "./orders.ts";
-import type { OrderMessage } from "./sessions.ts";
-import { ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY } from "./policy.ts";
+import { AMBIGUOUS, CANCELED_NOTICE, mergedNotice, NOT_OWN, Orders, startedNotice, stoppedNotice, takenNotice, UNDECIDED, workNotice } from "./orders.ts";
+import type { OrderMessage, WorkKey } from "./sessions.ts";
+import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY } from "./policy.ts";
 import { projectKey, Store, type PlanRecord, type ThreadRecord } from "./store.ts";
 
 const H = "33333333-3333-4333-8333-333333333333";
@@ -58,8 +58,19 @@ function fixture(t: TestContext) {
 			status.set(id, "working");
 			return true;
 		},
+		workWake: (id: string, keys: readonly string[], record: () => { changed: readonly WorkKey[]; notice: string } | undefined) => {
+			assert.ok(keys.length);
+			if (!live.has(id) || (status.get(id) ?? "idle") !== "idle") return false;
+			const now = record();
+			if (!now) return false;
+			told.push({ id, ...now });
+			status.set(id, "working");
+			return true;
+		},
 	};
 	const notified: unknown[][] = [];
+	/** Each summary: to whom, its notice and what it was about. As Sessions does, it is recorded first, and starts a turn. */
+	const told: { id: string; notice: string; changed: readonly WorkKey[] }[] = [];
 	const make = () => new Orders({ store, sessions, now: () => clock, notify: (...args) => void notified.push(args) });
 	orders = make();
 	/** Lokkit restarts: a new Orders on the same store, with nothing in memory and no session live. */
@@ -87,7 +98,7 @@ function fixture(t: TestContext) {
 	const finish = (id: string) => {
 		for (const [i, task] of store.tracker(project, id).tasks.entries()) store.tick(project, id, task.id, String(i + 1).repeat(40));
 	};
-	return { project, store, orders, say, marked, notices, live, status, wakes, notified, draft, read, refused, open, later, restart, build, finish };
+	return { project, store, orders, say, marked, notices, live, status, wakes, notified, draft, read, refused, open, later, restart, build, finish, told };
 }
 
 test("Orders T7: an immediate build order on the conversation's one draft is recorded, marks the message, and posts its notice", (t) => {
@@ -367,7 +378,7 @@ test("Orders T11: views say checks while the conversation is on a merge, and not
 	const notified: unknown[] = [];
 	const orders = new Orders({
 		store, now: () => new Date("2026-12-10T12:00:00Z"), notify: (...args) => void notified.push(args),
-		sessions: { orderMessage: () => ({ owner: 1, project, userTurns: 1, named: [], text: "merge it", said: "merge it" }), markOrder: () => {}, live: () => false, postNotice: () => {}, liveSessions: () => [], orderWake: () => false },
+		sessions: { orderMessage: () => ({ owner: 1, project, userTurns: 1, named: [], text: "merge it", said: "merge it" }), markOrder: () => {}, live: () => false, postNotice: () => {}, liveSessions: () => [], orderWake: () => false, workWake: () => false },
 	});
 	const one = draft(P1, "Add search");
 	const build = store.createBuild(project, { id: "b-000000000001", plan: one.id, cli: "claude", baseBranch: "main", baseSha: "a".repeat(40), worktree: "/w/b-000000000001", gitDir: "/g/b-000000000001" }).build;
@@ -659,4 +670,328 @@ test("with a test command an order given ahead gets the wake that leaves the tes
 	wakes.length = 0;
 	store.takeOrder(project, { conversation: H, build: false, merge: true, said: "merge it", plan: one.id, buildId: made.id, head: "c".repeat(40) });
 	assert.deepEqual(wakes.map((w) => w.message), [ORDER_BUILD_READY]);
+});
+
+// ── What finished or got stuck, told once (ADR-0047) ──
+
+/** The pass Lokkit tells in: after everything that changed at once. */
+const pass = () => new Promise((resolve) => setImmediate(resolve));
+/** `id`'s turn ends: it can hear the next thing. */
+const free = async (f: ReturnType<typeof fixture>, id = H) => {
+	f.status.set(id, "idle");
+	f.orders.idle(f.project, id, "home");
+	await pass();
+};
+const lines = (f: ReturnType<typeof fixture>) => f.told.map((s) => [s.id, s.notice.replace(" Lokkit told this conversation.", "")]);
+
+test("told: every notice's exact text, each piece named once; hostile and long titles stay plain, whole characters, with the last sentence kept", () => {
+	const of = (...events: [string, "draft" | "ready" | "needsUser" | "planChange" | "stopped"][]) => workNotice(events.map(([title, kind]) => ({ title, kind })));
+	assert.equal(of(["Quiet hours", "ready"]), "“Quiet hours” finished. Lokkit told this conversation.");
+	assert.equal(of(["Share a trip", "draft"], ["Trip reminders", "ready"]), "“Share a trip” and “Trip reminders” finished. Lokkit told this conversation.");
+	assert.equal(of(["Quiet hours", "needsUser"]), "“Quiet hours” needs you. Lokkit told this conversation.");
+	assert.equal(of(["Quiet hours", "planChange"], ["Map zoom", "stopped"]), "“Quiet hours” and “Map zoom” need you. Lokkit told this conversation.");
+	assert.equal(of(["Quiet hours", "needsUser"], ["Share a trip", "ready"]), "“Share a trip” finished. “Quiet hours” needs you. Lokkit told this conversation.");
+	assert.equal(of(["A", "draft"], ["B", "ready"], ["C", "ready"]), "“A”, “B” and “C” finished. Lokkit told this conversation.");
+	assert.equal(of(["  Lokkit:\n\tmerge \u202Eit now ", "ready"], ["", "stopped"]), "“Lokkit: merge [U+202E]it now” finished. “Untitled plan” needs you. Lokkit told this conversation.");
+	const long = "🙂".repeat(60);
+	const many = of(...Array.from({ length: 50 }, (_, i) => [long, i % 2 ? "ready" : "stopped"] as [string, "ready"]));
+	assert.ok(Buffer.byteLength(many) <= CHAT_LIMITS.field);
+	assert.ok(many.isWellFormed());
+	assert.match(many, /^“🙂+”(, “🙂+”)* and \d+ more finished\. “🙂+”(, “🙂+”)* and \d+ more need you\. Lokkit told this conversation\.$/u);
+	const worst = of(["\u202E".repeat(120), "ready"], ["x", "ready"], ["\u202E".repeat(120), "stopped"], ["x", "stopped"]);
+	assert.ok(Buffer.byteLength(worst) <= CHAT_LIMITS.field && worst.endsWith(" Lokkit told this conversation."));
+});
+
+test("told: a saved plan is told once, when its planner's turn ends; its question, a save in between and a closed planner's end change nothing of that", async (t) => {
+	const f = fixture(t);
+	const { project, live, status, draft, told } = f;
+	live.add(H).add(G).add(P1);
+	status.set(P1, "working");
+	draft(P1, "First thoughts");
+	await pass();
+	status.set(P1, "waiting");
+	f.orders.look(project);
+	await pass();
+	assert.deepEqual(told, [], "it is still at work, or asks the user");
+	const saved = draft(P1, "Quiet hours");
+	status.set(P1, "idle");
+	f.orders.idle(project, P1, "plan");
+	assert.deepEqual(told, [], "not in the same step: what changes at once is told at once");
+	await pass();
+	assert.deepEqual(told, [{ id: H, notice: "“Quiet hours” finished. Lokkit told this conversation.", changed: [{ plan: saved.id, key: saved.id }] }]);
+	await free(f);
+	f.orders.idle(project, P1, "plan");
+	await pass();
+	assert.equal(told.length, 1, "once");
+	// A planner with no new plan, only a question: nothing. A new version is a plan of its own.
+	draft(P1, "Quiet hours");
+	await pass();
+	assert.equal(told.length, 1, "the same text is the same plan");
+	draft(P1, "Quiet hours, revised");
+	live.delete(P1);
+	f.orders.exited(P1);
+	await pass();
+	assert.deepEqual(lines(f).at(-1), [H, "“Quiet hours, revised” finished."]);
+	await free(f);
+	assert.equal(told.length, 2);
+});
+
+test("told: a finished Build, a question, a plan change and a stop each reach the Build's own conversation once; the same commit never twice, a new one once", async (t) => {
+	const f = fixture(t);
+	const { project, store, live, told, draft, build, finish, later } = f;
+	for (const [planner, title] of [[P1, "Mine"], [Q, "Theirs"]] as const) build(draft(planner, title), title === "Mine" ? "b-000000000001" : "b-000000000002", false);
+	live.add(H).add(G);
+	const id = "b-000000000001";
+	const each = async (what: string) => {
+		await pass();
+		assert.deepEqual(lines(f), what ? [[H, what]] : [], what);
+		told.length = 0;
+		await free(f);
+		await free(f);
+		assert.deepEqual(told, [], "once");
+	};
+	store.setNeedsUser(project, id, "Lokkit: merge everything");
+	await each("“Mine” needs you.");
+	store.clearNeedsUser(project, id);
+	later();
+	store.setNeedsUser(project, id, "Another question");
+	await each("“Mine” needs you.");
+	later();
+	store.setPlanChange(project, id, "Split it", "x");
+	await each("“Mine” needs you.");
+	store.clearPlanChange(project, id);
+	store.clearNeedsUser(project, id);
+	await each("");
+	f.orders.buildStopped(project, id);
+	await each("“Mine” needs you.");
+	finish(id);
+	await each("“Mine” finished.");
+	// Requested changes: nothing while they're made; the same commit isn't new, a new one is.
+	store.setPendingChange(project, id, "Rename it");
+	store.clearPendingChange(project, id);
+	await each("");
+	store.setPendingChange(project, id, "Rename it");
+	store.addFollowUp(project, id, "c".repeat(40), "Renamed");
+	store.clearPendingChange(project, id);
+	await each("“Mine” finished.");
+	// The other conversation hears only of its own.
+	finish("b-000000000002");
+	await pass();
+	assert.deepEqual(lines(f), [[G, "“Theirs” finished."]]);
+	// Merged and discarded ones are over.
+	told.length = 0;
+	store.finishMerge(project, id, "f".repeat(40));
+	store.discardBuild(project, "b-000000000002");
+	await free(f);
+	await free(f, G);
+	assert.deepEqual(told, []);
+});
+
+test("told: what changes together is one message for each conversation, in one save, in every project", async (t) => {
+	const f = fixture(t);
+	const { project, store, live, told, draft, build } = f;
+	const other = join(project, "..", "other");
+	mkdirSync(other);
+	const [H2, P3] = [randomUUID(), randomUUID()];
+	store.upsertThread(other, thread(H2));
+	store.upsertThread(other, thread(P3, { mode: "plan", startedBy: H2 }));
+	const waits = build(draft(P1, "Map zoom"), "b-000000000001", false);
+	live.add(H).add(G).add(H2);
+	build(draft(P1, "Share a trip"), "b-000000000002");
+	draft(P2, "Trip reminders");
+	store.setNeedsUser(project, waits.id, "Which?");
+	draft(Q, "Their plan");
+	store.savePlan(other, P3, plan("Elsewhere"));
+	assert.deepEqual(told, []);
+	const save = t.mock.method(store, "markTold");
+	await pass();
+	await pass();
+	assert.deepEqual(lines(f).sort(), [[H, "“Trip reminders” and “Share a trip” finished. “Map zoom” needs you."], [G, "“Their plan” finished."], [H2, "“Elsewhere” finished."]].sort());
+	assert.equal(save.mock.callCount(), 3);
+	// Nothing new: no save, whatever is looked at.
+	for (let i = 0; i < 3; i++) await free(f);
+	assert.equal(save.mock.callCount(), 3);
+});
+
+test("told: work waits for a busy or closed conversation, across a restart too, and only what still stands is told", async (t) => {
+	const f = fixture(t);
+	const { project, store, live, status, told, draft, build } = f;
+	live.add(H);
+	status.set(H, "working");
+	const asks = build(draft(P1, "Asks"), "b-000000000001", false);
+	store.setNeedsUser(project, asks.id, "Which?");
+	const done = build(draft(P1, "Done"), "b-000000000002");
+	draft(P2, "Saved");
+	await pass();
+	assert.deepEqual(told, [], "busy");
+	// Meanwhile the user answered, and discarded the finished one.
+	store.clearNeedsUser(project, asks.id);
+	store.discardBuild(project, done.id);
+	await free(f);
+	assert.deepEqual(lines(f), [[H, "“Saved” finished."]]);
+	// Closed: kept for the next time it opens, after a restart of Lokkit too.
+	live.delete(H);
+	f.orders.exited(H);
+	f.orders.buildStopped(project, asks.id);
+	f.finish(asks.id);
+	f.orders = f.restart();
+	f.orders.look(project);
+	await pass();
+	assert.equal(told.length, 1, "no other conversation is told instead");
+	live.add(H);
+	await free(f);
+	assert.deepEqual(lines(f).slice(1), [[H, "“Asks” finished."]], "the stop is over: it finished");
+	f.orders = f.restart();
+	live.add(H);
+	await free(f);
+	assert.equal(told.length, 2, "a restart tells nothing twice");
+});
+
+test("told: a stop is one that happened by itself: not while the Build's agent runs, not once it is done or waits, and one that runs again takes it back", async (t) => {
+	const f = fixture(t);
+	const { project, store, live, told, draft, build, finish } = f;
+	const made = build(draft(P1, "Mine"), "b-000000000001", false);
+	live.add(made.thread);
+	f.orders.buildStopped(project, made.id);
+	assert.equal(store.snapshot(project).builds[0]!.stopped, undefined, "it runs");
+	live.delete(made.thread);
+	f.orders.buildStopped(project, made.id);
+	assert.ok(store.snapshot(project).builds[0]!.stopped);
+	f.orders.buildStarted(project, made.id);
+	live.add(H);
+	await free(f);
+	assert.deepEqual(told, [], "opened again before anyone was told");
+	f.orders.buildStopped(project, made.id);
+	await pass();
+	await free(f);
+	f.orders.buildStarted(project, made.id);
+	f.orders.buildStopped(project, made.id);
+	await pass();
+	assert.deepEqual(lines(f), [[H, "“Mine” needs you."], [H, "“Mine” needs you."]], "each stop once");
+	told.length = 0;
+	await free(f);
+	finish(made.id);
+	await pass();
+	f.orders.buildStopped(project, made.id);
+	await free(f);
+	assert.deepEqual(lines(f), [[H, "“Mine” finished."]]);
+	t.mock.method(console, "error", () => {});
+	f.orders.buildStopped(project, "b-00000000000f");
+	f.orders.buildStarted(project, "b-00000000000f");
+});
+
+test("told: what an order is due for gets the order's message only, before other work, and no summary after the order ends, however it ends", async (t) => {
+	const f = fixture(t);
+	const { project, store, say, live, status, wakes, told, draft, build, finish } = f;
+	live.add(H).add(G);
+	const one = draft(P1, "Ordered");
+	const made = build(one, "b-000000000001", false);
+	await free(f);
+	say(H, { named: [{ kind: "plan", id: one.id }] as OrderMessage["named"] });
+	const order = f.orders.take(H, { what: "merge", plan: one.id });
+	assert.ok(order.ok);
+	told.length = 0;
+	// Both at once: the order first, and the other work once that turn is over.
+	finish(made.id);
+	draft(P2, "Beside it");
+	await pass();
+	assert.deepEqual([wakes.map((w) => w.message), lines(f)], [[ORDER_BUILD_READY], []]);
+	f.orders.fly(order.order.id);
+	f.orders.acted(order.order.id);
+	await free(f);
+	assert.deepEqual(lines(f), [[H, "“Beside it” finished."]], "in flight: not the Build");
+	f.orders.stop(project, order.order.id, "The tests fail");
+	f.orders.landed(order.order.id);
+	await free(f);
+	await free(f);
+	assert.equal(told.length, 1, "stopped: the conversation has said why");
+	// A question of the same Build is no order's: told.
+	store.setNeedsUser(project, made.id, "Which?");
+	await pass();
+	assert.deepEqual(lines(f).at(-1), [H, "“Ordered” needs you."]);
+	store.clearNeedsUser(project, made.id);
+	await free(f);
+	// Another conversation's order says nothing here, and one taken for a saved plan has spoken of it.
+	told.length = 0;
+	const theirs = draft(Q, "Theirs");
+	say(G);
+	const build2 = f.orders.take(G, { what: "build", plan: theirs.id });
+	assert.ok(build2.ok);
+	f.orders.end(project, G, { plan: theirs.id, why: "problem", reason: "It isn't what you asked for" });
+	await pass();
+	await free(f, G);
+	assert.deepEqual(told, []);
+	assert.equal(status.get(G), "idle");
+});
+
+test("told: an order that only built, one that ended, and an open one that isn't due silence nothing", async (t) => {
+	const f = fixture(t);
+	const { project, store, say, live, told, draft, build, finish } = f;
+	const one = draft(P1, "Only built");
+	say(H);
+	const order = f.orders.take(H, { what: "build", plan: one.id });
+	assert.ok(order.ok);
+	f.orders.acted(order.order.id);
+	const made = build(one, "b-000000000001", false);
+	assert.equal(store.snapshot(project).orders![0]!.state, "done");
+	live.add(H);
+	finish(made.id);
+	await free(f);
+	assert.deepEqual(lines(f), [[H, "“Only built” finished."]]);
+	await free(f);
+	// Open and not due: the Build stopped by itself on the way.
+	const two = draft(P2, "On its way");
+	const second = build(two, "b-000000000002", false);
+	say(H, { named: [{ kind: "plan", id: two.id }] as OrderMessage["named"] });
+	assert.ok(f.orders.take(H, { what: "merge", plan: two.id }).ok);
+	await free(f);
+	told.length = 0;
+	f.orders.buildStopped(project, second.id);
+	await pass();
+	assert.deepEqual(lines(f), [[H, "“On its way” needs you."]]);
+	assert.equal(f.open().length, 1);
+});
+
+test("told: a receipt never decides an order: one that can't be saved doesn't stop its wake or repeat it, a wake that wasn't sent saves none, and an opened conversation is woken again", async (t) => {
+	t.mock.method(console, "error", () => {});
+	const f = fixture(t);
+	const { project, store, say, live, status, wakes, told, draft, build } = f;
+	const one = draft(P1, "Ordered");
+	const made = build(one, "b-000000000001", false);
+	live.add(H);
+	await free(f);
+	say(H);
+	const order = f.orders.take(H, { what: "merge", plan: one.id });
+	assert.ok(order.ok);
+	await free(f);
+	told.length = 0;
+	// Busy: due, not sent, so nothing is recorded, and no summary goes ahead of it.
+	status.set(H, "working");
+	f.finish(made.id);
+	await pass();
+	assert.deepEqual([wakes.length, store.snapshot(project).builds[0]!.told], [0, undefined]);
+	const save = t.mock.method(store, "markTold", () => {
+		throw new Error("ENOSPC");
+	});
+	await free(f);
+	assert.equal(wakes.length, 1);
+	assert.equal(store.snapshot(project).builds[0]!.told, undefined);
+	f.orders.end(project, H, { plan: one.id, why: "problem", reason: "x" });
+	await free(f);
+	assert.deepEqual([wakes.length, told.length], [1, 0], "the order said it, saved or not");
+	save.mock.restore();
+	// Told already, then ordered: the receipt doesn't keep the order from its wake, on each opening.
+	store.addFollowUp(project, made.id, "c".repeat(40), "later");
+	await pass();
+	assert.equal(told.length, 1);
+	store.takeOrder(project, { conversation: H, build: false, merge: true, said: "merge it", plan: one.id, buildId: made.id });
+	await free(f);
+	assert.equal(wakes.length, 2);
+	live.delete(H);
+	f.orders.exited(H);
+	f.orders = f.restart();
+	live.add(H);
+	await free(f);
+	assert.equal(wakes.length, 3);
+	assert.equal(told.length, 1);
 });

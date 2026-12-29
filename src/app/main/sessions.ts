@@ -117,6 +117,11 @@ export interface SessionEvents {
 	 * idle. Once each. orders.ts looks then for what is due.
 	 */
 	idle?(owner: number, project: string, id: string, mode: Mode): void;
+	/**
+	 * A conversation can take Lokkit's message now, with no turn's end to say so: it was opened or started again, or
+	 * what was queued sent nothing. orders.ts looks then for what is due and what is untold.
+	 */
+	free?(project: string): void;
 }
 
 /** The user message a connection change would come from (ADR-0046). `given`: it already gave a card. */
@@ -525,6 +530,7 @@ export class Sessions {
 			await this.#importHistory(session);
 			// M10b: the user's Reply, after the imported history, as the resumed session's one first message.
 			if (message !== undefined) this.#userMessage(session, message);
+			else this.#free(session);
 			return { ok: true, session: info(session) };
 		} catch (error) {
 			if (this.#sessions.get(id) === session && !session.driver) this.#sessions.delete(id);
@@ -1140,7 +1146,9 @@ export class Sessions {
 	/** The session's send queue: each runs after the one before it, settled or not. Cleared before anyone awaiting it resumes. */
 	#queue<T>(session: Session, go: () => Promise<T>): Promise<T> {
 		const sent: Promise<T> = (session.sending ?? Promise.resolve()).then(go, go).finally(() => {
-			if (session.sending === sent) session.sending = undefined;
+			if (session.sending !== sent) return;
+			session.sending = undefined;
+			this.#free(session);
 		});
 		session.sending = sent;
 		return sent;
@@ -1376,6 +1384,7 @@ export class Sessions {
 				if (failed === undefined) return void this.#tell(s);
 				s.telling = undefined;
 				this.postNotice(s.id, `Lokkit couldn't tell the conversation about your answer. ${failed}`);
+				this.#free(s);
 			}).catch((error: unknown) => console.error(`lokkit: couldn't tell a conversation: ${message(error)}`));
 			return false;
 		}
@@ -1428,8 +1437,8 @@ export class Sessions {
 	/**
 	 * Wakes a conversation for a due order with Lokkit's fixed message: only a live one, idle, with nothing queued.
 	 * Shown as `notice`, it counts no user message and sets lokkitTurn, so the woken turn can't give an order.
-	 * One whose servers changed starts again first: false now, and its idle has the orders looked at again. `key`: what
-	 * is due.
+	 * One whose servers changed starts again first: false now, and the orders are looked at again after (`free`). `key`:
+	 * what is due.
 	 */
 	orderWake(id: string, text: string, notice: string, key: string): boolean {
 		const s = this.#wakeable(id, [key], ORDER_UNTOLD);
@@ -1463,19 +1472,18 @@ export class Sessions {
 		return false;
 	}
 
-	/** The conversation, when Lokkit can message it at once; else undefined. One to start again first does so now, and its idle has everything looked at again. */
+	/** The conversation, when Lokkit can message it at once; else undefined. One to start again first does so now, and then everything is looked at again. */
 	#wakeable(id: string, keys: readonly string[], untold: string): Session | undefined {
 		const s = this.#sessions.get(id);
-		if (!s || s.mode !== "home" || !s.driver || s.ended || keys.every((key) => s.unwakeable.has(key)) || !this.#commandReady(s)) return undefined;
+		if (!s || s.mode !== "home" || !s.driver || s.ended || s.held || keys.every((key) => s.unwakeable.has(key)) || !this.#commandReady(s)) return undefined;
 		if (!this.#stale(s)) {
 			this.#retryServers(s);
 			return s;
 		}
-		void this.#queue(s, () => this.#freshen(s)).then((failed) => {
-			if (this.#sessions.get(id) !== s) return;
-			if (failed !== undefined) this.#untold(s, keys, untold, failed);
-			// After a failure too: what came meanwhile has a try of its own.
-			this.#options.events.idle?.(s.owner, s.project, id, s.mode);
+		// Looked at again after a failure too (#free): what came meanwhile has a try of its own.
+		void this.#queue(s, async () => {
+			const failed = await this.#freshen(s);
+			if (failed !== undefined && this.#current(s)) this.#untold(s, keys, untold, failed);
 		}).catch((error: unknown) => console.error(`lokkit: couldn't wake a conversation: ${message(error)}`));
 		return undefined;
 	}
@@ -1546,13 +1554,26 @@ export class Sessions {
 			return result.ok ? { ok: true } : { ok: false, error: result.error };
 		} finally {
 			// A run the agent took keeps the flag until its turn ends (the status handler clears it).
-			if (!accepted) session.commanding = undefined;
+			if (!accepted) {
+				session.commanding = undefined;
+				this.#free(session);
+			}
 		}
 	}
 
 	#commandSpec(session: Session, command: string): CommandSpec | undefined {
 		const spec = (this.#options.commands ?? COMMANDS).find((c) => c.id === command && c.cli === session.cli);
 		return spec && spec.modes.includes(session.mode) ? spec : undefined;
+	}
+
+	/** Says a conversation can take Lokkit's message, when it can (SessionEvents.free). The answer to its connection card comes first. */
+	#free(s: Session): void {
+		if (s.mode !== "home" || !this.#current(s) || !s.driver || s.ended || s.telling !== undefined || !this.#commandReady(s)) return;
+		try {
+			this.#options.events.free?.(s.project);
+		} catch (error) {
+			console.error(`lokkit: couldn't report a free conversation: ${message(error)}`);
+		}
 	}
 
 	/** Idle, messaged, nothing queued, not stopping and no other run: a command may start. */
@@ -2256,7 +2277,7 @@ export class Sessions {
 				} catch (error) {
 					console.error(`lokkit: couldn't report an idle session: ${error instanceof Error ? error.message : String(error)}`);
 				}
-			}
+			} else if (event.type === "status" && event.status === "idle") this.#free(session);
 		};
 		const driver = (this.#options.drivers ?? DRIVERS)[session.cli](input, onEvent, (name, now) => {
 			if (!current() || !(on.includes(name) || connectors.some((c) => c.name === name))) return;

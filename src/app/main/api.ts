@@ -245,6 +245,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				const state = ready.store.snapshot(project);
 				const build = buildViews(state).find((b) => b.id === buildId);
 				if (!build || (kind === "stopped" && buildState(build, false) !== "paused")) return;
+				// ADR-0047: its conversation is told too, whether or not a notification shows.
+				if (kind === "stopped") ready.orders.buildStopped(project, buildId);
 				// D8: a Build the user ordered merged isn't "ready" for them: the conversation checks it first.
 				if (kind === "ready" && mergeOrdered(state, buildId)) return;
 				const title = state.plans.find((p) => p.id === build.plan)?.title ?? "Untitled plan";
@@ -302,6 +304,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					// D7: a conversation's turn ended; an order it took or was woken for and never acted on stops. Then
 					// Lokkit looks for what's due (a planner's turn ending makes its plan ready; a resume wakes once).
 					idle: (_owner, project, id, mode) => orders?.idle(project, id, mode),
+					free: (project) => orders?.look(project),
 					event: (owner, id, event) => {
 						// ADR-0042: get_work lists the orders that ended since the user's last message.
 						if (event.type === "user") orders?.messaged(id);
@@ -322,7 +325,10 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					// A paused Build shows as paused in its project's window: nothing saved changed, so the state is pushed.
 					buildEnded: (_owner, project) => pushState(project),
 					// Likewise when its process starts, so it reads "Building", not "Paused", straight away (row 64).
-					buildStarted: (_owner, project) => pushState(project),
+					buildStarted: (_owner, project, build) => {
+						orders?.buildStarted(project, build);
+						pushState(project);
+					},
 					// The process exited on its own, not by close or quit: "stopped", if the Build now reads paused.
 					buildStopped: (_owner, project, build) => notifyBuild(project, build, "stopped"),
 					// The user answered a Build that was waiting for them. The store writes only if a marker was set.

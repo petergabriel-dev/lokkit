@@ -12,7 +12,7 @@ import { applyInit, planInit } from "../../docs/docs.ts";
 import { confirmOver, secretsOver, serve } from "./api.ts";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
-import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type SecretStorage, type SignInInput, type WindowMethod } from "./policy.ts";
+import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WORK_CHANGED, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type SecretStorage, type SignInInput, type WindowMethod } from "./policy.ts";
 import type { AgentSignIn } from "./signins.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
@@ -93,14 +93,18 @@ function setup(t: TestContext, envExtra: (dir: string) => Record<string, string 
 		signing.left++;
 		return { state: async () => "needed", start: async () => ({ address: SIGN_IN_PAGE, done: signing.done.promise }), out: async () => void signing.outs.push(`${cli} ${input.name}`), end: async () => void signing.left-- };
 	};
-	const fake = (cli: Cli): StartDriver => (input, onEvent, onServer) => {
+	const fake = (cli: Cli): StartDriver => (input, onEvent, onServer, onTurnEnd) => {
 		const child = spawn(input.bin, [], { cwd: input.cwd, detached: true, stdio: ["pipe", "ignore", "ignore"] });
 		let exitCode: number | null = null;
 		const exited = new Promise<void>((resolve) => child.on("exit", (code) => {
 			exitCode = code;
 			resolve();
 		}));
-		const launch: Launch = { cli, input, pid: child.pid!, sent: [], extras: [], stops: 0, end: () => child.stdin.end(), emit: onEvent, server: (name, now) => onServer?.(name, now) };
+		const launch: Launch = { cli, input, pid: child.pid!, sent: [], extras: [], stops: 0, end: () => child.stdin.end(), emit: (event) => {
+			// As the real drivers do: a turn's end is signaled before idle.
+			if (event.type === "status" && event.status === "idle") onTurnEnd?.();
+			onEvent(event);
+		}, server: (name, now) => onServer?.(name, now) };
 		launches.push(launch);
 		onEvent({ type: "conversation", id: input.conversation ?? randomUUID() });
 		onEvent({ type: "status", status: "idle" });
@@ -1558,7 +1562,7 @@ test("Orders T11: D8 and the stopped line: no \"ready\" for a Build ordered merg
 	assert.equal(mergeOrdered(store.snapshot(PROJECT), build.id), false);
 	const order = store.takeOrder(PROJECT, { conversation, build: false, merge: true, said: "merge it", plan: plan.id, buildId: build.id });
 	assert.equal(mergeOrdered(store.snapshot(PROJECT), build.id), true, "no ready notification while the order is open");
-	const views = new Orders({ store, sessions: { orderMessage: () => "x", markOrder: () => {}, live: () => false, postNotice: () => {}, liveSessions: () => [], orderWake: () => false } });
+	const views = new Orders({ store, sessions: { orderMessage: () => "x", markOrder: () => {}, live: () => false, postNotice: () => {}, liveSessions: () => [], orderWake: () => false, workWake: () => false } });
 	store.setNeedsUser(PROJECT, build.id, "Which table?");
 	assert.equal(mergeOrdered(store.snapshot(PROJECT), build.id), false, "stopped: the Build is the user's again");
 	assert.deepEqual(views.views(PROJECT, store.snapshot(PROJECT)).map((v) => [v.id, v.phase, v.reason]), [[order.id, "stopped", "The Build needs you"]]);
@@ -1725,4 +1729,119 @@ test("a sign-in from the chat, end to end: the approved card and the agent's wor
 	assert.deepEqual([chat("connectionsEnded").at(-1), { ...chat("signIn")[1]!, id: "" }], [end, { type: "signIn", id: "", name: "notes", state: "signedIn" }]);
 	const kept = [started, other].map((s) => store.readConversation(path, s.session.id));
 	assert.doesNotMatch(JSON.stringify([events, kept]), new RegExp(new URL(SIGN_IN_PAGE).host.replaceAll(".", "\\.")));
+});
+
+// --- Lokkit tells a conversation what changed in its work (ADR-0047) -----------------------------------
+
+/** A real project with one conversation of window 1's and the planner it started, and their agents. */
+async function telling(t: TestContext) {
+	const all = setup(t);
+	const { home, userData, electron, call, launches, events, until } = all;
+	await electron.request("init", { userData });
+	electron.handle("confirm", () => true);
+	mkdirSync(join(PROJECT, "out"), { recursive: true });
+	const outside = mkdtempSync(join(PROJECT, "out", "told-e2e-"));
+	t.after(() => rmSync(outside, { recursive: true, force: true }));
+	const made = await project(outside, home, userData);
+	const { path, store } = made;
+	store.clearPlan(path, made.plan.id, "user");
+	const tool = (launch: Launch, name: string, args: unknown) => toolCall(userData, launch.input.mcp.env.LOKKIT_TOKEN!, name, args);
+	const works = async (launch: Launch, name: string, args: unknown) => {
+		const reply = await tool(launch, name, args);
+		assert.ok(!reply.isError, `${name}: ${reply.text}`);
+		return reply.text;
+	};
+	const status = (launch: Launch, now: "working" | "waiting" | "idle") => launch.emit({ type: "status", status: now });
+	const started = await call("session:start", 1, { cli: "claude", message: "Plan search" }, path) as { ok: true; session: { id: string } };
+	assert.equal(started.ok, true, JSON.stringify(started));
+	const id = started.session.id;
+	const conversation = launches[0]!;
+	status(conversation, "working");
+	await works(conversation, "start_plan", {});
+	await until(() => launches.length === 2, "the planner");
+	const planner = launches[1]!;
+	status(conversation, "idle");
+	/** The planner saves a plan and ends its turn. */
+	const saves = async (title: string) => {
+		status(planner, "working");
+		await works(planner, "save_plan", { text: PLAN_TEXT.replace("# Build it", `# ${title}`) });
+		status(planner, "idle");
+		return store.snapshot(path).plans.at(-1)!;
+	};
+	const summaries = (launch = conversation) => launch.sent.filter((m) => m === WORK_CHANGED).length;
+	const notices = () => events.flatMap((e) => e.event === "session:event" && e.payload.id === id ? [e.payload.event as { type: string; text?: string }] : [])
+		.filter((e) => e.type === "notice" && e.text!.endsWith("Lokkit told this conversation.")).map((e) => e.text!.replace(" Lokkit told this conversation.", ""));
+	/** The user clicks Approve Build, and the Build's agent starts. */
+	const approves = async (plan: { id: string }) => {
+		const count = launches.length;
+		const approved = await call("build:approve", 1, { planId: plan.id, cli: "claude" }, path) as { ok: true; build: string };
+		assert.equal(approved.ok, true, JSON.stringify(approved));
+		await until(() => launches.length === count + 1, "the Build's agent");
+		return { buildId: approved.build, agent: launches.at(-1)! };
+	};
+	const build = (buildId: string) => store.snapshot(path).builds.find((b) => b.id === buildId)!;
+	/** Its agent changes a file and signals its one task done. */
+	const finishes = async (buildId: string, agent: Launch, file = "search.txt") => {
+		status(agent, "working");
+		writeFileSync(join(build(buildId).worktree, file), "search\n");
+		await works(agent, "task_done", { task: store.tracker(path, buildId).tasks[0]!.id, summary: "Added search" });
+	};
+	const settle = () => new Promise((r) => setTimeout(r, 60));
+	return { ...all, path, store, id, conversation, planner, tool, works, status, saves, summaries, notices, approves, build, finishes, settle };
+}
+
+test("told: through the server, with no order: a saved plan, a Build that stops by itself, asks, and finishes each reach the conversation once, after the window's state; a close tells nothing, and the notifications are as before", async (t) => {
+	const { call, launches, events, until, path, store, id, conversation, tool, status, saves, summaries, notices, approves, build, finishes, settle } = await telling(t);
+	const bodies = () => events.filter((e) => e.event === "notify").map((e) => String(e.payload.body));
+	const hears = async (count: number, notice: string) => {
+		await until(() => summaries() === count, `summary ${count}`);
+		assert.equal(notices().at(-1), notice);
+		status(conversation, "working");
+		status(conversation, "idle");
+		await settle();
+		assert.equal(summaries(), count, "once");
+	};
+	const plan = await saves("Quiet hours");
+	await hears(1, "“Quiet hours” finished.");
+	const { buildId, agent } = await approves(plan);
+	const { thread } = build(buildId);
+	status(agent, "working");
+	// Closed by the user: paused, and nothing to tell.
+	assert.equal(await call("session:close", 1, { id: thread }, path), true);
+	await settle();
+	assert.deepEqual([summaries(), build(buildId).stopped, bodies().filter((b) => b.includes("stopped")).length], [1, undefined, 0]);
+	const resume = async () => {
+		const count = launches.length;
+		const opened = await call("build:resume", 1, { buildId }, path) as { ok: boolean };
+		assert.equal(opened.ok, true, JSON.stringify(opened));
+		assert.equal(launches.length, count + 1);
+		return launches.at(-1)!;
+	};
+	let now = await resume();
+	status(now, "working");
+	now.end();
+	await hears(2, "“Quiet hours” needs you.");
+	assert.equal(bodies().filter((b) => b.includes("stopped")).length, 1);
+	now = await resume();
+	assert.equal(build(buildId).stopped, undefined, "it runs again");
+	status(now, "working");
+	assert.ok(!(await tool(now, "needs_user", { reason: "Which hours?" })).isError);
+	await hears(3, "“Quiet hours” needs you.");
+	const before = events.length;
+	await finishes(buildId, now);
+	await until(() => summaries() === 4, "the finished Build");
+	assert.equal(notices().at(-1), "“Quiet hours” finished.");
+	const later = events.slice(before);
+	const at = (check: (e: (typeof later)[number]) => boolean) => later.findIndex(check);
+	const shown = at((e) => e.event === "state:changed" && ((e.payload.state as { builds: { id: string; ready?: boolean }[] }).builds.find((b) => b.id === buildId)?.ready === true));
+	const said = at((e) => e.event === "session:event" && e.payload.id === id && (e.payload.event as { type: string }).type === "notice");
+	assert.ok(shown >= 0 && shown < said, `the state (${shown}) comes before the notice (${said})`);
+	assert.ok(!later.some((e) => e.event === "session:event" && e.payload.id === id && (e.payload.event as { type: string }).type === "user"));
+	await until(() => bodies().some((b) => b.endsWith("is ready to review")), "the ready notification");
+	// "What now?" still leaves a Build that is ready to the user.
+	status(conversation, "working");
+	status(conversation, "idle");
+	assert.equal((await call("session:what-now", 1, { id }, path) as { ok: boolean }).ok, false);
+	assert.doesNotMatch(JSON.stringify(events.filter((e) => e.event === "state:changed").map((e) => e.payload)), /"told"|"stopped":\{/);
+	assert.equal(store.snapshot(path).builds[0]!.told, build(buildId).ticks[0]!.commit);
 });

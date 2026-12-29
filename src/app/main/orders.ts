@@ -3,10 +3,12 @@
 // orders; actions.ts carries them out. No Electron: the store and the session reads are injected, as offers.ts has
 // them. `take` runs with no await from its first check to the store write, so one message gives at most one order.
 // What is in flight and what each turn took live in memory only.
+// It also tells each conversation, once, that its work finished or got stuck (ADR-0047): after the orders, which say it
+// themselves for what they are due for.
 import { conversationName } from "../renderer/labels.ts";
-import { ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, type OrderPhase, type OrderView } from "./policy.ts";
-import type { OrderMessage } from "./sessions.ts";
-import { buildViews, conversationOf, lastRecorded, StoreError, type BuildRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store } from "./store.ts";
+import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, seen, type OrderPhase, type OrderView } from "./policy.ts";
+import type { OrderMessage, WorkKey } from "./sessions.ts";
+import { buildViews, conversationOf, lastRecorded, StoreError, workEvents, type BuildRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type WorkEvent } from "./store.ts";
 
 /**
  * The parts of Sessions an order needs: the message it comes from, whether a planner runs, Lokkit's notice, the
@@ -19,10 +21,11 @@ export interface OrderSessions {
 	postNotice(id: string, text: string): void;
 	liveSessions(project: string): { thread: string; status: string }[];
 	orderWake(id: string, message: string, notice: string, key: string): boolean;
+	workWake(id: string, keys: readonly string[], record: () => { changed: readonly WorkKey[]; notice: string } | undefined): boolean;
 }
 
 export interface OrdersOptions {
-	store: Pick<Store, "snapshot" | "takeOrder" | "endOrder" | "tracker">;
+	store: Pick<Store, "snapshot" | "takeOrder" | "endOrder" | "tracker" | "markTold" | "recordStop" | "clearStop">;
 	sessions: OrderSessions;
 	now?: () => Date;
 	/** A notification: an order merged its Build, or an order stopped. Lokkit's words only, never the reason. */
@@ -62,11 +65,32 @@ export function stoppedNotice(order: Pick<OrderRecord, "build" | "merge" | "buil
 	return order.build && order.buildId !== undefined ? `${why} “${title}” was built, and nothing was merged.` : `${why} Nothing was merged.`;
 }
 
+/**
+ * What the chat shows as Lokkit tells a conversation of its work (Chat.md, "Finished and stuck work"): each piece named
+ * once, then one last sentence. Titles that would pass the notice's limit become "and N more".
+ */
+export function workNotice(events: readonly Pick<WorkEvent, "kind" | "title">[]): string {
+	const titles = (finished: boolean) => events.filter((e) => finished === (e.kind === "draft" || e.kind === "ready"))
+		.map((e) => `“${seen(e.title).replace(/\s+/g, " ").trim() || "Untitled plan"}”`);
+	const groups = [[titles(true), "finished", "finished"], [titles(false), "needs you", "need you"]] as const;
+	for (let most = events.length; ; most--) {
+		const said = groups.filter(([names]) => names.length).map(([names, one, many]) =>
+			`${LIST.format(names.length > most ? [...names.slice(0, most), `${names.length - most} more`] : names)} ${names.length === 1 ? one : many}.`);
+		const text = [...said, "Lokkit told this conversation."].join(" ");
+		if (most <= 1 || Buffer.byteLength(text, "utf8") <= CHAT_LIMITS.field) return text;
+	}
+}
+/** “A”, “B” and “C”. */
+const LIST = new Intl.ListFormat("en-GB");
+
 /** What an open order is due for: a plan to check (keyed by its id) or a finished Build (keyed by its head). */
 interface Due {
 	kind: "plan" | "build";
 	key: string;
 }
+
+/** The due key of the order that would say this itself; only a saved plan and a finished Build have one. */
+const orderKey = (event: WorkEvent): string | undefined => event.kind === "draft" ? `plan:${event.plan}` : event.kind === "ready" ? `head:${event.key}` : undefined;
 
 /** A planner's current draft: its newest plan, while that's a draft. */
 const currentDraft = (state: ProjectState, planner: string | undefined): PlanRecord | undefined => {
@@ -105,8 +129,10 @@ export class Orders {
 	readonly #checking = new Map<string, Set<string>>();
 	/** Orders whose "waiting for you" notification was sent, while they wait: once each time one starts waiting. */
 	readonly #waiting = new Set<string>();
-	/** Projects with orders seen, so a session's exit (which names no project) looks in each. */
+	/** Projects seen, so a session's exit (which names no project) looks in each. */
 	readonly #projects = new Set<string>();
+	/** Projects whose untold work is looked at on the next pass of the event loop, so what changes at once is told at once. */
+	readonly #telling = new Set<string>();
 
 	constructor(options: OrdersOptions) {
 		this.#o = options;
@@ -163,6 +189,9 @@ export class Orders {
 		const taken = this.#taken.get(sessionId) ?? new Set();
 		taken.add(order.id);
 		this.#taken.set(sessionId, taken);
+		// The user already spoke of it: no summary of the same thing, should the order end without it.
+		const due = this.#due(state, order, this.#statuses(message.project));
+		if (due) this.#covered(message.project, sessionId, due.key);
 		sessions.postNotice(sessionId, takenNotice(order, plan?.title ?? "this plan"));
 		const later = "Tell the user what you'll do and when: Lokkit messages you when it's time.";
 		const text = !plan
@@ -323,9 +352,10 @@ export class Orders {
 	 * What's due, and the wake: a due order whose conversation is live, idle and has nothing queued gets Lokkit's
 	 * fixed message, once per plan id and per head for that running conversation; one whose conversation isn't live
 	 * waits for the user (D10) and says so once. Called on a turn's end, a resume, an exit and any store change of
-	 * the project: never on a timer.
+	 * the project: never on a timer. What else a conversation wasn't told of its work comes after, in one pass.
 	 */
 	look(project: string): void {
+		this.#projects.add(project);
 		let state: ProjectState;
 		try {
 			state = this.#o.store.snapshot(project);
@@ -339,7 +369,6 @@ export class Orders {
 				this.#waiting.delete(order.id);
 				continue;
 			}
-			this.#projects.add(project);
 			const due = this.#due(state, order, status);
 			const conversation = order.conversation;
 			if (!due || status.has(conversation)) this.#waiting.delete(order.id);
@@ -366,6 +395,81 @@ export class Orders {
 			}
 			woke.add(conversation);
 			this.#checking.set(conversation, (this.#checking.get(conversation) ?? new Set()).add(order.id));
+			this.#covered(project, conversation, due.key);
+		}
+		if (this.#telling.has(project) || !workEvents(state).some((e) => !e.told)) return;
+		this.#telling.add(project);
+		setImmediate(() => {
+			this.#telling.delete(project);
+			try {
+				this.#tellWork(project);
+			} catch (error) {
+				console.error(`lokkit: couldn't tell a conversation of its work: ${describe(error)}`);
+			}
+		});
+	}
+
+	// ── What finished or got stuck, told once (ADR-0047) ──
+
+	/** One message for each conversation with work it wasn't told of; one that is closed, busy or has something queued hears at its next look. */
+	#tellWork(project: string): void {
+		const events = this.#untold(project);
+		for (const owner of new Set(events.map((e) => e.owner))) {
+			this.#o.sessions.workWake(owner, events.filter((e) => e.owner === owner).map((e) => `work:${e.plan}:${e.key}`), () => {
+				// Read again: what an earlier message changed isn't told as it was.
+				const now = this.#untold(project).filter((e) => e.owner === owner);
+				if (!this.#o.store.markTold(project, owner, now)) return undefined;
+				return { changed: now.map(({ plan, key }) => ({ plan, key })), notice: workNotice(now) };
+			});
+		}
+	}
+
+	/** What each conversation wasn't told: a planner's draft only once its turn has ended, and nothing an order says itself. */
+	#untold(project: string): WorkEvent[] {
+		const state = this.#o.store.snapshot(project);
+		const status = this.#statuses(project);
+		return workEvents(state).filter((e) => {
+			if (e.told) return false;
+			if (e.kind === "draft") {
+				const planner = state.plans.find((p) => p.id === e.plan)!.thread;
+				if (currentDraft(state, planner)?.id !== e.plan || (status.get(planner) ?? "idle") !== "idle") return false;
+			}
+			const key = orderKey(e);
+			if (key === undefined) return true;
+			// Its order woke the conversation for it, though that couldn't be saved.
+			if (this.#woken.get(e.owner)?.has(key)) return false;
+			return !(state.orders ?? []).some((o) => o.state === "open" && o.conversation === e.owner && (this.#flying.has(o.id)
+				? (e.kind === "ready" ? o.merge && o.buildId === e.build : o.build && o.plan === e.plan)
+				: this.#due(state, o, status)?.key === key));
+		});
+	}
+
+	/** An order said this, so no summary does. The order goes on whether or not that could be saved. */
+	#covered(project: string, conversation: string, key: string): void {
+		try {
+			const said = workEvents(this.#o.store.snapshot(project)).filter((e) => e.owner === conversation && !e.told && orderKey(e) === key);
+			if (said.length) this.#o.store.markTold(project, conversation, said);
+		} catch (error) {
+			console.error(`lokkit: couldn't record what an order said: ${describe(error)}`);
+		}
+	}
+
+	/** A Build's process ended by itself, not by a close or a quit. If the Build now reads paused, its conversation is told. */
+	buildStopped(project: string, buildId: string): void {
+		try {
+			const build = this.#o.store.snapshot(project).builds.find((b) => b.id === buildId);
+			if (build && !this.#o.sessions.live(build.thread) && this.#o.store.recordStop(project, buildId)) this.look(project);
+		} catch (error) {
+			console.error(`lokkit: couldn't record a stopped Build: ${describe(error)}`);
+		}
+	}
+
+	/** A Build runs again, so a stop its conversation wasn't told of is over. */
+	buildStarted(project: string, buildId: string): void {
+		try {
+			this.#o.store.clearStop(project, buildId);
+		} catch (error) {
+			console.error(`lokkit: couldn't clear a Build's stop: ${describe(error)}`);
 		}
 	}
 
