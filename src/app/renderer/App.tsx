@@ -1679,7 +1679,7 @@ export function App() {
 				onApproveRevision={(_id, planId) => void working(build.id, "approve", () => approveRevision(build, planId))}
 				onDismiss={() => void refusable(build.id, "dismiss", () => dismissPlanChange(build))} />
 		) : tab === "review" ? (
-			<BuildReview key={build.id} build={build} title={title} review={r?.review} loading={r?.loading ?? true} error={r?.error} notice={r?.notice} busy={r?.busy}
+			<BuildReview key={build.id} build={build} conversation={conversationTitle(build.conversation)} title={title} review={r?.review} loading={r?.loading ?? true} error={r?.error} notice={r?.notice} busy={r?.busy}
 				onRefresh={() => void loadReview(build.id)} onMerge={(head) => void mergeBuild(build.id, head)} onRequestChanges={(note) => void requestChanges(build, note)}
 				note={asks[build.id]?.note ?? ""} onNote={(note) => patchAsk(build.id, { note })} asking={asks[build.id]?.open ?? false} onAsk={(open) => patchAsk(build.id, { open })}
 				{...(r?.askError ? { askError: r.askError } : {})}

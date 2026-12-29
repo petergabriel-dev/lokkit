@@ -11,6 +11,8 @@ export type { ReviewData };
 
 interface Props {
 	build: Pick<BuildView, "id" | "status" | "baseBranch" | "branch" | "ready" | "pendingChange"> & Partial<Pick<BuildView, "done" | "total">>;
+	/** The name of the conversation the Build belongs to: who asked for a correction of a conflict's fix (ADR-0048). */
+	conversation?: string;
 	/** The plan's title: the view's accessible name, known before the review loads. */
 	title: string;
 	review?: ReviewData;
@@ -60,12 +62,14 @@ const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 // Each commit's diff, read once per sha. Only the review on screen is kept: reading another drops the rest.
 const READ = new Map<string, CommitDiff>();
+/** What git couldn't show: never kept, so a refreshed review reads it again. */
+const UNREAD: CommitDiff = { files: [], truncated: false };
 
 /** The review's commits read into files, each once per sha; the cache keeps only these. */
 export function readReview(commits: readonly ReviewCommit[]): ReadonlyMap<string, CommitDiff> {
 	const keep = new Set(commits.map((c) => c.sha));
 	for (const sha of READ.keys()) if (!keep.has(sha)) READ.delete(sha);
-	for (const commit of commits) if (!READ.has(commit.sha)) READ.set(commit.sha, readCommitDiff(commit));
+	for (const commit of commits) if ((READ.get(commit.sha) ?? UNREAD) === UNREAD) READ.set(commit.sha, commit.unread ? UNREAD : readCommitDiff(commit));
 	return READ;
 }
 
@@ -73,12 +77,21 @@ export function readReview(commits: readonly ReviewCommit[]): ReadonlyMap<string
 export const pickCommit = (commits: readonly ReviewCommit[], picked: string | undefined): ReviewCommit | undefined =>
 	commits.find((c) => c.sha === picked) ?? commits[0];
 
-/** A commit's line under its title: "changes · 2 files +7 −1"; the counts only when the diff is whole, each when not zero. */
+/** A commit's title; an update's is Lokkit's own words, whatever its message says. */
+const titleOf = (commit: ReviewCommit, branch: string) => commit.kind === "update" ? `Brought up to date with ${branch}` : commit.title;
+
+/**
+ * A commit's line under its title: "changes · 2 files +7 −1"; the counts only when the diff is whole, each when not zero.
+ * An update's says whether it had a conflict.
+ */
 function PickStats({ commit, read }: { commit: ReviewCommit; read: CommitDiff }) {
 	const { files, adds, dels } = commitStats(read);
+	if (commit.kind === "update" && (!commit.conflict || commit.unread)) return <span className="review-pick-stats">{commit.conflict ? "conflict fixed" : "No conflicts"}</span>;
+	// A file left as git had it is in the diff and not in `files`: the raw diff's own headers count it.
+	const all = commit.kind === "update" && "raw" in read ? new Set(read.raw.match(/^diff --git .*$/gm)).size : files;
 	return (
 		<span className="review-pick-stats">
-			{commit.kind === "changes" ? "changes · " : ""}{count(files, "file")}
+			{commit.kind === "changes" ? "changes · " : commit.kind === "update" ? "conflict fixed · " : ""}{count(all, "file")}
 			{adds !== undefined && adds > 0 && <> <span className="diff-plus">+{adds}</span></>}
 			{dels !== undefined && dels > 0 && <> <span className="diff-minus">−{dels}</span></>}
 		</span>
@@ -87,7 +100,7 @@ function PickStats({ commit, read }: { commit: ReviewCommit; read: CommitDiff })
 
 /** The picked commit's changes: one block per file, or the whole diff when it can't be read into files, so nothing is hidden. */
 function CommitChanges({ commit, read }: { commit: ReviewCommit; read: CommitDiff }) {
-	if (commit.files.length === 0) return <p className="muted">No files changed.</p>;
+	if (commit.files.length === 0 && !commit.diff && !commit.truncated) return <p className="muted">No files changed.</p>;
 	if ("raw" in read) {
 		return (
 			<>
@@ -97,6 +110,18 @@ function CommitChanges({ commit, read }: { commit: ReviewCommit; read: CommitDif
 		);
 	}
 	return <>{read.files.map((file) => <DiffFileView key={file.path} file={file} />)}</>;
+}
+
+/** An update's changes (ADR-0048): only what was changed by hand; the other side's commits were reviewed as their own. */
+function UpdateChanges({ commit, read }: { commit: ReviewCommit; read: CommitDiff }) {
+	if (commit.conflict && commit.unread) return <p className="error review-error" role="alert">Lokkit couldn't read how the conflict was fixed. Use Refresh changes in “…”.</p>;
+	return (
+		<>
+			<p className="muted">{commit.conflict ? "Only what was changed to fix the conflict. Lines with <<<<<<< and >>>>>>> show where the two sides differed." : "Nothing was changed by hand."}</p>
+			{/* Without a conflict, there is a diff only where Lokkit rebuilt the generated docs. */}
+			{(commit.files.length > 0 || commit.diff !== "" || commit.truncated) && <CommitChanges commit={commit} read={read} />}
+		</>
+	);
 }
 
 export interface ReviewBarProps {
@@ -184,7 +209,7 @@ export function ReviewBar({ ids, active, ready, review, notice, busy, waiting, o
 // and Request changes. Commit titles, file names, diffs, the setup command's output and the agent's findings are
 // agent-written: they render only as React text, never as markup or links (invariant 10).
 // M10b: the WorkerModal's Review tab; its Close and Esc take the user back (no Back to conversation).
-export function BuildReview({ build, title, review, loading, error, notice, busy, onRefresh, onMerge, onRequestChanges, note, onNote, asking, onAsk, askError, waiting, onCancelMerge, offers }: Props) {
+export function BuildReview({ build, conversation, title, review, loading, error, notice, busy, onRefresh, onMerge, onRequestChanges, note, onNote, asking, onAsk, askError, waiting, onCancelMerge, offers }: Props) {
 	const ids = useId();
 	// Cancel merge takes focus when the wait starts only if Merge had it (the click that started it).
 	const cancel = useRef<HTMLButtonElement>(null);
@@ -257,7 +282,13 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 			{error && !over && <p className="error review-error" role="alert">{error}</p>}
 			{review && (
 				<>
-					{build.pendingChange && <p className="muted">You asked for changes: {build.pendingChange.note}</p>}
+					{build.pendingChange && <p className="muted">{build.pendingChange.by === "conversation" ? `${conversation ?? "The conversation"} asked for a correction: ` : "You asked for changes: "}{build.pendingChange.note}</p>}
+					{review.updating !== undefined && review.updating.files.length > 0 && (
+						<div className="panel-warning review-warning" role="status">
+							{review.baseBranch} has moved, and these files conflict. The Build is fixing them:
+							<ul className="review-files">{review.updating.files.map((path) => <li key={path}>{path}</li>)}</ul>
+						</div>
+					)}
 					{review.uncommitted.length > 0 && (
 						<div className="panel-warning review-warning" role="status">
 							{count(review.uncommitted.length, "file")} in the worktree {review.uncommitted.length === 1 ? "isn't" : "aren't"} committed, so the Build can't be merged yet:
@@ -311,7 +342,7 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 											setPicked(commit.sha);
 											if (changes.current) changes.current.scrollTop = 0;
 										}}>
-											<span className="review-pick-title">{commit.title}</span>
+											<span className="review-pick-title">{titleOf(commit, review.baseBranch)}</span>
 											<PickStats commit={commit} read={read.get(commit.sha)!} />
 										</button>
 									</li>
@@ -321,15 +352,15 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 					)}
 					{toGo > 0 && <p className="muted review-togo">{count(toGo, "more task")} to go</p>}
 				</section>
-				<section className="review-changes" ref={changes} tabIndex={0} aria-label={shown ? `Changes: ${shown.title}` : "Changes"}>
+				<section className="review-changes" ref={changes} tabIndex={0} aria-label={shown ? `Changes: ${titleOf(shown, review!.baseBranch)}` : "Changes"}>
 					{top}
 					{shown ? (
 						<>
 							<div className="review-task">
-								<h3 className="review-task-title">{shown.title}</h3>
+								<h3 className="review-task-title">{titleOf(shown, review!.baseBranch)}</h3>
 								<span className="review-sha">{shown.sha.slice(0, 7)}</span>
 							</div>
-							<CommitChanges key={shown.sha} commit={shown} read={read.get(shown.sha)!} />
+							{shown.kind === "update" ? <UpdateChanges key={shown.sha} commit={shown} read={read.get(shown.sha)!} /> : <CommitChanges key={shown.sha} commit={shown} read={read.get(shown.sha)!} />}
 						</>
 					) : (review || over) && (
 						<div className="review-empty">

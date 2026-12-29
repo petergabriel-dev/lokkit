@@ -150,7 +150,21 @@ const wCommits = () => [
 	{ sha: "4".repeat(40), title: "Tidy up", kind: "changes", truncated: false, files: [{ status: "M", path: "README.md" }],
 		diff: section("README.md", "M", "@@ -1 +1 @@\n-# Old\n+# New\n") },
 ];
-function windowFixture(state: ProjectStateView, logs: Record<string, ChatEvent[]>, texts: Record<string, string>, tasks: Record<string, Task[]>, reviews: Record<string, unknown>) {
+/**
+ * `?app&window&updates` (updates.js): Builds brought up to date before they merge (ADR-0048), with git's own
+ * `diff-tree --remerge-diff` text: one with each kind of update, one whose update waits for its agent, and one the
+ * conversation asked for a correction.
+ */
+const MERGED = (path: string, hunk: string) => section(path, "M", hunk).replace("index ", `remerge CONFLICT (content): Merge conflict in ${path}\nindex `);
+const uCommits = () => [
+	wCommits()[0]!,
+	{ sha: "5".repeat(40), title: "Bring up to date with main", kind: "update", truncated: false, files: [], diff: "" },
+	{ sha: "6".repeat(40), title: "Kept both functions", kind: "update", conflict: true, truncated: false, files: [{ status: "M", path: "src/trips/trip.ts" }],
+		diff: MERGED("src/trips/trip.ts", `@@ -12,10 +12,7 @@ export interface Trip {\n }\n \n export const nights = (trip: Trip) => trip.stops.length - 1;\n-<<<<<<< 8f1c2ab (Kept both functions)\n-export const share = (trip: Trip) => \`\${trip.id}/share\`;\n-=======\n-export const days = (trip: Trip) => trip.stops.map((stop) => stop.day);\n->>>>>>> 41d7e90 (Show a trip by day)\n+export const share = (trip: Trip) => \`\${trip.id}/share\`;\n+export const days = (trip: Trip) => trip.stops.map((stop) => stop.day);\n \n export default nights;\n`) },
+	{ sha: "7".repeat(40), title: "Kept main's file", kind: "update", conflict: true, truncated: false, files: [], diff: "diff --git a/src/trips/old.ts b/src/trips/old.ts\nremerge CONFLICT (modify/delete): src/trips/old.ts deleted in 8f1c2ab (Kept main's file) and modified in 41d7e90 (Show a trip by day).  Version 41d7e90 (Show a trip by day) of src/trips/old.ts left in tree.\n" },
+	{ sha: "8".repeat(40), title: "Fix the conflict", kind: "update", conflict: true, unread: true, truncated: false, files: [], diff: "" },
+];
+function windowFixture(state: ProjectStateView, logs: Record<string, ChatEvent[]>, texts: Record<string, string>, tasks: Record<string, Task[]>, reviews: Record<string, unknown>, updates: boolean) {
 	const four = [wTask(1, "Read a commit's diff into files"), wTask(2, "Add the 10,000-line fixture"), wTask(3, "Touch several files"), wTask(4, "Tidy up")];
 	const plan = (id: string, title: string, list: Task[], extra: object = {}) => {
 		state.plans.push({ id, thread: `th-${id}`, title, status: "active", sha256: "x", bytes: 1, taskCount: list.length, createdAt: at(5), ...extra } as ProjectStateView["plans"][number]);
@@ -163,8 +177,16 @@ function windowFixture(state: ProjectStateView, logs: Record<string, ChatEvent[]
 		state.builds.push({ id, plan: planId, thread: `th-${id}`, cli: "claude", status: "active", baseBranch: "main", branch: `lokkit/${id}`, done: 4, total: 4,
 			ticks: four.map((t, i) => ({ task: t.id, commit: String(i + 1).repeat(40) })), ready: true, live: false, conversation: HEADER, ...extra } as ProjectStateView["builds"][number]);
 	};
-	const review = (id: string, title: string, merge: object) => (reviews[id] = { ok: true, review: { head: "a".repeat(40), title, baseBranch: "main", branch: `lokkit/${id}`, baseMoved: false, commits: wCommits(), uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] }, merge } });
+	const review = (id: string, title: string, merge: object, more: object = {}) => (reviews[id] = { ok: true, review: { head: "a".repeat(40), title, baseBranch: "main", branch: `lokkit/${id}`, baseMoved: false, commits: wCommits(), uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] }, merge, ...more } });
 	const ff = { kind: "ff", regenerate: false, duplicateAdrs: [] };
+	if (updates) {
+		build("b-0000000000a1", "Share a trip"); review("b-0000000000a1", "Share a trip", ff, { commits: uCommits() });
+		build("b-0000000000a2", "Trip reminders", { ready: false, live: true, update: { files: ["src/trips/trip.ts"], with: ["Day view"] } });
+		review("b-0000000000a2", "Trip reminders", { refused: "The Build is being brought up to date with main, and that isn't finished." }, { updating: { files: ["src/trips/trip.ts", `src/${"deep/".repeat(39)}a.ts`] } });
+		build("b-0000000000a3", "Trip map", { ready: false, live: true, pendingChange: { note: "Day view's days() is gone from src/trips/trip.ts. Keep both functions.", at: at(57), by: "conversation" } });
+		review("b-0000000000a3", "Trip map", { refused: "The Build isn't finished yet, so it can't be merged." }, { commits: uCommits().slice(0, 3) });
+		return;
+	}
 	build(W.READY, "Ship the review split"); review(W.READY, "Ship the review split", ff);
 	build(W.OFFERS, "Tidy the footer"); review(W.OFFERS, "Tidy the footer", { refused: "Merge refused. Nothing was changed. The checkout has changes that aren't committed. Commit them here or in each conversation, or with git, then merge again.", files: ["src/footer.ts"], uncommitted: true });
 	build(W.REFUSED, "Rename the store"); review(W.REFUSED, "Rename the store", { refused: "The Build's worktree has changes that aren't committed. Ask the agent to finish them (Request changes), or discard the Build.", files: ["src/store.ts", "src/app.ts"] });
@@ -245,7 +267,7 @@ function fixture() {
 	// Saved plans' tasks, and each Build's review, by id.
 	const tasks: Record<string, Task[]> = {};
 	const reviews: Record<string, unknown> = {};
-	if (params.has("window")) windowFixture(state, logs, texts, tasks, reviews);
+	if (params.has("window")) windowFixture(state, logs, texts, tasks, reviews, params.has("updates"));
 	if (params.has("previews")) texts[PREVIEW_PLAN] = `# Check every station\n\n## Summary\n\nRun this:\n\n\`\`\`bash\n${PREVIEW_CODE}\n\`\`\``;
 	const lk = {
 		state, logs, calls, answers, open, texts, diffs, tasks, reviews, delay: 30,

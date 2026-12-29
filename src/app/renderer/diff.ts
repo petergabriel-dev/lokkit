@@ -42,7 +42,9 @@ type Hunk = { old: number; start: number; count: number; lines: string[] };
 type Section = { header: string; heads: string[]; hunks: Hunk[] };
 
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
-const HEADERS = ["index ", "old mode ", "new mode ", "deleted file mode ", "new file mode ", "--- ", "+++ ", "Binary files ", "GIT binary patch", "similarity index ", "dissimilarity index "];
+const HEADERS = ["index ", "old mode ", "new mode ", "deleted file mode ", "new file mode ", "--- ", "+++ ", "Binary files ", "GIT binary patch", "similarity index ", "dissimilarity index ",
+	// A conflict's fix (`--remerge-diff`): what git's own merge said about the file, such as "remerge CONFLICT (content): …".
+	"remerge "];
 
 /** The sections of a diff in order, or undefined when it isn't one git would print. `cut`: the text may stop anywhere. */
 function sections(text: string, cut: boolean): Section[] | undefined {
@@ -89,10 +91,13 @@ function sections(text: string, cut: boolean): Section[] | undefined {
 	return found;
 }
 
+/** Whether a section is about its entry's file, as far as its header can say: git quotes an odd path. */
+const names = (entry: { path: string }, section: Section): boolean =>
+	section.header.startsWith('diff --git "') || section.header === `diff --git a/${entry.path} b/${entry.path}`;
+
 /** Whether a section is what its entry in `files` says: a new file for A, a deletion for D, neither for M. */
 function fits(entry: { status: string; path: string }, section: Section, step: number): boolean {
-	const quoted = section.header.startsWith('diff --git "');
-	if (!quoted && section.header !== `diff --git a/${entry.path} b/${entry.path}`) return false;
+	if (!names(entry, section)) return false;
 	const created = section.heads.some((h) => h.startsWith("new file mode "));
 	const deleted = section.heads.some((h) => h.startsWith("deleted file mode "));
 	switch (entry.status[0]) {
@@ -223,10 +228,10 @@ export function readCommitDiff(commit: Pick<ReviewCommit, "files" | "diff" | "tr
 		const take = Math.min(entry.status.startsWith("T") ? 2 : 1, found.length - next);
 		const mine = found.slice(next, next + take);
 		next += take;
-		// The section the cut may have stopped in can lack its headers, so only whole ones are checked.
+		// The section the cut may have stopped in can lack its other headers, so only its path is checked.
 		for (const [step, section] of mine.entries()) {
 			const last = commit.truncated && section === found.at(-1);
-			if (!last && !fits(entry, section, step)) return raw();
+			if (last ? !names(entry, section) : !fits(entry, section, step)) return raw();
 		}
 		if (mine.length === 0) {
 			files.push({ path: entry.path, status: entry.status, parts: [], missing: true });

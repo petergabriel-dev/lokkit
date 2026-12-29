@@ -45,6 +45,8 @@ matrix picker "?app&usage=near,reached"
 matrix library "?app"
 # The worker window on its own fixtures (app.tsx's `?app&window`), with its screenshots in out/ui-composer/shots.
 matrix window "?app&window"
+# Review's update rows: how a conflict was fixed (BuildReview.md), with their screenshots.
+matrix updates "?app&window&updates"
 # Chat previews: every row kind closed, opened, wrapped and copied (app.tsx PREVIEWS).
 matrix previews "?app&previews"
 # Settings, over a project and over the open screen (Settings.md), its screenshots in out/ui-composer/shots, and its snippets.
