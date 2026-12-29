@@ -2,7 +2,7 @@
 // whether a piece can go on, and where each one stands, for the card.
 // This module only chooses and reads, from the saved state and the running sessions, as line.ts does; orders.ts has the work done.
 import { buildState, conversationName } from "../renderer/labels.ts";
-import { MAX_OPEN_BUILDS, type GroupView, type OrderPhase, type OrderView, type PieceState, type PieceView } from "./policy.ts";
+import { MAX_OPEN_BUILDS, takesPlace, type GroupView, type OrderPhase, type OrderView, type PieceState, type PieceView } from "./policy.ts";
 import { buildViews, isHeld, openPieces, pieceFinished, pieceOf, type GroupPiece, type GroupRecord, type OrderRecord, type PieceRecord, type PlanRecord, type ProjectState } from "./store.ts";
 
 export interface GroupContext {
@@ -29,7 +29,7 @@ function started({ group, piece, number, order }: GroupPiece, { live, recorded, 
  */
 export function nextPieces(state: ProjectState, context: GroupContext): GroupPiece[] {
 	const going = openPieces(state).filter(({ group, piece }) => !isHeld(piece) && !pieceFinished(state, group, piece));
-	const taken = state.builds.filter((b) => b.status === "active").length + going.filter((p) => p.order?.buildId === undefined && started(p, context)).length;
+	const taken = state.builds.filter(takesPlace).length + going.filter((p) => p.order?.buildId === undefined && started(p, context)).length;
 	return going.filter((p) => context.live.has(p.group.conversation) && !started(p, context)).slice(0, Math.max(0, MAX_OPEN_BUILDS - taken));
 }
 

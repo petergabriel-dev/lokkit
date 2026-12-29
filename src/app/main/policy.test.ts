@@ -1248,6 +1248,7 @@ test("the cap: buildCap counts active Builds and starts under way, and main's pr
 	assert.equal(buildCap([active, active, merged, discarded]), undefined);
 	assert.equal(buildCap([active, active, active]), BUILD_CAP_REASON);
 	assert.equal(buildCap([active, active], 1), BUILD_CAP_REASON, "a start past its check counts");
+	assert.equal(buildCap([active, active, { ...active, mergeCommit: "f".repeat(40) }]), undefined, "one that was merged and is open again to fix something takes no place");
 	// Since M8a the server process makes the window's state.
 	const api = readFileSync(join(REPO, "src/app/main/api.ts"), "utf8");
 	assert.ok(api.includes("const cap = buildCap(state.builds);") && api.includes("...(cap ? { buildCap: cap } : {}),"), "the window never counts on its own");

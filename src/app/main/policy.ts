@@ -802,14 +802,19 @@ export const OFFER_ID = /^o-[0-9a-f]{12}$/;
 export const ORDER_ID = /^r-[0-9a-f]{12}$/;
 /** An order for several pieces of work (ADR-0049). */
 export const GROUP_ID = /^g-[0-9a-f]{12}$/;
+/** The name of a large feature's own branch (ADR-0050): agent text, so only letters git and a shell take as they are. */
+export const FEATURE_BRANCH = /^[a-z][a-z0-9-]{0,39}$/;
 
 /** At most this many open (active) Builds per project, so at most this many Build sessions. No queue (M6). */
 export const MAX_OPEN_BUILDS = 3;
 export const BUILD_CAP_REASON = `${MAX_OPEN_BUILDS} Builds of this project are open. Merge or discard one, then start this Build.`;
 
+/** An open Build takes one of the places. One that was merged and is open again to fix something (ADR-0050) doesn't. */
+export const takesPlace = (build: { status: string; mergeCommit?: string }): boolean => build.status === "active" && build.mergeCommit === undefined;
+
 /** Why no Build can start now, or undefined: one pass over the saved Builds, plus starts under way. No git. */
-export function buildCap(builds: readonly { status: string }[], starting = 0): string | undefined {
-	return builds.filter((b) => b.status === "active").length + starting >= MAX_OPEN_BUILDS ? BUILD_CAP_REASON : undefined;
+export function buildCap(builds: readonly { status: string; mergeCommit?: string }[], starting = 0): string | undefined {
+	return builds.filter(takesPlace).length + starting >= MAX_OPEN_BUILDS ? BUILD_CAP_REASON : undefined;
 }
 
 /** What a window sees of a Build. Its worktree path and git directory stay in the main process. */
