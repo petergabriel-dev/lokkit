@@ -3572,6 +3572,10 @@ test("Orders T6: no order context without a user message, from a Lokkit-started 
 	assert.deepEqual(sessions.orderMessage(id), { owner: 1, project: PROJECT, userTurns: 1, named: [], text: "  Merge it\nplease  ", said: "Merge it please" });
 	sessions.markOrder(id);
 	assert.equal(sessions.orderMessage(id), ONE_ORDER, "one order per message");
+	// ADR-0049: one for several pieces uses up the message's start_plan too; the user's own click stays.
+	sessions.markOrder(id, true);
+	assert.deepEqual(await sessions.planHandoff(undefined, id, {}), { ok: false, error: "This message ordered several pieces of work, and Lokkit starts a planner for each. Wait for the user's next message." });
+	assert.equal(sessions.orderMessage(id), ONE_ORDER);
 	launch.emit({ type: "status", status: "waiting", turnEnded: true });
 	assert.equal(sessions.orderMessage(id), NOT_IN_TURN, "a question whose turn is over isn't a turn");
 	launch.emit({ type: "status", status: "idle" });

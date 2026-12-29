@@ -20,7 +20,7 @@ import { SPOKE_FILES } from "../../docs/format.ts";
 import { conversationName } from "../renderer/labels.ts";
 import type { Builds, UpdateResult } from "./builds.ts";
 import type { Git } from "./git.ts";
-import { conflictNotice, correctionNotice, mergedNotice, startedNotice, type Advanced, type LineStep, type Orders } from "./orders.ts";
+import { conflictNotice, correctionNotice, mergedNotice, startedNotice, type Advanced, type LineStep, type Orders, type SeveralInput } from "./orders.ts";
 import {
 	approveConfirmation, CLI_NAMES, connectionChange, connectorError, discardConfirmation, docsInitConfirmation, CONNECTIONS_STALE, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, missingValues, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, seen as visible, serverViews, setupConfirmation, shownError, shownName, showsEmail, testConfirmation, unnamedChange,
 	type AddedServer, type Cli, type ConnectionCardResult, type ConnectionChange, type ConnectionRequest, type ConnectionResult, type ConnectionScope, type Connector, type ConnectorRow, type ListedConnector, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult,
@@ -34,9 +34,9 @@ export interface ActionsOptions {
 	store: Store;
 	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard" | "update" | "upToDate" | "takeBackUpdate"
 		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
-	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "ownerOf" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests">;
+	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "ownerOf" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests" | "orderMessage">;
 	/** ADR-0042: what's in flight, and stopping an order with its notice. */
-	orders: Pick<Orders, "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "again" | "updating" | "fixing">;
+	orders: Pick<Orders, "several" | "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "again" | "updating" | "fixing">;
 	/** Docs setup's reads, and its one commit. */
 	git: Pick<Git, "repoState" | "untracked" | "commitPaths">;
 	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
@@ -369,6 +369,22 @@ export class BuildActions {
 	}
 
 	// ── Orders (ADR-0042): the conversation's approve_build and merge_build ──
+
+	/**
+	 * order_several (ADR-0049): the branch every piece starts from is read first, so the message is asked for before the
+	 * read and again after it. orders.ts then checks the list and records it with nothing between.
+	 */
+	orderSeveral(sessionId: string, input: SeveralInput): Promise<OrderedResult> {
+		return answer<OrderedResult>(async () => {
+			const { sessions, git, orders } = this.#o;
+			const message = sessions.orderMessage(sessionId);
+			if (typeof message === "string") return { ok: false, error: message };
+			const repo = await git.repoState(message.project);
+			if (!repo.ok) return { ok: false, error: "The project folder isn't the top of a git repository, so Lokkit can't run several pieces side by side. Nothing was recorded; tell the user." };
+			if (repo.branch === null) return { ok: false, error: "The project isn't on a branch, so Lokkit has nothing to start the pieces from. Nothing was recorded; ask the user to check out a branch." };
+			return orders.several(sessionId, input, message.userTurns, repo.branch);
+		});
+	}
 
 	/**
 	 * approve_build: starts the plan's Build on the user's order, with no dialog. Answers once the preflight

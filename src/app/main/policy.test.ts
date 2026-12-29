@@ -1119,11 +1119,11 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	// claim_checkout's (M10a) reaches only the calling session's claim: a lock and nothing else.
 	// ADR-0042: the order sink reads only the calling session's window, for the Build an order starts.
 	assert.deepEqual(sink.match(/\bsessions\.\w+\(/g), ["sessions.proposalContext(", "sessions.postProposal(", "sessions.planHandoff(", "sessions.liveSessions(", "sessions.claim(", "sessions.postPlanSaved(", "sessions.ownerOf(", "sessions.ownerOf("]);
-	// The order tools' sink reaches exactly these: taking, ending and listing its own orders, and the two ordered paths.
-	assert.deepEqual(sink.match(/\b(?:ordering|orders|actions)\.\w+\(/g), ["ordering.take(", "actions.approveOrdered(", "actions.mergeOrdered(", "actions.sendBack(", "ordering.end(", "ordering.list(", "actions.readConnections(", "actions.proposeConnections("]);
+	// The order tools' sink reaches exactly these: taking, ending and listing its own orders, one or several pieces (ADR-0049), and the two ordered paths.
+	assert.deepEqual(sink.match(/\b(?:ordering|orders|actions)\.\w+\(/g), ["ordering.take(", "actions.orderSeveral(", "actions.approveOrdered(", "actions.mergeOrdered(", "actions.sendBack(", "ordering.endSeveral(", "ordering.end(", "ordering.list(", "actions.readConnections(", "actions.proposeConnections("]);
 	// ADR-0046: connections reaches a read and a proposal for the calling session's own project, and nothing that saves.
 	assert.ok(sink.includes("read: () => actions.readConnections(session.project, session.cli),") && sink.includes("propose: (id, changes) => actions.proposeConnections(session.project, id, changes),"));
-	assert.ok(sink.includes("take: (id, input) => ordering.take(id, input),") && sink.includes("end: (id, input) => ordering.end(session.project, id, input),") && sink.includes("list: (id) => ordering.list(session.project, id),"));
+	assert.ok(sink.includes("take: (id, input) => ordering.take(id, input),") && sink.includes("end: (id, input) => ordering.endSeveral(session.project, id, input) ?? ordering.end(session.project, id, input),") && sink.includes("several: (id, input) => actions.orderSeveral(id, input),") && sink.includes("list: (id) => ordering.list(session.project, id),"));
 	assert.ok(sink.includes(": actions.approveOrdered(owner, session.project, id, plan);") && sink.includes(": actions.mergeOrdered(owner, session.project, id, plan, checked);"));
 	// save_plan's reaches only the notice that names the plan it saved: never an approval.
 	assert.ok(sink.includes("planSaved: (id, plan) => sessions.postPlanSaved(id, plan),"));
@@ -1909,7 +1909,8 @@ test("M10c T6: offer:commit takes exactly { id, message }, offer:decline exactly
 	}
 	// ADR-0042: order:cancel takes exactly { id } with an order's id; its refusal is the default.
 	assert.equal(parseOrderCancel({ id: "r-0123456789ab" }), "r-0123456789ab");
-	for (const bad of [undefined, null, {}, "r-0123456789ab", { id: "o-0123456789ab" }, { id: "r-0123456789AB" }, { id: "r-0123" }, { id: "r-0123456789ab", project: "/x" }, { id: 5 }]) assert.equal(parseOrderCancel(bad), null, JSON.stringify(bad));
+	assert.equal(parseOrderCancel({ id: "g-0123456789ab" }), "g-0123456789ab", "all of an order for several pieces");
+	for (const bad of [undefined, null, {}, "r-0123456789ab", { id: "o-0123456789ab" }, { id: "g-0123456789AB" }, { id: "g-0123" }, { id: "r-0123456789AB" }, { id: "r-0123" }, { id: "r-0123456789ab", project: "/x" }, { id: 5 }]) assert.equal(parseOrderCancel(bad), null, JSON.stringify(bad));
 	assert.deepEqual(refused("order:cancel"), { ok: false, error: REFUSED });
 	const card = { type: "proposal", id: "p1", ui: 'root = ProposalCard("r", [CommitOffer(["a"], "m")])', summary: "Commit offer: 1 file. m" };
 	assert.deepEqual(chatEvent({ ...card, offer: id }), { ...card, offer: id });

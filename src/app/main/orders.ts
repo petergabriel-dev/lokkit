@@ -11,7 +11,7 @@ import { conversationName } from "../renderer/labels.ts";
 import { finishedBuild, fixKey, givenAhead, line, type Place } from "./line.ts";
 import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, seen, type OrderPhase, type OrderView } from "./policy.ts";
 import type { OrderMessage, WorkKey } from "./sessions.ts";
-import { buildViews, conversationOf, lastRecorded, StoreError, titlesOf, workEvents, type BuildRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type WorkEvent } from "./store.ts";
+import { buildViews, conversationOf, IN_GROUP, lastRecorded, openPieces, pieceOf, StoreError, titlesOf, workEvents, workInGroup, type BuildRecord, type GroupInput, type GroupRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type WorkEvent } from "./store.ts";
 
 /**
  * The parts of Sessions an order needs: the message it comes from, whether a planner runs, Lokkit's notice, the
@@ -19,7 +19,8 @@ import { buildViews, conversationOf, lastRecorded, StoreError, titlesOf, workEve
  */
 export interface OrderSessions {
 	orderMessage(id: string): OrderMessage | string;
-	markOrder(id: string): void;
+	/** `several`: it ordered several pieces, whose planners Lokkit starts, so it takes no start_plan either. */
+	markOrder(id: string, several?: boolean): void;
 	live(id: string): boolean;
 	postNotice(id: string, text: string): void;
 	liveSessions(project: string): { thread: string; status: string }[];
@@ -28,7 +29,7 @@ export interface OrderSessions {
 }
 
 export interface OrdersOptions {
-	store: Pick<Store, "snapshot" | "takeOrder" | "endOrder" | "tracker" | "markTold" | "recordStop" | "clearStop">;
+	store: Pick<Store, "snapshot" | "takeOrder" | "endOrder" | "takeGroup" | "leaveOutPiece" | "cancelGroup" | "tracker" | "markTold" | "recordStop" | "clearStop">;
 	sessions: OrderSessions;
 	now?: () => Date;
 	/** A notification: an order merged its Build, or an order stopped. Lokkit's words only, never the reason. */
@@ -52,12 +53,24 @@ export type Advanced = { head: string } | "again" | "closed" | "wait";
 
 export type OrderWhat = "build" | "merge" | "build_and_merge";
 export const ORDER_WHATS: readonly OrderWhat[] = ["build", "merge", "build_and_merge"];
+/** order_several (ADR-0049): what the user's message asked for, for every piece. */
+export type SeveralWhat = "plan" | "plan_and_build" | "plan_build_and_merge";
+export const SEVERAL_WHATS: readonly SeveralWhat[] = ["plan", "plan_and_build", "plan_build_and_merge"];
+export interface SeveralInput {
+	what: SeveralWhat;
+	/** A piece with neither planner nor plan is new. */
+	pieces: readonly { title: string; line: string; planner?: string; plan?: string }[];
+}
+export type EndInput = { plan?: string; planner?: string; group?: string; piece?: number; why: "user" | "problem"; reason: string };
 export type OrderAnswer = { ok: true; order: OrderRecord; text: string } | { ok: false; error: string };
 
 export const AMBIGUOUS = "More than one plan or Build could be meant. Ask the user to name it with @ in their next message.";
 export const NOT_OWN = "That isn't this conversation's own plan, planner or Build, so Lokkit takes no order for it.";
 export const UNDECIDED = "The conversation ended its turn without deciding";
 export const CANCELED_NOTICE = "Order canceled.";
+export const GROUP_CANCELED_NOTICE = "Order canceled. Nothing more is merged. Builds that are running keep going.";
+const ONE_PIECE = "That order is one piece of a larger one. Cancel the whole order instead.";
+const ASK_INSTEAD = "That is part of an order for several pieces, which goes on for the others. Call ask_about_piece with what is wrong and what the user can choose.";
 export const NOT_ITS_TURN = "Builds ordered ahead merge one at a time, and it isn't this one's turn yet. Lokkit asks you to check it when it is. End your turn.";
 
 /** A reason ends with a full stop, so it reads as a sentence before Lokkit's own. */
@@ -71,6 +84,12 @@ export function takenNotice(order: Pick<OrderRecord, "build" | "merge" | "plan" 
 	if (order.build) return `Order: build “${title}”. ${from}`;
 	return order.head !== undefined ? `Order: merge “${title}”. ${from}` : `Order: merge “${title}” when it's done. ${from}`;
 }
+
+/** The same for an order for several pieces (Chat.md, "Several features"). */
+export const groupNotice = ({ build, merge, pieces, said }: Pick<GroupRecord, "build" | "merge" | "pieces" | "said">): string =>
+	`Order: ${merge ? "plan, build and merge" : build ? "plan and build" : "plan"} ${pieces.length} features. From your message: “${said}”`;
+/** `others`: another piece is still at work. */
+export const leftOutNotice = (title: string, others: boolean) => `“${title}” is left out of the order.${others ? " The others go on." : ""}`;
 
 export const startedNotice = (title: string) => `Build of “${title}” started on your order.`;
 export const mergedNotice = (title: string, sha: string, said: string) => `Merged “${title}” as ${sha.slice(0, 7)} on your order: “${said}”`;
@@ -127,6 +146,19 @@ interface Candidate {
 	planner?: string;
 	build?: BuildRecord;
 }
+
+const idOf = ({ build, plan, planner }: Candidate): string | undefined => build?.id ?? plan?.id ?? planner;
+const workOf = ({ build, plan, planner }: Candidate): Pick<OrderRecord, "planner" | "plan" | "buildId"> =>
+	({ ...(plan ? { plan: plan.id } : planner !== undefined ? { planner } : {}), ...(build ? { buildId: build.id } : {}) });
+
+type Ended = { ok: true } | { ok: false; error: string };
+
+/** The conversation's own open order for a plan or planner. */
+const ownOrder = (state: ProjectState, conversation: string, { plan, planner }: { plan?: string; planner?: string }): OrderRecord | undefined => {
+	const savedBy = (planId: string | undefined) => state.plans.find((p) => p.id === planId)?.thread;
+	return (state.orders ?? []).find((o) => o.conversation === conversation && o.state === "open"
+		&& (plan !== undefined ? o.plan === plan || (o.plan === undefined && o.planner === savedBy(plan)) : o.planner === planner || savedBy(o.plan) === planner));
+};
 
 const titleOf = (state: ProjectState, planId: string | undefined) => state.plans.find((p) => p.id === planId)?.title ?? "this plan";
 
@@ -191,6 +223,7 @@ export class Orders {
 		}
 		const target = this.#target(state, sessionId, input.plan, input.planner, build);
 		if ("error" in target) return { ok: false, error: target.error };
+		if (workInGroup(state, workOf(target))) return { ok: false, error: IN_GROUP };
 		const candidates = this.#candidates(state, sessionId, build);
 		const named = this.#named(state, message, target, candidates.length);
 		if (named) return { ok: false, error: named };
@@ -236,6 +269,76 @@ export class Orders {
 	}
 
 	/**
+	 * order_several (ADR-0049): records the one order the user's current message gives for several pieces of work, new or
+	 * this conversation's own. actions.ts read the project's branch first, in message `turn`: the message is checked again
+	 * here, and from then on nothing waits until the store write, as in `take`.
+	 */
+	several(sessionId: string, input: SeveralInput, turn: number, baseBranch: string): { ok: true; group: GroupRecord; text: string } | { ok: false; error: string } {
+		const { store, sessions } = this.#o;
+		const message = sessions.orderMessage(sessionId);
+		if (typeof message === "string") return { ok: false, error: message };
+		if (message.userTurns !== turn) return { ok: false, error: "The user sent another message meanwhile, so Lokkit recorded nothing. Read it first." };
+		if (!SEVERAL_WHATS.includes(input.what)) return { ok: false, error: `what must be "plan", "plan_and_build" or "plan_build_and_merge".` };
+		const build = input.what !== "plan";
+		const merge = input.what === "plan_build_and_merge";
+		let group: GroupRecord;
+		let state: ProjectState;
+		try {
+			state = store.snapshot(message.project);
+			const found = this.#pieces(state, sessionId, message, input);
+			if ("error" in found) return { ok: false, error: found.error };
+			group = store.takeGroup(message.project, { conversation: sessionId, said: message.said, build, merge, baseBranch, pieces: found.pieces });
+			state = store.snapshot(message.project);
+		} catch (error) {
+			return { ok: false, error: describe(error) };
+		}
+		this.#projects.add(message.project);
+		sessions.markOrder(sessionId, true);
+		// The user already spoke of them: no summary of the same thing, should the order end without it.
+		const status = this.#statuses(message.project);
+		for (const order of state.orders ?? []) {
+			if (order.group !== group.id) continue;
+			this.#open.add(order.id);
+			const due = this.#due(state, order, status);
+			if (due) this.#covered(message.project, sessionId, due.key);
+		}
+		sessions.postNotice(sessionId, groupNotice(group));
+		const next = merge ? "plans them, builds them and merges them one at a time" : build ? "plans them and builds each one when its plan is saved" : "gives each one its own planner";
+		return { ok: true, group, text: `Lokkit recorded the order for ${group.pieces.length} pieces. Lokkit ${next}, and messages you when a piece needs you. The user sees every piece above the message box. Say in a line what you ordered, then end your turn.` };
+	}
+
+	/** What each piece of a list names, as the store takes it, or why the list can't be ordered. */
+	#pieces(state: ProjectState, conversation: string, message: OrderMessage, { what, pieces }: SeveralInput): { pieces: GroupInput["pieces"] } | { error: string } {
+		const listed: Candidate[] = [];
+		const found: GroupInput["pieces"][number][] = [];
+		for (const { title, line, planner, plan } of pieces) {
+			if (planner === undefined && plan === undefined) {
+				found.push({ title, line });
+				continue;
+			}
+			if (planner !== undefined && plan !== undefined) return { error: "Name at most one of plan and planner for a piece." };
+			if (what === "plan") return { error: "An order for plans only is for new pieces, so leave out planner and plan." };
+			const newest = planner === undefined ? plan : state.plans.findLast((p) => p.thread === planner)?.id;
+			const built = state.builds.some((b) => b.plan === newest && b.status === "active");
+			const target = built ? this.#target(state, conversation, newest, undefined, false) : this.#target(state, conversation, plan, planner, true);
+			if ("error" in target) return target;
+			if (built && planner !== undefined) return { error: `That planner's plan already has a Build. Name the plan, ${newest}, instead.` };
+			if (built && what === "plan_and_build") return { error: `“${target.plan!.title}” already has a Build, so there's nothing left to plan or build.` };
+			if (workInGroup(state, workOf(target))) return { error: IN_GROUP };
+			if (listed.some((other) => idOf(other) === idOf(target))) return { error: "Two pieces name the same work. Name each once." };
+			listed.push(target);
+			found.push({ title, line, ...workOf(target) });
+		}
+		// All of the conversation's open work of a kind, or each piece of it named in the message, as for one order.
+		const others = (build: boolean) => this.#candidates(state, conversation, build).filter((c) => !workInGroup(state, workOf(c)) && !listed.some((l) => idOf(l) === idOf(c))).length;
+		for (const target of listed) {
+			const named = this.#named(state, message, target, others(target.build === undefined) + 1);
+			if (named) return { error: `This list leaves out other open work, or work the user didn't name. ${named}` };
+		}
+		return { pieces: found };
+	}
+
+	/**
 	 * stop_order: the conversation ends its own open order for a plan or planner: canceled when the user took it
 	 * back, else stopped with its one-line reason.
 	 */
@@ -248,26 +351,86 @@ export class Orders {
 		} catch (error) {
 			return { ok: false, error: describe(error) };
 		}
-		const savedBy = (planId: string | undefined) => state.plans.find((p) => p.id === planId)?.thread;
-		const order = (state.orders ?? []).find((o) => o.conversation === sessionId && o.state === "open"
-			&& (input.plan !== undefined ? o.plan === input.plan || (o.plan === undefined && o.planner === savedBy(input.plan)) : o.planner === input.planner || savedBy(o.plan) === input.planner));
+		const order = ownOrder(state, sessionId, input);
 		if (!order) return { ok: false, error: "This conversation has no open order for that plan or planner." };
 		const ended = input.why === "user" ? this.#end(project, order, "canceled") : this.#end(project, order, "stopped", input.reason);
 		if (!ended.ok) return ended;
 		return { ok: true, order: ended.order, text: input.why === "user" ? "The order is canceled. Tell the user." : "The order is stopped. Tell the user why." };
 	}
 
-	/** The window's Cancel order, for an order of the window's own project. No tool reaches it. */
-	cancel(project: string, id: string): { ok: true } | { ok: false; error: string } {
+	/**
+	 * stop_order for an order for several pieces: undefined when it names none. The user can take back all of it, by its id,
+	 * or one piece, by its number or by its plan or planner. A problem ends nothing there: it's a question for the user.
+	 */
+	endSeveral(project: string, sessionId: string, input: EndInput): { ok: true; text: string } | { ok: false; error: string } | undefined {
+		let state: ProjectState;
+		try {
+			state = this.#o.store.snapshot(project);
+		} catch (error) {
+			return { ok: false, error: describe(error) };
+		}
+		let group: GroupRecord | undefined;
+		let number = input.piece;
+		if (input.group !== undefined) {
+			group = state.groups?.find((g) => g.id === input.group && g.conversation === sessionId && g.state === "open");
+			if (!group) return { ok: false, error: "This conversation has no open order with that id." };
+		} else {
+			const order = ownOrder(state, sessionId, input);
+			const planner = input.planner ?? state.plans.find((p) => p.id === input.plan)?.thread;
+			// A piece of an order for plans only has no order of its own.
+			const piece = order ? pieceOf(state, order) : openPieces(state).find((p) => p.group.conversation === sessionId && !p.group.build && p.piece.planner !== undefined && p.piece.planner === planner);
+			if (!piece) return undefined;
+			({ group, number } = piece);
+		}
+		if (input.why === "problem") return { ok: false, error: ASK_INSTEAD };
+		const ended = number === undefined ? this.#cancelGroup(project, state, group) : this.#leaveOut(project, group, number);
+		return ended.ok ? { ok: true, text: number === undefined ? "The whole order is canceled. Tell the user." : "That piece is left out of the order. Tell the user." } : ended;
+	}
+
+	/** The window's Cancel order, for an order of the window's own project, or for all of one for several pieces. No tool reaches it. */
+	cancel(project: string, id: string): Ended {
 		let order: OrderRecord | undefined;
 		try {
-			order = this.#o.store.snapshot(project).orders?.find((o) => o.id === id);
+			const state = this.#o.store.snapshot(project);
+			const group = state.groups?.find((g) => g.id === id);
+			if (group) return this.#cancelGroup(project, state, group);
+			order = state.orders?.find((o) => o.id === id);
 		} catch (error) {
 			return { ok: false, error: describe(error) };
 		}
 		if (!order) return { ok: false, error: "That order is no longer kept." };
+		if (order.group !== undefined) return { ok: false, error: ONE_PIECE };
 		const ended = this.#end(project, order, "canceled");
 		return ended.ok ? { ok: true } : ended;
+	}
+
+	/** Every open order of the group, in one write. The store's change ends what runs for them: an update, or the tests. */
+	#cancelGroup(project: string, state: ProjectState, group: GroupRecord): Ended {
+		const ids = (state.orders ?? []).filter((o) => o.group === group.id && o.state === "open").map((o) => o.id);
+		return this.#endsPieces(ids, () => {
+			this.#o.store.cancelGroup(project, group.id);
+			return [group.conversation, GROUP_CANCELED_NOTICE];
+		});
+	}
+
+	#leaveOut(project: string, group: GroupRecord, number: number): Ended {
+		const piece = group.pieces[number - 1];
+		return this.#endsPieces(piece?.order !== undefined ? [piece.order] : [], () => {
+			const now = this.#o.store.leaveOutPiece(project, group.id, number);
+			return [group.conversation, leftOutNotice(piece!.title, now.state === "open")];
+		});
+	}
+
+	/** One write that ends these orders, then its one notice: the write's own change must not post another. */
+	#endsPieces(ids: readonly string[], write: () => [conversation: string, notice: string]): Ended {
+		const seen = ids.filter((id) => this.#open.delete(id));
+		try {
+			this.#o.sessions.postNotice(...write());
+			return { ok: true };
+		} catch (error) {
+			for (const id of seen) this.#open.add(id);
+			return { ok: false, error: describe(error) };
+		}
 	}
 
 	/**
@@ -679,6 +842,12 @@ export class Orders {
 			if (order.state === "open") this.#open.add(order.id);
 			else if (!this.#open.delete(order.id)) continue;
 			else if (order.state === "stopped") this.#announce(project, order);
+			// A Discard: its piece is out, and the others go on.
+			else if (order.state === "canceled" && order.group !== undefined) {
+				const group = state.groups?.find((g) => g.id === order.group);
+				const piece = group?.pieces.find((p) => p.order === order.id);
+				if (group && piece?.dropped) this.#o.sessions.postNotice(order.conversation, leftOutNotice(piece.title, group.state === "open"));
+			}
 			// Done while its merge_build was in flight and its tests over: the ordered merge, not the user's own Merge.
 			else if (order.state === "done" && order.merge && this.#flying.has(order.id) && !this.#tests.has(order.id)) this.#o.notify?.(project, titleOf(state, order.plan), "orderMerged");
 		}

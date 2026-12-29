@@ -1309,10 +1309,10 @@ export function parseOfferDecline(value: unknown): string | null {
 	return r && typeof r.id === "string" && OFFER_ID.test(r.id) ? r.id : null;
 }
 
-/** ADR-0042: `order:cancel` (Cancel order), exactly `{ id }`. */
+/** ADR-0042: `order:cancel` (Cancel order), exactly `{ id }`: one order's, or a group's (ADR-0049). */
 export function parseOrderCancel(value: unknown): string | null {
 	const r = record(value, ["id"]);
-	return r && typeof r.id === "string" && ORDER_ID.test(r.id) ? r.id : null;
+	return r && typeof r.id === "string" && (ORDER_ID.test(r.id) || GROUP_ID.test(r.id)) ? r.id : null;
 }
 
 /** `build:approve`. The window names a plan only: the Build's id, branch and folder are Lokkit's to choose. */

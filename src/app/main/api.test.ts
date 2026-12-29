@@ -1550,6 +1550,14 @@ test("Orders T11: order:cancel refuses a bad payload, a missing project and anot
 	assert.ok(events.filter((e) => e.event === "state:changed" && e.payload.project === path).length > pushes, "state pushed");
 	assert.equal(await orders(path), undefined, "a canceled order isn't sent");
 	assert.deepEqual(await call("order:cancel", 1, { id: order.id }, path), { ok: false, error: "That order has already ended." });
+	// ADR-0049: a group's id cancels all of it; one piece's order is refused.
+	const several = (where: string, planId: string) => store.takeGroup(where, { conversation, said: "build both", build: true, merge: true, baseBranch: "main", pieces: [{ title: "Old", line: "x", plan: planId }, { title: "New", line: "y" }] });
+	const [group, elsewhere] = [several(path, plan.id), several(other.path, other.plan.id)];
+	assert.deepEqual(await call("order:cancel", 1, { id: elsewhere.id }, path), { ok: false, error: "That order is no longer kept." }, "another project's group");
+	assert.match((await call("order:cancel", 1, { id: group.pieces[0]!.order }, path) as { error: string }).error, /one piece of a larger one/);
+	assert.deepEqual(await call("order:cancel", 1, { id: group.id }, path), { ok: true });
+	assert.deepEqual([store.snapshot(path).groups![0]!.state, store.snapshot(path).orders!.at(-1)!.state], ["canceled", "canceled"]);
+	assert.equal(store.snapshot(other.path).groups![0]!.state, "open");
 });
 
 test("Orders T11: D8 and the stopped line: no \"ready\" for a Build ordered merged, and a stopped order is sent until the user acts", (t) => {

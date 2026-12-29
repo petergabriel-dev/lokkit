@@ -323,6 +323,8 @@ interface Session {
 	muteUser: boolean;
 	/** Orders (ADR-0042): the user message (by userTurns) that last gave an order; -1 for none. Counted apart from handoffTurn. */
 	orderTurn: number;
+	/** ADR-0049: the message that ordered several pieces: it takes no start_plan either. */
+	severalTurn: number;
 	/** Orders: the current user message's objects, readable text, one-line words and the planner it started. Never saved. */
 	named: { kind: ObjectKind; id: string }[];
 	messageText: string;
@@ -685,6 +687,9 @@ export class Sessions {
 		if (home.userTurns === 0) return { ok: false, error: "Home has no message from you yet, so there's nothing to plan from." };
 		if (owner === undefined && home.handoffTurn === home.userTurns) {
 			return { ok: false, error: "A Plan conversation already started from this message. Tell the user, and wait for their next message." };
+		}
+		if (owner === undefined && home.severalTurn === home.userTurns) {
+			return { ok: false, error: "This message ordered several pieces of work, and Lokkit starts a planner for each. Wait for the user's next message." };
 		}
 		// M9c: Lokkit's own message isn't the user's yes: the tool waits for the user's next message.
 		if (owner === undefined && home.lokkitTurn === home.userTurns) {
@@ -1239,10 +1244,12 @@ export class Sessions {
 		return { owner: s.owner, project: s.project, userTurns: s.userTurns, named: [...s.named], text: s.messageText, said: s.said, ...(s.handedTo ? { handedTo: s.handedTo } : {}) };
 	}
 
-	/** This message has given its order. */
-	markOrder(id: string): void {
+	/** This message has given its order. One for `several` pieces (ADR-0049) has used up its start_plan too. */
+	markOrder(id: string, several = false): void {
 		const s = this.#sessions.get(id);
-		if (s) s.orderTurn = s.userTurns;
+		if (!s) return;
+		s.orderTurn = s.userTurns;
+		if (several) s.severalTurn = s.userTurns;
 	}
 
 	// ── Connection changes from the chat (ADR-0046) ──
@@ -2455,7 +2462,7 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, named: [], messageText: "", connectionTurn: -1, connectionRefused: "", proposed: undefined, telling: undefined, signIns: new Map(), signInsTold: new Set(), signInsLater: new Set(), signInCard: undefined, signInsOnCard: new Set(), said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: new Set(), summary: undefined };
+	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, severalTurn: -1, named: [], messageText: "", connectionTurn: -1, connectionRefused: "", proposed: undefined, telling: undefined, signIns: new Map(), signInsTold: new Set(), signInsLater: new Set(), signInCard: undefined, signInsOnCard: new Set(), said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: new Set(), summary: undefined };
 }
 
 /**

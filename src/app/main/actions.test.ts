@@ -12,7 +12,7 @@ import { Builds, UNCOMMITTED_REFUSAL } from "./builds.ts";
 import { Git } from "./git.ts";
 import { Orders } from "./orders.ts";
 import { worktreesRoot, type ClaudeServer, type CodexServer, type Confirmation, type ConnectionRequest, type ConnectionScope, type Connector, type ConnectorRead, type ListedConnector, type ServerInput, type ServerTrouble, type SessionResult } from "./policy.ts";
-import type { BuildTarget, ConnectionMessage, ConnectionProposal } from "./sessions.ts";
+import type { BuildTarget, ConnectionMessage, ConnectionProposal, OrderMessage } from "./sessions.ts";
 import { projectKey, Store, StoreError } from "./store.ts";
 
 const run = promisify(execFile);
@@ -53,7 +53,7 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 	const notices: { id: string; text: string; agent?: true }[] = [];
 	const failed: { id: string; command: string; output: string }[] = [];
 	const pushed: string[] = [];
-	const orders = new Orders({ store, sessions: { orderMessage: () => "not here", markOrder: () => {}, live: () => false, postNotice: (id, text) => void notices.push({ id, text }), liveSessions: () => [], orderWake: () => false, workWake: () => false }, push: (p) => void pushed.push(p) });
+	const orders = new Orders({ store, sessions: { orderMessage: () => state.order, markOrder: () => void (state.order = "This message already gave an order."), live: () => false, postNotice: (id, text) => void notices.push({ id, text }), liveSessions: () => [], orderWake: () => false, workWake: () => false }, push: (p) => void pushed.push(p) });
 
 	// Every call that matters, in order.
 	const log: string[] = [];
@@ -90,6 +90,8 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 	};
 	const calls: { name: string; args: unknown[] }[] = [];
 	const state = {
+		/** The user message an order would come from. */
+		order: "not here" as OrderMessage | string,
 		/** The Electron process refuses to encrypt. */
 		noKeys: false,
 		/** What Sessions says is wrong with this project's servers, and the names it was told changed. */
@@ -173,6 +175,7 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 			endBuild: async (thread) => void (log.push("sessions.endBuild"), calls.push({ name: "endBuild", args: [thread] })),
 			postNotice: (id, text) => void notices.push({ id, text }),
 			connectionMessage: () => state.message,
+			orderMessage: () => state.order,
 			postConnections: (_id, proposal) => {
 				state.cards.push(proposal);
 				if (typeof state.message !== "string") state.message = { ...state.message, given: true };
@@ -1990,4 +1993,93 @@ test("a server that waits for a key can't be turned on, from the chat or in Sett
 	state.answers.push(true);
 	assert.deepEqual(await actions.saveServer(7, project, input("KEY-ONE")), { ok: true, name: "weather" });
 	assert.deepEqual(store.snapshot(project).mcpAllowlist, ["weather"]);
+});
+
+// ── Orders for several pieces (ADR-0049) ──
+
+test("several: the branch is read first, then the message is asked for again: a folder without one, two calls at once and a newer message record nothing more", async (t) => {
+	const { project, store, actions, state, raw, notices } = await fixture(t);
+	const pieces = [{ title: "One", line: "x" }, { title: "Two", line: "y" }];
+	const message = (userTurns = 1): OrderMessage => ({ owner: 9, project, userTurns, named: [], text: "plan both", said: "plan both" });
+	const order = () => actions.orderSeveral(H, { what: "plan", pieces });
+	assert.deepEqual(await order(), { ok: false, error: "not here" });
+	state.order = message();
+	await raw(project, "checkout", "--detach");
+	assert.match((await order() as { error: string }).error, /isn't on a branch/);
+	state.order = { ...message(), project: join(project, "..") };
+	assert.match((await order() as { error: string }).error, /isn't the top of a git repository/);
+	await raw(project, "checkout", "main");
+	state.order = message();
+	const late = order();
+	state.order = message(2);
+	assert.match((await late as { error: string }).error, /sent another message meanwhile/);
+	assert.equal(store.snapshot(project).groups, undefined);
+	const both = await Promise.all([order(), order()]);
+	assert.equal(both.filter((x) => x.ok).length, 1, "one message, one order");
+	assert.deepEqual([store.snapshot(project).groups!.length, store.snapshot(project).groups![0]!.baseBranch, notices.length], [1, "main", 1]);
+});
+
+test("several: Cancel order while a piece is planned, built, waits, is tested and is merged: nothing more starts or merges, and what runs keeps going", async (t) => {
+	const fx = await fixture(t);
+	const { project, store, actions, saved, state, orders, raw, count } = fx;
+	fx.listen();
+	const new1 = { title: "New", line: "x" };
+	const main = await raw(project, "rev-parse", "main");
+	const take = (piece: { plan?: string; buildId?: string }) =>
+		store.takeGroup(project, { conversation: H, said: "merge these", build: true, merge: true, baseBranch: "main", pieces: [new1, { title: "Old", line: "y", ...piece }] });
+	const canceled = async (id: string, what: string) => {
+		assert.deepEqual(orders.cancel(project, id), { ok: true }, what);
+		const now = store.snapshot(project);
+		assert.equal(now.groups!.find((g) => g.id === id)!.state, "canceled");
+		assert.ok(now.orders!.filter((o) => o.group === id).every((o) => o.state === "canceled"), what);
+		assert.equal(fx.notices.at(-1)!.text, "Order canceled. Nothing more is merged. Builds that are running keep going.");
+	};
+	const refused = async () => assert.equal((await actions.approveOrdered(9, project, H, saved.id) as { ok: boolean }).ok, false);
+
+	// Planned: its plan is saved, and nothing builds it; also while approve_build is under way.
+	await canceled(take({ plan: saved.id }).id, "planned");
+	await refused();
+	const starting = take({ plan: saved.id });
+	const approving = actions.approveOrdered(9, project, H, saved.id);
+	await canceled(starting.id, "starting");
+	await approving;
+	await new Promise((r) => setTimeout(r, 50));
+	assert.equal(count("builds.start"), 0);
+
+	// Built and running: the Build stays.
+	const build = await fx.start();
+	const mine = { plan: saved.id, buildId: build.id };
+	await canceled(take(mine).id, "building");
+	assert.equal(store.snapshot(project).builds[0]!.status, "active");
+	const head = await fx.finish(build.id);
+	const merge = () => actions.mergeOrdered(9, project, H, saved.id, { checked: head, tests: "none", note: "" });
+
+	// Waiting in the line.
+	await canceled(take(mine).id, "waiting");
+	assert.equal((await merge()).ok, false);
+
+	// The test command runs: it ends, and nothing merges.
+	store.setTestCommand(project, "touch started; sleep 30");
+	const testing = take(mine);
+	const order = store.snapshot(project).orders!.at(-1)!;
+	assert.equal((await merge()).ok, true);
+	await until(() => existsSync(join(build.worktree, "started")), "the tests run");
+	const at = Date.now();
+	await canceled(testing.id, "testing");
+	await until(() => !orders.flying(order.id), "the tests ended", 2000);
+	assert.ok(Date.now() - at < 10_000, "the command was ended, not waited for");
+	rmSync(join(build.worktree, "started"), { force: true });
+
+	// The merge waits for the checkout.
+	store.setTestCommand(project, "true");
+	const merging = take(mine);
+	state.claimed = true;
+	assert.equal((await merge()).ok, true);
+	await fx.waiting();
+	await canceled(merging.id, "merging");
+	fx.releaseClaim();
+	await until(() => !orders.flying(store.snapshot(project).orders!.at(-1)!.id), "the merge is over");
+	assert.equal(count("builds.merge"), 0);
+	assert.equal(await raw(project, "rev-parse", "main"), main);
+	assert.equal(store.snapshot(project).builds[0]!.status, "active");
 });

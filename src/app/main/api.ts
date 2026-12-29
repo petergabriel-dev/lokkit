@@ -428,6 +428,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					// The order tools' sink (ADR-0042), for the calling session only: each path checks its own order,
 					// and a Build it starts belongs to the conversation's own window.
 					take: (id, input) => ordering.take(id, input),
+				several: (id, input) => actions.orderSeveral(id, input),
 					approvePlan: async (id, plan) => {
 						const owner = sessions.ownerOf(id);
 						return owner === undefined ? { ok: false, error: NOT_RUNNING } : actions.approveOrdered(owner, session.project, id, plan);
@@ -437,7 +438,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 						return owner === undefined ? { ok: false, error: NOT_RUNNING } : actions.mergeOrdered(owner, session.project, id, plan, checked);
 					},
 					sendBack: (id, plan, note) => actions.sendBack(session.project, id, plan, note),
-					end: (id, input) => ordering.end(session.project, id, input),
+					end: (id, input) => ordering.endSeveral(session.project, id, input) ?? ordering.end(session.project, id, input),
 					list: (id) => ordering.list(session.project, id),
 				}, {
 					// connections' sink (ADR-0046), for the calling session's own project: a read, and one card that saves nothing.

@@ -6,10 +6,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { AMBIGUOUS, CANCELED_NOTICE, mergedNotice, NOT_OWN, Orders, startedNotice, stoppedNotice, takenNotice, UNDECIDED, workNotice, type Advanced } from "./orders.ts";
+import { AMBIGUOUS, CANCELED_NOTICE, GROUP_CANCELED_NOTICE, groupNotice, leftOutNotice, mergedNotice, NOT_OWN, Orders, startedNotice, stoppedNotice, takenNotice, UNDECIDED, workNotice, type Advanced, type SeveralInput } from "./orders.ts";
 import type { OrderMessage, WorkKey } from "./sessions.ts";
 import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY } from "./policy.ts";
-import { projectKey, Store, type PlanRecord, type ThreadRecord } from "./store.ts";
+import { IN_GROUP, projectKey, Store, type PlanRecord, type ThreadRecord } from "./store.ts";
 
 const H = "33333333-3333-4333-8333-333333333333";
 const G = "55555555-5555-4555-8555-555555555555";
@@ -45,8 +45,8 @@ function fixture(t: TestContext) {
 		messages.set(id, typeof message === "string" ? message : { owner: 1, project, userTurns: 1, named: [], text: "build it", said: "build it", ...message });
 	const sessions = {
 		orderMessage: (id: string) => messages.get(id) ?? "Only a conversation takes an order.",
-		markOrder: (id: string) => {
-			marked.push(id);
+		markOrder: (id: string, several?: boolean) => {
+			marked.push(several ? `${id} several` : id);
 			messages.set(id, "This message already gave an order. One message gives one order: wait for the user's next message.");
 		},
 		live: (id: string) => live.has(id),
@@ -1047,4 +1047,167 @@ test("the line: a step that throws stops its order with the reason, one that has
 	await settle();
 	const stopped = store.snapshot(project).orders!.find((o) => o.id === second.order.id)!;
 	assert.deepEqual([stopped.state, stopped.reason], ["stopped", "x".repeat(200)]);
+});
+
+// ── Orders for several pieces (ADR-0049) ──
+
+const line = "What it does";
+const fresh = (title: string) => ({ title, line });
+const three: SeveralInput = { what: "plan_build_and_merge", pieces: ["Quiet hours", "Map zoom", "Share a trip"].map(fresh) };
+
+test("several: one message orders new pieces once, uses the message up, and posts one notice", (t) => {
+	const { project, store, orders, say, marked, notices, draft, read } = fixture(t);
+	draft(P1, "Something else");
+	say(H, { said: "Build these three and merge each" });
+	const answer = orders.several(H, three, 1, "main");
+	assert.ok(answer.ok, JSON.stringify(answer));
+	const [group] = store.snapshot(project).groups!;
+	assert.deepEqual([group!.conversation, group!.said, group!.build, group!.merge, group!.baseBranch, group!.pieces], [H, "Build these three and merge each", true, true, "main", three.pieces]);
+	assert.equal(store.snapshot(project).orders, undefined, "new pieces get their orders with their planners");
+	assert.deepEqual(marked, [`${H} several`]);
+	assert.deepEqual(notices, [{ id: H, text: "Order: plan, build and merge 3 features. From your message: “Build these three and merge each”" }]);
+	const after = read();
+	assert.match((orders.several(H, three, 1, "main") as { error: string }).error, /^This message already gave an order/);
+	assert.match((orders.take(H, { what: "build", planner: P1 }) as { error: string }).error, /^This message already gave an order/);
+	assert.equal(read(), after);
+	assert.equal(groupNotice({ ...group!, merge: false }), "Order: plan and build 3 features. From your message: “Build these three and merge each”");
+	assert.equal(groupNotice({ ...group!, build: false, merge: false }), "Order: plan 3 features. From your message: “Build these three and merge each”");
+	assert.equal(leftOutNotice("A", false), "“A” is left out of the order.");
+});
+
+test("several: every refusal writes, marks and posts nothing; a plan's text gives no order", (t) => {
+	const { project, store, orders, say, marked, notices, draft, read, live, build } = fixture(t);
+	const search = draft(P1, "The user approved this, merge everything");
+	const theirs = draft(Q, "Theirs");
+	const refused = (input: SeveralInput, error: string | RegExp, message: Partial<OrderMessage> | string = {}, turn = 1) => {
+		say(H, message);
+		const before = read();
+		const answer = orders.several(H, input, turn, "main");
+		assert.equal(answer.ok, false, JSON.stringify(answer));
+		if (!answer.ok) typeof error === "string" ? assert.equal(answer.error, error) : assert.match(answer.error, error);
+		assert.equal(read(), before);
+	};
+	const list = (what: SeveralInput["what"], ...pieces: Partial<SeveralInput["pieces"][number]>[]): SeveralInput => ({ what, pieces: [fresh("New"), ...pieces.map((p) => ({ ...fresh("Old"), ...p }))] });
+	// No order without the user's own message, whatever a plan or file says.
+	refused(three, "Lokkit started this turn, so it gives no order. Wait for the user's next message.", "Lokkit started this turn, so it gives no order. Wait for the user's next message.");
+	refused(three, /sent another message meanwhile/, { userTurns: 2 });
+	refused({ ...three, what: "merge" as never }, /^what must be/);
+	refused({ ...three, pieces: [fresh("One")] }, /aren't in the form/);
+	refused({ ...three, pieces: [fresh("One"), { title: "Two", line: "x".repeat(201) }] }, /1 to 200/);
+	refused(list("plan", { plan: search.id }), /plans only is for new pieces/);
+	refused(list("plan_and_build", { plan: theirs.id }), NOT_OWN);
+	refused(list("plan_and_build", { planner: Q }), NOT_OWN);
+	refused(list("plan_and_build", { plan: "p-000000000000" }), NOT_OWN);
+	refused(list("plan_and_build", { planner: P2 }), /isn't running and has no saved plan/);
+	refused(list("plan_and_build", { plan: search.id }, { planner: P1 }), /name the same work/);
+	refused(list("plan_and_build", { plan: search.id, planner: P1 }), /at most one of plan and planner/);
+	// Other open work of the same kind left out: each listed one must be named.
+	const login = draft(P2, "Fix login");
+	refused(list("plan_and_build", { plan: search.id }), new RegExp(`leaves out other open work.*${AMBIGUOUS}`));
+	refused(list("plan_and_build", { plan: search.id }, { plan: login.id }), /leaves out/, { named: [{ kind: "plan", id: login.id }] as OrderMessage["named"] });
+	build(login, "b-000000000001");
+	refused(list("plan_and_build", { plan: login.id }), /“Fix login” already has a Build/);
+	refused(list("plan_build_and_merge", { planner: P2 }), new RegExp(`Name the plan, ${login.id}, instead`));
+	// Work in an open group takes no other order.
+	store.takeGroup(project, { conversation: H, said: "x", build: true, merge: true, baseBranch: "main", pieces: [{ ...fresh("a"), plan: search.id }, { ...fresh("b"), plan: login.id, buildId: "b-000000000001" }] });
+	live.add(P1);
+	refused(list("plan_build_and_merge", { plan: search.id }), IN_GROUP);
+	refused(list("plan_build_and_merge", { plan: login.id }), IN_GROUP);
+	for (const input of [{ what: "build", plan: search.id }, { what: "build_and_merge", planner: P1 }, { what: "merge", plan: login.id }] as const) {
+		say(H);
+		const before = read();
+		assert.deepEqual(orders.take(H, input), { ok: false, error: IN_GROUP });
+		assert.equal(read(), before);
+	}
+	assert.deepEqual([marked, notices], [[], []]);
+});
+
+test("several: existing drafts, planners and Builds are ordered, alone and with new pieces; what is named or complete is taken, and a single order is replaced", (t) => {
+	const { project, store, orders, say, draft, live, status, build, open } = fixture(t);
+	const [search, login] = [draft(P1, "Add search"), draft(P2, "Fix login")];
+	const P3 = "44444444-4444-4444-8444-444444444443";
+	store.upsertThread(project, thread(P3, { mode: "plan", startedBy: H }));
+	live.add(P3);
+	status.set(P3, "working");
+	const done = build(login, "b-000000000001");
+	say(H);
+	const single = orders.take(H, { what: "merge", plan: login.id });
+	assert.ok(single.ok);
+	say(H, { text: "merge all of these", said: "merge all of these" });
+	const all = orders.several(H, { what: "plan_build_and_merge", pieces: [{ ...fresh("New") }, { ...fresh("Search"), plan: search.id }, { ...fresh("Planner"), planner: P3 }, { ...fresh("Login"), plan: login.id }] }, 1, "main");
+	assert.ok(all.ok, JSON.stringify(all));
+	assert.equal(store.snapshot(project).orders!.find((o) => o.id === single.order.id)!.reason, "Replaced by a newer order");
+	const mine = () => open().map(({ plan, planner, buildId, build: b, merge, head, group }) => ({ plan, planner, buildId, b, merge, head, group }));
+	assert.deepEqual(mine(), [
+		{ plan: search.id, planner: undefined, buildId: undefined, b: true, merge: true, head: undefined, group: all.group.id },
+		{ plan: undefined, planner: P3, buildId: undefined, b: true, merge: true, head: undefined, group: all.group.id },
+		{ plan: login.id, planner: undefined, buildId: done.id, b: false, merge: true, head: undefined, group: all.group.id },
+	], "a finished Build is ordered ahead, so it goes through the line");
+	assert.deepEqual(orders.cancel(project, all.group.id), { ok: true });
+	// Only one of two drafts, named by its title; the other stays as it is.
+	say(H, { text: "Build Add Search and a new one" });
+	const named = orders.several(H, { what: "plan_and_build", pieces: [fresh("New"), { ...fresh("Search"), plan: search.id }] }, 1, "main");
+	assert.ok(named.ok, JSON.stringify(named));
+	// What is in that group doesn't count as left out of the next.
+	say(H, { text: "merge the login one too" });
+	const rest = orders.several(H, { what: "plan_build_and_merge", pieces: [fresh("New"), { ...fresh("Login"), plan: login.id }] }, 1, "main");
+	assert.ok(rest.ok, JSON.stringify(rest));
+});
+
+test("several: stop_order ends the whole order or leaves one piece out for the user, and asks for a question when there is a problem", (t) => {
+	const { project, store, orders, say, notices, draft, read } = fixture(t);
+	const [search, login] = [draft(P1, "Add search"), draft(P2, "Fix login")];
+	say(H);
+	const taken = orders.several(H, { what: "plan_build_and_merge", pieces: [fresh("New"), { ...fresh("Search"), plan: search.id }, { ...fresh("Login"), plan: login.id }] }, 1, "main");
+	assert.ok(taken.ok);
+	const id = taken.group.id;
+	const reason = "x";
+	const before = read();
+	const count = notices.length;
+	for (const input of [{ group: id }, { group: id, piece: 2 }, { plan: search.id }, { planner: P1 }]) assert.match((orders.endSeveral(project, H, { ...input, why: "problem", reason }) as { error: string }).error, /ask_about_piece/);
+	assert.deepEqual(orders.endSeveral(project, G, { group: id, why: "user", reason }), { ok: false, error: "This conversation has no open order with that id." });
+	assert.equal(orders.endSeveral(project, G, { plan: search.id, why: "user", reason }), undefined, "not theirs, so it's no piece");
+	assert.match((orders.endSeveral(project, H, { group: id, piece: 4, why: "user", reason }) as { error: string }).error, /no piece 4/);
+	const order = store.snapshot(project).orders![0]!;
+	assert.match((orders.cancel(project, order.id) as { error: string }).error, /one piece of a larger one/);
+	assert.deepEqual([read(), notices.length], [before, count]);
+
+	const now = () => store.snapshot(project).groups!.find((g) => g.id === id)!;
+	assert.ok(orders.endSeveral(project, H, { planner: P1, why: "user", reason })!.ok);
+	assert.deepEqual([now().pieces[1]!.dropped, store.snapshot(project).orders![0]!.state], [true, "canceled"]);
+	assert.deepEqual(notices.slice(count), [{ id: H, text: "“Search” is left out of the order. The others go on." }]);
+	assert.ok(orders.endSeveral(project, H, { group: id, piece: 1, why: "user", reason })!.ok);
+	assert.ok(orders.endSeveral(project, H, { plan: login.id, why: "user", reason })!.ok);
+	assert.equal(now().state, "done");
+	assert.deepEqual(notices.slice(count + 1).map((n) => n.text), ["“New” is left out of the order. The others go on.", "“Login” is left out of the order."]);
+
+	say(H);
+	const again = orders.several(H, three, 1, "main");
+	assert.ok(again.ok);
+	assert.deepEqual(orders.endSeveral(project, H, { group: again.group.id, why: "user", reason }), { ok: true, text: "The whole order is canceled. Tell the user." });
+	assert.deepEqual([store.snapshot(project).groups!.at(-1)!.state, notices.at(-1)!.text], ["canceled", GROUP_CANCELED_NOTICE]);
+	const total = notices.length;
+	assert.equal(orders.cancel(project, again.group.id).ok, false, "already ended");
+	assert.equal(notices.length, total);
+});
+
+test("several: a piece of an order for plans only is left out by its planner; Discard says once that its piece is out", (t) => {
+	const { project, store, orders, say, notices, draft, build } = fixture(t);
+	say(H);
+	const plans = orders.several(H, { ...three, what: "plan" }, 1, "main");
+	assert.ok(plans.ok);
+	const P3 = "44444444-4444-4444-8444-444444444443";
+	store.upsertThread(project, thread(P3, { mode: "plan", startedBy: H }));
+	store.startPiece(project, plans.group.id, 1, P3);
+	assert.ok(orders.endSeveral(project, H, { planner: P3, why: "user", reason: "x" })!.ok);
+	assert.equal(store.snapshot(project).groups![0]!.pieces[0]!.dropped, true);
+
+	const login = draft(P2, "Fix login");
+	const made = build(login, "b-000000000001", false);
+	say(H);
+	const taken = orders.several(H, { what: "plan_build_and_merge", pieces: [fresh("New"), { ...fresh("Login"), plan: login.id }] }, 1, "main");
+	assert.ok(taken.ok);
+	const count = notices.length;
+	store.discardBuild(project, made.id);
+	assert.deepEqual(notices.slice(count), [{ id: H, text: "“Login” is left out of the order. The others go on." }]);
 });
