@@ -10,7 +10,7 @@ import { checkPlan, diffPlans, type PlanEdit, type PlanTask } from "./plans.ts";
 import { BUILD_STATE_WORDS, buildState } from "../renderer/labels.ts";
 import { connectionRequests, type AgentStatus, type Cli, type ConnectionRequest, type Mode, type SessionResult } from "./policy.ts";
 import { againSummary, offerSummary, parseProposal, proposalOptions, type ProposalContext } from "./proposals.ts";
-import { buildViews, conversationOf, lastRecorded, MAX_NEEDS_USER, MAX_PLAN_CHANGE_PROPOSAL, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, planView, StoreError, type BuildRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker } from "./store.ts";
+import { buildViews, conversationOf, lastRecorded, MAX_NEEDS_USER, MAX_PLAN_CHANGE_PROPOSAL, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, planView, StoreError, type BuildRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker, type WorkEvent, workEvents } from "./store.ts";
 
 export interface ToolSession {
 	/** The Lokkit session id, which is also its thread id. */
@@ -22,6 +22,11 @@ export interface ToolSession {
 	cwd: string;
 	/** A Build session's own Build. Lokkit sets it at launch; no tool argument can. */
 	build?: string;
+	/**
+	 * ADR-0047: set only while the session answers Lokkit's work-summary message: the work that message was sent for.
+	 * get_work marks it. Lokkit sets it; no tool argument can (invariant 1).
+	 */
+	changed?: readonly Pick<WorkEvent, "plan" | "key">[];
 }
 
 /** The done signals and a proposal: all of Builds that a tool can reach (invariant 1). Never the switch. */
@@ -356,7 +361,7 @@ export const handlers: Readonly<Record<string, Handler>> = {
 	},
 
 	// M9c (ADR-0030): Home's view of the project's work, as Lokkit records it. Reads only (invariant 1).
-	get_work(store, { id, project, mode }, raw, _builds, _proposals, _planner, work, _checkout, _savedPlans, orders) {
+	get_work(store, { id, project, mode, changed }, raw, _builds, _proposals, _planner, work, _checkout, _savedPlans, orders) {
 		const args = parse(raw, [], ["plan"]);
 		if (mode !== "home") throw new ArgumentError(`get_work is for conversations only. This is a ${mode} session.`);
 		if (!work) throw new ArgumentError("Lokkit can't list this project's work right now.");
@@ -395,12 +400,19 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		const open = views.filter((b) => b.status === "active" && own(b.plan)).reverse();
 		const planners = live.filter((c) => c.startedBy === id);
 		const requested = state.plans.filter((p) => p.status === "draft" && p.buildRequest && own(p.id)).reverse();
-		const more = open.length > WORK_CAP || planners.length > WORK_CAP || requested.length > WORK_CAP;
+		// ADR-0047: every saved draft, the requested ones too, which join by plan id.
+		const drafts = state.plans.filter((p) => p.status === "draft" && own(p.id)).reverse();
+		// Only what still stands as it did when Lokkit sent the message: a later event is news of its own.
+		const news = !changed ? [] : workEvents(state).filter((e) => e.owner === id && changed.some((c) => c.plan === e.plan && c.key === e.key));
+		const mark = (match: (event: WorkEvent) => boolean) => news.some(match) ? { changed: true } : {};
+		const more = [open, planners, requested, drafts].some((list) => list.length > WORK_CAP);
 		return ok({
 			builds: open.slice(0, WORK_CAP).map((b) => ({
 				plan: b.plan, title: title(b.plan), thread: b.thread, agent: b.cli, state: BUILD_STATE_WORDS[buildState(b, running.has(b.thread))], done: b.done, total: b.total,
+				...mark((e) => e.build === b.id),
 			})),
 			planners: planners.slice(0, WORK_CAP).map(({ thread, cli, status }) => ({ thread, agent: cli, status })),
+			drafts: drafts.slice(0, WORK_CAP).map((p) => ({ plan: p.id, title: p.title, planner: p.thread, savedAt: p.createdAt, ...mark((e) => e.kind === "draft" && e.plan === p.id) })),
 			requested: requested.slice(0, WORK_CAP).map((p) => ({ plan: p.id, title: p.title, agent: p.buildRequest!.cli, at: p.buildRequest!.at })),
 			orders: listed.slice(-WORK_CAP).reverse().map(orderView),
 			...(more ? { more: `Lokkit lists at most ${WORK_CAP} of each, newest first.` } : {}),
