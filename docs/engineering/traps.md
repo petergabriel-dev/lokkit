@@ -1364,3 +1364,33 @@
 - **What goes wrong:** a server that is open to all and one the user is signed in to are both `connected`, so an open server looks signed in to.
 - **What to do:** when either agent finds a server added in Lokkit open, show no sign-in for it: both reach the same address, and Codex can tell (`agentSignIns` in `SettingsConnections.tsx`). With Claude Code alone, an open server shows as signed in. A session that reaches a server only forgets a "needed" (`SignIns.heard`).
 - **Source:** `src/app/main/signins.test.ts` ("status: …"); `src/app/renderer/SettingsConnections.test.ts`.
+
+### `git branch -d` compares with the branch where it runs
+
+- **What goes wrong:** `git branch -d` deletes a branch only if the branch checked out where it runs contains it. Run in the project folder, it refuses a piece that is merged into its feature's branch alone.
+- **What to do:** run it in the folder that has the branch it was merged into: the feature's folder for a piece, the project folder for a whole feature. Don't reach for `-D`: the refusal is what protects work that isn't merged.
+- **Source:** tried in a scratch repository on git 2.51.1, 2026-12-30; `src/app/main/git.ts` (`deleteBranch`); `src/app/main/git.test.ts` ("a feature's deleted folder is made again on its branch with the git directory it had, and a merged branch goes from there").
+
+### More than a branch of the same name blocks a new branch
+
+- **What goes wrong:** a tag of that name, a branch below it (`trip-planner/map` blocks `trip-planner`), or a name git reads as a commit, such as `head` on a Mac's disk, makes `git worktree add -b` fail or leaves a name that means two things.
+- **What to do:** ask both ways first, as `nameTaken` in `src/app/main/git.ts` does: `rev-parse --verify` for anything of that name, and `for-each-ref` for a branch below it. A branch can still appear before git runs, so a failed start removes only what it made itself.
+- **Source:** tried in a scratch repository on git 2.51.1, 2026-12-30; `src/app/main/git.test.ts` ("a feature's branch can have only a name git finds nothing under, and no branch lies below it").
+
+### An agent's saved conversation belongs to the folder it ran in
+
+- **What goes wrong:** a planner of a large feature runs in the feature's folder. Once that folder is gone, its CLI conversation can't be continued in the project folder.
+- **What to do:** end the planners before the folder goes, forget their CLI conversations in the same write as the merge, and start the next one from Lokkit's own record. `folder` in `src/app/main/sessions.ts` is the one place that decides where a session runs.
+- **Source:** `src/app/main/sessions.test.ts` ("before a feature's folder goes its planners end, in every window; opened afterwards each starts from its record in the project"); `src/app/main/store.test.ts` ("a merged piece moves the feature's branch, and the order is done only in main, in the write that forgets its planners' agents").
+
+### An order that is done doesn't mean the code is there
+
+- **What goes wrong:** an order without a merge is done as its Build starts. Read as "this piece is in", it started the next piece of a large feature from code that didn't have the first one yet (found and fixed on 2026-12-30).
+- **What to do:** where the code matters, ask for the Build's `mergeCommit`, as `waitsFor` in `src/app/main/groups.ts` does. `pieceFinished` only says that nothing more was ordered.
+- **Source:** `src/app/main/groups.test.ts` ("a large feature ordered without a merge: a piece starts once the user merged the ones it needs, not as their Builds start").
+
+### A feature's last commit can be its last piece's
+
+- **What goes wrong:** the last piece merges as a fast-forward, so the whole feature is at the very commit the conversation was asked about for that piece. Keyed by the commit alone, the question about the whole counted as already asked, and the feature waited for good (found and fixed on 2026-12-30).
+- **What to do:** put what is asked about into the key as well as the commit (`buildKey` and `wholeKey` in `src/app/main/orders.ts`).
+- **Source:** `src/app/main/line.test.ts` ("invariants 1 and 4: a whole feature is checked, tested by the conversation and merged into main once; its planners end, one notification is sent, and reverting it gives main back").

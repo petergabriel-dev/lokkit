@@ -21,6 +21,7 @@ readWhen: touching groups.ts, GroupRecord, PieceRecord or Hold in store.ts, orde
 - **The line stays one for each project.** A piece that was stuck joins it again at the end.
 - **A piece's state is worked out, never saved.** `state.json` version 11 keeps only the records.
 - **Decided by the user (2026-12-29):** the answer about a plan may go to that piece's planner; discarding a piece's Build leaves the piece out without asking; the wording of rules 1 and 4.
+- **Amended on 2026-12-30 by [ADR-0050](ADR-0050-a-large-feature-has-its-own-branch.md):** the pieces of a large feature can depend on each other and merge into its own branch, and a discarded one is asked about.
 
 What differs from the handoff:
 

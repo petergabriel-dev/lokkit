@@ -3652,7 +3652,7 @@ Start the server in a second Terminal window: `<node> <repo>/test/fakes/mcp-serv
 | SF2 | In the scratch project, send one message that names three small, separate features and ends "build these and merge each one when it's ready". Then write nothing. | One notice, Order: plan, build and merge 3 features. The card shows three planners, then three Builds. They merge one at a time. `git log --graph` shows all three. The card goes, and the rows come back. | Not run. |
 | SF3 | During SF2, open each planner's window. | Each plans only its own feature. None plans or counts on another's code. | Not run. |
 | SF4 | Have three finished Builds that change the same line, with no order. Send "merge all of these". | One planner is started for none of them. They merge one at a time, each conflict is fixed in the chat of the Build that wrote the code, and the conversation checks each fix. The line has all three sides. | Not run. |
-| SF5 | Send one message that names one feature only, and one that names a feature too large for one plan. | The first starts one planner and no card. For the second the agent says that it is too large and suggests what to plan first. | Not run. |
+| SF5 | Send one message that names one feature only, and one that names a feature too large for one plan. | The first starts one planner and no card. For the second the agent shows how it would split it, on a card (§41). Reply in your own words, so that nothing starts. | Not run. |
 
 ### 40.3 One gets stuck
 
@@ -3679,3 +3679,52 @@ Start the server in a second Terminal window: `<node> <repo>/test/fakes/mcp-serv
 | SF14 | Look at the card with three and with eight features, one of them asking, at 900×600 and 1440×900, each in light and in dark. | As in [GroupCard](../design/components/GroupCard.md). It starts folded at 900×600. The message box is always whole, and the rows scroll inside the card. | Not run. |
 | SF15 | Look at both sizes with Reduce transparency on, then with Reduce motion on. | Readable on solid surfaces. With Reduce motion the loader and the chevron stand still. | Not run. |
 | SF16 | Do SF6 with the keyboard only, then with VoiceOver. | Every row, option and button can be reached and has a name. VoiceOver says once that a feature merged or needs you, and nothing for the other steps. The focus never moves by itself. | Not run. |
+
+## 41. One large feature, split into pieces
+
+- **Purpose:** check on a Mac, with the real app and agents, what the Build of plan `p-68f5f6ae6495` checked only with fake agents, real git and a browser on fixtures ([ADR-0050](../engineering/decisions/ADR-0050-a-large-feature-has-its-own-branch.md)).
+- **When:** before that Build merges, from its worktree. **Run §38, §39 and §40 first:** this part uses the same messages, the same line and the same card. **Not run yet.**
+- **Written:** 2026-12-30.
+- **Rules:** §14's. LF2 to LF12 once with Claude Code and once with Codex. No step uses Gmail or another connector.
+- **Data:** never your own data folder or a real project: a scratch repository, and Lokkit started from Terminal.app with its own `--user-data-dir` ([dev-workflow](../engineering/dev-workflow.md), "A separate test copy"). Quit it before you delete that folder.
+- **Cost:** each piece is a planner, a Build and at least two turns of the conversation, on your plan with that agent, and the whole takes one or more turns. Use a small feature with small pieces.
+
+### 41.1 The app's own checks
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| LF1 | In Terminal.app, outside any agent's session, in the worktree: `npm test`, then `npm run typecheck`. | 0 failures and nothing skipped. In the Build's own session five tests fail, because sandboxes can't nest (§37.1, ST1), and four are skipped. | Not run. |
+
+### 41.2 From one message to main
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| LF2 | In the scratch project, ask for a feature that needs a split: one part that the others build on, and two parts that change the same lines of one file. End with "plan it, build it, and merge it when it's done". | A card shows the pieces, what each waits for, the feature's branch and the branch it goes into. No planner, branch or folder is there yet (`git branch`). | Not run. |
+| LF3 | In place of a click, reply in your own words with a change to the split. | The card reads Not started and has no buttons. The agent shows a new card with your change. Still nothing has started. | Not run. |
+| LF4 | Click Approve split. Then write nothing. | The first piece is planned and built alone, and the others start once it's in. Each planner names code of the first piece. The second of the two that clash fixes the conflict in its own chat. `git log --first-parent` on main shows exactly one new commit, and the feature's branch and folder are gone. | Not run. |
+| LF5 | After LF4: `git revert -m 1` with that commit. | The project's files are as they were before LF2. | Not run. |
+| LF6 | Run a second feature. While its pieces are built, commit a change to main yourself, in a line that a merged piece wrote. | Main's change comes in once every piece is in. The card names the piece that fixes the conflict, and its own agent does it. The conversation checks the fix. Both sides are on main at the end. | Not run. |
+
+### 41.3 Trouble
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| LF7 | Set a test command that passes for each piece and fails on the whole, for example one that also reads a file you commit to main during the last piece's check. | The feature isn't merged, and the output is in the chat. The card asks one question, about the whole feature. After your answer one merged piece is corrected and checked, the tests run again, and the feature merges. | Not run. |
+| LF8 | Discard the Build of a piece that another one needs. Do it three times, in three features: answer Finish without it, Build it again, and your own words. | The card asks at once. Pieces that don't need it go on, the one that does waits, and main gets nothing before the answer. Without it: it's left out. Again: the same plan is built once more. Own words: the planner changes its plan first. | Not run. |
+
+### 41.4 Canceling and quitting
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| LF9 | Press Cancel order while one piece is merged and one is built. Then send "finish it". | After the cancel nothing starts or merges, and main is unchanged. The branch and folder stay. After the message it goes on with the same pieces and no new card, and the merged piece isn't built again. | Not run. |
+| LF10 | Order "plan it" for a feature, then "build it", then "merge it". | Nothing goes further than each message says. While only the Build is ordered, a piece that needs another starts after you press Merge on that one. | Not run. |
+| LF11 | Quit Lokkit while the card waits for the click. Start it again and open the conversation. | The card reads Not started. Nothing was started. | Not run. |
+| LF12 | Quit Lokkit at the last step, while the tests run on the whole feature. Start it again and wait a minute. Then open the conversation. | Nothing starts before you open it. Then the whole is checked and tested again, and main gets one commit. | Not run. |
+
+### 41.5 How it looks and reads
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| LF13 | Look at the split card and at the group card, with four and with eight pieces, at 900×600 and 1440×900, each in light and in dark. | As in [ApprovalCards](../design/components/ApprovalCards.md) and [GroupCard](../design/components/GroupCard.md). The message box is always whole. | Not run. |
+| LF14 | Look at both cards at both sizes with Reduce transparency on, then with Reduce motion on. | Readable on solid surfaces. With Reduce motion the loader and the chevron stand still. | Not run. |
+| LF15 | Do LF2, LF4 and the question of LF7 with the keyboard only, then with VoiceOver. | Every row, option and button can be reached and has a name. VoiceOver reads what each piece waits for, and says once that the feature merged or needs you. The focus never moves by itself. | Not run. |

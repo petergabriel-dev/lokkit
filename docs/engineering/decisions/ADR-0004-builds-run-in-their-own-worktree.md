@@ -44,6 +44,8 @@ readWhen: changing Build approval, worktrees, branches, merging or parallel Buil
 - Merge: a fast-forward (R3); a merge commit after the base moved (R6); a conflict refused with its file (R7); a dirty main checkout refused (R4); a worktree with uncommitted changes refused (R1). After each merge the worktree and branch were gone.
 - Not run live: a main checkout on another branch, a detached HEAD, a setup command that runs past its time limit, and the docs rebuild after a merge (the fixture has no docs manifest). Unit tests in `src/app/main/builds.test.ts` cover them.
 
+**Amended on 2026-12-30 by [ADR-0050](ADR-0050-a-large-feature-has-its-own-branch.md):** a Build that is a piece of a large feature starts from that feature's branch and merges into it. The feature has a worktree of its own beside the Builds', and a merged piece can be open again to fix something.
+
 **Amended for M4b (2026-12-11; [ADR-0017](ADR-0017-scratch-worktrees-for-discuss-and-plan.md); assistant defaults accepted with the M4b plan):**
 
 - The per-project setup command also runs for the scratch worktrees of Discuss and Plan sessions. It runs in a staging folder no agent can write, before the worktree is moved to where the session can write, with the same 10-minute limit. `LOKKIT_WORKTREE` names the staging folder.

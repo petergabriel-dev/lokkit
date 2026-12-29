@@ -62,7 +62,7 @@ renderer ◀──IPC── main.ts: to the owner tab, or the project's tab ◀�
 
 1. **Start:** `main.ts` takes the single-instance lock, reads the login shell's PATH (packaged app only), then starts `server.js` on `process.execPath` with `ELECTRON_RUN_AS_NODE=1`, no `execArgv`, no `NODE_OPTIONS`, and `stdio: ["ignore", "inherit", "inherit", "ipc"]`. It sends `init { userData, packaged, pathNote? }`; the server makes the data folder, opens the store and listens on the socket. Only then does the first window open. A failed `init` shows "Lokkit can't start" and exits.
 2. **The channel** (`rpc.ts`): Node's IPC channel on fd 3, a socket pair with no path or name. Messages are requests, responses by id and events, either way. A handler that throws answers `{ ok: false, error }`; a request in flight when the channel closes is rejected, and the window gets the method's refusal value (`refused` in `policy.ts`). No process the server starts holds fd 3: every spawn has a three-entry `stdio`.
-3. **Window requests:** the window methods (`WINDOW_METHODS`; 69: orders for several pieces added `group:answer` and `group:retry`) keep their channel names. `main.ts` checks the sender (`senderTab`, since project tabs; `senderWindow` before) and adds the owner and project from the tab's own state, never the payload. `api.ts` runs the same parser and call as `main.ts` did before M8a.
+3. **Window requests:** the window methods (`WINDOW_METHODS`; 70: orders for several pieces added `group:answer` and `group:retry`, large features `split:approve`) keep their channel names. `main.ts` checks the sender (`senderTab`, since project tabs; `senderWindow` before) and adds the owner and project from the tab's own state, never the payload. `api.ts` runs the same parser and call as `main.ts` did before M8a.
 4. **Approvals:** `actions.ts` is unchanged: read, confirm, read again, act. Its `confirm` is a request to the Electron process, which selects the owner's tab and shows the native dialog on the one window. Only its confirm button counts; a stopped tab or a closed channel counts as No.
 5. **Ending:** Quit sends `shutdown`, which ends every session and removes the socket, then the app exits. If the Electron process goes (quit, crash, `kill -9`) the channel closes and the server does the same, then exits; so do `SIGINT`, `SIGTERM` and `SIGHUP` to the server. If the server goes first, the app shows "Lokkit has to quit" and exits. The server takes `SIGUSR1`, refuses to run with an inspector open or without the channel, and logs an uncaught error to stderr and carries on.
 
@@ -570,6 +570,29 @@ group:answer ──▶ Store.answerPiece ──▶ due again ──▶ get_work 
 8. **The view** (`groupViews`, pushed as `groups`): open groups, one state for each piece from [GroupCard](../design/components/GroupCard.md)'s table. A session's change of status saves nothing, so `Orders.moved` has it pushed. The window keeps the pieces' rows out of the transcript and still counts those that need the user (`work.ts`).
 9. **Ending it:** `order:cancel` with the group's id, or `stop_order` for the user, ends every open order in one write. What is merged stays, a Build already at work goes on, and nothing more starts or merges. A Discard leaves only its piece out.
 10. **A restart** starts nothing until the conversation is opened. Then each piece goes on from what is saved, and one that is merged on the branch but not in the records is recorded, not merged again.
+
+### Large features (built 2026-12-30)
+
+One large feature is a group whose pieces share a branch and a folder of their own, and reach the base branch together as one merge commit ([ADR-0050](decisions/ADR-0050-a-large-feature-has-its-own-branch.md), invariants [1, 4, 5, 7 and 10](invariants.md)). Everything about a group above holds, and every difference hangs on its `feature` field. Tested with fake agents, real git, quits and kills; the live checks are §41 of the [live-session checklist](../checklists/live-sessions.md), not run yet.
+
+```text
+user message ──▶ order_several { feature } ──▶ Sessions holds a split ──▶ the card ──▶ split:approve ──▶ actions.approveSplit
+approveSplit ──▶ Builds.makeFeature: branch and folder ──▶ Store.takeGroup ──▶ notice ──▶ the first planners, in that folder
+a piece's turn ──▶ Builds.bringIn (main, if it fits) ──▶ the line, as for any piece ──▶ merge into the feature's branch ──▶ the pieces that need it start
+every piece in ──▶ actions.whole: bringIn ──▶ a conflict: Builds.reopen the piece that wrote it | setup command ──▶ FEATURE_READY(_TESTED)
+merge_build { group } ──▶ test command ──▶ wait for the checkout ──▶ Builds.mergeWhole: commit-tree, then a fast-forward ──▶ removeWhole
+```
+
+1. **The split** (`Sessions`, the `split` event): the session holds it in memory, as a connection card. It is logged, and ends as `splitEnded` with `approved` or `notStarted`: on the click, or on a new message, a new card, a switch of agent, a close or a quit. The click sends the card's id. `approveSplit` then checks git again, makes the branch and the folder, and records the group. A refusal takes both back, and the card can be clicked again.
+2. **The records** (`state.json` version 12): `feature` and `hold` on a `GroupRecord`, and `after` on a piece. `feature` has the title, the branch, the commit it started from, `head` (where Lokkit last left the branch), its worktree and git directory, `pending` (the commit being brought in, saved before git runs) and `mergeCommit`. A file of version 1 to 11 reads as 12 with nothing added. A feature that isn't in its base branch is trimmed last.
+3. **When a piece starts** (`groups.ts` `waitsFor`): once each piece in its `after` is merged into the feature or left out, or has its plan saved in an order for plans only. In an order without a merge a piece's order ends as its Build starts, so there the Build's merge is what counts.
+4. **The folder** (`Builds.featureFolder`, `makeFeature`): `~/.lokkit/worktrees/<project key>/g-<12 hex>`, with the feature's branch checked out. Planners of its pieces run there. Lokkit makes it again if it was deleted. Before a merge there, changed files go to git's stash and are named in the chat, and a commit Lokkit didn't make stops the feature.
+5. **Merges into it** go through a queue of the feature's own (`#serial`), without the checkout claim, since no conversation works there.
+6. **The base branch** comes in before a piece's turn if it merges cleanly, and once more when every piece is in. Then a conflict, or a decision number used twice, reopens the merged piece that last changed those files (`Builds.reopen`): its folder is made again from the feature's `head`, and its agent goes on in its own conversation. An open piece that was merged before takes none of the three places (`takesPlace`).
+7. **The whole** (`isWhole`, `actions.whole`) has one place in the line. The setup command runs once for each commit. What it and the test command leave in tracked or new files is undone, and what git ignores stays. The base branch moving at any step sends it back to the start (`Orders.wholeBack`).
+8. **A question about the whole** is a `hold` on the group, answered by `group:answer` without a piece. `send_back` for a merged piece then opens it again with the note.
+9. **Going on:** `order_several { what, group }` opens a feature that was canceled, or ordered for less, in one write (`goOnFeature`). What is merged stays, a plan or a Build gets a new order, and holds go.
+10. **A restart** starts nothing until the conversation is opened. A split that was waiting is over. If the base branch already has the feature, that commit is recorded and nothing merges again (`landWhole`).
 
 ### Finished and stuck work (built 2026-12-29)
 

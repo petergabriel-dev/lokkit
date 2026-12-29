@@ -23,6 +23,7 @@ readWhen: touching line.ts, Orders.look, the order phases, actions.ts' advance, 
 - **Decided by the user (2026-12-29):** two corrections at most, what still stops the order, version 10 for this part, and the wording of rules 1, 4 and 5.
 
 - **Amended on 2026-12-29 by [ADR-0049](ADR-0049-one-order-can-cover-several-pieces-of-work.md):** a problem holds one piece in place of stopping its order, a held piece has no place in the line, and the user's answer allows two more corrections.
+- **Amended on 2026-12-30 by [ADR-0050](ADR-0050-a-large-feature-has-its-own-branch.md):** a whole large feature has one place in the line, after its last piece.
 
 ## Why
 

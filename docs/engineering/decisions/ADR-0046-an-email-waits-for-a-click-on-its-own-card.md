@@ -29,6 +29,8 @@ readWhen: touching canUseTool, the ask rule or CLAUDE_SETTINGS' permissions, EMA
 - **A new message, Don't change, a switch of agent, a closed conversation and a quit** end the card as "Not changed". A replayed card has no buttons.
 - **The agent hears the end once,** in fixed words, when the conversation is idle. That turn gives no order and no card.
 
+**Amended on 2026-12-30 by [ADR-0050](ADR-0050-a-large-feature-has-its-own-branch.md):** approving the split of a large feature takes one click on its card in the same way, with no second dialog.
+
 ## What this doesn't promise
 
 - **It covers three tools of one connector, and it is not a wall.** An agent has a terminal and full access, so it could send an email another way.
