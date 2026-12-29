@@ -625,3 +625,220 @@ test("M11a T3: files lists tracked and untracked files, leaves ignored ones out,
 	await assert.rejects(fx.git.files(plain), (error: unknown) => error instanceof GitError && /git ls-files failed/.test(error.message));
 	assert.equal(MAX_FILES, ATTACHMENT_LIMITS.files);
 });
+
+// ── Bringing a Build up to date (ADR-0048) ──
+
+/** A Build with its own commit, and a base branch that moved since: `mine` and `theirs` are what each side writes (null deletes). */
+async function diverged(t: TestContext, mine: Record<string, string | null>, theirs: Record<string, string | null>, base: Record<string, string> = {}) {
+	const fx = await ready(t);
+	const put = (dir: string, files: Record<string, string | null>) => {
+		for (const [name, text] of Object.entries(files)) text === null ? rmSync(join(dir, name)) : fx.write(dir, name, text);
+	};
+	if (Object.keys(base).length) {
+		put(fx.project, base);
+		await fx.raw(fx.project, "add", "-A");
+		await fx.raw(fx.project, "commit", "-q", "-m", "base files");
+	}
+	const tree = await fx.build();
+	put(tree.worktree, mine);
+	const { commit: head } = await fx.git.commitAll(tree, `Mine\n\nLokkit-Build: b-00000000000a\n`);
+	put(fx.project, theirs);
+	await fx.raw(fx.project, "add", "-A");
+	await fx.raw(fx.project, "commit", "-q", "--allow-empty", "-m", "Theirs\n\nLokkit-Build: b-00000000000b\nLokkit-Task: task-0000000000000001");
+	const from = await fx.raw(fx.project, "rev-parse", "HEAD");
+	const at = await snapshot(fx, fx.project);
+	/** HEAD of the Build stayed, and the project's folder is as it was. */
+	const untouched = async () => {
+		assert.equal(await fx.git.head(tree), head);
+		assert.deepEqual(await snapshot(fx, fx.project), at);
+	};
+	const parents = async (sha: string) => (await fx.raw(fx.project, "rev-list", "--parents", "-n", "1", sha)).split(" ").slice(1);
+	return { ...fx, put, tree, head, from, untouched, parents };
+}
+
+test("update, invariant 4: a clean merge waits uncommitted, its commit has both parents, and a review lists it without the other side's commits", async (t) => {
+	const fx = await diverged(t, { "mine.txt": "mine\n" }, { "theirs.txt": "theirs\n" });
+	const { git, tree, from, head } = fx;
+	assert.equal(await git.branchTip(fx.project, "main"), from);
+	assert.equal(await git.branchTip(fx.project, "gone"), null);
+	assert.equal(await git.contains(fx.project, tree.branch, from), false);
+	assert.equal(await git.mergeHead(tree), null);
+	const began = Date.now();
+	assert.deepEqual(await git.startUpdate(tree, from), { kind: "merged" });
+	assert.equal(await git.mergeHead(tree), from);
+	await fx.untouched();
+	const { commit } = await git.commitAll(tree, "Bring up to date with main\n\nLokkit-Update: 1\n");
+	assert.ok(Date.now() - began < 2000, "under 2 seconds");
+	assert.deepEqual(await fx.parents(commit), [head, from]);
+	assert.equal(await git.contains(fx.project, tree.branch, from), true);
+	const [mine, update, ...more] = await git.commits(tree, tree.base);
+	assert.deepEqual([mine!.sha, update!.sha, more.length], [head, commit, 0], "the other side's commit isn't the Build's");
+	assert.deepEqual([update!.files, update!.diff, update!.unread, update!.trailers["Lokkit-Update"]], [[], "", undefined, "1"], "nothing was changed by hand");
+	assert.deepEqual((await git.commits(tree, head)).map((c) => c.sha), [commit]);
+	assert.deepEqual(await git.mergeCheck(fx.project, "main", tree.branch), { kind: "ff" });
+	assert.match((await git.startUpdate(tree, from) as { reason: string }).reason, /up to date/, "nothing left to bring in");
+});
+
+test("update: a conflict names its files, whatever the user's config; delete against change, and only the index, too", async (t) => {
+	const index = "docs/engineering/decisions/README.md";
+	const fx = await diverged(t, { "a.txt": "mine\n", "gone.txt": null, [index]: "index mine\n" }, { "a.txt": "theirs\n", "gone.txt": "changed\n", [index]: "index theirs\n" }, { "gone.txt": "base\n", [index]: "index\n" });
+	const { git, tree, from } = fx;
+	await fx.raw(fx.project, "config", "merge.conflictStyle", "diff3");
+	await fx.raw(fx.project, "config", "rerere.enabled", "true");
+	assert.deepEqual(await git.startUpdate(tree, from), { kind: "conflict", files: ["a.txt", index, "gone.txt"] });
+	assert.match(readFileSync(join(tree.worktree, "a.txt"), "utf8"), /^<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> [0-9a-f]+\n$/, "plain markers");
+	await fx.untouched();
+	await git.undoUpdate(tree);
+	assert.deepEqual([await git.mergeHead(tree), await git.status(tree)], [null, []]);
+
+	const only = await diverged(t, { [index]: "index mine\n" }, { [index]: "index theirs\n" }, { [index]: "index\n" });
+	assert.deepEqual(await only.git.startUpdate(only.tree, only.from), { kind: "conflict", files: [index] });
+});
+
+test("update: git's own refusal is told apart from a conflict, gives its first line, and changes nothing", async (t) => {
+	const fx = await diverged(t, { "mine.txt": "mine\n" }, { "a.txt": "theirs\n" });
+	const { git, tree, from } = fx;
+	fx.write(tree.worktree, "a.txt", "not committed\n");
+	const before = { status: await git.status(tree), text: readFileSync(join(tree.worktree, "a.txt"), "utf8") };
+	const refused = await git.startUpdate(tree, from);
+	assert.equal(refused.kind, "refused");
+	assert.match((refused as { reason: string }).reason, /^error: Your local changes to the following files would be overwritten by merge/);
+	assert.deepEqual([await git.mergeHead(tree), await git.status(tree), readFileSync(join(tree.worktree, "a.txt"), "utf8")], [null, before.status, before.text]);
+	await fx.untouched();
+	await assert.rejects(git.startUpdate({ ...tree, branch: "lokkit/other" }, from), /not lokkit\/other/);
+	await assert.rejects(git.startUpdate(tree, "main"), /full commit id/);
+});
+
+test("update: taking one back restores the worktree after Lokkit rebuilt files on it, or git was cut off, and leaves settings files alone", async (t) => {
+	const fx = await diverged(t, { "mine.txt": "mine\n" }, { "a.txt": "theirs\n", "new.txt": "new\n" });
+	const { git, tree, from } = fx;
+	fx.write(tree.worktree, ".claude/settings.json", '{"mine":true}\n');
+	const before = await git.status(tree);
+	assert.deepEqual(before.map((e) => e.path), [".claude/settings.json"]);
+	await git.startUpdate(tree, from);
+	fx.write(tree.worktree, "a.txt", "rebuilt by Lokkit\n");
+	fx.write(tree.worktree, "docs/made.md", "made by Lokkit\n");
+	await git.undoUpdate(tree);
+	const clean = async () => {
+		assert.deepEqual([await git.mergeHead(tree), await git.status(tree), readFileSync(join(tree.worktree, "a.txt"), "utf8"), existsSync(join(tree.worktree, "new.txt")), existsSync(join(tree.worktree, "docs/made.md"))], [null, before, "one\n", false, false]);
+		assert.equal(readFileSync(join(tree.worktree, ".claude/settings.json"), "utf8"), '{"mine":true}\n');
+		await fx.untouched();
+	};
+	await clean();
+	// Files written and no MERGE_HEAD yet, as when git is killed part-way.
+	fx.write(tree.worktree, "a.txt", "theirs\n");
+	fx.write(tree.worktree, "new.txt", "new\n");
+	await git.undoUpdate(tree);
+	await clean();
+	await git.undoUpdate(tree);
+	await clean();
+});
+
+test("update: markers left in a file are named; ones that came with either side, and spaces at line ends, aren't", async (t) => {
+	const marked = "<<<<<<< HEAD\nan example\n=======\nof a conflict\n>>>>>>> main\n";
+	const fx = await diverged(t, { "a.txt": "mine\n", "b b.txt": "mine\n", "mine.md": marked }, { "a.txt": "theirs\n", "b b.txt": "theirs\n", "theirs.md": marked });
+	const { git, tree, from } = fx;
+	assert.equal((await git.startUpdate(tree, from)).kind, "conflict");
+	fx.write(tree.worktree, "a.txt", "mine  \ntheirs\t\n\n\n");
+	assert.deepEqual(await git.leftoverMarkers(tree, from), ["b b.txt"]);
+	assert.equal(await git.mergeHead(tree), from, "still being merged");
+	fx.write(tree.worktree, "b b.txt", "mine\n>>>>>>> main\ntheirs\n");
+	assert.deepEqual(await git.leftoverMarkers(tree, from), ["b b.txt"], "one line is enough");
+	fx.write(tree.worktree, "b b.txt", "mine\ntheirs\n");
+	assert.deepEqual(await git.leftoverMarkers(tree, from), []);
+	await fx.untouched();
+});
+
+test("update, invariant 3: settings files take the merged-in commit's version, so the base branch keeps its own change to them", async (t) => {
+	const fx = await diverged(t, { "a.txt": "mine\n" }, { "a.txt": "theirs\n", ".claude/settings.json": '{"theirs":1}\n', ".codex/config.toml": "theirs = 1\n" }, { ".claude/settings.json": "{}\n" });
+	const { git, tree, from } = fx;
+	assert.equal((await git.startUpdate(tree, from)).kind, "conflict");
+	fx.write(tree.worktree, "a.txt", "both\n");
+	fx.write(tree.worktree, ".claude/settings.json", '{"agent":1}\n');
+	fx.write(tree.worktree, ".claude/settings.local.json", '{"agent":1}\n');
+	const { commit, left } = await git.commitAll(tree, "Up to date\n");
+	assert.deepEqual([...left].sort(), [".claude/settings.json", ".claude/settings.local.json"], "what the agent changed, not what came with main");
+	assert.equal(await fx.raw(fx.project, "show", `${commit}:.claude/settings.json`), '{"theirs":1}');
+	assert.equal((await git.merge(fx.project, "main", tree.branch, "unused")).kind, "ff");
+	assert.equal(readFileSync(join(fx.project, ".claude/settings.json"), "utf8"), '{"theirs":1}\n');
+	assert.equal(readFileSync(join(fx.project, ".codex/config.toml"), "utf8"), "theirs = 1\n");
+	assert.equal(existsSync(join(fx.project, ".claude/settings.local.json")), false);
+});
+
+test("update, invariant 4: a fix that kept only its own side shows in the diff, and one git can't read is marked, never shown as nothing", async (t) => {
+	const fx = await diverged(t, { "a.txt": "mine\n", "gone.txt": null }, { "a.txt": "theirs\n", "gone.txt": "changed\n" }, { "gone.txt": "base\n" });
+	const { git, tree, from, head } = fx;
+	assert.equal((await git.startUpdate(tree, from)).kind, "conflict");
+	fx.write(tree.worktree, "a.txt", "mine\n");
+	rmSync(join(tree.worktree, "gone.txt"));
+	const { commit } = await git.commitAll(tree, "Kept mine\n");
+	assert.equal(await fx.raw(fx.project, "diff-tree", "--cc", "--no-commit-id", commit), "", "--cc hides it");
+	const conflicted = new Set([commit]);
+	const [fix] = await git.commits(tree, head, conflicted);
+	assert.deepEqual(fix!.files, [{ status: "M", path: "a.txt" }, { status: "D", path: "gone.txt" }]);
+	assert.match(fix!.diff, /^remerge CONFLICT \(content\): Merge conflict in a\.txt$/m);
+	assert.match(fix!.diff, /^-theirs$/m, "main's line, which the fix dropped");
+	assert.equal(fix!.unread, undefined);
+	const objects = join(fx.project, ".git", "objects");
+	chmodSync(objects, 0o555);
+	try {
+		for (const known of [conflicted, new Set<string>()]) {
+			const [blind] = await git.commits(tree, head, known);
+			assert.deepEqual([blind!.diff, blind!.unread], ["", true]);
+		}
+	} finally {
+		chmodSync(objects, 0o755);
+	}
+	// A clean update recorded as one with conflicts, with nothing to show, isn't believed either.
+	const clean = await diverged(t, { "mine.txt": "mine\n" }, { "theirs.txt": "theirs\n" });
+	await clean.git.startUpdate(clean.tree, clean.from);
+	const made = (await clean.git.commitAll(clean.tree, "Up to date\n")).commit;
+	assert.equal((await clean.git.commits(clean.tree, clean.head, new Set([made])))[0]!.unread, true);
+});
+
+test("update: the same decision number on both sides is found with the Build's own file, unless the base branch already has it twice", async (t) => {
+	const dir = "docs/engineering/decisions";
+	const fx = await diverged(t, { [`${dir}/ADR-0041-mine.md`]: "mine\n", [`${dir}/ADR-0042-mine.md`]: "mine\n", [`${dir}/ADR-0007-old.md`]: "edited\n" },
+		{ [`${dir}/ADR-0041-theirs.md`]: "theirs\n" }, { [`${dir}/ADR-0007-old.md`]: "old\n", [`${dir}/ADR-0007-older.md`]: "older\n" });
+	const { git, tree, from } = fx;
+	assert.deepEqual(await git.startUpdate(tree, from), { kind: "merged" }, "git sees no conflict");
+	assert.deepEqual(await git.decisionClashes(tree, from, dir), { numbers: ["ADR-0041"], files: [`${dir}/ADR-0041-mine.md`] });
+	await fx.raw(tree.worktree, "mv", `${dir}/ADR-0041-mine.md`, `${dir}/ADR-0043-mine.md`);
+	assert.deepEqual(await git.decisionClashes(tree, from, dir), { numbers: [], files: [] });
+});
+
+test("update: the Builds on the other side come from the trailers of commits that touched the files, hostile names included", async (t) => {
+	const names = ["with space.txt", "tab\there.txt", "quo\"te's.txt", "ünï-códe ✓.txt", "-dash.txt", ":(top)magic.txt", "[x]*.md"];
+	const all = (text: string) => Object.fromEntries(names.map((name) => [name, `${text}\n`]));
+	const fx = await diverged(t, all("mine"), all("theirs"), all("base"));
+	const { git, tree, put } = fx;
+	put(fx.project, { "other.txt": "x\n", "xa.md": "x\n" });
+	await fx.raw(fx.project, "add", "-A");
+	await fx.raw(fx.project, "commit", "-q", "-m", "Elsewhere\n\nLokkit-Build: b-00000000000c");
+	const from = await fx.raw(fx.project, "rev-parse", "HEAD");
+	const started = await git.startUpdate(tree, from);
+	assert.deepEqual(started.kind === "conflict" && [...started.files].sort(), [...names].sort());
+	assert.deepEqual(await git.otherBuilds(tree, from, names), ["b-00000000000b"]);
+	assert.deepEqual(await git.otherBuilds(tree, from, ["[x]*.md"]), ["b-00000000000b"], "a name that reads as a pattern is only itself");
+	assert.deepEqual(await git.otherBuilds(tree, from, ["xa.md"]), ["b-00000000000c"]);
+	assert.deepEqual(await git.otherBuilds(tree, from, ["never.txt"]), []);
+	assert.deepEqual(await git.otherBuilds(tree, from, []), []);
+	assert.deepEqual((await git.leftoverMarkers(tree, from)).sort(), [...names].sort());
+});
+
+test("update: ordinary commits read exactly as plain git prints them", async (t) => {
+	const fx = await ready(t);
+	const tree = await fx.build();
+	fx.write(tree.worktree, "a.txt", "one\ntwo\n");
+	fx.write(tree.worktree, "bin", "\0\u0001");
+	await fx.git.commitAll(tree, "One\n");
+	rmSync(join(tree.worktree, "a.txt"));
+	symlinkSync("bin", join(tree.worktree, "link"));
+	await fx.git.commitAll(tree, "Two\n");
+	await fx.git.commitAll(tree, "Empty\n");
+	for (const commit of await fx.git.commits(tree, tree.base)) {
+		const plain = (await run("git", ["diff-tree", "-p", "-r", "--root", "--no-commit-id", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", commit.sha], { cwd: fx.project, env: fx.env })).stdout;
+		assert.equal(commit.diff, plain);
+		assert.equal(commit.unread, undefined);
+	}
+});

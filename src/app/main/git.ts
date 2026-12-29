@@ -47,7 +47,15 @@ export interface CommitInfo {
 	diff: string;
 	/** The diff was cut at the output cap. */
 	truncated: boolean;
+	/** ADR-0048: git gave no diff for a merge that had one, so what was changed by hand isn't known. */
+	unread?: true;
 }
+
+/**
+ * How the start of an update ended (ADR-0048): merged, and not committed yet; these files conflict; or git refused, with
+ * its own first line, and changed nothing.
+ */
+export type UpdateStart = { kind: "merged" } | { kind: "conflict"; files: string[] } | { kind: "refused"; reason: string };
 
 export type RepoState =
 	| { ok: false; reason: "not-a-repo" }
@@ -123,6 +131,8 @@ const SAFE: readonly string[] = [
 	"-c", "worktree.useRelativePaths=false",
 ];
 const NO_DRIVERS: readonly string[] = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"];
+/** Conflict markers as `git merge` writes them by default, whatever the user's config, and no recorded resolutions. */
+const PLAIN_MERGE: readonly string[] = ["-c", "merge.conflictStyle=merge", "-c", "rerere.enabled=false"];
 const SHA = /^[0-9a-f]{40,64}$/;
 
 // Files that set an agent's own limits or hooks. A Build never changes them in the project: the
@@ -142,10 +152,13 @@ interface RunOptions {
 	ok?: readonly number[];
 	/** Cut the output at this many bytes and report `truncated`, instead of failing at the cap. */
 	truncateAt?: number;
+	/** `-c name=value` pairs of this call's own, after SAFE. */
+	config?: readonly string[];
 }
 
 interface Run {
 	stdout: string;
+	stderr: string;
 	code: number;
 	truncated: boolean;
 }
@@ -259,11 +272,17 @@ export class Git {
 		return prints;
 	}
 
-	/** The Build's commits after `baseSha`, oldest first, each with its files and its diff. */
-	async commits(tree: BuildTree, baseSha: string): Promise<CommitInfo[]> {
+	/**
+	 * The Build's commits after `baseSha`, oldest first, each with its files and its diff. An update's merge commit is one of
+	 * them and the commits it brought in are not. Its diff is what was changed by hand: `--remerge-diff` merges its parents
+	 * again and compares, so a side that was dropped shows, which `--cc` hides. git needs a folder of its own in the
+	 * repository for that; where it can't make one it prints nothing and exits 0, so `unread` marks a merge it complained
+	 * about, and one in `conflicted` with an empty diff.
+	 */
+	async commits(tree: BuildTree, baseSha: string, conflicted: ReadonlySet<string> = new Set()): Promise<CommitInfo[]> {
 		checkSha(baseSha);
 		// The subject comes last, so a stray separator in it can't shift the other fields.
-		const log = await this.#run(tree, ["log", "-z", "--reverse", "--format=%H%x1f%(trailers:only,unfold,separator=%x1e)%x1f%s", `${baseSha}..HEAD`]);
+		const log = await this.#run(tree, ["log", "-z", "--reverse", "--first-parent", "--format=%H%x1f%(trailers:only,unfold,separator=%x1e)%x1f%s", `${baseSha}..HEAD`]);
 		const commits: CommitInfo[] = [];
 		for (const record of log.stdout.split("\0").filter(Boolean)) {
 			const [sha = "", trailerText = "", ...subject] = record.split("\x1f");
@@ -273,12 +292,13 @@ export class Git {
 				const colon = line.indexOf(": ");
 				if (colon > 0) trailers[line.slice(0, colon)] = line.slice(colon + 2).trim();
 			}
-			const names = await this.#run(tree, ["diff-tree", "-r", "--root", "--no-commit-id", "--name-status", "-z", ...NO_DRIVERS, sha]);
+			const names = await this.#run(tree, ["diff-tree", "-r", "--root", "--no-commit-id", "--remerge-diff", "--name-status", "-z", ...NO_DRIVERS, sha], { config: PLAIN_MERGE });
 			const tokens = names.stdout.split("\0").filter(Boolean);
 			const files: FileChange[] = [];
 			for (let i = 0; i + 1 < tokens.length; i += 2) files.push({ status: tokens[i]!, path: tokens[i + 1]! });
-			const diff = await this.#run(tree, ["diff-tree", "-p", "-r", "--root", "--no-commit-id", ...NO_DRIVERS, sha], { truncateAt: DIFF_CAP });
-			commits.push({ sha, subject: subject.join("\x1f"), trailers, files, diff: diff.stdout, truncated: diff.truncated });
+			const diff = await this.#run(tree, ["diff-tree", "-p", "-r", "--root", "--no-commit-id", "--remerge-diff", ...NO_DRIVERS, sha], { truncateAt: DIFF_CAP, config: PLAIN_MERGE });
+			const unread = diff.stdout === "" && (conflicted.has(sha) || /^(error|fatal):/m.test(diff.stderr));
+			commits.push({ sha, subject: subject.join("\x1f"), trailers, files, diff: diff.stdout, truncated: diff.truncated, ...(unread ? { unread: true as const } : {}) });
 		}
 		return commits;
 	}
@@ -289,11 +309,20 @@ export class Git {
 		return out.stdout.split("\0").filter((field) => field.startsWith("worktree ")).map((field) => field.slice("worktree ".length));
 	}
 
+	/** The commit a branch of the project is at, whatever is checked out; null when there's no such branch. */
+	branchTip(project: string, branch: string): Promise<string | null> {
+		return this.#revParse(project, `refs/heads/${plain(branch)}`);
+	}
+
+	/** Whether `branch` already holds `commit`, both named as branches or commits. One git call. */
+	async contains(project: string, branch: string, commit: string): Promise<boolean> {
+		return (await this.#run(project, ["merge-base", "--is-ancestor", plain(commit), plain(branch)], { ok: [0, 1] })).code === 0;
+	}
+
 	/** How `branch` would merge into `base`, without touching HEAD, the index or any file. */
 	async mergeCheck(project: string, base: string, branch: string): Promise<MergeCheck> {
 		const [into, from] = [plain(base), plain(branch)];
-		const ancestor = await this.#run(project, ["merge-base", "--is-ancestor", into, from], { ok: [0, 1] });
-		if (ancestor.code === 0) return { kind: "ff" };
+		if (await this.contains(project, from, into)) return { kind: "ff" };
 		// Exit 1 means conflicts. With -z: the tree's id, then each conflicted file, then an empty field.
 		const tree = await this.#run(project, ["merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", into, from], { ok: [0, 1] });
 		if (tree.code === 0) return { kind: "merge" };
@@ -326,17 +355,41 @@ export class Git {
 	 */
 	async duplicateDecisions(project: string, base: string, branch: string, dir: string): Promise<string[]> {
 		const [into, from] = [plain(base), plain(branch)];
-		const ff = (await this.#run(project, ["merge-base", "--is-ancestor", into, from], { ok: [0, 1] })).code === 0;
+		const ff = await this.contains(project, from, into);
 		const tree = ff ? from : (await this.#run(project, ["merge-tree", "--write-tree", "-z", "--no-messages", into, from], { ok: [0, 1] })).stdout.split("\0")[0]!.trim();
 		if (!SHA.test(tree) && !ff) throw new GitError("git merge-tree gave no tree", null, "");
 		// ls-tree takes plain path patterns, not pathspec magic; `dir` is Lokkit's own constant.
 		const out = await this.#run(project, ["ls-tree", "-r", "--name-only", "-z", tree, "--", dir]);
-		const byNumber = new Map<string, number>();
-		for (const path of out.stdout.split("\0").filter(Boolean)) {
-			const number = path.slice(path.lastIndexOf("/") + 1).match(/^(ADR-\d+)-.*\.md$/)?.[1];
-			if (number) byNumber.set(number, (byNumber.get(number) ?? 0) + 1);
-		}
-		return [...byNumber].filter(([, n]) => n > 1).map(([number]) => number).sort();
+		return usedTwice(byDecision(out.stdout.split("\0").filter(Boolean)));
+	}
+
+	// --- an update of a Build (ADR-0048) ---
+
+	/** The commit being merged into the Build's worktree, or null when no merge is in progress there. */
+	mergeHead(tree: BuildTree): Promise<string | null> {
+		return this.#revParse(tree, "MERGE_HEAD");
+	}
+
+	/**
+	 * Decision numbers in `dir` that two record files share in what is staged and that `from` doesn't already share, with the
+	 * files `from` doesn't have for them: the Build's own, which are the ones to renumber.
+	 */
+	async decisionClashes(tree: BuildTree, from: string, dir: string): Promise<{ numbers: string[]; files: string[] }> {
+		checkSha(from);
+		const staged = byDecision(new Set((await this.#run(tree, ["ls-files", "-z", "--cached", "--", literal(dir)])).stdout.split("\0").filter(Boolean)));
+		const theirs = byDecision((await this.#run(tree, ["ls-tree", "-r", "--name-only", "-z", from, "--", dir])).stdout.split("\0").filter(Boolean));
+		const known = usedTwice(theirs);
+		const numbers = usedTwice(staged).filter((number) => !known.includes(number));
+		return { numbers, files: numbers.flatMap((number) => staged.get(number)!.filter((path) => !theirs.get(number)?.includes(path))) };
+	}
+
+	/** The `Lokkit-Build` trailers of the commits `from` brings that touched these files, the newest first, each once. */
+	async otherBuilds(tree: BuildTree, from: string, files: readonly string[]): Promise<string[]> {
+		checkSha(from);
+		if (!files.length) return [];
+		// The paths go over stdin, one a line, since hundreds could pass the system's limit on arguments.
+		const out = await this.#run(tree, ["log", "-z", "--format=%(trailers:key=Lokkit-Build,valueonly,separator=%x1e)", "--stdin", `HEAD..${from}`], { stdin: `--\n${files.filter((path) => !path.includes("\n")).map(literal).join("\n")}\n` });
+		return [...new Set(out.stdout.split(/[\0\x1e]/).map((id) => id.trim()).filter(Boolean))];
 	}
 
 	// --- writing ---------------------------------------------------------------------------------
@@ -362,18 +415,72 @@ export class Git {
 	}
 
 	/**
-	 * Commits everything in a Build's worktree, except agent settings files, on the Build's branch.
-	 * An unchanged worktree still gets a commit, so every task has one. `left` lists what was left out.
+	 * Starts merging `from` into the Build's branch, in its worktree, and commits nothing (ADR-0048). The caller has checked
+	 * that the worktree is clean and that no merge is in progress. HEAD and the project's checkout stay as they are. git's
+	 * exit code doesn't tell a refusal from a conflict, so only MERGE_HEAD says whether the merge started.
 	 */
-	async commitAll(tree: BuildTree & { branch: string }, message: string): Promise<{ commit: string; left: string[] }> {
-		// The branch is in the recorded git directory, which the agent can't write; checked all the same.
+	async startUpdate(tree: BuildTree & { branch: string }, from: string): Promise<UpdateStart> {
+		checkSha(from);
+		await this.#onBranch(tree);
+		const run = await this.#run(tree, ["merge", "--no-verify", "--no-stat", "--no-ff", "--no-commit", "--no-autostash", from], { ok: [0, 1, 2, 128], config: PLAIN_MERGE });
+		if (await this.mergeHead(tree) !== from) return { kind: "refused", reason: gitLine(run.stderr) ?? gitLine(run.stdout) ?? `git merge gave no reason (exit ${run.code})` };
+		const files = await this.#unmerged(tree);
+		return files.length ? { kind: "conflict", files } : { kind: "merged" };
+	}
+
+	/**
+	 * Takes back an update that isn't committed: HEAD, the index and the files are as before it. Only for one no agent has
+	 * worked on: what differs in the worktree is git's own or Lokkit's. That is staged first, since git won't touch a file
+	 * with unstaged changes (a rebuilt index); agent settings files are left as they are. Also when git was cut off before
+	 * it recorded the merge.
+	 */
+	async undoUpdate(tree: BuildTree): Promise<void> {
+		const own = (await this.status(tree)).filter((entry) => !entry.agentSettings).map((entry) => literal(entry.path));
+		if (own.length) await this.#run(tree, ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], { stdin: own.join("\0") });
+		await this.#run(tree, ["reset", "--quiet", "--merge", "HEAD"]);
+	}
+
+	/**
+	 * Stages everything, which is what marks a conflict as solved, then names the files that still hold conflict markers.
+	 * Only lines that are new against both parents count, so markers that came with either side don't.
+	 * ponytail: git skips files marked binary or `-diff` in .gitattributes. Read those files here if one ever slips through.
+	 */
+	async leftoverMarkers(tree: BuildTree, from: string): Promise<string[]> {
+		checkSha(from);
+		await this.#run(tree, ["add", "-A"]);
+		const found = async (against: string) => {
+			// Only the markers are wanted: with these off, spaces at line ends print nothing.
+			const out = await this.#run(tree, ["diff", "--cached", "--check", ...NO_DRIVERS, against], { ok: [0, 2], config: ["-c", "core.whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab"] });
+			return new Set(out.stdout.split("\n").filter((line) => /:\d+: leftover conflict marker$/.test(line)));
+		};
+		const [mine, theirs] = [await found("HEAD"), await found(from)];
+		return [...new Set([...mine].filter((line) => theirs.has(line)).map((line) => line.replace(/:\d+: leftover conflict marker$/, "")))];
+	}
+
+	/** The branch is in the recorded git directory, which the agent can't write; checked all the same. */
+	async #onBranch(tree: BuildTree & { branch: string }): Promise<void> {
 		const on = await this.branch(tree);
 		if (on !== tree.branch) throw new GitError(`git: the Build's worktree is on ${on ?? "no branch"}, not ${tree.branch}`, null, "");
+	}
+
+	async #unmerged(where: Where): Promise<string[]> {
+		return (await this.#run(where, ["diff", "--name-only", "--diff-filter=U", "-z", ...NO_DRIVERS])).stdout.split("\0").filter(Boolean);
+	}
+
+	/**
+	 * Commits everything in a Build's worktree, except agent settings files, on the Build's branch.
+	 * An unchanged worktree still gets a commit, so every task has one. `left` lists what was left out.
+	 * With a merge in progress those files take the version of the commit being merged in: HEAD's would undo the other
+	 * side's change to them, and the merge into the base branch would then remove it there (ADR-0048).
+	 */
+	async commitAll(tree: BuildTree & { branch: string }, message: string): Promise<{ commit: string; left: string[] }> {
+		await this.#onBranch(tree);
+		const theirs = await this.mergeHead(tree) ?? "HEAD";
 		await this.#run(tree, ["add", "-A"]);
-		const staged = (await this.#run(tree, ["diff", "--cached", "--name-only", "-z", ...NO_DRIVERS])).stdout.split("\0").filter(Boolean);
+		const staged = (await this.#run(tree, ["diff", "--cached", "--name-only", "-z", ...NO_DRIVERS, theirs])).stdout.split("\0").filter(Boolean);
 		const left = staged.filter(isAgentSettings);
-		// Back to what HEAD has for them: a new file leaves the index, a changed one is unstaged.
-		if (left.length) await this.#run(tree, ["reset", "--quiet", "HEAD", "--", ...left.map(literal)]);
+		// Back to what that commit has for them: a new file leaves the index, a changed one is unstaged.
+		if (left.length) await this.#run(tree, ["reset", "--quiet", theirs, "--", ...left.map(literal)]);
 		await this.#run(tree, ["commit", "--no-verify", "--no-gpg-sign", "--allow-empty", "--cleanup=whitespace", "-F", "-"], { stdin: message });
 		return { commit: await this.head(tree), left };
 	}
@@ -441,17 +548,16 @@ export class Git {
 	 * checked that the checkout is clean, and the rebuild writes only the conflicted file.
 	 */
 	async #mergeRegenerating(project: string, branch: string, message: string, { file, rebuild }: Regenerate): Promise<MergeResult> {
-		const unmerged = async () => (await this.#run(project, ["diff", "--name-only", "--diff-filter=U", "-z", ...NO_DRIVERS])).stdout.split("\0").filter(Boolean);
 		try {
 			// Exit 1: git stopped at the conflict, as expected.
 			await this.#run(project, ["merge", "--no-verify", "--no-stat", "--no-ff", "--no-commit", plain(branch)], { ok: [0, 1] });
-			const conflicted = await unmerged();
+			const conflicted = await this.#unmerged(project);
 			if (conflicted.length !== 1 || conflicted[0] !== file) {
 				throw new GitError(`git: the merge conflicted in ${conflicted.join(", ") || "no file"}, not only ${file}`, null, "");
 			}
 			await rebuild();
 			await this.#run(project, ["add", "--", literal(file)]);
-			const left = await unmerged();
+			const left = await this.#unmerged(project);
 			if (left.length) throw new GitError(`git: ${left.join(", ")} still conflicted`, null, "");
 			await this.#run(project, ["commit", "--no-verify", "--no-gpg-sign", "--cleanup=whitespace", "-F", "-"], { stdin: message });
 		} catch (error) {
@@ -517,18 +623,16 @@ export class Git {
 		const cap = options.truncateAt ?? GIT_OUTPUT_CAP;
 		const what = `git ${args[0]}`;
 		return new Promise((resolve, reject) => {
-			const child = execFile("git", [...SAFE, ...place, ...args], { cwd, env: this.#env(), timeout: this.#timeoutMs, maxBuffer: cap, encoding: "utf8", windowsHide: true },
+			const child = execFile("git", [...SAFE, ...options.config ?? [], ...place, ...args], { cwd, env: this.#env(), timeout: this.#timeoutMs, maxBuffer: cap, encoding: "utf8", windowsHide: true },
 				(error: ExecFileException | null, stdout: string, stderr: string) => {
-					if (!error) return resolve({ stdout, code: 0, truncated: false });
+					if (!error) return resolve({ stdout, stderr, code: 0, truncated: false });
 					if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
-						if (options.truncateAt !== undefined) return resolve({ stdout, code: 0, truncated: true });
+						if (options.truncateAt !== undefined) return resolve({ stdout, stderr, code: 0, truncated: true });
 						return reject(new GitError(`${what} printed more than Lokkit reads (${cap} bytes)`, null, stderr));
 					}
 					if (error.killed) return reject(new GitError(`${what} took longer than ${this.#timeoutMs / 1000} seconds`, null, stderr));
-					if (typeof error.code === "number" && ok.includes(error.code)) return resolve({ stdout, code: error.code, truncated: false });
-					// git's own reason, which can follow progress lines such as "Preparing worktree".
-					const lines = stderr.trim().split("\n").filter(Boolean);
-					const line = lines.find((text) => /^(fatal|error):/.test(text)) ?? lines.at(-1);
+					if (typeof error.code === "number" && ok.includes(error.code)) return resolve({ stdout, stderr, code: error.code, truncated: false });
+					const line = gitLine(stderr);
 					reject(new GitError(typeof error.code === "number" ? `${what} failed: ${line ?? `exit ${error.code}`}` : `${what} couldn't run: ${error.message}`, typeof error.code === "number" ? error.code : null, stderr));
 				});
 			// A closed pipe is reported through the callback above.
@@ -537,6 +641,23 @@ export class Git {
 		});
 	}
 }
+
+/** git's own reason, which can follow progress lines such as "Preparing worktree". */
+function gitLine(output: string): string | undefined {
+	const lines = output.trim().split("\n").filter(Boolean);
+	return lines.find((text) => /^(fatal|error):/.test(text)) ?? lines.at(-1);
+}
+
+/** Decision record files by their number (`ADR-0001`). */
+function byDecision(paths: Iterable<string>): Map<string, string[]> {
+	const found = new Map<string, string[]>();
+	for (const path of paths) {
+		const number = path.slice(path.lastIndexOf("/") + 1).match(/^(ADR-\d+)-.*\.md$/)?.[1];
+		if (number) found.set(number, [...(found.get(number) ?? []), path]);
+	}
+	return found;
+}
+const usedTwice = (found: ReadonlyMap<string, string[]>): string[] => [...found].filter(([, paths]) => paths.length > 1).map(([number]) => number).sort();
 
 function checkSha(sha: string): void {
 	if (typeof sha !== "string" || !SHA.test(sha)) throw new GitError("git: expected a full commit id", null, "");
