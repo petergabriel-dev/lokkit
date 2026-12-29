@@ -164,6 +164,10 @@ test("worker window: \"…\" is a native auto popover named Details and actions,
 	assert.match(html, /<button type="button" popoverTarget="[^"]+" aria-haspopup="dialog" interestfor="[^"]+" aria-label="Details and actions" class="button button-quiet button-icon worker-more-button">/);
 	assert.match(html, new RegExp(`<div id="${pane}" popover="auto" class="worker-more" role="group" aria-label="Details and actions"><dl><div><dt>From</dt><dd>Header work</dd></div><div><dt>Agent</dt><dd>Claude Code 2.1.0 · Opus · high</dd></div><div><dt>Access</dt><dd>full access: told not to change the project</dd></div></dl><div class="worker-acts"><button type="button" class="worker-act">End planner</button></div></div>`));
 	assert.doesNotMatch(html, /Branch/, "a planner has no branch");
+	// A piece of a large feature names the feature's branch, last; nothing else has that row.
+	const pieceHtml = draw(modal.WorkerModal, { ...base, details: { ...details, mergesInto: "trip-<planner>" }, children: null });
+	assert.match(pieceHtml, /<div><dt>Access<\/dt><dd>[^<]*<\/dd><\/div><div><dt>Merges into<\/dt><dd>trip-&lt;planner&gt;<\/dd><\/div><\/dl>/);
+	assert.doesNotMatch(html, /Merges into/);
 	const buildHtml = draw(modal.WorkerModal, { ...base, kind: "build", details: { agent: "Codex", branch: "lokkit/b-1", access: "full access: told to stay in its worktree" }, children: null });
 	assert.match(buildHtml, /<dl><div><dt>Agent<\/dt><dd>Codex<\/dd><\/div><div><dt>Branch<\/dt><dd>lokkit\/b-1<\/dd><\/div><div><dt>Access<\/dt>/);
 	assert.doesNotMatch(buildHtml, /From|worker-acts/, "no value, no row; no actions, details only");

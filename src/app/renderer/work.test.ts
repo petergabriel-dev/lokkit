@@ -6,7 +6,7 @@ import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { applyChatEvent, chatFrom, EMPTY_CHAT, withHistory, type ChatState } from "./chat.ts";
 import { buildWords, when } from "./labels.ts";
 import type { SessionView } from "./SessionPanel.tsx";
-import { canOpen, canReply, gatherWork, groupPlans, interleave, isAnswered, pruneAnswered, needsCount, needsYou, notesByPlan, NO_WORK, othersNeedingYou, pendingQuestions, plainWords, placeWork, planConversation, plansNeedingYou, replyPreview, TAB_COUNT_CAP, tabReport, withCards, workAnnouncement, workByConversation, workItems, workRank, type PieceItem, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
+import { canOpen, canReply, gatherWork, groupPlans, mergesInto, interleave, isAnswered, pruneAnswered, needsCount, needsYou, notesByPlan, NO_WORK, othersNeedingYou, pendingQuestions, plainWords, placeWork, planConversation, plansNeedingYou, replyPreview, TAB_COUNT_CAP, tabReport, withCards, workAnnouncement, workByConversation, workItems, workRank, type PieceItem, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
 
 const chat = (...rows: ChatRow[]): ChatState => ({ rows, hidden: 0 });
 const user = (id: string): ChatRow => ({ kind: "user", id, text: id });
@@ -994,6 +994,23 @@ test("a piece that waits for the user counts once, in the list, the tab, others 
 	// One with no planner yet stands for its conversation.
 	assert.deepEqual(othersNeedingYou(make({ state: "needs", reason: "x", at: "t1" }), new Map()).map((o) => [o.conversation, (o.item as PieceItem).title]), [["C", "Piece 1"]]);
 	assert.equal(count(make({ state: "place" })), 0);
+});
+
+test("a question about a whole large feature counts once, for its conversation, in the list, the tab and others need you; its pieces' branch is the feature's", () => {
+	const feature = (whole?: GroupView["whole"]) => ({ ...project([build("b", { status: "merged" })]), groups: [{ ...group({ state: "done", buildId: "b", planner: "a", plan: "p-b" }, { state: "after", after: [1] }), branch: "trip-planner", feature: { title: "trip planner", base: "main" }, ...(whole ? { whole } : {}) }] });
+	const all = workByConversation([], {}, feature({ state: "needs", reason: "x", at: "t1" }));
+	const none = new Map<string, string>();
+	assert.deepEqual([needsCount(all.C!, none), tabReport([], { C: needsCount(all.C!, none) }, [], false).needs], [1, 1]);
+	const [other, ...more] = othersNeedingYou(all, none, "build:b");
+	const item = other!.item as PieceItem;
+	assert.deepEqual([other!.conversation, item.title, item.number, item.worker, canOpen(item), more.length], ["C", "Trip planner", 0, undefined, false, 0]);
+	assert.deepEqual([...plansNeedingYou(all, none, project([]))], [], "no plan of its own needs the user");
+	for (const whole of [undefined, { state: "tests" as const }, { state: "check" as const }]) assert.equal(needsCount(workByConversation([], {}, feature(whole)).C!, none), 0);
+	// Lokkit at work on the whole is the tab's work, as on a Build.
+	const working = (state: NonNullable<GroupView["whole"]>["state"]) => tabReport([], {}, [], false, false, [], [], feature({ state }).groups).working;
+	assert.deepEqual((["update", "tests", "check", "next"] as const).map(working), [true, true, false, false]);
+	const { groups } = feature();
+	assert.deepEqual([mergesInto(groups, "b"), mergesInto(groups, "a"), mergesInto(groups, "x"), mergesInto([group({ planner: "a" })], "a"), mergesInto(undefined, "a")], ["trip-planner", "trip-planner", undefined, undefined, undefined]);
 });
 
 test("the transcript has no row of a piece while its order is open, also one it had before; the rows come back when it ends", () => {

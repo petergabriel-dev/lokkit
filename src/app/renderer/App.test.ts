@@ -691,7 +691,7 @@ test("M10b T11: a worker never takes the centre: rows open the WorkerModal on th
 	assert.ok(app.includes("onTab={openWorkerTab} onClose={() => setModal(undefined)}>"));
 	// Worker window: one header; "…" holds the details and the actions, a paused Build's Resume is in the header.
 	assert.ok(app.includes("details={workerModal?.details ?? {}} menu={workerModal?.menu} resume={workerModal?.resume} status={workerModal?.status}"));
-	assert.ok(app.includes("details: detailsOf(conversationTitle(build.conversation), build.thread, { branch: build.branch, access: MODE_LIMITS.build }),"));
+	assert.ok(app.includes("details: detailsOf(conversationTitle(build.conversation), build.thread, { branch: build.branch, access: MODE_LIMITS.build }, build.id),"));
 	assert.ok(app.includes("details: detailsOf(conversationTitle(record?.startedBy ?? session?.startedBy), thread, { access: MODE_LIMITS.plan }),"), "Access for a planner too (D17)");
 	assert.ok(app.includes('...(build.status === "active" && !running ? { resume: <BuildResume busy={resumingNowBusy} off={busy === "discard"} onResume={() => void resumeThread(build.thread)} /> } : {}),'));
 	assert.doesNotMatch(app, /\bactions=\{workerModal|conversation=\{workerModal/);
@@ -740,6 +740,9 @@ test("M10b T11: counts come from every conversation into the list and the modal'
 	assert.ok(app.includes("const needs = useMemo(() => Object.fromEntries(Object.entries(allWork).map(([c, list]) => [c, needsCount(list, answered)])), [allWork, answered]);"));
 	assert.ok(app.includes("const rows = threadRows(sessions, state, started.current, withCards(needs, chats));"));
 	assert.ok(app.includes("othersNeedingYou(allWork, answered, openKey)"));
+	// ADR-0050: a question about a whole feature has the card's badge as its kind, so a piece without a planner is a "Piece". Its answer names no piece.
+	assert.ok(app.includes('kind: !item ? (needing.kind === "piece" && needing.number === 0 ? "Feature" : "Piece") :'));
+	assert.ok(read("../preload/preload.ts").includes('ipcRenderer.invoke("group:answer", { id, ...(piece !== undefined ? { piece } : {}), answer })'));
 	assert.ok(app.includes("useEffect(() => setAnswered((all) => pruneAnswered(all, Object.values(allWork).flat())), [allWork]);"));
 	// The ended conversation: its log from thread:log, its rows after the log's last row.
 	assert.ok(app.includes("void window.lokkit.threadLog(id).then((events) => {"));
@@ -1783,7 +1786,7 @@ test("project tabs: the page reports its tab state from an effect when it change
 	assert.match(effect[0], /window\.lokkit\.reportTab\(report\);/);
 	assert.doesNotMatch(effect[0], /setInterval|setTimeout|requestAnimationFrame/);
 	assert.equal(app.match(/reportTab\(/g)?.length, 1, "sent from that one place");
-	assert.match(app, /const report = useMemo\(\(\) => tabReport\(sessions, needs, state\.builds, welcome, settings !== undefined, state\.orders, carded\.split\(","\)\), \[sessions, needs, state\.builds, welcome, settings !== undefined, state\.orders, carded\]\);/);
+	assert.match(app, /const report = useMemo\(\(\) => tabReport\(sessions, needs, state\.builds, welcome, settings !== undefined, state\.orders, carded\.split\(","\), state\.groups\), \[sessions, needs, state\.builds, welcome, settings !== undefined, state\.orders, carded, state\.groups\]\);/);
 	assert.match(app, /onWelcome=\{setWelcome\}/);
 });
 

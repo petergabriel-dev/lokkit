@@ -729,18 +729,20 @@ export interface OrderView {
 }
 
 /** ADR-0049: where one piece stands, as the card words it (GroupCard.md). Main works it out from saved records and sessions; the window never does. */
-export type PieceState = "place" | "planning" | "plan-check" | "building" | "paused" | "next" | "behind" | "update" | "conflict" | "fixing" | "check" | "tests" | "ready" | "needs" | "done" | "out";
+export type PieceState = "place" | "planning" | "plan-check" | "building" | "paused" | "next" | "behind" | "update" | "conflict" | "fixing" | "check" | "tests" | "ready" | "needs" | "done" | "out" | "after";
 
 /**
  * One piece of an order for several. `title`, `with` (titles), `files`, `reason`, `question` and `options` are agent text or
  * Lokkit's: plain text. `with` and `files`: a conflict's other side, or, while the tests run, what else is already on the
- * branch. A held piece has its `reason` and since when (`at`), and its `question` once there is one.
+ * branch. A held piece has its `reason` and since when (`at`), and its `question` once there is one. `after`: the numbers of
+ * the pieces it still waits for, in the state of that name (ADR-0050).
  */
 export interface PieceView {
 	/** Its place in the order, from 1. */
 	number: number;
 	title: string;
 	state: PieceState;
+	after?: number[];
 	planner?: string;
 	plan?: string;
 	buildId?: string;
@@ -754,7 +756,17 @@ export interface PieceView {
 	at?: string;
 }
 
-/** An open order for several pieces as a window draws it. `waits`: its conversation is closed. `folder`: why the project folder isn't ready. */
+/**
+ * Where a large feature stands once every piece is in (ADR-0050): `next` in the line, brought up to date (`update`), checked by
+ * its conversation, tested, merged, or held (`needs`), with the hold's fields as a piece's.
+ */
+export type WholeView = { state: "next" | "update" | "check" | "tests" | "merge" | "needs" } & Pick<PieceView, "reason" | "question" | "options" | "at">;
+
+/**
+ * An open order for several pieces as a window draws it. `branch`: where a piece merges. `waits`: its conversation is closed.
+ * `folder`: why the project folder, or the feature's, isn't ready. `feature`: the pieces are parts of one large feature, which goes
+ * into `base`; `whole` is there once that is what's left, and while something about it waits for the user.
+ */
 export interface GroupView {
 	id: string;
 	conversation: string;
@@ -765,6 +777,8 @@ export interface GroupView {
 	branch: string;
 	waits?: true;
 	folder?: string;
+	feature?: { title: string; base: string };
+	whole?: WholeView;
 	pieces: PieceView[];
 }
 

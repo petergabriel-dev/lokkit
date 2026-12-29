@@ -4,6 +4,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ChatRow, Mode } from "../main/policy.ts";
 import { Icon } from "./Icon.tsx";
+import { list } from "./labels.ts";
 import { ReplyBox } from "./Work.tsx";
 
 export type EmailRow = Extract<ChatRow, { kind: "email" }>;
@@ -90,7 +91,6 @@ export function EmailCard({ row: { id, card, state, reason }, onAnswer, error }:
 	);
 }
 
-const list = new Intl.ListFormat("en-GB");
 const CONNECTION_ENDS: Readonly<Record<ConnectionRow["state"], string>> = { waiting: "", approved: "Approved", notChanged: "Not changed", stale: "Not changed" };
 
 export interface ConnectionActions {

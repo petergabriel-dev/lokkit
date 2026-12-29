@@ -133,6 +133,7 @@ test("an active plan's status says what its Build waits for, and a revision says
 test("the Review bar's sentence: how it merges, the index Lokkit rebuilds and any shared decision number; a refusal is a short line", () => {
 	const review = { baseBranch: "main", commits: [1, 2, 3] };
 	assert.equal(reviewSummary({ ...review, merge: { kind: "ff", regenerate: false, duplicateAdrs: [] } }), "3 commits, ready to go into main");
+	assert.equal(reviewSummary({ ...review, baseBranch: "trip-planner", merge: { kind: "merge", regenerate: false, duplicateAdrs: [] } }), "3 commits. trip-planner has moved, so Lokkit will make a merge commit.", "a piece of a feature (ADR-0050)");
 	assert.equal(reviewSummary({ ...review, commits: [1], merge: { kind: "ff", regenerate: true, duplicateAdrs: [] } }), "1 commit, ready to go into main. Lokkit will rebuild the decisions index.");
 	assert.equal(reviewSummary({ ...review, merge: { kind: "merge", regenerate: false, duplicateAdrs: [] } }), "3 commits. main has moved, so Lokkit will make a merge commit.");
 	assert.equal(reviewSummary({ ...review, commits: [1], merge: { kind: "merge", regenerate: true, duplicateAdrs: ["ADR-0019", "ADR\u00070020"] } }),

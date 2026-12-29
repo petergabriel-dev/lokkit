@@ -5,7 +5,7 @@
 import type { ChatRow, Cli, GroupView, OrderPhase, PieceState, PieceView, ProjectStateView, TabReport } from "../main/policy.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { endsStopped, isOpenQuestion, isWaitingCard, type ChatState } from "./chat.ts";
-import { AWAY_MINUTES, buildState, CLIS, isAwayMinutes, planThreadName, threadLabel, type BuildState } from "./labels.ts";
+import { AWAY_MINUTES, buildState, CLIS, featureTitle, isAwayMinutes, planThreadName, threadLabel, type BuildState } from "./labels.ts";
 import type { SessionView } from "./SessionPanel.tsx";
 
 type BuildView = ProjectStateView["builds"][number];
@@ -59,7 +59,8 @@ export type WorkerItem = ({
 	});
 
 /**
- * One piece of an open order for several (ADR-0049). It stands for the worker's own item, which is on the card and not in
+ * One piece of an open order for several (ADR-0049), or, as number 0 and with no worker, a question about a whole large
+ * feature (ADR-0050), which stands for its conversation. A piece stands for the worker's own item, which is on the card and not in
  * the transcript while the order is open: `worker` is that item, if the piece has one yet, and `covers` the keys of every
  * item it stands for (its planner's, Build request's and Build's).
  */
@@ -348,6 +349,14 @@ function pieceItem(group: GroupView, piece: PieceView, own: ReadonlyMap<string, 
 	return { kind: "piece", key: `piece:${group.id}:${piece.number}`, group: group.id, number: piece.number, title: piece.title, state: piece.state, ...(worker ? { worker } : {}), covers, attention };
 }
 
+/** What a whole large feature asks the user, if it does. */
+const wholeItem = ({ id, feature, whole }: GroupView): PieceItem[] =>
+	feature && whole?.state === "needs" ? [{ kind: "piece", key: `whole:${id}`, group: id, number: 0, title: featureTitle(feature.title), state: "needs", covers: [], attention: `hold:${whole.at}` }] : [];
+
+/** The branch a piece of an open large feature merges into, by its planner's thread or its Build; none for any other work. */
+export const mergesInto = (groups: ProjectStateView["groups"], worker: string): string | undefined =>
+	groups?.find((g) => g.feature && g.pieces.some((p) => p.planner === worker || p.buildId === worker))?.branch;
+
 /**
  * The conversation's own Builds, its planners in the window, its saved ones with no Build yet (L29) and its Build
  * requests, in that order (M10a: none for no conversation), after the pieces of its open orders for several, which stand for theirs. An item equal to one in `previous` is that object, and with nothing changed `previous` itself comes back.
@@ -375,7 +384,7 @@ export function workItems(
 			}),
 	];
 	const byKey = new Map(own.map((i) => [i.key, i]));
-	const pieces = (state.groups ?? []).filter((g) => g.conversationId === conversation).flatMap((g) => g.pieces.map((p) => pieceItem(g, p, byKey, state.plans)));
+	const pieces = (state.groups ?? []).filter((g) => g.conversationId === conversation).flatMap((g) => [...g.pieces.map((p) => pieceItem(g, p, byKey, state.plans)), ...wholeItem(g)]);
 	const covered = new Set(pieces.flatMap((p) => p.covers));
 	const fresh: WorkItem[] = [...pieces, ...own.filter((i) => !covered.has(i.key))];
 	const before = new Map(previous.map((i) => [i.key, i]));
@@ -750,10 +759,10 @@ const failedSession = (s: Pick<SessionView, "status" | "exitCode" | "error">): b
  *   or with a card that waits (`carded`, their ids): a connection card outlasts the turn that showed it.
  * - `failed`: each session that ended badly after its agent exited by itself, plus each active Build that is neither running nor
  *   ready whose own session ended by itself. A session the user stopped is gone from the list; one ended before a merge has no exit code.
- * - `working`: a session starting, working or switching, a running Build, or Lokkit running a Build's tests or bringing it up to date for an order; `agents` are
+ * - `working`: a session starting, working or switching, a running Build, or Lokkit running the tests of a Build or a whole feature or bringing one up to date for an order; `agents` are
  *   the sessions' and Builds', in CLIS order.
  */
-export function tabReport(sessions: readonly SessionView[], needs: Readonly<Record<string, number>>, builds: readonly BuildView[], welcome: boolean, settings = false, orders: Orders = undefined, carded: readonly string[] = []): TabReport {
+export function tabReport(sessions: readonly SessionView[], needs: Readonly<Record<string, number>>, builds: readonly BuildView[], welcome: boolean, settings = false, orders: Orders = undefined, carded: readonly string[] = [], groups: ProjectStateView["groups"] = undefined): TabReport {
 	const asking = sessions.filter((s) => s.mode === "home" && (s.status === "waiting" || (s.id !== null && carded.includes(s.id)))).length;
 	const ended = new Map(sessions.filter((s) => s.id !== null).map((s) => [s.id!, s]));
 	const stalled = builds.filter((b) => {
@@ -766,7 +775,7 @@ export function tabReport(sessions: readonly SessionView[], needs: Readonly<Reco
 	return {
 		needs: Math.min(TAB_COUNT_CAP, Object.values(needs).reduce((sum, n) => sum + n, 0) + asking),
 		failed: Math.min(TAB_COUNT_CAP, sessions.filter(failedSession).length + stalled),
-		working: busy.length > 0 || live.length > 0 || orders?.some((o) => o.phase === "tests" || o.phase === "update") === true,
+		working: busy.length > 0 || live.length > 0 || [...(orders ?? []).map((o) => o.phase), ...(groups ?? []).map((g) => g.whole?.state)].some((now) => now === "tests" || now === "update"),
 		agents: CLIS.filter((cli) => using.has(cli)),
 		welcome,
 		settings,

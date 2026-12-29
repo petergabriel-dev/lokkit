@@ -59,6 +59,12 @@ export const MODE_LIMITS: Record<Mode, string> = {
 	home: "full access: claims the checkout before editing; you commit",
 };
 
+/** A large feature's title as a sentence starts with it: it's written as one would after "the". */
+export const featureTitle = (title: string): string => title.charAt(0).toUpperCase() + title.slice(1);
+
+/** "1, 2 and 3". */
+export const list = new Intl.ListFormat("en-GB");
+
 /** A Build thread's progress and state, from the project's state. */
 export interface BuildProgress {
 	/** Tasks committed, of `total`. */

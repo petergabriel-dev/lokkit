@@ -344,7 +344,7 @@ function fixture() {
 			state.builds = [];
 			state.plans = [];
 			state.threads = state.threads.filter((t) => !t.id.startsWith("123e4567-e89b-42d3-a456-4266141750"));
-			for (const { planner, buildId, title, done = 0, total = 6, state: now } of state.groups.flatMap((g) => g.pieces)) {
+			for (const { planner, buildId, title, done = 0, total = 6, state: now, branch } of state.groups.flatMap((g) => g.pieces.map((p) => ({ ...p, branch: g.branch })))) {
 				if (planner && !state.threads.some((t) => t.id === planner)) {
 					state.threads.push({ id: planner, cli: "claude", mode: "plan", title, createdAt: at(3), lastActiveAt: at(20), claudeSessionId: planner, startedBy: HEADER });
 					logs[planner] = [{ type: "user", id: "u1", text: `Plan ${title}` }];
@@ -352,7 +352,7 @@ function fixture() {
 				if (!buildId) continue;
 				const plan = `p-${buildId.slice(2)}`;
 				state.plans.push({ id: plan, thread: planner ?? `th-${plan}`, conversation: HEADER, title, status: "active", sha256: "x", bytes: 1, taskCount: total, createdAt: at(5) });
-				state.builds.push({ id: buildId, plan, thread: `th-${buildId}`, cli: "claude", status: now === "done" ? "merged" : now === "out" ? "discarded" : "active", baseBranch: "main", branch: `lokkit/${buildId}`, done, total, ticks: [], ready: done === total, live: now === "building", conversation: HEADER, ...builds[buildId] });
+				state.builds.push({ id: buildId, plan, thread: `th-${buildId}`, cli: "claude", status: now === "done" ? "merged" : now === "out" ? "discarded" : "active", baseBranch: branch, branch: `lokkit/${buildId}`, done, total, ticks: [], ready: done === total, live: now === "building", conversation: HEADER, ...builds[buildId] });
 			}
 			lk.push();
 		},
@@ -484,14 +484,15 @@ function fixture() {
 			lk.push();
 			return { ok: true };
 		},
-		// Groups: an answered or retried piece goes back to the conversation's check, and a retried folder is ready.
-		answerPiece: (id: string, number: number) => pieceGoesOn(id, number),
+		// Groups: an answered or retried piece, or whole feature, goes back to the conversation's check, and a retried folder is ready.
+		answerPiece: (id: string, number?: number) => pieceGoesOn(id, number),
 		retryGroup: (id: string, number?: number) => pieceGoesOn(id, number),
 		diffPlan: (id: string) => (id in diffs ? { ok: true, plan: structuredClone(plan(id)), base: structuredClone(plan(plan(id)!.basedOn!)), sections: diffs[id] } : { ok: false, error: `The fixture has no changes for ${id}.` }),
 	};
 	function pieceGoesOn(id: string, number?: number) {
 		const group = state.groups!.find((g) => g.id === id)!;
-		if (number === undefined) delete group.folder;
+		if (number === undefined && group.whole?.state === "needs") group.whole = { state: "check" };
+		else if (number === undefined) delete group.folder;
 		else group.pieces = group.pieces.map((p) => (p.number === number ? { number, title: p.title, state: "check", ...(p.buildId ? { buildId: p.buildId } : {}), ...(p.planner ? { planner: p.planner } : {}) } : p));
 		lk.push();
 		return { ok: true };

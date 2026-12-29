@@ -2,8 +2,9 @@
 // the table, the card's place and width, the questions and holds with their answers, refusals and focus, typing while the
 // state changes, folding by the window's height, stacks, an ended conversation, the message box whole beside eight pieces
 // and three questions at 900×600, the keyboard alone, reduced motion, and the screenshots at 900×600, 900×701 and
-// 1440×900, light and dark, glass and Reduce transparency, in out/ui-composer/shots. Run by run.sh; returns one PASS or
-// FAIL line per check.
+// 1440×900, light and dark, glass and Reduce transparency, in out/ui-composer/shots. Then one large feature (ADR-0050): its
+// head, rows and order line, the question about the whole, a merged row and a piece's window, with their own screenshots.
+// Run by run.sh; returns one PASS or FAIL line per check.
 async page => {
   const out = [];
   const check = (name, got, want) => out.push(`${JSON.stringify(got) === JSON.stringify(want) ? "PASS" : "FAIL"} ${name}: ${JSON.stringify(got)}${JSON.stringify(got) === JSON.stringify(want) ? "" : ` want ${JSON.stringify(want)}`}`);
@@ -211,7 +212,7 @@ async page => {
   await groups([{ id: id(11), pieces: worst }]);
   const whole = () => panel.evaluate((el) => {
     const r = (s) => el.querySelector(s).getBoundingClientRect(), composer = r(".chat-composer"), centre = el.getBoundingClientRect(), stack = r(".group-stack");
-    const box = el.querySelector(".group-list");
+    const box = el.querySelector(".group-list") ?? el.querySelector(".group-card");
     return { composer: composer.bottom <= centre.bottom && composer.height > 80 && composer.top >= stack.bottom, card: stack.top >= r(".panel-header").bottom - 1, sideways: box.scrollWidth <= box.clientWidth && el.scrollWidth <= el.clientWidth, scrolls: box.scrollHeight > box.clientHeight };
   });
   const FITS = { composer: true, card: true, sideways: true, scrolls: true };
@@ -280,6 +281,139 @@ async page => {
   await page.screenshot({ path: "shots/groups-900x600-hover.png" });
   await media([]);
   check("screenshots taken", shots, 96);
+
+  // ── One large feature: where each piece and the whole stand, as the pictures 02 to 06 have it. ──
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const TRIPS = ["Trips and stops", "Day view", "Share a trip", "Trip reminders"];
+  const feature = (states, more = {}) => [{ branch: "trip-planner", feature: { title: "trip planner", base: "main" }, said: "Add a trip planner: pick stations for each day, see all their tides together, and share the trip. Plan it, build it, and merge it when it's done.",
+    pieces: states.map((s, i) => ({ title: TRIPS[i], ...s })), ...more }];
+  const merged = (n) => built(n, { state: "done" });
+  const all = [1, 2, 3, 4].map(merged);
+  const ASKS = { state: "needs", reason: "The tests failed", at: "w1", question: "The whole keeps a trip's times in UTC, and main's new widget shows local time. Which one should both use?", options: [{ label: "Local time", note: "The trips change, as the user reads them" }, { label: "UTC", note: "The widget changes" }] };
+  const features = {
+    base: feature([built(1, { state: "building", done: 2, total: 5 }), ...[2, 3, 4].map(() => ({ state: "after", after: [1] }))]),
+    side: feature([merged(1), built(2, { state: "building", done: 4, total: 5 }), built(3, { state: "building", done: 2, total: 4 }), { state: "planning", planner: P(4) }]),
+    line: feature([merged(1), merged(2), built(3, { state: "conflict", with: ["Day view"], files: ["src/trips/trip.ts"] }), built(4, { state: "next" })]),
+    stuck: feature([merged(1), merged(2), built(3, { state: "needs", ...QUESTION }), merged(4)]),
+    tests: feature(all, { whole: { state: "tests" } }),
+    asks: feature(all, { whole: ASKS }),
+    hold: feature(all, { whole: { state: "needs", reason: "The setup command failed (exit 1)", at: "w2" } }),
+    eight: feature([], { feature: { title: `${"trip planner that keeps every station and every tide of ".repeat(2)}`.slice(0, 80), base: "main" }, whole: undefined, pieces: Array.from({ length: 8 }, (_, n) => ({ title: LONG.slice(0, 80), ...(n < 2 ? built(n + 1, { state: n ? "building" : "done", done: 4 }) : { state: "after", after: Array.from({ length: n }, (_, i) => i + 1) }) })) }),
+  };
+  let own = 300;
+  const show = async (name, more = {}) => { const at = id(own++); await groups(features[name].map((g) => ({ id: at, ...g, ...more }))); return at; };
+  const words = () => line.locator(".order-words").textContent();
+  await show("base");
+  check("a feature's head: the badge, its title and the count, and its name", [(await card.locator(".group-head > span").allTextContents()).slice(0, 3), await card.getAttribute("aria-label")], [["Feature", "Trip planner", "0 of 4 merged"], "Trip planner, feature"]);
+  check("what waits for another says for which, and doesn't open", [(await table())[1], await row(2).getAttribute("aria-disabled"), await words()], [["2", "Starts after 1", "", false, true], "true", "One at a time into trip-planner, then all of it into main"]);
+  await show("line");
+  await row(1).click(); await wait(250);
+  check("a merged row opens Chat", await tabOf(), "Chat");
+  await page.keyboard.press("Escape"); await wait(250);
+  await row(3).click(); await wait(250);
+  check("a finished one still opens Review", await tabOf(), "Review");
+  await page.keyboard.press("Escape"); await wait(250);
+  const same9 = id(own++);
+  const steps = [];
+  for (const state of ["next", "update", "check", "tests", "merge"]) { await groups(feature(all, { id: same9, whole: { state } })); steps.push([await line.locator(".icon").first().getAttribute("data-icon"), await words()]); }
+  check("the whole, step by step", steps, [["clock", "Next to go into main"], [T, "Bringing in the latest main"], [T, "Fix the header is checking all 4 together before main"], [T, "Lokkit is testing all 4 together before main"], [T, "Merging all 4 into main"]]);
+  const spins = () => line.locator(".icon").first().evaluate((el) => getComputedStyle(el).animationName);
+  await media([{ name: "prefers-reduced-motion", value: "no-preference" }]);
+  const turned = await spins();
+  await media([{ name: "prefers-reduced-motion", value: "reduce" }]); await wait();
+  check("its loader turns, and stands still under reduced motion", [turned, await spins()], ["order-spin", "none"]);
+  await media([]);
+
+  // The question about the whole: announced and counted once; the keyboard, a refusal, typing through an update; then the order line.
+  const needing = () => page.evaluate(() => window.lk.calls.filter((c) => c.name === "reportTab").at(-1)?.args[0].needs ?? 0);
+  const had = await needing();
+  await groups(feature(all, { id: same9, whole: ASKS }));
+  check("said once, and counted once in the tab and the conversation", [await news.textContent(), await needing() - had, /1 needs you/i.test(await page.getByRole("button", { name: /Fix the header/ }).first().textContent())], ["Trip planner needs you.", 1, true]);
+  const about = card.locator(".group-whole");
+  check("under its own heading, above the order line, which stays while open", [await card.getByRole("heading", { name: "The whole feature" }).count(), await about.evaluate((el) => el.nextElementSibling.className), await line.count()], [1, "order", 1]);
+  check("its mark and state line up with the rows'", await card.evaluate((el) => { const at = (s) => Math.round(el.querySelector(s).getBoundingClientRect().left); return at(".group-whole .group-mark") - at("[data-piece='1'] .group-mark"); }), 0);
+  await about.getByRole("radio").first().focus();
+  await page.keyboard.press("Space"); await page.keyboard.press("ArrowDown");
+  await refuse("answerPiece", "The feature isn't waiting for an answer.");
+  await page.keyboard.press("Tab"); await page.keyboard.press("Enter"); await wait(150);
+  check("refused: the reason, the choice and the focus stay", [await about.getByRole("alert").textContent(), await about.getByRole("radio").nth(1).isChecked(), await focus()], ["The feature isn't waiting for an answer.", true, "Submit"]);
+  await page.keyboard.press("Enter"); await wait(200);
+  const onLine = () => page.evaluate(() => document.activeElement.className);
+  check("sent without a piece: the focus is on the order line", [(await calls("answerPiece")).at(-1), await about.count(), await onLine(), await words()], [[same9, null, "UTC"], 0, "order-line", "Fix the header is checking all 4 together before main"]);
+  await groups(feature(all, { id: same9, whole: { ...ASKS, at: "w3", question: undefined, options: undefined } }));
+  await button(about, "Reply in your own words").click(); await wait();
+  check("the box's own label", await about.getByRole("textbox", { name: "Your answer about the whole feature" }).count(), 1);
+  await page.keyboard.type("Use local ");
+  await groups(feature(all, { id: same9, whole: { ...ASKS, at: "w3" } }));
+  await page.keyboard.type("time");
+  check("typed through the question's arrival", await about.getByRole("textbox").inputValue(), "Use local time");
+  await page.keyboard.press("Escape"); await wait();
+  await groups(feature(all, { id: same9, whole: features.hold[0].whole }));
+  await button(about, "Try again").click(); await wait(200);
+  check("Try again: about the whole, and the focus on the order line", [(await calls("retryGroup")).at(-1), await onLine()], [[same9, null], "order-line"]);
+  await groups(feature(all, { id: same9, whole: { ...ASKS, at: "w4" } }));
+  await button(card, "Show less").click(); await wait();
+  check("folded: the question shows, the order line and the rows don't, and there is no summary", [await about.count(), await line.count(), await card.locator("li").count(), await card.locator(".group-summary").count()], [1, 0, 0, 0]);
+  await about.getByRole("radio").first().check(); await button(about, "Submit").click(); await wait(200);
+  check("answered while folded: the order line is there, with the focus", [await line.count(), await onLine()], [1, "order-line"]);
+
+  // A piece's window: the feature's branch in the order line, in Review's bar and behind "…".
+  const BRANCH = "a-trip-planner-with-forty-characters-now";
+  const window3 = async (branch) => {
+    const at = id(own++);
+    await groups(features.line.map((g) => ({ ...g, id: at, branch, pieces: g.pieces.map((p) => (p.title === "Share a trip" ? built(3, { title: p.title, state: "next" }) : p)) })));
+    await page.evaluate(([b, branch, group]) => {
+      const commits = [1, 2, 3, 4].map((n) => ({ sha: String(n).repeat(40), title: `Share a trip: part ${n}`, kind: "task", files: [{ status: "M", path: "src/share.ts" }], diff: `diff --git a/src/share.ts b/src/share.ts\n--- a/src/share.ts\n+++ b/src/share.ts\n@@ -1,2 +1,2 @@\n export const share = 1;\n-const part = 0;\n+const part = ${n};\n`, truncated: false }));
+      window.lk.reviews[b] = { ok: true, review: { head: "a".repeat(40), title: "Share a trip", baseBranch: branch, branch: `lokkit/${b}`, baseMoved: false, commits, uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] }, merge: { kind: "ff", regenerate: false, duplicateAdrs: [] } } };
+      window.lk.state.orders = [{ id: "o-000000000001", phase: "line", build: true, merge: true, plan: `p-${b.slice(2)}`, buildId: b, conversation: "Fix the header", conversationId: "123e4567-e89b-42d3-a456-426614174000", said: "Add a trip planner", group, branch, after: "Day view" }];
+      window.lk.push();
+    }, [B(3), branch, at]);
+    await wait();
+    if (await row(3).count() === 0) await button(card, "Show all 4").click();
+    await row(3).click(); await wait(250);
+  };
+  await window3("trip-planner");
+  const detail = modal.locator(".worker-more dl > div");
+  const terms = async () => { await modal.getByRole("button", { name: "Details and actions" }).click(); await wait(); const got = await detail.evaluateAll((all) => all.map((el) => [el.querySelector("dt").textContent, el.querySelector("dd").textContent])); return got.at(-1); };
+  check("a piece's window names the feature's branch", [await modal.locator(".order-words").textContent(), await modal.getByText("4 commits, ready to go into trip-planner").count(), await terms()], ["Next to merge into trip-planner", 1, ["Merges into", "trip-planner"]]);
+  await page.keyboard.press("Escape"); await page.keyboard.press("Escape"); await wait(250);
+  let taken = 0;
+  for (const [w, h] of [[900, 600], [1440, 900]]) for (const scheme of ["light", "dark"]) for (const rt of ["no-preference", "reduce"]) {
+    await page.setViewportSize({ width: w, height: h });
+    await media([{ name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-transparency", value: rt }, { name: "prefers-reduced-motion", value: "reduce" }]);
+    await window3(BRANCH);
+    const [, value] = await terms();
+    const cut = await detail.last().evaluate((el) => el.querySelector("dd").scrollWidth > el.querySelector("dd").clientWidth || el.querySelector("dt").scrollWidth > el.querySelector("dt").clientWidth);
+    if (value !== BRANCH || cut) check(`${w} ${scheme} ${rt}: the branch wraps in the details`, [value, cut], [BRANCH, false]);
+    await page.screenshot({ path: `shots/feature-${w}x${h}-${scheme}-${rt === "reduce" ? "solid" : "glass"}-window.png` }); taken++;
+    await page.keyboard.press("Escape"); await page.keyboard.press("Escape"); await wait(250);
+  }
+  await page.evaluate(() => { window.lk.state.orders = []; });
+  for (const [w, h] of [[900, 600], [900, 701], [1440, 900]]) {
+    await page.setViewportSize({ width: w, height: h });
+    for (const scheme of ["light", "dark"]) for (const rt of ["no-preference", "reduce"]) {
+      await media([{ name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-transparency", value: rt }, { name: "prefers-reduced-motion", value: "reduce" }]);
+      for (const name of Object.keys(features)) {
+        await show(name);
+        await page.screenshot({ path: `shots/feature-${w}x${h}-${scheme}-${rt === "reduce" ? "solid" : "glass"}-${name}.png` }); taken++;
+      }
+    }
+  }
+  check("screenshots of a feature taken", taken, 104);
+  await page.setViewportSize({ width: 900, height: 600 });
+  const fits = {};
+  for (const name of ["eight", "asks", "stuck", "tests"]) {
+    await show(name);
+    const got = [await whole()];
+    await button(card, `Show all ${name === "eight" ? 8 : 4}`).click(); await wait();
+    got.push(await whole());
+    fits[name] = got.every((g) => g.composer && g.card && g.sideways);
+    if (name !== "tests") await page.screenshot({ path: `shots/feature-900x600-open-${name}.png` });
+  }
+  check("900×600, folded and open: the message box is whole and nothing scrolls sideways", fits, { eight: true, asks: true, stuck: true, tests: true });
+  await show("eight");
+  check("the feature's title is cut, its count is not", await card.evaluate((el) => { const t = el.querySelector(".group-title"), n = el.querySelector(".group-progress"); return [t.scrollWidth > t.clientWidth, getComputedStyle(t).textOverflow, n.scrollWidth <= n.clientWidth + 1, el.scrollWidth <= el.clientWidth]; }), [true, "ellipsis", true, true]);
+  await media([]);
 
   // ── An ended conversation: the card above its bar; Cancel order puts the focus on Resume. ──
   await page.setViewportSize({ width: 1440, height: 900 });

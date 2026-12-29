@@ -22,8 +22,8 @@ export type WorkerKind = "planner" | "build";
 export interface WaitingItem {
 	key: string;
 	conversation: string;
-	/** "Feature": a piece of an order for several that has no planner yet. */
-	kind: "Planner" | "Build" | "Build requested" | "Feature";
+	/** "Piece": one of an order for several that has no planner yet. "Feature": a whole large feature, which its conversation asks about. */
+	kind: "Planner" | "Build" | "Build requested" | "Piece" | "Feature";
 	title: string;
 	state: string;
 }
@@ -59,6 +59,8 @@ export interface WorkerDetails {
 	branch?: string;
 	/** What it may change, in MODE_LIMITS' words. */
 	access?: string;
+	/** A piece of a large feature: the feature's branch. */
+	mergesInto?: string;
 }
 
 export interface WorkerModalProps {
@@ -89,7 +91,7 @@ export interface WorkerModalProps {
 	onClose(): void;
 }
 
-const DETAILS = [["From", "from"], ["Agent", "agent"], ["Branch", "branch"], ["Access", "access"]] as const;
+const DETAILS = [["From", "from"], ["Agent", "agent"], ["Branch", "branch"], ["Access", "access"], ["Merges into", "mergesInto"]] as const;
 
 export function WorkerModal({ open, kind, state, attention, title, tab, others, details, menu, resume, status, error, order, children, onTab, onClose }: WorkerModalProps) {
 	const dialog = useRef<HTMLDialogElement>(null);

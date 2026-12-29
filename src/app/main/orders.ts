@@ -7,11 +7,11 @@
 // up to date, checked, tested and merged. This module keeps who holds it and has the work done (`advance`, actions.ts).
 // It also tells each conversation, once, that its work finished or got stuck (ADR-0047): after the orders, which say it
 // themselves for what they are due for.
-import { conversationName } from "../renderer/labels.ts";
+import { conversationName, featureTitle } from "../renderer/labels.ts";
 import type { FolderTrouble, MadeFeature } from "./builds.ts";
 import { currentDraft, goesOn, groupViews, isWhole, nextPieces, pieceKey } from "./groups.ts";
 import { finishedBuild, fixKey, givenAhead, line, type Place } from "./line.ts";
-import { CHAT_LIMITS, FEATURE_NOTICE, FEATURE_READY, FEATURE_READY_TESTED, FEATURE_STUCK, GROUP_ID, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, buildCap, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PIECE_STUCK_NOTICE, seen, type GroupView, type OrderPhase, type OrderView } from "./policy.ts";
+import { CHAT_LIMITS, FEATURE_NOTICE, FEATURE_READY, FEATURE_READY_TESTED, FEATURE_STUCK, GROUP_ID, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, buildCap, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PIECE_STUCK_NOTICE, seen, type GroupView, type OrderPhase, type OrderView, type WholeView } from "./policy.ts";
 import type { OrderMessage, SplitProposal, WorkKey } from "./sessions.ts";
 import { buildViews, conversationOf, IN_GROUP, intoBranch, isHeld, lastRecorded, openPieces, pieceOf, StoreError, titlesOf, workEvents, workInGroup, type BuildRecord, type FeatureGroup, type GroupInput, type GroupRecord, type HoldInput, type OrderRecord, type PlanRecord, type ProjectState, type Store, type WorkEvent } from "./store.ts";
 
@@ -143,8 +143,6 @@ const WHOLE_UNDECIDED = "didn't decide about the whole feature.";
 /** Instead, when its test command failed: the row with the end of the output is right above. */
 export const testsFailedNotice = (title: string) => `The tests failed, so “${title}” wasn't merged.`;
 
-/** A feature's title as a sentence starts with it: it's written as one would after "the". */
-export const featureTitle = (title: string) => title.charAt(0).toUpperCase() + title.slice(1);
 /** Files in a feature's folder that Lokkit didn't write (ADR-0050). */
 export const asideNotice = (title: string, files: readonly string[]) =>
 	`Files changed in the folder of “${featureTitle(title)}”, which only Lokkit changes: ${files[0]}${files.length > 1 ? ` and ${files.length - 1} more` : ""}. Lokkit put them aside with git stash.`;
@@ -933,8 +931,10 @@ export class Orders {
 	/** Has one step done for what holds the line, `id`: an order's Build, or the whole feature of a group. `hold` stops it with a reason, and says whether that was saved. */
 	#advance(project: string, id: string, step: LineStep, work: (signal: AbortSignal) => Promise<Advanced>, hold: (reason: string) => boolean, order?: OrderRecord, key?: string): void {
 		const stop = new AbortController();
-		this.#moving.set(id, { step, stop, shown: step === "fix" });
-		if (step === "fix") this.#o.push?.(project);
+		// A whole feature's step is said from its start: its setup command can take minutes, with nothing to bring in.
+		const said = step === "fix" || !order;
+		this.#moving.set(id, { step, stop, shown: said });
+		if (said) this.#o.push?.(project);
 		const done = (result: Advanced) => {
 			const shown = this.#moving.get(id)?.shown;
 			this.#moving.delete(id);
@@ -1480,7 +1480,7 @@ export class Orders {
 				...(order.reason !== undefined ? { reason: order.reason } : {}),
 				...(order.state === "stopped" && order.build && order.buildId !== undefined ? { built: true as const } : {}),
 				...(phase === place.phase ? place : {}),
-				...(at ? { group: at.group.id, branch: at.group.baseBranch } : {}), ...(phase === "held" ? { reason: hold!.question ?? hold!.reason } : {}),
+				...(at ? { group: at.group.id, branch: at.group.feature?.branch ?? at.group.baseBranch } : {}), ...(phase === "held" ? { reason: hold!.question ?? hold!.reason } : {}),
 			});
 		}
 		return views;
@@ -1489,7 +1489,15 @@ export class Orders {
 	/** The open orders for several pieces, each with where its pieces stand (groups.ts). `orders`: what `views` answered. */
 	groups(project: string, state: ProjectState, orders: readonly OrderView[]): GroupView[] {
 		if (!state.groups?.some((g) => g.state === "open")) return [];
-		return groupViews(state, { status: this.#statuses(project), orders, starting: this.#starting, recorded: (thread) => this.#o.store.hasConversation(project, thread), folder: (id) => this.#folders.get(id)?.why.reason });
+		return groupViews(state, { status: this.#statuses(project), orders, starting: this.#starting, recorded: (thread) => this.#o.store.hasConversation(project, thread), folder: (id) => this.#folders.get(id)?.why.reason, whole: (group) => this.#wholeState(group) });
+	}
+
+	/** Where a whole feature is, as `views` says it of an order. Its approved merge takes on what's left after the tests. */
+	#wholeState({ id, conversation }: FeatureGroup): WholeView["state"] {
+		if (this.#tests.has(id)) return "tests";
+		if (this.#flying.has(id)) return this.#acted.has(id) ? "merge" : "check";
+		if (this.#moving.has(id)) return "update";
+		return this.#checking.get(conversation)?.has(id) ? "check" : "next";
 	}
 
 	/**

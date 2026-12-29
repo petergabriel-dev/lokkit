@@ -7,7 +7,7 @@ import { MAX_HOLD_ANSWER, type GroupView, type PieceState, type PieceView } from
 import { iconWords, render as draw } from "./render.ts";
 import type { PieceItem, WorkerItem } from "./work.ts";
 
-const { finishedWord, GroupCard, groupNews, groupProgress, groupSummary, pieceMark, pieceUnder, pieceWords } = await import("./GroupCard.tsx");
+const { finishedWord, GroupCard, groupNews, groupProgress, groupStates, groupSummary, orderLine, pieceMark, pieceUnder, pieceWords } = await import("./GroupCard.tsx");
 const { MAX_ANSWER, ReplyBox } = await import("./Work.tsx");
 const render: typeof draw = (component, props) => iconWords(draw(component, props));
 const noop = () => {};
@@ -131,6 +131,54 @@ test("the order line: what was ordered, a closed conversation, a folder that isn
 	assert.match(html, /<span id="([^"]+)" class="visually-hidden">From your message: “build all &lt;b&gt;three&lt;\/b&gt;”<\/span><span class="order-actions"><button type="button" class="button button-quiet" aria-describedby="\1">Cancel order/);
 });
 
+// ── One large feature (ADR-0050) ──
+
+const TRIPS = { branch: "trip-planner", feature: { title: "trip <planner>", base: "main" } };
+
+test("a large feature's head and rows: its badge, title and name, what waits for what, and a merged row", () => {
+	const pieces = [piece(1, "done"), piece(2, "building", { done: 4, total: 5 }), piece(3, "after", { after: [2] }), piece(4, "after", { after: [2, 3] }), piece(5, "after", { after: [2, 3, 4] }), piece(6, "tests", { with: ["Piece 1"] }), piece(7, "conflict", { with: [], files: ["src/trips/trip.ts"] })];
+	const html = card(group(pieces, TRIPS), { 1: buildItem({ state: "merged", done: 6 }) });
+	assert.match(html, /^<div class="group-card" role="group" aria-label="Trip &lt;planner&gt;, feature"><div class="group-head"><span class="group-badge">Feature<\/span><span id="[^"]+" class="group-title">Trip &lt;planner&gt;<\/span><span class="group-progress">1 of 7 merged<\/span>/);
+	assert.deepEqual(rows(html).map((r) => [r.name, r.mark, r.opens]), [
+		["Piece 1, Merged", "[check]", true], ["Piece 2, Building · 4/5", "2", false], ["Piece 3, Starts after 2", "3", false], ["Piece 4, Starts after 2 and 3", "4", false],
+		["Piece 5, Starts after 2, 3 and 4", "5", false], ["Piece 6, Running the tests", "[loader-circle]", false], ["Piece 7, Fixing a conflict", "[loader-circle]", false],
+	]);
+	assert.deepEqual(rows(html).slice(5).map((r) => r.under), ["Together with Piece 1, which is already on trip-planner", "In src/trips/trip.ts"].map((line) => `<p class="group-note">${line}</p>`));
+	assert.equal(groupSummary(group(pieces, TRIPS)), "Piece 6: running the tests · 1 building · 4 waiting", "what waits for another piece counts as waiting");
+	assert.equal(groupSummary(group([piece(1, "done"), piece(2, "done")], { ...TRIPS, whole: { state: "tests" } })), "");
+	assert.doesNotMatch(card(group(pieces)), /group-badge|group-whole|tabindex/, "none of it for separate features");
+});
+
+test("a large feature's order line: every row of the table, for four pieces, two and one", () => {
+	const line = (whole: GroupView["whole"], kept = 4, extra: Partial<GroupView> = {}) => orderLine(group([...Array.from({ length: kept }, (_, i) => piece(i + 1, "done")), piece(9, "out")], { ...TRIPS, ...(whole ? { whole } : {}), ...extra }));
+	assert.deepEqual(line(undefined), ["git-merge", "One at a time into trip-planner, then all of it into main"]);
+	assert.deepEqual(line({ state: "needs", reason: "x", at: "t" }), line(undefined));
+	assert.deepEqual([line(undefined, 4, { merge: false }), line(undefined, 4, { merge: false, build: false })], [["git-merge", "Each one builds when its plan is saved"], ["git-merge", "Each one gets its own plan"]]);
+	const table = { next: ["Next to go into main"], update: ["Bringing in the latest main"], check: ["Version 2.5 is checking all 4 together before main", "Version 2.5 is checking both together before main", "Version 2.5 is checking it before main"],
+		tests: ["Lokkit is testing all 4 together before main", "Lokkit is testing both together before main", "Lokkit is testing it before main"], merge: ["Merging all 4 into main", "Merging both into main", "Merging it into main"] };
+	for (const [state, words] of Object.entries(table)) assert.deepEqual([4, 2, 1].map((n) => line({ state } as GroupView["whole"], n)), [0, 1, 2].map((i) => [state === "next" ? "clock" : "loader-circle", words[i] ?? words[0]]), state);
+	const shown = (extra: Partial<GroupView>) => card(group([piece(1, "done")], { ...TRIPS, whole: { state: "tests" }, ...extra })).match(/<div class="order-line" title="[^"]*" tabindex="-1"(?: data-attention="true")?>\[([a-z-]+)\]<span class="order-words">([^<]*)</)!.slice(1);
+	assert.deepEqual([shown({}), shown({ waits: true }), shown({ folder: "Not clean" })], [["loader-circle", "Lokkit is testing it before main"], ["clock", "Waits until you open Version 2.5"], ["circle-alert", "Not clean."]], "a closed conversation, and a folder that isn't ready, come first");
+});
+
+test("the whole feature needs the user: under its own heading, open and folded, its question or its reason with Try again", () => {
+	const view = (whole: Partial<NonNullable<GroupView["whole"]>>, folded = false) => card(group([piece(1, "done"), piece(2, "done")], { ...TRIPS, whole: { state: "needs", reason: "The tests failed", at: "t", ...whole } }), {}, folded);
+	const asked = view({ question: "Which <b>clock</b>?", options: [{ label: "UTC", note: "As the log does" }, { label: "Local" }] });
+	assert.match(asked, /data-needs="true"/);
+	const own = asked.match(/<div class="group-whole" data-piece="0" data-state="needs">(.*?)<div class="order">/)![1]!;
+	assert.match(own, /^<div class="group-row"><span class="group-mark" aria-hidden="true">\[circle-alert\]<\/span><h3 class="group-name">The whole feature<\/h3><span class="group-state">Needs you<\/span><\/div><div class="group-under">/);
+	assert.match(own, /Which &lt;b&gt;clock&lt;\/b&gt;\?/);
+	assert.deepEqual([buttons(own), own.match(/type="radio"/g)?.length, asked.includes("Cancel order")], [["Submit", "Reply in your own words"], 2, true]);
+	const held = view({}, true);
+	assert.match(held, /<p class="group-why">The tests failed\.<\/p>/);
+	assert.deepEqual([held.includes("Try again"), held.includes("Cancel order"), rows(held).length], [true, false, 0], "folded: it shows, and the order line doesn't");
+	assert.doesNotMatch(card(group([piece(1, "done")], { ...TRIPS, whole: { state: "check" } })), /group-whole|data-needs/);
+	assert.match(render(ReplyBox, { kind: "Piece", title: "the whole feature", onSend: ok, onClose: noop }), />Your answer about the whole feature<\/label>/);
+	// Said once.
+	const now = group([piece(1, "done")], { ...TRIPS, whole: { state: "needs", reason: "x", at: "t" } });
+	assert.deepEqual([groupNews(now, groupStates(group([piece(1, "done")], { ...TRIPS, whole: { state: "tests" } }))), groupNews(now, groupStates(now))], ["Trip <planner> needs you.", ""]);
+});
+
 test("announced once each: a piece merged, or now waits for the user", () => {
 	const before = new Map<number, PieceState>([[1, "tests"], [2, "needs"], [3, "building"], [4, "building"]]);
 	const now = [piece(1, "done"), piece(2, "needs"), piece(3, "needs"), piece(4, "paused")];
@@ -148,7 +196,7 @@ test("the card's CSS: tokens only, the list's own scroll, solid with Reduce tran
 	assert.match(own, /\.group-card\[data-needs\] \{\s*border-color: var\(--attention\);/);
 	const solid = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"), css.indexOf("@media (prefers-reduced-motion: reduce)"));
 	assert.match(solid, /\.group-card \{\s*background: var\(--surface-solid\);/);
-	assert.match(solid, /\.group-row:is\(:hover, :active\):not\(\[aria-disabled="true"\]\) \{\s*background: var\(--surface-solid-raised\);/);
+	assert.match(solid, /button\.group-row:is\(:hover, :active\):not\(\[aria-disabled="true"\]\) \{\s*background: var\(--surface-solid-raised\);/);
 	const still = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
 	assert.match(still, /\.group-head \.icon,[^{]*\{\s*transition: none;/);
 	assert.match(still, /\.group-mark > \[data-icon="loader-circle"\],[^{]*\{\s*animation: none;/);

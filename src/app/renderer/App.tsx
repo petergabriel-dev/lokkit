@@ -22,7 +22,7 @@ import { checkoutWait, CLI_LABELS, CLIS, conversationName, MODE_LIMITS, threadLa
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
 import {
-	gatherWork, needsCount, needsYou, NO_WORK, othersNeedingYou, placeWork, plansNeedingYou, pruneAnswered, returnAction, savedLabel, tabReport, withCards, workAnnouncement, workByConversation, workerOf, workItems,
+	gatherWork, mergesInto, needsCount, needsYou, NO_WORK, othersNeedingYou, placeWork, plansNeedingYou, pruneAnswered, returnAction, savedLabel, tabReport, withCards, workAnnouncement, workByConversation, workerOf, workItems,
 	isAnswered as isAnsweredIn, type Answered, type WorkerItem, type WorkerTab, type WorkItem, type WorkPlacement,
 } from "./work.ts";
 import { FOLD_HEIGHT, GroupCard } from "./GroupCard.tsx";
@@ -1354,7 +1354,7 @@ export function App() {
 	// which a hidden page slows or stops.
 	const [welcome, setWelcome] = useState(false);
 	const carded = Object.keys(withCards({}, chats)).join();
-	const report = useMemo(() => tabReport(sessions, needs, state.builds, welcome, settings !== undefined, state.orders, carded.split(",")), [sessions, needs, state.builds, welcome, settings !== undefined, state.orders, carded]);
+	const report = useMemo(() => tabReport(sessions, needs, state.builds, welcome, settings !== undefined, state.orders, carded.split(","), state.groups), [sessions, needs, state.builds, welcome, settings !== undefined, state.orders, carded, state.groups]);
 	const tabReported = useRef("");
 	useEffect(() => {
 		const said = JSON.stringify(report);
@@ -1653,9 +1653,10 @@ export function App() {
 		const label = model === undefined ? undefined : (session?.models ?? state.models?.[cli])?.find((m) => m.id === model)?.label ?? model;
 		return [`${CLI_LABELS[cli]}${session?.version ? ` ${session.version}` : ""}`, ...(label !== undefined ? [label] : []), ...(effort !== undefined ? [effort] : [])].join(" · ");
 	};
-	const detailsOf = (from: string | undefined, thread: string, rest: WorkerDetails): WorkerDetails => {
+	const detailsOf = (from: string | undefined, thread: string, rest: WorkerDetails, worker = thread): WorkerDetails => {
 		const agent = agentWords(thread);
-		return { ...(from !== undefined ? { from } : {}), ...(agent !== undefined ? { agent } : {}), ...rest };
+		const into = mergesInto(state.groups, worker);
+		return { ...(from !== undefined ? { from } : {}), ...(agent !== undefined ? { agent } : {}), ...rest, ...(into !== undefined ? { mergesInto: into } : {}) };
 	};
 
 	const workerModal = modal && renderWorker(modal.worker, modal.tab);
@@ -1664,7 +1665,7 @@ export function App() {
 		const item = workerOf(needing);
 		return {
 			key: needing.key, conversation: conversationTitle(c) ?? "A conversation", state: workStateWords(needing),
-			kind: !item ? "Feature" : item.kind === "build" ? "Build" : item.kind === "planner" ? "Planner" : "Build requested", title: !item ? needing.kind === "piece" ? needing.title : "" : item.kind === "planner" ? item.label : item.title,
+			kind: !item ? (needing.kind === "piece" && needing.number === 0 ? "Feature" : "Piece") : item.kind === "build" ? "Build" : item.kind === "planner" ? "Planner" : "Build requested", title: !item ? needing.kind === "piece" ? needing.title : "" : item.kind === "planner" ? item.label : item.title,
 		};
 	}) : [];
 
@@ -1746,7 +1747,7 @@ export function App() {
 			key, kind: "build", panel, title,
 			state: item ? workStateWords(item) : `${build.status === "merged" ? "Merged" : build.status === "discarded" ? "Discarded" : "Paused"} · ${build.done}/${build.total}`,
 			attention: item ? needsYou(item) : false,
-			details: detailsOf(conversationTitle(build.conversation), build.thread, { branch: build.branch, access: MODE_LIMITS.build }),
+			details: detailsOf(conversationTitle(build.conversation), build.thread, { branch: build.branch, access: MODE_LIMITS.build }, build.id),
 			menu: (
 				<BuildActions build={{ status: build.status, live: running }} busy={resumingNowBusy ? "resume" : busy === "stop" || busy === "discard" ? busy : undefined}
 					{...(refused ? { error: refused } : {})}

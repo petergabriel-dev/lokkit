@@ -5568,11 +5568,27 @@ button.preview-line:active {
 	align-items: center;
 }
 
+/* A large feature's own title: cut before the count is. */
 .group-title {
+	min-width: 0;
+	overflow: hidden;
 	font: var(--type-body-strong);
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.group-badge {
+	flex: none;
+	box-sizing: border-box;
+	padding: calc(var(--space-1) / 2) var(--space-2);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+	background: var(--order-fill);
+	border-radius: var(--radius-pill);
 }
 
 .group-progress {
+	flex: none;
 	font: var(--type-caption);
 	color: var(--ink-muted);
 }
@@ -5623,7 +5639,7 @@ button.preview-line:active {
 	border-radius: var(--radius-md);
 }
 
-.group-row:is(:hover, :active):not([aria-disabled="true"]) {
+button.group-row:is(:hover, :active):not([aria-disabled="true"]) {
 	background: var(--glass-fill);
 }
 
@@ -5663,7 +5679,7 @@ button.preview-line:active {
 	color: var(--ink);
 }
 
-.group-list > :is([data-state="done"], [data-state="out"], [data-state="place"]) .group-name {
+.group-list > :is([data-state="done"], [data-state="out"], [data-state="place"], [data-state="after"]) .group-name {
 	font: var(--type-body);
 	color: var(--ink-muted);
 }
@@ -5672,7 +5688,7 @@ button.preview-line:active {
 	color: var(--build);
 }
 
-.group-list > :is([data-state="needs"], [data-state="ready"]) :is(.group-mark, .group-state) {
+:is(.group-list > :is([data-state="needs"], [data-state="ready"]), .group-whole) :is(.group-mark, .group-state) {
 	color: var(--attention);
 }
 
@@ -5687,8 +5703,24 @@ button.preview-line:active {
 	min-width: calc(var(--space-1) / 2);
 }
 
-.group-mark > [data-icon="loader-circle"] {
+.group-mark > [data-icon="loader-circle"],
+.group-card .order-line > [data-icon="loader-circle"] {
 	animation: order-spin var(--duration-spin) linear infinite;
+}
+
+/* What the whole feature asks, as a row that isn't a button: its marks line up with the rows'. */
+.group-whole {
+	margin-inline: calc(-1 * var(--space-2));
+}
+
+.group-whole .group-name {
+	margin: 0;
+}
+
+/* It takes the focus once an answer about the whole is sent. */
+.group-card .order-line:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
 }
 
 /* Under a row, in the title's column. */
@@ -6152,7 +6184,7 @@ button.preview-line:active {
 		background: var(--surface-solid);
 	}
 
-	.group-row:is(:hover, :active):not([aria-disabled="true"]) {
+	button.group-row:is(:hover, :active):not([aria-disabled="true"]) {
 		background: var(--surface-solid-raised);
 	}
 
@@ -6205,6 +6237,7 @@ button.preview-line:active {
 	/* A task being built is marked, still; the order line's checking icon and a piece's stand still (each as specific as
 	   the rule that turns it). */
 	.group-mark > [data-icon="loader-circle"],
+	.group-card .order-line > [data-icon="loader-circle"],
 	.worker-task-list > li[data-s="doing"] .icon,
 	.order-line[data-phase="update"] > .icon,
 	.order-line[data-phase="conflict"] > .icon,

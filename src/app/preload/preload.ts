@@ -193,7 +193,7 @@ const api = {
 	/** M10c: Not now on an offer. The offer stays, with a single Commit. */
 	declineOffer: (id: string): Promise<OfferResult> => ipcRenderer.invoke("offer:decline", { id }),
 	// ADR-0042: the order line's Cancel order, for an order of this window's project.
-	answerPiece: (id: string, piece: number, answer: string): Promise<GroupResult> => ipcRenderer.invoke("group:answer", { id, piece, answer }),
+	answerPiece: (id: string, piece: number | undefined, answer: string): Promise<GroupResult> => ipcRenderer.invoke("group:answer", { id, ...(piece !== undefined ? { piece } : {}), answer }),
 	retryGroup: (id: string, piece?: number): Promise<GroupResult> => ipcRenderer.invoke("group:retry", { id, ...(piece !== undefined ? { piece } : {}) }),
 	cancelOrder: (id: string): Promise<OrderCancelResult> => ipcRenderer.invoke("order:cancel", { id }),
 	/** M11a (ADR-0033): saves a pasted image, at most 10 MiB, in Lokkit's attachments cache; the server checks it is one. */

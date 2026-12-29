@@ -162,6 +162,8 @@ async function harness(t: TestContext) {
 	const planners: { id: string; files: string[] }[] = [];
 	const ended: string[] = [];
 	const pushed: number[] = [];
+	/** Where the windows were told a whole feature is, each once. */
+	const wholes: string[] = [];
 	const notified: string[] = [];
 	const control = {
 		/** The conversation that asked is given the turn only when it is idle; `claimed` holds the checkout. */
@@ -253,7 +255,11 @@ async function harness(t: TestContext) {
 			},
 			waitForCheckout: async (_project: string, what: { build?: string }) => control.claimed ? new Promise<(() => void) | undefined>((resolve) => control.waits.push({ build: what.build!, resolve })) : () => {},
 		};
-		const made = new Orders({ store, sessions: sessions as never, now, push: () => void pushed.push(1), notify: (_project, title, kind) => void notified.push(`${title} ${kind}`), full: (p) => builds.full(p), folder: (p, branch) => builds.folder(p, branch), revise: (...args) => actions.revisePiece(...args), startPiece: (...args) => actions.startPiece(...args), advance: (...args) => actions.advance(...args), whole: (...args) => actions.whole(...args) });
+		const made = new Orders({ store, sessions: sessions as never, now, push: () => {
+			pushed.push(1);
+			const now = card()?.whole?.state ?? "";
+			if (now !== (wholes.at(-1) ?? "")) wholes.push(now);
+		}, notify: (_project, title, kind) => void notified.push(`${title} ${kind}`), full: (p) => builds.full(p), folder: (p, branch) => builds.folder(p, branch), revise: (...args) => actions.revisePiece(...args), startPiece: (...args) => actions.startPiece(...args), advance: (...args) => actions.advance(...args), whole: (...args) => actions.whole(...args) });
 		const actions = new BuildActions({ store, builds, sessions, git, orders: made, confirm: async () => true } as unknown as ActionsOptions);
 		orders = made;
 		return { builds, actions, orders: made, git };
@@ -373,7 +379,7 @@ async function harness(t: TestContext) {
 		Object.assign(lokkit, make());
 	};
 	live.set(H, "idle");
-	return { base, project, raw, put, store, lokkit, gits, live, wakes, told, notices, kicks, planners, ended, pushed, notified, group, draft, pieceOf, control, idle, close, release, say, goOn, begin, record, orderOf, finish, resolve, advance, phase, phases, until, asked, approve, merged, why, card, stands, main, show, restart };
+	return { base, project, raw, put, store, lokkit, gits, live, wakes, told, notices, kicks, planners, ended, pushed, wholes, notified, group, draft, pieceOf, control, idle, close, release, say, goOn, begin, record, orderOf, finish, resolve, advance, phase, phases, until, asked, approve, merged, why, card, stands, main, show, restart };
 }
 type Line = Awaited<ReturnType<typeof harness>>;
 const both = (own: string) => ({ "shared.txt": `one\n${own}\nthree\n` });
@@ -1699,6 +1705,7 @@ test("invariants 4 and 5: main that conflicts waits until every piece is in, the
 	assert.deepEqual(fixes(), [{ build: one.build.id, kick: "update" }]);
 	assert.deepEqual(f.notices.slice(-2).map((n) => [n.id, n.text]), [[H, "main and “Trip planner” changed the same files, so “Trips” is fixing that."], [one.build.thread, "Search asked this Build to fix a conflict with “main”."]]);
 	assert.deepEqual([f.record(one).status, f.orderOf(one).state, f.phase(one)!.phase, f.phase(one)!.files, f.begun()], ["active", "open", "conflict", ["trips.txt"], [1, 2]]);
+	assert.deepEqual([f.phase(one)!.branch, f.card()!.pieces.map(({ state, with: others, files }) => [state, others, files]), f.card()!.whole], ["trip-planner", [["conflict", [], ["trips.txt"]], ["done", undefined, undefined]], undefined]);
 	assert.ok(others.every((o) => f.record(o).status === "active"));
 	const { head } = f.at().feature!;
 
@@ -1884,6 +1891,7 @@ test("invariants 1 and 4: a whole feature is checked, tested by the conversation
 	const w = await wholly(t);
 	const head = await w.checks();
 	assert.deepEqual([w.wakes.filter((x) => x.message === FEATURE_READY).length, w.begun().length], [1, 2]);
+	assert.deepEqual([w.card()!.whole, w.card()!.feature, w.card()!.branch, w.stands()], [{ state: "check" }, { title: "trip planner", base: "main" }, "trip-planner", ["done", "done"]]);
 	const read = await callTool(w.store, { id: H, project: w.project, mode: "home", cwd: w.project }, "get_work", {}, undefined, undefined, undefined, { live: () => [] });
 	assert.deepEqual(JSON.parse(read.content[0]!.text).groups[0].feature, { title: "trip planner", branch: "trip-planner", open: true, state: "every piece is merged", from: "main", head, folder: w.worktree, conflicts: [] });
 	// Only its own conversation, at that commit, with tests that passed.
@@ -1923,6 +1931,7 @@ test("a whole feature with a setup and a test command: Lokkit runs both in its f
 	assert.deepEqual(await w.call(), { ok: true, text: "Lokkit is running the tests, then merging it." });
 	await w.until(() => w.control.waits.length === 1, "it waits for the checkout");
 	assert.equal(w.control.waits[0]!.build, w.id);
+	assert.deepEqual([w.wholes, w.card()!.whole], [["update", "check", "update", "check", "tests", "merge"], { state: "merge" }], "each step reached the windows, and it waits for the project folder");
 	assert.equal(lines().at(-1), `test ${second}`);
 	w.idle(H);
 	const moved = await w.advance({ "two.txt": "2\n" });
@@ -1950,6 +1959,7 @@ test("invariant 1: failing tests on the whole: asked, answered, sent back to the
 	await w.unmerged();
 	assert.deepEqual(w.notices.slice(-2), [{ id: H, text: "output: checking\n" }, { id: H, text: "The tests failed, so “Trip planner” wasn't merged." }]);
 	assert.deepEqual([w.at().hold!.reason, w.notified], ["The test command failed (exit 1)", ["Trip planner needsUser"]]);
+	assert.deepEqual(w.card()!.whole, { state: "needs", reason: "The test command failed (exit 1)", at: w.at().hold!.at });
 	await w.until(() => w.wakes.at(-1)?.message === FEATURE_STUCK, "asked to find out why");
 	assert.deepEqual([await w.call(), await back()], Array(2).fill({ ok: false, error: "The whole feature waits for the user, so nothing was done. End your turn." }));
 	assert.deepEqual(w.ask(), { ok: true, text: "Lokkit shows the user your question, and messages you once it is answered. End your turn." });
@@ -1968,6 +1978,7 @@ test("invariant 1: failing tests on the whole: asked, answered, sent back to the
 	assert.match((await back() as { ok: boolean; error: string }).error, /./);
 	w.idle(H);
 	await w.until(() => w.kicks.at(-1)?.kick === "correction", () => `its agent starts: ${JSON.stringify(w.at())}`);
+	assert.deepEqual([w.card()!.whole, w.stands()], [undefined, ["fixing", "done"]], "a piece is at work again");
 	assert.deepEqual([w.kicks.at(-1)!.build, w.record(w.one).pendingChange!.note, w.wakes.filter((x) => x.message === FEATURE_READY_TESTED).length], [w.one.build.id, "Use UTC", 1]);
 	await w.resolve(w.one, { "trips.txt": "Trips UTC\n" });
 	await w.asked(w.one);

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { groupViews, nextPieces, pieceBlock, pieceKey } from "./groups.ts";
-import type { OrderPhase, OrderView, PieceView } from "./policy.ts";
+import type { OrderPhase, OrderView, PieceView, WholeView } from "./policy.ts";
 import { Store, type Feature, type GroupInput, type ThreadRecord } from "./store.ts";
 
 const H = "33333333-3333-4333-8333-333333333333";
@@ -208,12 +208,12 @@ test("a piece's block names it and the others, left-out ones too, as one line ea
 });
 
 /** What a window gets of the newest group, with the phase each piece's order would have. */
-function shown(f: ReturnType<typeof fixture>, phases: Partial<Record<number, OrderPhase>> = {}, { status = {}, folder }: { status?: Record<string, string>; folder?: string } = {}) {
+function shown(f: ReturnType<typeof fixture>, phases: Partial<Record<number, OrderPhase>> = {}, { status = {}, folder, whole = "next" }: { status?: Record<string, string>; folder?: string; whole?: WholeView["state"] } = {}) {
 	const state = f.store.snapshot(f.project);
 	const group = state.groups!.at(-1)!;
 	const orders = group.pieces.flatMap((p, i) => (p.order ? [{ id: p.order, phase: phases[i + 1] ?? "open", files: ["src/map.ts"] } as OrderView] : []));
 	const running = new Map([...f.live].map((id) => [id, status[id] ?? "working"]));
-	return groupViews(state, { status: running, recorded: (id) => f.recorded.has(id), starting: f.starting, orders, folder: () => folder }).at(-1)!;
+	return groupViews(state, { status: running, recorded: (id) => f.recorded.has(id), starting: f.starting, orders, folder: () => folder, whole: () => whole }).at(-1)!;
 }
 
 test("the card, state by state before a Build: from what is saved, the sessions and the order's phase", (t) => {
@@ -256,7 +256,7 @@ test("the card, state by state before a Build: from what is saved, the sessions 
 	live.delete(H);
 	assert.deepEqual([shown(f).waits, shown(f, {}, { folder: "The project is on side, not main." }).folder], [true, "The project is on side, not main."]);
 	store.cancelGroup(project, id);
-	assert.deepEqual(groupViews(store.snapshot(project), { status: new Map(), recorded: () => false, starting, orders: [], folder: () => undefined }), [], "only while it's open");
+	assert.deepEqual(groupViews(store.snapshot(project), { status: new Map(), recorded: () => false, starting, orders: [], folder: () => undefined, whole: () => "next" }), [], "only while it's open");
 });
 
 test("the card, state by state with a Build: the line's phases, what conflicts and what it is tested with, its Build's own question, and the end", (t) => {
@@ -293,6 +293,44 @@ test("the card, state by state with a Build: the line's phases, what conflicts a
 	assert.deepEqual([own("conflict").state, own("conflict").files], ["fixing", undefined]);
 	store.discardBuild(project, made.id);
 	assert.equal(own().state, "out");
+});
+
+test("the card of a large feature: what waits for what, its branch, a discarded piece's question, and where the whole is once every piece is in", (t) => {
+	const f = fixture(t);
+	const { project, store, feature, start, merge } = f;
+	const id = feature([[], [], [1, 2], [3]]);
+	const states = (view = shown(f)) => view.pieces.map((p) => [p.state, p.after]);
+	const { pieces: _, conversation: __, ...head } = shown(f);
+	assert.deepEqual(head, { id, conversationId: H, said: "all", build: true, merge: true, branch: "trip-planner", feature: { title: "trip planner", base: "main" } });
+	assert.deepEqual(states(), [["place", undefined], ["place", undefined], ["after", [1, 2]], ["after", [3]]]);
+	const [one, two] = [start(id, 1), start(id, 2)];
+	merge(one);
+	assert.deepEqual(states(), [["done", undefined], ["planning", undefined], ["after", [2]], ["after", [3]]], "only what isn't in yet");
+	// Tested with what was merged into the feature's branch since it began, not with what went into main.
+	const made = f.build(two, "trip-planner");
+	f.tick(1);
+	store.finishMerge(project, f.others(1)[0]!.id, "e".repeat(40));
+	assert.deepEqual(shown(f, { 2: "tests" }).pieces[1]!.with, []);
+	store.discardBuild(project, made.id);
+	const { state, reason, question, options } = shown(f).pieces[1]!;
+	assert.deepEqual([state, reason, question, options!.map((o) => o.label)], ["needs", "You discarded its Build", "You discarded its Build. Finish the trip planner without it?", ["Finish without it", "Build it again"]]);
+	store.answerPiece(project, id, 2, "Finish without it");
+	assert.deepEqual(states(), [["done", undefined], ["out", undefined], ["place", undefined], ["after", [3]]]);
+	merge(start(id, 3));
+	assert.equal(shown(f).whole, undefined, "a piece is still to come");
+	merge(start(id, 4));
+	assert.deepEqual(shown(f, {}, { whole: "tests" }).whole, { state: "tests" });
+	store.holdFeature(project, id, { reason: "The tests failed", question: "Which clock?", options: [{ label: "UTC" }, { label: "Local", note: "x" }] });
+	assert.deepEqual(shown(f, {}, { whole: "tests" }).whole, { state: "needs", reason: "The tests failed", question: "Which clock?", options: [{ label: "UTC" }, { label: "Local", note: "x" }], at: store.snapshot(project).groups![0]!.hold!.at });
+	store.answerFeature(project, id, "UTC");
+	assert.deepEqual(shown(f).whole, { state: "next" });
+	store.cancelGroup(project, id);
+
+	// Ordered without a merge, or as plans only: there is no whole, and what waits, waits.
+	const plans = feature([[], [1]], { build: false, merge: false });
+	assert.deepEqual(states(), [["place", undefined], ["after", [1]]]);
+	store.savePlan(project, start(plans, 1), planText("One"));
+	assert.deepEqual([states(), shown(f).whole], [[["done", undefined], ["place", undefined]], undefined]);
 });
 
 test("the card in an order without a merge: a started Build shows its own state until the user merged it; a plan is the end of an order for plans", (t) => {
