@@ -15,6 +15,11 @@
 // signal at a time per Build, the tracker's next task only, and only while the branch is where
 // Lokkit left it.
 //
+// Before a merge ordered ahead, Lokkit brings the Build up to date with its base branch (ADR-0048):
+// update merges that branch into the Build's own, in its worktree and only while its session is closed
+// (invariant 5). What it is about to do is saved before git runs. Without a conflict Lokkit commits the
+// merge; with one, the Build's agent fixes the files and changes_done commits them, still a merge.
+//
 // A Build's agent can propose a change to its plan (M4b; ADR-0018); while one waits, the done signals
 // are refused. A planner saves the revision. Only the main process switches the Build to it, after
 // the user confirms what the preflight shows (invariant 1).
@@ -30,7 +35,7 @@ import { GitError, type BuildTree, type Git } from "./git.ts";
 import { BUILD_ID, buildCap, checkWorktree, childEnv, pickBin, type Cli, type ModelOption, type StoreResult } from "./policy.ts";
 import type { NotifyKind } from "./notify.ts";
 import type { PlanTask } from "./plans.ts";
-import { lastRecorded, MAX_SUMMARY, PLAN_CHANGE_WAITING, projectKey, type BuildRecord, type Store, type ThreadRecord, type Tracker } from "./store.ts";
+import { lastRecorded, MAX_ORDER_REASON, MAX_SUMMARY, MAX_UPDATE_FILES, PLAN_CHANGE_WAITING, projectKey, type BuildRecord, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
 export const SETUP_TIMEOUT_MS = 10 * 60_000;
 /** How long a project's test command may run before a merge ordered ahead: the stop reason names it. */
@@ -97,7 +102,15 @@ export type SetupResult = NonNullable<BuildRecord["setup"]>;
  */
 export type TestRun = { how: "passed" | "stopped" | "quit" } | { how: "failed"; reason: string; tail: string };
 
+/**
+ * How bringing a Build up to date ended (ADR-0048). `current`: it holds the branch's last commit, at `head`, and the setup
+ * command isn't due. `conflict`: recorded, for the Build's agent to fix. `failed` with the order's stop reason. `stopped`:
+ * the order ended, or the Build was merged, discarded or sent back. `quit`: Lokkit quits.
+ */
+export type UpdateResult = { how: "current"; head: string } | { how: "conflict" | "stopped" | "quit" } | { how: "failed"; reason: string };
+
 export const ALL_DONE = "Every task is committed. Tell the user the Build is ready for review in Lokkit.";
+const CARRIES_ON = "Lokkit carries on from here, and the conversation that ordered the merge checks it: end your turn.";
 export const SUBJECT_CHARS = 72;
 
 /** What a task_done signal gives back. */
@@ -121,7 +134,12 @@ export interface ReviewCommit {
 	sha: string;
 	/** The commit's subject: the task's title, or the summary of the changes. */
 	title: string;
-	kind: "task" | "changes";
+	/** `update`: Lokkit brought the Build up to date, and `diff` is only what was changed by hand (ADR-0048). */
+	kind: "task" | "changes" | "update";
+	/** An update that had a conflict. */
+	conflict?: true;
+	/** git couldn't show what was changed by hand, so an empty `diff` says nothing. */
+	unread?: true;
 	files: { status: string; path: string }[];
 	diff: string;
 	/** The diff was cut, or left out, at a size cap. */
@@ -154,8 +172,10 @@ export interface BuildReview {
 	/** The base branch has commits the Build doesn't: Lokkit would make a merge commit. */
 	baseMoved: boolean;
 	commits: ReviewCommit[];
-	/** Changes in the worktree that aren't committed. They block the merge. */
+	/** Changes in the worktree that aren't committed. They block the merge. None are listed while an update waits: they're the merge's. */
 	uncommitted: string[];
+	/** An update waits (ADR-0048): the files that conflict, or none while Lokkit is at it. */
+	updating?: { files: string[] };
 	/** Agent settings files changed in the worktree. Lokkit never commits them, and they don't block the merge. */
 	leftOut: string[];
 	docs: { errors: Finding[]; warnings: Finding[] };
@@ -209,7 +229,7 @@ export class Builds {
 	readonly #o: BuildsOptions;
 	/** The last signal queued for each Build, so the next one waits for it (invariant 5). */
 	readonly #chains = new Map<string, Promise<unknown>>();
-	/** Test runs under way, by Build, as #chains is keyed: what ends one, and when its processes are gone. */
+	/** Runs of the project's test or setup command in finished Builds, as #chains is keyed: what ends one, and when its processes are gone. */
 	readonly #tests = new Map<string, { stop: AbortController; done: Promise<unknown> }>();
 	#closing = false;
 	/** Starts past their last cap check and not yet recorded or failed, by project: they count as open. */
@@ -330,20 +350,22 @@ export class Builds {
 				tracker = await this.#repair(project, tracker, tree).catch(() => tracker);
 				const head = await git.head(tree);
 				let room = this.#o.reviewDiffCap ?? REVIEW_DIFF_CAP;
-				const commits = (await git.commits(tree, build.baseSha)).map((commit): ReviewCommit => {
+				const updates = new Map(tracker.build.followUps.flatMap(({ commit, update }) => update ? [[commit, update.files.length > 0] as const] : []));
+				const commits = (await git.commits(tree, build.baseSha, new Set([...updates.keys()].filter((sha) => updates.get(sha))))).map((commit): ReviewCommit => {
 					const fits = Buffer.byteLength(commit.diff) <= room;
 					if (fits) room -= Buffer.byteLength(commit.diff);
 					return {
-						sha: commit.sha, title: commit.subject, kind: commit.trailers["Lokkit-Task"] !== undefined ? "task" : "changes", files: commit.files,
-						diff: fits ? commit.diff : "", truncated: commit.truncated || !fits,
+						sha: commit.sha, title: commit.subject, kind: updates.has(commit.sha) ? "update" : commit.trailers["Lokkit-Task"] !== undefined ? "task" : "changes", files: commit.files,
+						diff: fits ? commit.diff : "", truncated: commit.truncated || !fits, ...(updates.get(commit.sha) ? { conflict: true as const } : {}), ...(commit.unread ? { unread: true as const } : {}),
 					};
 				});
 				const status = await git.status(tree);
+				const updating = tracker.build.pendingUpdate;
 				const docs = await access(join(tree.worktree, DOCS_DIR)).then(() => checkDocs(tree.worktree), () => ({ errors: [], warnings: [] }));
 				const review: BuildReview = {
 					head, title: tracker.plan.title, baseBranch: build.baseBranch, branch: build.branch,
 					baseMoved: (await git.mergeCheck(project, build.baseBranch, build.branch)).kind !== "ff", commits,
-					uncommitted: status.filter((entry) => !entry.agentSettings).map((entry) => entry.path), leftOut: status.filter((entry) => entry.agentSettings).map((entry) => entry.path),
+					uncommitted: updating ? [] : status.filter((entry) => !entry.agentSettings).map((entry) => entry.path), ...(updating ? { updating: { files: updating.files } } : {}), leftOut: status.filter((entry) => entry.agentSettings).map((entry) => entry.path),
 					docs: { errors: docs.errors, warnings: docs.warnings }, ...(build.setup ? { setup: build.setup } : {}),
 					merge: await this.#mergeState(project, tracker, tree),
 				};
@@ -442,7 +464,6 @@ export class Builds {
 	 */
 	async runTests(project: string, buildId: string, head: string, command: string, signal: AbortSignal): Promise<TestRun> {
 		const { store, git, env } = this.#o;
-		const key = `${project}\0${buildId}`;
 		const limit = this.#o.testTimeoutMs ?? TEST_TIMEOUT_MS;
 		const stop = new AbortController();
 		const begun = await this.#serial(project, buildId, async (): Promise<{ run: Promise<SetupResult> } | { failed: string }> => {
@@ -451,9 +472,10 @@ export class Builds {
 				if (!tracker.ready) throw new Error(notReady(tracker));
 				const tree = await this.#tree(project, tracker.build);
 				if (lastRecorded(tracker.build) !== head || await git.head(tree) !== head) throw new Error("The Build changed after it was checked.");
+				await this.#endTests(project, buildId);
 				if (this.#closing) stop.abort();
 				const run = runSetup(command, project, tree.worktree, env, limit, { what: "test command", signal: AbortSignal.any([signal, stop.signal]) });
-				this.#tests.set(key, { stop, done: run });
+				this.#register(project, buildId, stop, run);
 				return { run };
 			} catch (error) {
 				return { failed: error instanceof Error ? error.message : String(error) };
@@ -461,7 +483,6 @@ export class Builds {
 		});
 		if ("failed" in begun) return { how: "failed", reason: begun.failed, tail: "" };
 		const { exit, timedOut, tail } = await begun.run;
-		this.#tests.delete(key);
 		if (this.#closing) return { how: "quit" };
 		if (signal.aborted || stop.signal.aborted) {
 			// The merge, discard or change request that ended it finishes first, so the caller reads what it left.
@@ -473,7 +494,130 @@ export class Builds {
 		return { how: "failed", reason, tail };
 	}
 
-	/** Quit: ends every test run, waits until their processes are gone, and starts no more. */
+	/**
+	 * Brings a finished Build up to date with its base branch, whatever the project's folder has checked out, before the
+	 * conversation checks it (ADR-0048). git's part is in the Build's queue; the project's setup command, due when the
+	 * update changed files, runs after it, as the tests do: `signal`, merge, discard, requestChanges and closeTests end it.
+	 * It stays due until it has finished, so a quit repeats it. The caller has ended the Build's session (invariant 5).
+	 */
+	async update(project: string, buildId: string, signal: AbortSignal): Promise<UpdateResult> {
+		const { store, git, env } = this.#o;
+		const stop = new AbortController();
+		const ended = (): { how: "stopped" | "quit" } | undefined => this.#closing ? { how: "quit" } : signal.aborted || stop.signal.aborted ? { how: "stopped" } : undefined;
+		const failed = (error: unknown): UpdateResult => ({ how: "failed", reason: line(refusal(error).error, MAX_ORDER_REASON) });
+		const begun = await this.#serial(project, buildId, async (): Promise<{ result: UpdateResult } | { head: string; setup: Promise<SetupResult> }> => {
+			try {
+				await this.#endTests(project, buildId);
+				const result = ended() ?? await this.#update(project, buildId, ended);
+				if (result.how !== "current" || !store.tracker(project, buildId).build.followUps.some(({ update }) => update?.setupDue)) return { result };
+				const command = store.snapshot(project).setupCommand;
+				if (command === undefined) {
+					store.setSetup(project, buildId, undefined);
+					return { result };
+				}
+				const over = ended();
+				if (over) return { result: over };
+				const setup = runSetup(command, project, store.tracker(project, buildId).build.worktree, env, this.#o.setupTimeoutMs ?? SETUP_TIMEOUT_MS, { signal: AbortSignal.any([signal, stop.signal]) });
+				this.#register(project, buildId, stop, setup);
+				return { head: result.head, setup };
+			} catch (error) {
+				return { result: failed(error) };
+			}
+		});
+		if ("result" in begun) return begun.result;
+		const setup = await begun.setup;
+		return this.#serial(project, buildId, async () => {
+			const over = ended();
+			if (over) return over;
+			try {
+				// As at a Build's start, a setup command that fails is shown in Review and stops nothing.
+				const { build } = store.tracker(project, buildId);
+				store.setSetup(project, buildId, setup);
+				const changed = await this.#uncommitted(await this.#tree(project, build));
+				if (changed.length) throw new Error(`The setup command changed files in the Build: ${changed.join(", ")}`);
+				return { how: "current", head: begun.head };
+			} catch (error) {
+				return failed(error);
+			}
+		});
+	}
+
+	/** git's part of an update, up to its commit or its recorded conflict. A failure before the commit takes it all back. */
+	async #update(project: string, buildId: string, ended: () => { how: "stopped" | "quit" } | undefined): Promise<UpdateResult> {
+		const { store, git } = this.#o;
+		let tracker = store.tracker(project, buildId);
+		if (tracker.build.status !== "active") throw new Error(notReady(tracker));
+		const tree = await this.#tree(project, tracker.build);
+		tracker = await this.#repair(project, tracker, tree);
+		// The agent's work is in it, or it hasn't started: either way the conflict is still the Build's to fix.
+		if (tracker.build.pendingUpdate?.files.length) return { how: "conflict" };
+		// Lokkit quit while it was at it, before any agent saw it.
+		if (tracker.build.pendingUpdate) {
+			await this.#takeBack(project, buildId, tree);
+			tracker = store.tracker(project, buildId);
+		}
+		if (!tracker.ready) throw new Error(notReady(tracker));
+		if (await git.mergeHead(tree)) throw new Error("A merge that Lokkit didn't start is in progress in the Build's worktree");
+		const uncommitted = await this.#uncommitted(tree);
+		if (uncommitted.length) throw new Error(`The Build has changes that aren't committed: ${uncommitted.join(", ")}`);
+		const { build } = tracker;
+		const head = lastRecorded(build);
+		const from = await git.branchTip(project, build.baseBranch);
+		if (!from) throw new Error(`There's no branch ${build.baseBranch} any more`);
+		if (await git.contains(project, build.branch, from)) return { how: "current", head };
+		store.startUpdate(project, buildId, from);
+		try {
+			const started = await git.startUpdate(tree, from);
+			if (started.kind === "refused") throw new Error(`git couldn't bring the Build up to date: ${started.reason}`);
+			const clashes = await git.decisionClashes(tree, from, DECISIONS);
+			const conflicted = started.kind === "conflict" ? started.files : [];
+			// The index is Lokkit's to rebuild, never the agent's to resolve (ADR-0009).
+			const byHand = conflicted.filter((file) => file !== GENERATED_INDEX);
+			const files = [...new Set([...byHand, ...clashes.files])];
+			const over = ended();
+			if (over) {
+				await this.#takeBack(project, buildId, tree);
+				return over;
+			}
+			if (files.length > MAX_UPDATE_FILES) throw new Error(`${files.length} files conflict with ${build.baseBranch}, more than Lokkit hands to a Build`);
+			if (files.length) {
+				const others = (await git.otherBuilds(tree, from, [...byHand, ...clashes.theirs])).filter((id) => BUILD_ID.test(id) && id !== buildId);
+				store.setUpdateConflict(project, buildId, { files, numbers: clashes.numbers, with: others });
+				return { how: "conflict" };
+			}
+			if (conflicted.length) await rebuildOnly(tree.worktree);
+			await this.#docs(tree);
+			return { how: "current", head: (await this.#commitUpdate(project, build, tree)).commit };
+		} catch (error) {
+			// Once it's committed, the next step here records it (#repair). Whatever can't be taken back is, the next time.
+			if (await git.head(tree).catch(() => null) === head) await this.#takeBack(project, buildId, tree).catch(() => {});
+			throw error;
+		}
+	}
+
+	/** Undoes an update no agent has worked on: the worktree is as it was, then the record goes. */
+	async #takeBack(project: string, buildId: string, tree: BuildTree): Promise<void> {
+		await this.#o.git.undoUpdate(tree);
+		this.#o.store.clearUpdate(project, buildId);
+	}
+
+	/** Commits the merge in progress with both parents, and records it. */
+	async #commitUpdate(project: string, build: BuildRecord, tree: BuildTree & { branch: string }, summary?: string): Promise<{ commit: string; left: string[] }> {
+		const { store, git } = this.#o;
+		const subject = `Bring up to date with ${build.baseBranch}`;
+		const unverified = isUnverified(summary);
+		const setupDue = store.snapshot(project).setupCommand !== undefined && (await this.#uncommitted(tree)).length > 0;
+		const made = await git.commitAll(tree, message(subject, "Bring up to date", summary, [["Lokkit-Build", build.id], ...unverifiedTrailer(unverified), ["Lokkit-Update", String(build.followUps.length + 1)]]));
+		store.finishUpdate(project, build.id, made.commit, line(summary, MAX_SUMMARY) || line(subject, MAX_SUMMARY), { setupDue, unverified });
+		return made;
+	}
+
+	/** Changes in the worktree that Lokkit would commit. */
+	async #uncommitted(tree: BuildTree): Promise<string[]> {
+		return (await this.#o.git.status(tree)).filter((entry) => !entry.agentSettings).map((entry) => entry.path);
+	}
+
+	/** Quit: ends every test or setup run in a finished Build, waits until their processes are gone, and starts no more. */
 	async closeTests(): Promise<void> {
 		this.#closing = true;
 		await Promise.all([...this.#tests.values()].map(({ stop, done }) => {
@@ -499,7 +643,7 @@ export class Builds {
 		const head = await git.head(tree);
 		if (head !== lastRecorded(build)) return { refused: `Build ${build.id}'s branch was changed outside Lokkit, so Lokkit won't merge it. You can discard the Build.` };
 		if (reviewedHead !== undefined && reviewedHead !== head) return { refused: "The Build changed after you reviewed it. Review it again, then merge." };
-		const uncommitted = (await git.status(tree)).filter((entry) => !entry.agentSettings).map((entry) => entry.path);
+		const uncommitted = await this.#uncommitted(tree);
 		if (uncommitted.length) return { refused: "The Build's worktree has changes that aren't committed. Ask the agent to finish them (Request changes), or discard the Build.", files: uncommitted };
 		const repo = await git.repoState(project);
 		if (!repo.ok) return { refused: "The project folder is no longer a git repository's top folder." };
@@ -569,6 +713,7 @@ export class Builds {
 	/**
 	 * The agent says the changes the user asked for are made. Refused until every task is committed.
 	 * Lokkit commits a follow-up when the worktree changed, and clears the change request either way.
+	 * While an update waits, it's the conflict that is fixed instead: #conflictFixed.
 	 */
 	changesDone(project: string, buildId: string, summary?: string): Promise<StoreResult<ChangesDone>> {
 		return this.#serial(project, buildId, async () => {
@@ -581,6 +726,8 @@ export class Builds {
 				const tree = await this.#tree(project, build);
 				tracker = await this.#repair(project, tracker, tree);
 				if (tracker.next) throw new Error(`This Build isn't finished, so there are no review changes to signal. The current task is ${tracker.next.id}: ${tracker.next.title}. Signal it with task_done.`);
+				if (tracker.build.pendingUpdate) return await this.#conflictFixed(project, tracker, tree, summary);
+				const forConversation = tracker.build.pendingChange?.by === "conversation";
 				await this.#docs(tree);
 				const status = await git.status(tree);
 				const left = status.filter((entry) => entry.agentSettings).map((entry) => entry.path);
@@ -596,12 +743,39 @@ export class Builds {
 				if (store.tracker(project, build.id).ready) this.#event(project, build.id, "ready");
 				return {
 					ok: true, committed: commit !== undefined, ...(commit ? { commit } : {}), left,
-					message: commit ? "Committed your changes. Tell the user the Build is ready for review in Lokkit." : "Nothing had changed, so there's no new commit. Tell the user the Build is ready for review in Lokkit.",
+					message: forConversation ? `${commit ? "Committed the correction." : "Nothing had changed, so there's no new commit."} ${CARRIES_ON}` : commit ? "Committed your changes. Tell the user the Build is ready for review in Lokkit." : "Nothing had changed, so there's no new commit. Tell the user the Build is ready for review in Lokkit.",
 				};
 			} catch (error) {
 				return refusal(error);
 			}
 		});
+	}
+
+	/**
+	 * The agent says it fixed the update's conflict. Committed only as the merge Lokkit started, with both parents: if that
+	 * merge is gone, a commit would drop the other side unseen, so it's started again and the agent looks again.
+	 */
+	async #conflictFixed(project: string, { build }: Tracker, tree: BuildTree & { branch: string }, summary?: string): Promise<StoreResult<ChangesDone>> {
+		const { store, git } = this.#o;
+		const { from, files } = build.pendingUpdate!;
+		if (!files.length) throw new Error("Lokkit is still bringing this Build up to date, so there's nothing to signal. End your turn.");
+		const merging = await git.mergeHead(tree);
+		if (merging !== null && merging !== from) throw new Error("Another merge is in progress in this worktree, not the one Lokkit started, so nothing was committed. Call needs_user and say so.");
+		if (merging === null) {
+			const again = await git.startUpdate(tree, from);
+			throw new Error(again.kind === "refused"
+				? `The merge Lokkit started is gone, and git can't start it again, so nothing was committed: ${again.reason}. Put those files back as they were at the last commit, then call changes_done again.`
+				: "The merge Lokkit started was gone, so Lokkit started it again and committed nothing. Call get_build, fix the files it lists, and never abort or commit the merge. Then call changes_done again.");
+		}
+		await this.#docs(tree);
+		const marked = await git.leftoverMarkers(tree, from);
+		if (marked.length) throw new Error(`Conflict markers are left in ${marked.join(", ")}, so nothing was committed. Fix each one, then call changes_done again.`);
+		const clashes = await git.decisionClashes(tree, from, DECISIONS);
+		if (clashes.numbers.length) throw new Error(`${clashes.numbers.join(", ")} would be used twice, so nothing was committed. Give this Build's own record a free number (${clashes.files.join(", ")}), then call changes_done again.`);
+		const { commit, left } = await this.#commitUpdate(project, build, tree, summary);
+		store.clearNeedsUser(project, build.id);
+		if (store.tracker(project, build.id).ready) this.#event(project, build.id, "ready");
+		return { ok: true, committed: true, commit, left, message: `Committed. This Build is up to date with ${build.baseBranch}. ${CARRIES_ON}` };
 	}
 
 	/** The agent stopped and waits for the user, with its reason in one line. */
@@ -715,7 +889,16 @@ export class Builds {
 		}
 	}
 
-	/** Ends the Build's test run, if there is one, and waits until its processes are gone. Inside `#serial`, so none starts after it. */
+	/** A run of the test or setup command that `#endTests` can end, until it's over. */
+	#register(project: string, buildId: string, stop: AbortController, done: Promise<unknown>): void {
+		const key = `${project}\0${buildId}`;
+		this.#tests.set(key, { stop, done });
+		void done.then(() => {
+			if (this.#tests.get(key)?.done === done) this.#tests.delete(key);
+		});
+	}
+
+	/** Ends the Build's test or setup run, if there is one, and waits until its processes are gone. Inside `#serial`, so none starts after it. */
 	async #endTests(project: string, buildId: string): Promise<void> {
 		const run = this.#tests.get(`${project}\0${buildId}`);
 		run?.stop.abort();
@@ -745,7 +928,7 @@ export class Builds {
 
 	/**
 	 * Refuses a branch that isn't at the last commit Lokkit recorded for the Build. The one exception
-	 * is a single commit of Lokkit's own on top of it, for the next task or the next follow-up: the
+	 * is a single commit of Lokkit's own on top of it, for the next task, follow-up or waiting update: the
 	 * app stopped between making that commit and recording it, so it's recorded now.
 	 */
 	async #repair(project: string, tracker: Tracker, tree: BuildTree): Promise<Tracker> {
@@ -764,6 +947,10 @@ export class Builds {
 		const unverified = found.trailers["Lokkit-Unverified"] === "yes";
 		if (task !== undefined && next && task === next.id) store.tick(project, build.id, task, head, unverified);
 		else if (task === undefined && !next && found.trailers["Lokkit-Change"] === String(build.followUps.length + 1)) store.addFollowUp(project, build.id, head, line(found.subject, MAX_SUMMARY), unverified);
+		else if (build.pendingUpdate && found.trailers["Lokkit-Update"] === String(build.followUps.length + 1) && await git.contains(project, build.branch, build.pendingUpdate.from)) {
+			// ponytail: whether it changed files isn't asked again, so the setup command may run once for nothing.
+			store.finishUpdate(project, build.id, head, line(found.subject, MAX_SUMMARY), { setupDue: store.snapshot(project).setupCommand !== undefined, unverified });
+		}
 		else throw moved;
 		return store.tracker(project, build.id);
 	}
@@ -894,11 +1081,12 @@ async function groupGone(pid: number | undefined): Promise<void> {
 function notReady(tracker: Tracker): string {
 	if (tracker.build.status !== "active") return `Build ${tracker.build.id} is ${tracker.build.status}.`;
 	if (tracker.build.planChange) return PLAN_CHANGE_WAITING;
+	if (tracker.build.pendingUpdate) return `The Build is being brought up to date with ${tracker.build.baseBranch}, and that isn't finished.`;
 	if (tracker.next) return `The Build isn't finished: its next task is "${tracker.next.title}".`;
 	return "The Build has a change request its agent hasn't finished.";
 }
 
-/** Rebuilds the decisions index in the project's checkout, mid-merge; a refusal fails the merge, which is then aborted. */
+/** Rebuilds the decisions index in the project's checkout or a Build's worktree, mid-merge; a refusal fails the merge, which is then aborted. */
 async function rebuildOnly(project: string): Promise<void> {
 	const { errors } = await rebuildIndex(project);
 	if (errors.length) throw new Error(`Lokkit couldn't rebuild the decisions index: ${errors.map((e) => `${e.path}: ${e.message}`).join("; ")}`);

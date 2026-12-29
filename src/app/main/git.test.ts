@@ -802,9 +802,9 @@ test("update: the same decision number on both sides is found with the Build's o
 		{ [`${dir}/ADR-0041-theirs.md`]: "theirs\n" }, { [`${dir}/ADR-0007-old.md`]: "old\n", [`${dir}/ADR-0007-older.md`]: "older\n" });
 	const { git, tree, from } = fx;
 	assert.deepEqual(await git.startUpdate(tree, from), { kind: "merged" }, "git sees no conflict");
-	assert.deepEqual(await git.decisionClashes(tree, from, dir), { numbers: ["ADR-0041"], files: [`${dir}/ADR-0041-mine.md`] });
+	assert.deepEqual(await git.decisionClashes(tree, from, dir), { numbers: ["ADR-0041"], files: [`${dir}/ADR-0041-mine.md`], theirs: [`${dir}/ADR-0041-theirs.md`] });
 	await fx.raw(tree.worktree, "mv", `${dir}/ADR-0041-mine.md`, `${dir}/ADR-0043-mine.md`);
-	assert.deepEqual(await git.decisionClashes(tree, from, dir), { numbers: [], files: [] });
+	assert.deepEqual(await git.decisionClashes(tree, from, dir), { numbers: [], files: [], theirs: [] });
 });
 
 test("update: the Builds on the other side come from the trailers of commits that touched the files, hostile names included", async (t) => {

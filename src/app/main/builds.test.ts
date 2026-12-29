@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { applyInit, check as checkDocs, planInit } from "../../docs/docs.ts";
+import { applyInit, check as checkDocs, planInit, update as updateDocs } from "../../docs/docs.ts";
 import { ALL_DONE, Builds, MAX_PREFLIGHT_NAMES, SETUP_TAIL_BYTES } from "./builds.ts";
 import { DIFF_CAP, Git } from "./git.ts";
 import { BUILD_CAP_REASON, worktreesRoot } from "./policy.ts";
@@ -1638,4 +1638,405 @@ test("Discard ends a test run and its whole process group before it removes the 
 	assert.equal(left, false);
 	assert.deepEqual(await run, { how: "stopped" });
 	assert.ok(!existsSync(wt));
+});
+
+// ── Bringing a Build up to date (ADR-0048) ──
+
+const never = () => new AbortController().signal;
+const put = (dir: string, files: Record<string, string>) => {
+	for (const [path, text] of Object.entries(files)) {
+		mkdirSync(join(dir, path, ".."), { recursive: true });
+		writeFileSync(join(dir, path), text);
+	}
+};
+
+/** A finished Build whose first task wrote `mine`, and a commit on `main` since, from another Build, that wrote `theirs`. */
+async function behind(t: TestContext, mine: Record<string, string>, theirs: Record<string, string>, options: Parameters<typeof fixture>[1] = {}) {
+	const fx = await building(t, options);
+	const { builds, build, project, store, wt } = fx;
+	put(wt, mine);
+	assert.ok((await builds.taskDone(project, build.id, fx.first.id)).ok);
+	const done = await builds.taskDone(project, build.id, fx.second.id);
+	assert.ok(done.ok, JSON.stringify(done));
+	const advance = async (files: Record<string, string>, by = "b-0123456789ab") => {
+		put(project, files);
+		await fx.raw(project, "add", "-A");
+		await fx.raw(project, "commit", "-q", "--allow-empty", "-m", `theirs\n\nLokkit-Build: ${by}`);
+		return fx.raw(project, "rev-parse", "HEAD");
+	};
+	const from = await advance(theirs);
+	const record = () => store.snapshot(project).builds.find((b) => b.id === build.id)!;
+	const parents = async (commit: string) => (await fx.raw(wt, "rev-list", "--parents", "-n", "1", commit)).split(" ").slice(1);
+	const update = (signal = never()) => builds.update(project, build.id, signal);
+	const headOf = () => fx.raw(wt, "rev-parse", "HEAD");
+	const treeOf = async () => ({ worktree: wt, gitDir: record().gitDir, branch: build.branch });
+	/** The worktree has nothing of an update: no merge, no change, no record. */
+	const clean = async (head: string) => {
+		assert.equal(await headOf(), head);
+		assert.equal(await fx.raw(wt, "status", "--porcelain"), "");
+		assert.equal(await fx.git.mergeHead(await treeOf()), null);
+		assert.equal(record().pendingUpdate, undefined);
+	};
+	return { ...fx, head: done.commit, from, advance, record, parents, update, headOf, treeOf, clean };
+}
+const CLASH = [{ "a.txt": "mine\n" }, { "a.txt": "theirs\n" }] as const;
+
+test("update: a Build brought up to date without a conflict gets one merge commit of Lokkit's, reads as Lokkit's own, and merges as a fast-forward", async (t) => {
+	const fx = await behind(t, { "mine.txt": "mine\n" }, { "theirs.txt": "theirs\n" });
+	const { builds, project, build, wt } = fx;
+	// The project's folder is somewhere else, with work in it: the update doesn't care.
+	await fx.raw(project, "checkout", "-q", "-b", "elsewhere");
+	writeFileSync(join(project, "a.txt"), "being edited\n");
+	const result = await fx.update();
+	assert.ok(result.how === "current", JSON.stringify(result));
+	assert.deepEqual(await fx.parents(result.head), [fx.head, fx.from]);
+	assert.equal(await fx.raw(wt, "log", "-1", "--format=%B"), `Bring up to date with main\n\nLokkit-Build: ${build.id}\nLokkit-Update: 1`);
+	assert.deepEqual(fx.record().followUps, [{ commit: result.head, summary: "Bring up to date with main", at: "2026-12-11T12:00:00.000Z", update: { from: fx.from, files: [], with: [] } }]);
+	await fx.clean(result.head);
+	assert.equal(readFileSync(join(wt, "theirs.txt"), "utf8"), "theirs\n");
+	assert.equal(readFileSync(join(project, "a.txt"), "utf8"), "being edited\n");
+	assert.equal(await fx.raw(project, "rev-parse", "main"), fx.from);
+
+	assert.deepEqual(await fx.update(), result, "nothing to do the second time");
+	assert.equal(fx.record().followUps.length, 1);
+	await fx.raw(project, "checkout", "-q", "-f", "main");
+	const reviewed = await builds.review(project, build.id);
+	assert.ok(reviewed.ok, JSON.stringify(reviewed));
+	const { commits, uncommitted, updating, merge, baseMoved } = reviewed.review;
+	assert.deepEqual(commits.map(({ kind, title }) => [kind, title]), [["task", "do it"], ["task", "then more"], ["update", "Bring up to date with main"]], "and none of main's own commits");
+	assert.deepEqual([commits[2]!.diff, commits[2]!.files, commits[2]!.conflict, commits[2]!.unread], ["", [], undefined, undefined]);
+	assert.deepEqual([uncommitted, updating, merge, baseMoved], [[], undefined, { kind: "ff", regenerate: false, duplicateAdrs: [] }, false]);
+	const merged = await builds.merge(project, build.id, result.head);
+	assert.ok(merged.ok && merged.kind === "ff", JSON.stringify(merged));
+	assert.equal(readFileSync(join(project, "mine.txt"), "utf8") + readFileSync(join(project, "theirs.txt"), "utf8"), "mine\ntheirs\n");
+});
+
+test("update: a conflict is recorded with its files and the Builds on the other side, and the Build's own fix is committed as the merge", async (t) => {
+	const fx = await behind(t, { ...CLASH[0], "mine.txt": "mine\n" }, { ...CLASH[1], "theirs.txt": "theirs\n" });
+	const { builds, project, build, wt } = fx;
+	assert.deepEqual(await fx.update(), { how: "conflict" });
+	assert.deepEqual(fx.record().pendingUpdate, { from: fx.from, files: ["a.txt"], with: ["b-0123456789ab"], at: "2026-12-11T12:00:00.000Z" });
+	assert.equal(await fx.headOf(), fx.head);
+	assert.equal(await fx.git.mergeHead(await fx.treeOf()), fx.from);
+
+	const during = await builds.review(project, build.id);
+	assert.ok(during.ok, JSON.stringify(during));
+	assert.deepEqual([during.review.uncommitted, during.review.updating], [[], { files: ["a.txt"] }], "conflicting, not uncommitted");
+	assert.match((during.review.merge as { refused: string }).refused, /being brought up to date with main/);
+	await refused(builds.mergePreflight(project, build.id, fx.head), /being brought up to date with main/);
+	await refused(builds.requestChanges(project, build.id, "More"), /being brought up to date with main/);
+	await refused(builds.taskDone(project, build.id, "task-0123456789abcdef"), /already committed/);
+
+	writeFileSync(join(wt, "a.txt"), "half\n");
+	assert.deepEqual(await fx.update(), { how: "conflict" }, "the agent's work stays as it is, across a restart too");
+	assert.equal(readFileSync(join(wt, "a.txt"), "utf8"), "half\n");
+
+	writeFileSync(join(wt, "a.txt"), "both\n");
+	const done = await builds.changesDone(project, build.id, "Kept both lines");
+	assert.ok(done.ok && done.commit, JSON.stringify(done));
+	assert.match(done.message, /up to date with main\. Lokkit carries on/);
+	assert.deepEqual(await fx.parents(done.commit), [fx.head, fx.from]);
+	assert.equal(await fx.raw(wt, "log", "-1", "--format=%B"), `Bring up to date with main\n\nKept both lines\n\nLokkit-Build: ${build.id}\nLokkit-Update: 1`);
+	assert.deepEqual(fx.record().followUps.map(({ commit, summary, update }) => ({ commit, summary, update })), [{ commit: done.commit, summary: "Kept both lines", update: { from: fx.from, files: ["a.txt"], with: ["b-0123456789ab"] } }]);
+	await fx.clean(done.commit);
+	assert.deepEqual(await fx.update(), { how: "current", head: done.commit });
+	const after = await builds.review(project, build.id);
+	assert.ok(after.ok);
+	const shown = after.review.commits.at(-1)!;
+	assert.deepEqual([shown.kind, shown.conflict, shown.files.map((f) => f.path)], ["update", true, ["a.txt"]]);
+	assert.match(shown.diff, /^\+both$/m);
+	assert.ok((await builds.merge(project, build.id, done.commit)).ok);
+});
+
+test("update: changes_done names files with conflict markers left and commits nothing, and spaces at a line end don't count", async (t) => {
+	const fx = await behind(t, { "a.txt": "mine\n", "b.txt": "mine\n" }, { "a.txt": "theirs\n", "b.txt": "theirs\n" });
+	const { builds, project, build, wt } = fx;
+	assert.deepEqual(await fx.update(), { how: "conflict" });
+	writeFileSync(join(wt, "a.txt"), "both  \n");
+	await refused(builds.changesDone(project, build.id), /^Conflict markers are left in b\.txt, so nothing was committed/);
+	assert.equal(await fx.headOf(), fx.head);
+	assert.deepEqual(fx.record().pendingUpdate?.files, ["a.txt", "b.txt"]);
+	writeFileSync(join(wt, "b.txt"), "both\n");
+	assert.ok((await builds.changesDone(project, build.id)).ok);
+	assert.equal(await fx.raw(wt, "show", "HEAD:a.txt"), "both");
+	assert.equal(fx.record().followUps[0]!.summary, "Bring up to date with main");
+});
+
+test("update: a fix whose merge is gone is never committed with one parent: Lokkit starts the merge again and says so", async (t) => {
+	const fx = await behind(t, ...CLASH);
+	const { builds, project, build, wt } = fx;
+	assert.deepEqual(await fx.update(), { how: "conflict" });
+	await fx.raw(wt, "merge", "--abort");
+	await refused(builds.changesDone(project, build.id), /was gone, so Lokkit started it again and committed nothing/);
+	assert.equal(await fx.headOf(), fx.head);
+	assert.equal(await fx.git.mergeHead(await fx.treeOf()), fx.from);
+	await fx.raw(wt, "merge", "--abort");
+	writeFileSync(join(wt, "a.txt"), "mine and more\n");
+	await refused(builds.changesDone(project, build.id), /git can't start it again, so nothing was committed: .*a\.txt|git can't start it again/);
+	assert.equal(await fx.headOf(), fx.head);
+	assert.equal(readFileSync(join(wt, "a.txt"), "utf8"), "mine and more\n", "and the agent's file is left alone");
+	await fx.raw(wt, "checkout", "--", "a.txt");
+	// Another merge than the one Lokkit started.
+	await fx.raw(wt, "merge", "--no-commit", "--no-ff", await fx.raw(project, "commit-tree", "HEAD^{tree}", "-p", build.baseSha, "-m", "other")).catch(() => {});
+	await refused(builds.changesDone(project, build.id), /Another merge is in progress/);
+	assert.equal(await fx.headOf(), fx.head);
+	assert.equal(fx.record().followUps.length, 0);
+});
+
+test("update: a conflict only in the decisions index is rebuilt by Lokkit; a number both sides used goes to the Build", async (t) => {
+	const fx = await behind(t, { [`${DECISIONS_DIR}/ADR-0001-mine.md`]: adrText("ADR-0001", "Mine") }, {}, { docs: true });
+	const { builds, project, build, wt } = fx;
+	const index = () => readFileSync(join(wt, DECISIONS_DIR, "README.md"), "utf8");
+	const add = async (id: string, title: string) => {
+		const file = { [`${DECISIONS_DIR}/${id}-${title.toLowerCase()}.md`]: adrText(id, title) };
+		put(project, file);
+		await updateDocs(project);
+		return fx.advance(file);
+	};
+	await add("ADR-0002", "Theirs");
+	const result = await fx.update();
+	assert.ok(result.how === "current", JSON.stringify(result));
+	assert.match(index(), /Mine[\s\S]*Theirs/);
+	assert.deepEqual([fx.record().followUps[0]!.update!.files, (await checkDocs(wt)).errors], [[], []]);
+
+	await add("ADR-0003", "Again");
+	put(wt, { [`${DECISIONS_DIR}/ADR-0003-own.md`]: adrText("ADR-0003", "Own") });
+	fx.store.setPendingChange(project, build.id, "Add a record");
+	assert.ok((await builds.changesDone(project, build.id, "Own record")).ok);
+	assert.deepEqual(await fx.update(), { how: "conflict" });
+	const own = `${DECISIONS_DIR}/ADR-0003-own.md`;
+	assert.deepEqual(fx.record().pendingUpdate, { from: await fx.raw(project, "rev-parse", "main"), files: [own], numbers: ["ADR-0003"], with: ["b-0123456789ab"], at: "2026-12-11T12:00:00.000Z" });
+	await refused(builds.changesDone(project, build.id), /^ADR-0003 would be used twice, so nothing was committed\. .*ADR-0003-own\.md/);
+	rmSync(join(wt, own));
+	put(wt, { [`${DECISIONS_DIR}/ADR-0004-own.md`]: adrText("ADR-0004", "Own") });
+	const done = await builds.changesDone(project, build.id, "Renumbered");
+	assert.ok(done.ok && done.commit, JSON.stringify(done));
+	assert.deepEqual((await checkDocs(wt)).errors, []);
+	assert.equal((await fx.parents(done.commit)).length, 2);
+	assert.match(index(), /Again[\s\S]*Own/);
+});
+
+test("update: quitting between each save and its git command loses nothing and records each commit once", async (t) => {
+	const body = (id: string) => `Bring up to date with main\n\nLokkit-Build: ${id}\nLokkit-Update: 1\n`;
+	/** What Lokkit had done when it quit, then what the next start makes of it. */
+	const quitAfter = async (files: readonly [Record<string, string>, Record<string, string>], steps: "saved" | "merged" | "committed") => {
+		const fx = await behind(t, ...files);
+		fx.store.startUpdate(fx.project, fx.build.id, fx.from);
+		if (steps !== "saved") await fx.git.startUpdate(await fx.treeOf(), fx.from);
+		const commit = steps === "committed" ? (await fx.git.commitAll(await fx.treeOf(), body(fx.build.id))).commit : undefined;
+		return { fx, commit, result: await fx.update() };
+	};
+	const apart = [{ "mine.txt": "mine\n" }, { "theirs.txt": "theirs\n" }] as const;
+	for (const steps of ["saved", "merged", "committed"] as const) {
+		const { fx, commit, result } = await quitAfter(apart, steps);
+		assert.ok(result.how === "current", `${steps}: ${JSON.stringify(result)}`);
+		if (commit) assert.equal(result.head, commit, "recorded, never made again");
+		assert.deepEqual(await fx.parents(result.head), [fx.head, fx.from], steps);
+		assert.deepEqual(fx.record().followUps.map((f) => [f.commit, f.update?.from]), [[result.head, fx.from]], steps);
+		await fx.clean(result.head);
+	}
+	for (const steps of ["saved", "merged"] as const) {
+		const { fx, result } = await quitAfter(CLASH, steps);
+		assert.deepEqual(result, { how: "conflict" }, steps);
+		assert.deepEqual(fx.record().pendingUpdate?.files, ["a.txt"]);
+		// Quit again, once the fix was committed and not recorded.
+		writeFileSync(join(fx.wt, "a.txt"), "both\n");
+		const { commit } = await fx.git.commitAll(await fx.treeOf(), body(fx.build.id));
+		assert.deepEqual(await fx.update(), { how: "current", head: commit });
+		assert.deepEqual(fx.record().followUps.map((f) => [f.commit, f.update?.files]), [[commit, ["a.txt"]]]);
+		await fx.clean(commit);
+	}
+});
+
+test("invariant 4: an update stops, and changes nothing, when the branch moved outside Lokkit, work isn't committed, or a merge Lokkit didn't start is there", async (t) => {
+	const fx = await behind(t, { "mine.txt": "mine\n" }, { "theirs.txt": "theirs\n" });
+	const { builds, project, build, wt } = fx;
+	const stops = async (pattern: RegExp) => {
+		const result = await fx.update();
+		assert.ok(result.how === "failed", JSON.stringify(result));
+		assert.match(result.reason, pattern);
+		assert.ok(result.reason.length <= 200);
+		assert.deepEqual([fx.record().pendingUpdate, fx.record().followUps], [undefined, []]);
+	};
+	writeFileSync(join(wt, "loose.txt"), "x\n");
+	await stops(/^The Build has changes that aren't committed: loose\.txt$/);
+	rmSync(join(wt, "loose.txt"));
+	await fx.raw(wt, "merge", "--no-commit", "--no-ff", fx.from);
+	await stops(/^A merge that Lokkit didn't start is in progress/);
+	await fx.raw(wt, "merge", "--abort");
+	// An unrecorded merge commit that only claims to be the update isn't taken for it.
+	await fx.raw(wt, "commit", "-q", "--allow-empty", "-m", `Bring up to date with main\n\nLokkit-Build: ${build.id}\nLokkit-Update: 1`);
+	await stops(/changed outside Lokkit/);
+	const forged = await fx.headOf();
+	await fx.raw(wt, "reset", "-q", "--hard", fx.head);
+	fx.store.startUpdate(project, build.id, fx.from);
+	await fx.raw(wt, "reset", "-q", "--hard", forged);
+	const one = await fx.update();
+	assert.ok(one.how === "failed" && /changed outside Lokkit/.test(one.reason), "one parent, even while an update waits");
+	await fx.raw(wt, "reset", "-q", "--hard", fx.head);
+	fx.store.clearUpdate(project, build.id);
+	await fx.raw(project, "checkout", "-q", "-b", "other");
+	await fx.raw(project, "branch", "-q", "-D", "main");
+	await stops(/^There's no branch main any more$/);
+	const unfinished = await building(t);
+	const early = await unfinished.builds.update(unfinished.project, unfinished.build.id, never());
+	assert.ok(early.how === "failed" && /isn't finished/.test(early.reason));
+});
+
+test("update: git's refusal, too many files and a failed rebuild each take the update back and give one line", async (t) => {
+	// A settings file the agent changed and main changed too: git won't overwrite it.
+	const settings = ".claude/settings.json";
+	const local = await behind(t, { [settings]: "{\"mine\":1}\n" }, { [settings]: "{\"theirs\":1}\n" });
+	const result = await local.update();
+	assert.ok(result.how === "failed", JSON.stringify(result));
+	assert.match(result.reason, /^git couldn't bring the Build up to date: error: /);
+	assert.equal(readFileSync(join(local.wt, settings), "utf8"), "{\"mine\":1}\n");
+	assert.equal(local.record().pendingUpdate, undefined);
+	assert.equal(await local.headOf(), local.head);
+
+	const names = Array.from({ length: 501 }, (_, i) => `f/${i}.txt`);
+	const all = (text: string) => Object.fromEntries(names.map((name) => [name, text]));
+	const many = await behind(t, all("mine\n"), all("theirs\n"));
+	const stopped = await many.update();
+	assert.deepEqual(stopped, { how: "failed", reason: "501 files conflict with main, more than Lokkit hands to a Build" });
+	await many.clean(many.head);
+
+	const newline = await behind(t, { "a\nb.txt": "mine\n" }, { "a\nb.txt": "theirs\n" });
+	const odd = await newline.update();
+	assert.ok(odd.how === "failed" && /can't record this conflict/.test(odd.reason), JSON.stringify(odd));
+	await newline.clean(newline.head);
+
+	const index = `${DECISIONS_DIR}/README.md`;
+	const docs = await behind(t, { [`${DECISIONS_DIR}/ADR-0001-mine.md`]: adrText("ADR-0001", "Mine") }, { [index]: "changed on main\n", "docs/engineering/manifest.json": "not JSON\n" }, { docs: true });
+	const broken = await docs.update();
+	assert.ok(broken.how === "failed" && /^Lokkit couldn't rebuild the decisions index: docs\/engineering\/manifest\.json/.test(broken.reason), JSON.stringify(broken));
+	await docs.clean(docs.head);
+});
+
+test("invariant 3: settings files changed on main arrive with the update, and the agent's own changes to them stay out", async (t) => {
+	const fx = await behind(t, { "a.txt": "mine\n" }, { "a.txt": "theirs\n", ".claude/settings.json": "{\"theirs\":1}\n", ".codex/config.toml": "theirs = 1\n" });
+	const { builds, project, build, wt } = fx;
+	assert.deepEqual(await fx.update(), { how: "conflict" });
+	put(wt, { "a.txt": "both\n", ".claude/settings.json": "{\"agent\":1}\n" });
+	const done = await builds.changesDone(project, build.id, "Both");
+	assert.ok(done.ok && done.commit, JSON.stringify(done));
+	assert.deepEqual(done.left, [".claude/settings.json"]);
+	assert.equal(await fx.raw(wt, "show", "HEAD:.claude/settings.json"), "{\"theirs\":1}");
+	assert.equal(await fx.raw(wt, "show", "HEAD:.codex/config.toml"), "theirs = 1");
+});
+
+test("update: the setup command runs after an update that changed files, not when nothing changed; a failure is recorded and a changed file stops it", async (t) => {
+	const fx = await behind(t, { "mine.txt": "mine\n" }, { "theirs.txt": "theirs\n" }, { setupTimeoutMs: 1000 });
+	const { project, store, base, build, wt } = fx;
+	const count = join(base, "ran");
+	const ran = () => (existsSync(count) ? readFileSync(count, "utf8").length : 0);
+	store.setSetupCommand(project, `printf x >> '${count}'; echo oops; exit 3`);
+	const first = await fx.update();
+	assert.ok(first.how === "current", JSON.stringify(first));
+	assert.equal(ran(), 1);
+	assert.deepEqual(fx.record().setup, { exit: 3, timedOut: false, tail: "oops\n" }, "a failure is shown, and stops nothing");
+	assert.equal(fx.record().followUps[0]!.update!.setupDue, undefined);
+	assert.deepEqual(await fx.update(), first);
+	await fx.advance({});
+	assert.equal((await fx.update()).how, "current");
+	assert.deepEqual([ran(), fx.record().followUps.length], [1, 2], "main moved with no change to any file");
+
+	store.setSetupCommand(project, "sleep 600");
+	await fx.advance({ "theirs.txt": "again\n" });
+	assert.equal((await fx.update()).how, "current");
+	assert.deepEqual(fx.record().setup, { exit: null, timedOut: true, tail: "" });
+
+	store.setSetupCommand(project, "echo changed > theirs.txt; echo new > made.txt");
+	await fx.advance({ "theirs.txt": "once more\n" });
+	assert.deepEqual(await fx.update(), { how: "failed", reason: "The setup command changed files in the Build: theirs.txt, made.txt" });
+	await fx.raw(wt, "checkout", "--", ".");
+	rmSync(join(wt, "made.txt"));
+
+	// The project has no setup command any more, and one was still due.
+	const from = await fx.advance({ "theirs.txt": "last\n" });
+	store.startUpdate(project, build.id, from);
+	await fx.git.startUpdate(await fx.treeOf(), from);
+	await fx.git.commitAll(await fx.treeOf(), `x\n\nLokkit-Build: ${build.id}\nLokkit-Update: ${fx.record().followUps.length + 1}\n`);
+	assert.ok((await fx.builds.review(project, build.id)).ok);
+	assert.equal(fx.record().followUps.at(-1)!.update!.setupDue, true, "due after a restart, whoever records the commit");
+	store.setSetupCommand(project, "");
+	assert.equal((await fx.update()).how, "current");
+	assert.equal(fx.record().followUps.at(-1)!.update!.setupDue, undefined);
+});
+
+test("update: a setup command that hangs ends with its group on Cancel order, Request changes, Merge, Discard and quitting, and stays due", async (t) => {
+	const fx = await behind(t, { "mine.txt": "mine\n" }, { "theirs.txt": "theirs\n" });
+	const { builds, store, project, build, wt, base } = fx;
+	const pidFile = join(base, "setup.pid");
+	store.setSetupCommand(project, `trap '' TERM HUP INT; echo $$ > '${pidFile}.new'; mv '${pidFile}.new' '${pidFile}'; sleep 600 & sleep 600`);
+	const begin = async (signal = never(), by = builds) => {
+		rmSync(pidFile, { force: true });
+		const run = by.update(project, build.id, signal);
+		for (let i = 0; i < 1000 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 5));
+		const pid = Number(readFileSync(pidFile, "utf8"));
+		assert.ok(pid > 1 && groupLeft(pid));
+		return { run, pid };
+	};
+	const due = () => fx.record().followUps.some((f) => f.update?.setupDue === true);
+
+	const cancel = new AbortController();
+	let begun = await begin(cancel.signal);
+	assert.ok((await builds.review(project, build.id)).ok, "Review doesn't wait for it");
+	cancel.abort();
+	assert.deepEqual(await begun.run, { how: "stopped" });
+	assert.equal(groupLeft(begun.pid), false);
+	assert.ok(due());
+	assert.equal(fx.record().setup, undefined);
+
+	const quits = new Builds({ store, git: fx.git, env: fx.env, root: fx.root, temps: [] });
+	begun = await begin(undefined, quits);
+	await quits.closeTests();
+	assert.equal(groupLeft(begun.pid), false);
+	assert.deepEqual(await begun.run, { how: "quit" });
+	assert.ok(due(), "so the next start repeats it");
+	assert.deepEqual(await quits.update(project, build.id, never()), { how: "quit" });
+
+	begun = await begin();
+	assert.ok((await builds.requestChanges(project, build.id, "Rename it")).ok);
+	assert.equal(groupLeft(begun.pid), false);
+	assert.deepEqual(await begun.run, { how: "stopped" });
+	assert.ok((await builds.changesDone(project, build.id, "Renamed")).ok);
+
+	begun = await begin();
+	const tests = await builds.runTests(project, build.id, await fx.headOf(), "exit 0", never());
+	assert.deepEqual([tests, groupLeft(begun.pid), await begun.run], [{ how: "passed" }, false, { how: "stopped" }], "one command at a time in a worktree");
+
+	begun = await begin();
+	const merged = await builds.merge(project, build.id, await fx.headOf());
+	assert.ok(merged.ok, JSON.stringify(merged));
+	assert.equal(groupLeft(begun.pid), false);
+	assert.deepEqual(await begun.run, { how: "stopped" });
+	assert.ok(!existsSync(wt));
+});
+
+test("update: Cancel order before the commit takes the update back; Discard in the middle of a conflict removes the Build", async (t) => {
+	const fx = await behind(t, { "mine.txt": "mine\n" }, { "theirs.txt": "theirs\n" });
+	const { builds, project, build, git } = fx;
+	assert.deepEqual(await fx.update(AbortSignal.abort()), { how: "stopped" });
+	const cancel = new AbortController();
+	const start = git.startUpdate.bind(git);
+	git.startUpdate = async (...args) => {
+		const started = await start(...args);
+		cancel.abort();
+		return started;
+	};
+	assert.deepEqual(await fx.update(cancel.signal), { how: "stopped" });
+	await fx.clean(fx.head);
+	assert.deepEqual(fx.record().followUps, []);
+
+	git.startUpdate = start;
+	put(project, { "mine.txt": "theirs\n" });
+	await fx.raw(project, "add", "-A");
+	await fx.raw(project, "commit", "-q", "-m", "clash");
+	assert.deepEqual(await fx.update(), { how: "conflict" });
+	assert.deepEqual(fx.record().pendingUpdate?.with, [], "no Build known on the other side");
+	assert.ok((await builds.discard(project, build.id)).ok);
+	assert.ok(!existsSync(fx.wt));
+	assert.deepEqual([await fx.branches(), fx.record().status, fx.record().pendingUpdate], [[], "discarded", undefined]);
+	assert.equal((await fx.update()).how, "failed");
 });

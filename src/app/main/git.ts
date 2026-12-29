@@ -372,23 +372,27 @@ export class Git {
 
 	/**
 	 * Decision numbers in `dir` that two record files share in what is staged and that `from` doesn't already share, with the
-	 * files `from` doesn't have for them: the Build's own, which are the ones to renumber.
+	 * files `from` doesn't have for them, the Build's own, which are the ones to renumber, and the ones it has.
 	 */
-	async decisionClashes(tree: BuildTree, from: string, dir: string): Promise<{ numbers: string[]; files: string[] }> {
+	async decisionClashes(tree: BuildTree, from: string, dir: string): Promise<{ numbers: string[]; files: string[]; theirs: string[] }> {
 		checkSha(from);
 		const staged = byDecision(new Set((await this.#run(tree, ["ls-files", "-z", "--cached", "--", literal(dir)])).stdout.split("\0").filter(Boolean)));
 		const theirs = byDecision((await this.#run(tree, ["ls-tree", "-r", "--name-only", "-z", from, "--", dir])).stdout.split("\0").filter(Boolean));
 		const known = usedTwice(theirs);
 		const numbers = usedTwice(staged).filter((number) => !known.includes(number));
-		return { numbers, files: numbers.flatMap((number) => staged.get(number)!.filter((path) => !theirs.get(number)?.includes(path))) };
+		return {
+			numbers, files: numbers.flatMap((number) => staged.get(number)!.filter((path) => !theirs.get(number)?.includes(path))),
+			theirs: numbers.flatMap((number) => theirs.get(number) ?? []),
+		};
 	}
 
 	/** The `Lokkit-Build` trailers of the commits `from` brings that touched these files, the newest first, each once. */
 	async otherBuilds(tree: BuildTree, from: string, files: readonly string[]): Promise<string[]> {
 		checkSha(from);
-		if (!files.length) return [];
 		// The paths go over stdin, one a line, since hundreds could pass the system's limit on arguments.
-		const out = await this.#run(tree, ["log", "-z", "--format=%(trailers:key=Lokkit-Build,valueonly,separator=%x1e)", "--stdin", `HEAD..${from}`], { stdin: `--\n${files.filter((path) => !path.includes("\n")).map(literal).join("\n")}\n` });
+		const paths = files.filter((path) => !path.includes("\n"));
+		if (!paths.length) return [];
+		const out = await this.#run(tree, ["log", "-z", "--format=%(trailers:key=Lokkit-Build,valueonly,separator=%x1e)", "--stdin", `HEAD..${from}`], { stdin: `--\n${paths.map(literal).join("\n")}\n` });
 		return [...new Set(out.stdout.split(/[\0\x1e]/).map((id) => id.trim()).filter(Boolean))];
 	}
 
