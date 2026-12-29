@@ -23,7 +23,7 @@ export type Mode = StartMode | "build";
 export type Form = "start" | "resume";
 /** Why a Build session is being launched; picks its first message. */
 export type Kick = "start" | "resume" | "changes" | "dismissed" | "update" | "correction";
-export type PlannerKick = "planChange" | "handoff" | "piece" | "answered";
+export type PlannerKick = "planChange" | "handoff" | "piece" | "featurePiece" | "answered";
 
 export const CLIS: readonly Cli[] = ["claude", "codex"];
 export const START_MODES: readonly StartMode[] = ["plan", "home"];
@@ -48,6 +48,8 @@ export const PLANNER_FIRST_MESSAGES: Readonly<Record<PlannerKick, string>> = {
 	handoff: "Lokkit started this Plan conversation from the record above: the user's Home conversation, which reached a shared understanding of the work and handed it to you. Plan that work. Check the project where you need to, ask the user about anything still open, then save the plan.",
 	// ADR-0049: one piece of an order for several. Which one is in the record, as data.
 	piece: "Lokkit started this Plan conversation from the record above, for one piece of the work the user ordered. Plan only that piece. The other pieces are planned and built at the same time, each from the same branch, so don't count on their code. Check the project where you need to, ask the user about anything still open, then save the plan.",
+	// ADR-0050: one piece of a large feature. Its planner runs in the feature's own folder.
+	featurePiece: "Lokkit started this Plan conversation from the record above, for one piece of the work the user ordered. Plan only that piece. This folder holds the code your piece starts from, with the pieces it depends on already in it. Change nothing in it; its packages may not be installed. Check the code where you need to, ask the user about anything still open, then save the plan.",
 	// The user answered a question about its piece, and the conversation sent it back. What to change is in get_plan, as data.
 	answered: "Lokkit: the user answered a question about your plan. Call Lokkit's get_plan tool to read what to change, then save the plan again. Change only that.",
 };

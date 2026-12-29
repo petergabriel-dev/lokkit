@@ -46,11 +46,11 @@ export function goesOn(state: ProjectState, order: OrderRecord): boolean {
 		&& !(build && (build.needsUser || build.planChange || (build.pendingChange && build.pendingChange.by !== "conversation")));
 }
 
-/** The end of the record a piece's planner starts from: which piece it plans, and the others. Agent text, as data. */
-export function pieceBlock({ pieces }: Pick<GroupRecord, "pieces">, number: number): string {
+/** The end of the record a piece's planner starts from: which piece it plans, and the others, with what each waits for in a large feature. Agent text, as data. */
+export function pieceBlock({ pieces, feature }: Pick<GroupRecord, "pieces" | "feature">, number: number): string {
 	const mine = pieces[number - 1]!;
-	const others = pieces.flatMap((p, i) => i === number - 1 ? [] : [`${i + 1}. ${p.title}: ${p.line}${p.dropped ? " (left out since)" : ""}`]);
-	return [`The user ordered these together. You plan piece ${number} of ${pieces.length}: ${mine.title}. ${mine.line}`, "The other pieces, each with its own planner:", ...others].join("\n");
+	const others = pieces.flatMap((p, i) => i === number - 1 ? [] : [`${i + 1}. ${p.title}${p.after ? ` (after ${p.after.join(", ")})` : ""}: ${p.line}${p.dropped ? " (left out since)" : ""}`]);
+	return [`${feature ? "The user approved this split." : "The user ordered these together."} You plan piece ${number} of ${pieces.length}: ${mine.title}. ${mine.line}`, "The other pieces, each with its own planner:", ...others].join("\n");
 }
 
 /** A planner's current draft: its newest plan, while that's a draft. */

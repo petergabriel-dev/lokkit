@@ -39,7 +39,7 @@ import { GitError, type BuildTree, type Git, type Where } from "./git.ts";
 import { BUILD_ID, buildCap, checkWorktree, childEnv, FEATURE_BRANCH, pickBin, type Cli, type ModelOption, type StoreResult } from "./policy.ts";
 import type { NotifyKind } from "./notify.ts";
 import type { PlanTask } from "./plans.ts";
-import { featureOf, featureOn, lastRecorded, MAX_ORDER_REASON, MAX_SUMMARY, MAX_UPDATE_FILES, PLAN_CHANGE_WAITING, projectKey, type BuildRecord, type Feature, type FeatureGroup, type Store, type ThreadRecord, type Tracker } from "./store.ts";
+import { featureFor, featureOf, featureOn, lastRecorded, MAX_ORDER_REASON, MAX_SUMMARY, MAX_UPDATE_FILES, PLAN_CHANGE_WAITING, projectKey, type BuildRecord, type Feature, type FeatureGroup, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
 export const SETUP_TIMEOUT_MS = 10 * 60_000;
 /** How long a project's test command may run before a merge ordered ahead: the stop reason names it. */
@@ -471,6 +471,25 @@ export class Builds {
 		const moved = await this.#moved(project, target);
 		if (moved !== undefined) return { trouble: { reason: moved, branch: true } };
 		return { target, putAside: await git.putAside({ worktree, gitDir }, `Lokkit: changed in the folder of ${branch}`) };
+	}
+
+	/** The feature's folder one of its planners runs in, or undefined for any other planner. A folder that is gone is made again: the first merge there may still be far off. */
+	async plannerFolder(project: string, planner: string): Promise<{ id: string; worktree: string } | undefined> {
+		const group = featureFor(this.#o.store.snapshot(project), planner);
+		return group && this.featureFolder(project, group.id);
+	}
+
+	/** The same, of a feature that isn't in the branch it goes into yet. Throws why it can't be used. */
+	async featureFolder(project: string, id: string): Promise<{ id: string; worktree: string }> {
+		const feature = this.#o.store.snapshot(project).groups?.find((g) => g.id === id)?.feature;
+		if (!feature || feature.mergeCommit !== undefined) throw new Error("That feature has no folder any more.");
+		const { worktree, gitDir, branch } = feature;
+		if (typeof (await this.#target(project, branch)).at === "string") {
+			await this.#serial(project, id, async () => {
+				if (typeof (await this.#target(project, branch)).at === "string") await this.#o.git.remakeWorktree(project, { worktree, gitDir, branch });
+			});
+		}
+		return { id, worktree };
 	}
 
 	/** Why the folder a Build merges into isn't ready for it, if it isn't: the project folder, by one `git status`, or its feature's, by its branch. Nothing changes. */

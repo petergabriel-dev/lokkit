@@ -106,12 +106,16 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 
 /**
  * M11a, M11b: where a session open in this window runs, read from its saved record only (no Builds
- * method runs): its Build's worktree, or its project. Undefined for another window's session or one
- * that isn't running; `where` undefined when its Build's record is gone.
+ * method runs): its Build's worktree, its feature's folder, or its project. Undefined for another window's session or one
+ * that isn't running; `where` undefined when its Build's record is gone. `skills`: the project, for a feature's planner.
  */
-function sessionWhere(sessions: Sessions, store: Store, owner: number, id: string): { cli: Cli; where: Where | undefined } | undefined {
+function sessionWhere(sessions: Sessions, store: Store, owner: number, id: string): { cli: Cli; where: Where | undefined; skills?: string } | undefined {
 	const folder = sessions.folder(owner, id);
 	if (!folder) return undefined;
+	if (folder.feature !== undefined) {
+		const feature = store.snapshot(folder.project).groups?.find((g) => g.id === folder.feature)?.feature;
+		return { cli: folder.cli, skills: folder.project, where: feature && { worktree: feature.worktree, gitDir: feature.gitDir } };
+	}
 	if (folder.build === undefined) return { cli: folder.cli, where: folder.project };
 	// The saved record, read only: no Builds method runs here.
 	const records = store.snapshot(folder.project).builds;
@@ -361,6 +365,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				dataDir,
 				pluginDir: options.pluginDir,
 				skills: options.skills,
+				feature: (project, planner) => builds.plannerFolder(project, planner),
 				worktrees,
 				// Row 43: set only through actions.ts, after the user confirms a wider choice.
 				mcpAllowlist: (project) => store.serversOn(project),
@@ -622,7 +627,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			if (!own) return refused("skills:list") as SkillListResult;
 			if (!own.where) return { ok: false, error: "Lokkit couldn't find this Build's worktree." };
 			cli = own.cli;
-			folder = typeof own.where === "string" ? own.where : own.where.worktree;
+			folder = own.skills ?? (typeof own.where === "string" ? own.where : own.where.worktree);
 		}
 		if (folder === undefined || cli === undefined) return { ok: false, error: "Open a project first." };
 		const bundled = options.skills instanceof Error ? [] : options.skills;

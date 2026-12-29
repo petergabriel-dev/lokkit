@@ -34,7 +34,7 @@ import { commandError, featureOn, intoBranch, lastRecorded, MAX_SENT_BACK, openP
 export interface ActionsOptions {
 	store: Store;
 	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard" | "update" | "upToDate" | "takeBackUpdate"
-		| "folder" | "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
+		| "folder" | "featureFolder" | "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
 	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "ownerOf" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests" | "orderMessage" | "startPiece">;
 	/** ADR-0042: what's in flight, and stopping an order with its notice. */
 	orders: Pick<Orders, "several" | "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "again" | "updating" | "fixing" | "later" | "look" | "flying">;
@@ -421,7 +421,14 @@ export class BuildActions {
 		const piece = group?.pieces[number - 1];
 		if (!group || !piece) return "That piece is no longer in the order.";
 		const planner = orders?.find((o) => o.id === piece.order)?.planner ?? piece.planner;
-		const started = await sessions.startPiece(group.conversation, { choice: { ...defaults?.planner }, block: pieceBlock(group, number), ...(planner !== undefined ? { planner } : {}) },
+		let feature: { id: string; worktree: string } | undefined;
+		try {
+			// A piece of a large feature is planned in the feature's folder, with the pieces it depends on in it (ADR-0050).
+			if (group.feature) feature = await this.#o.builds.featureFolder(project, groupId);
+		} catch (error) {
+			return error instanceof Error ? error.message : String(error);
+		}
+		const started = await sessions.startPiece(group.conversation, { choice: { ...defaults?.planner }, block: pieceBlock(group, number), ...(planner !== undefined ? { planner } : {}), ...(feature ? { feature } : {}) },
 			(thread) => void store.startPiece(project, groupId, number, thread));
 		return started.ok ? undefined : started.error;
 	}

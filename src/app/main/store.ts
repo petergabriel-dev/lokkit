@@ -2487,10 +2487,13 @@ export function featureOn(state: ProjectState, branch: string): FeatureGroup | u
 	return on.find((g) => g.state === "open") ?? on.at(-1);
 }
 
+/** The feature this planner plans a piece of, until it's in main. */
+export const featureFor = (state: ProjectState, planner: string): FeatureGroup | undefined => (state.groups ?? []).filter(notInMain).find((g) => g.pieces.some((p) => p.planner === planner));
+
 /** The feature this plan is a piece of, by the piece's planner, until it's in main. */
 export function featureOf(state: ProjectState, planId: string): FeatureGroup | undefined {
 	const planner = state.plans.find((p) => p.id === planId)?.thread;
-	return planner === undefined ? undefined : (state.groups ?? []).filter(notInMain).find((g) => g.pieces.some((p) => p.planner === planner));
+	return planner === undefined ? undefined : featureFor(state, planner);
 }
 
 /** The branch an order of this group starts its Build from and merges it into: the feature's, for a plan or a Build of one, else the project's (ADR-0050). */

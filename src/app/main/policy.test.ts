@@ -50,13 +50,15 @@ const KICKS: Kick[] = ["start", "resume", "changes", "dismissed", "update", "cor
 test("invariants 1 and 6: every first message Lokkit sends an agent is fixed text, one per kick", () => {
 	assert.deepEqual(Object.keys(FIRST_MESSAGES), KICKS);
 	// M9a adds Home's handoff.
-	const planner: PlannerKick[] = ["planChange", "handoff", "piece", "answered"];
+	const planner: PlannerKick[] = ["planChange", "handoff", "piece", "featurePiece", "answered"];
 	assert.deepEqual(Object.keys(PLANNER_FIRST_MESSAGES), planner);
 	for (const text of [...Object.values(FIRST_MESSAGES), ...Object.values(PLANNER_FIRST_MESSAGES)]) {
 		assert.ok(text.length > 0 && text.length < 500 && !/[\u0000-\u001f]/.test(text), text);
 	}
 	// ADR-0049: a piece's, word for word as the plan has it. Which piece it is comes in the record, as data.
 	assert.equal(PLANNER_FIRST_MESSAGES.piece, "Lokkit started this Plan conversation from the record above, for one piece of the work the user ordered. Plan only that piece. The other pieces are planned and built at the same time, each from the same branch, so don't count on their code. Check the project where you need to, ask the user about anything still open, then save the plan.");
+	// ADR-0050: one of a large feature.
+	assert.equal(PLANNER_FIRST_MESSAGES.featurePiece, "Lokkit started this Plan conversation from the record above, for one piece of the work the user ordered. Plan only that piece. This folder holds the code your piece starts from, with the pieces it depends on already in it. Change nothing in it; its packages may not be installed. Check the code where you need to, ask the user about anything still open, then save the plan.");
 	assert.equal(PLANNER_FIRST_MESSAGES.answered, "Lokkit: the user answered a question about your plan. Call Lokkit's get_plan tool to read what to change, then save the plan again. Change only that.");
 	// A Build's plan and the user's note reach the agent through get_build, never in the message.
 	for (const text of Object.values(FIRST_MESSAGES)) assert.match(text, /get_build/);
@@ -1128,7 +1130,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		assert.doesNotMatch(source, /\.(?:startBuild|resumeBuild|endBuild)\(|sessions\.requestChanges\(/, file);
 	}
 	// The server gives agents' tools only the done signals.
-	assert.deepEqual(api.match(/\bbuilds\.\w+\(/g), ["builds.userReplied(", "builds.full(", "builds.folder(", "builds.closeTests("], "the only Builds methods api.ts calls itself: an answer to a Build, two reads for a group's next step (ADR-0049), and quitting ending the test runs");
+	assert.deepEqual(api.match(/\bbuilds\.\w+\(/g), ["builds.userReplied(", "builds.plannerFolder(", "builds.full(", "builds.folder(", "builds.closeTests("], "the only Builds methods api.ts calls itself: an answer to a Build, the folder a feature's planner runs in (ADR-0050), two reads for a group's next step (ADR-0049), and quitting ending the test runs");
 	assert.ok(api.includes("callTool(store, session, tool, args, builds, {"));
 	// propose's sink (M8c) reaches two Sessions methods, neither of which switches, starts or sets a model;
 	// start_plan's (M9a) reaches only Home's Plan handoff, with no window as its owner: the relay named the session.

@@ -186,6 +186,8 @@ export interface SessionOptions {
 	pluginDir: string;
 	/** Lokkit's skills, read once at app start (readSkills), or its error, which refuses every launch. */
 	skills: Skills;
+	/** The folder of the large feature this saved planner plans a piece of (ADR-0050), or undefined for any other. A rejection says why it can't be used. */
+	feature?(project: string, planner: string): Promise<SessionFeature | undefined>;
 	/** Where Lokkit keeps Build worktrees (worktreesRoot). Without it no Build session starts. `temps` is for tests only. */
 	worktrees?: { root: string; temps?: readonly string[] };
 	/** The MCP servers on in the project, for it or for all (row 43), read from the store at each launch. Without it, none. */
@@ -250,7 +252,7 @@ export interface TokenSession {
 	project: string;
 	cli: Cli;
 	mode: Mode;
-	/** The folder the session runs in: the project, or a Build's worktree. */
+	/** The folder the session runs in: the project, a Build's worktree, or a large feature's folder. */
 	cwd: string;
 	/** A Build session's Build. */
 	build?: string;
@@ -260,6 +262,12 @@ export interface TokenSession {
 
 /** Which event of a conversation's work: store.ts's workEvents names them. */
 export type WorkKey = Pick<WorkEvent, "plan" | "key">;
+
+/** A large feature, by its group's id, and its folder: where the planners of its pieces run (ADR-0050). */
+export interface SessionFeature {
+	id: string;
+	worktree: string;
+}
 
 interface Session {
 	title?: string;
@@ -284,6 +292,8 @@ interface Session {
 	messaged: boolean;
 	/** A Build session's Build. The session runs in its worktree, never in the project. */
 	build: { id: string; worktree: string; others: readonly string[] } | undefined;
+	/** For the planner of a large feature's piece: its feature, whose folder it runs in. It stays in Plan mode, with the project's connections and skills. */
+	feature: SessionFeature | undefined;
 	/** Events held while the agent's own history is imported into a new log, then logged and sent in order. */
 	held: LoggedEvent[] | undefined;
 	/** M11a: the user's messages still being sent, so one whose attachments are being read keeps its place. */
@@ -529,6 +539,7 @@ export class Sessions {
 		// Held from now on, so a second resume of this thread is refused while this one starts.
 		this.#sessions.set(id, session);
 		try {
+			if (mode === "plan") session.feature = await this.#options.feature?.(project, id);
 			await this.#prepare(session);
 			await this.#launch(session, mode, known ? "resume" : "start", generation);
 			await this.#importHistory(session);
@@ -661,6 +672,7 @@ export class Sessions {
 		session.messaged = resume;
 		this.#sessions.set(id, session);
 		try {
+			session.feature = await this.#options.feature?.(project, id);
 			await this.#prepare(session);
 			await this.#launch(session, mode, resume ? "resume" : "start", generation);
 			// The window asked for a plan change's; this one Lokkit opens by itself, so the window hears of it first.
@@ -724,8 +736,9 @@ export class Sessions {
 	 * recorded order. No tool or window reaches it. `save` keeps the planner with its piece, in one write, before the first
 	 * message goes out; when it throws, because the order ended or the piece was left out meanwhile, the planner closes and
 	 * got nothing. `planner`: the id of one whose start was cut off there, so it starts once more in its own place.
+	 * `feature`: the large feature it's a piece of, whose folder it runs in (ADR-0050).
 	 */
-	async startPiece(id: string, { choice, block, planner }: { choice: HandoffChoice; block: string; planner?: string }, save: (thread: ThreadInfo) => void): Promise<SessionResult> {
+	async startPiece(id: string, { choice, block, planner, feature }: { choice: HandoffChoice; block: string; planner?: string; feature?: SessionFeature }, save: (thread: ThreadInfo) => void): Promise<SessionResult> {
 		const home = this.#sessions.get(id);
 		if (!home || home.mode !== "home" || !home.driver || home.ended) return { ok: false, error: "The conversation isn't running." };
 		if (planner !== undefined) {
@@ -733,7 +746,7 @@ export class Sessions {
 			await this.#closing.get(planner);
 			if (this.#sessions.has(planner)) return { ok: false, error: "That planner is already open." };
 		}
-		const started = await this.#startPlanner(home, choice, "piece", () => {}, { block, save, ...(planner !== undefined ? { planner } : {}) });
+		const started = await this.#startPlanner(home, choice, feature ? "featurePiece" : "piece", () => {}, { block, save, ...(planner !== undefined ? { planner } : {}), ...(feature ? { feature } : {}) });
 		return "session" in started ? { ok: true, session: info(started.session) } : started.refusal;
 	}
 
@@ -741,7 +754,7 @@ export class Sessions {
 	 * Starts a planner from the record of `home`'s conversation, and sends its fixed first message. `held` runs with no await
 	 * before it, once nothing but the launch can refuse; `marked` says that it ran.
 	 */
-	async #startPlanner(home: Session, choice: HandoffChoice, kick: "handoff" | "piece", held: () => void, piece?: { block: string; save: (thread: ThreadInfo) => void; planner?: string }): Promise<{ session: Session; label: string | undefined } | { refusal: SessionResult; marked: boolean }> {
+	async #startPlanner(home: Session, choice: HandoffChoice, kick: "handoff" | "piece" | "featurePiece", held: () => void, piece?: { block: string; save: (thread: ThreadInfo) => void; planner?: string; feature?: SessionFeature }): Promise<{ session: Session; label: string | undefined } | { refusal: SessionResult; marked: boolean }> {
 		const refuse = (error: string) => ({ refusal: { ok: false as const, error }, marked: false });
 		const cli = choice.cli ?? home.cli;
 		const { model } = choice;
@@ -766,6 +779,7 @@ export class Sessions {
 		session.claudeSessionId = cli === "claude" ? randomUUID() : undefined;
 		session.handoff = handoff;
 		session.startedBy = home.id;
+		session.feature = piece?.feature;
 		session.startedFrom = "Started from a record of your conversation, which is unchanged.";
 		session.model = model;
 		session.effort = effort;
@@ -787,6 +801,20 @@ export class Sessions {
 		}
 		this.#message(session, PLANNER_FIRST_MESSAGES[kick]);
 		return { session, label };
+	}
+
+	/**
+	 * Ends every planner that runs in a large feature's folder, in whichever window it is open, and waits for its processes
+	 * to exit: before Lokkit removes the folder. Their agents' own conversations belong to that folder, so each planner
+	 * starts from its record afterwards, in the project (ADR-0050). The caller has recorded that the feature has no folder any more.
+	 */
+	async endPlanners(feature: string): Promise<void> {
+		const ending = [...this.#sessions.values()].filter((s) => s.feature?.id === feature);
+		await Promise.all(ending.map((session) => {
+			session.claudeSessionId = undefined;
+			session.codexThreadId = undefined;
+			return this.close(session.owner, session.id);
+		}));
 	}
 
 	/**
@@ -846,6 +874,7 @@ export class Sessions {
 		next.claudeSessionId = cli === "claude" ? randomUUID() : undefined;
 		next.messaged = session.messaged;
 		next.startedBy = session.startedBy;
+		next.feature = session.feature;
 		next.title = session.title;
 		next.activeAt = session.activeAt;
 		next.userTurns = session.userTurns;
@@ -1190,7 +1219,7 @@ export class Sessions {
 
 	#skillWhere(session: Session): SkillWhere {
 		const { env, dataDir, pluginDir, skills } = this.#options;
-		return { cli: session.cli, folder: this.#options.skillsFolder ?? folder(session), env, dataDir, pluginDir, bundled: skills instanceof Error ? [] : skills };
+		return { cli: session.cli, folder: this.#options.skillsFolder ?? (session.feature ? session.project : folder(session)), env, dataDir, pluginDir, bundled: skills instanceof Error ? [] : skills };
 	}
 
 	/** The session's send queue: each runs after the one before it, settled or not. Cleared before anyone awaiting it resumes. */
@@ -1204,10 +1233,10 @@ export class Sessions {
 		return sent;
 	}
 
-	/** M11a: where a session open in this window runs, for the @ list: its Build if it has one, in its project. M11b: and its agent, for the / list. */
-	folder(owner: number, id: string): { project: string; cli: Cli; build?: string } | undefined {
+	/** M11a: where a session open in this window runs, for the @ list: its Build or its feature if it has one, in its project. M11b: and its agent, for the / list. */
+	folder(owner: number, id: string): { project: string; cli: Cli; build?: string; feature?: string } | undefined {
 		const session = this.#own(owner, id);
-		return session && { project: session.project, cli: session.cli, ...(session.build ? { build: session.build.id } : {}) };
+		return session && { project: session.project, cli: session.cli, ...(session.build ? { build: session.build.id } : {}), ...(session.feature ? { feature: session.feature.id } : {}) };
 	}
 
 	/** The user's own message to a running session: names a new conversation, counts the turn and clears a Build's "needs you". */
@@ -2059,13 +2088,15 @@ export class Sessions {
 		if (!checked.ok) throw new Error(checked.message);
 		if (checked.path !== session.project) throw new Error("The project folder moved or changed since it was opened. Open it again.");
 		const { worktrees } = this.#options;
-		if (!session.build) return;
-		// A Build runs in its worktree, so its folder is checked again before every launch.
-		if (!worktrees) throw new Error("Lokkit has no worktrees folder to check a Build against, so it won't start one.");
-		const tree = checkWorktree(session.build.worktree, worktrees.root, worktrees.temps);
+		const own = session.build ?? session.feature;
+		if (!own) return;
+		// A Build runs in its worktree, and a large feature's planner in the feature's, so that folder is checked again before every launch.
+		const what = session.build ? "Build" : "planner";
+		if (!worktrees) throw new Error(`Lokkit has no worktrees folder to check a ${what} against, so it won't start one.`);
+		const tree = checkWorktree(own.worktree, worktrees.root, worktrees.temps);
 		if (!tree.ok) throw new Error(tree.message);
-		if (tree.path !== session.build.worktree || basename(tree.path) !== session.build.id || basename(dirname(tree.path)) !== projectKey(session.project)) {
-			throw new Error(`Lokkit can't run this Build in ${session.build.worktree}: that isn't the worktree Lokkit made for it.`);
+		if (tree.path !== own.worktree || basename(tree.path) !== own.id || basename(dirname(tree.path)) !== projectKey(session.project)) {
+			throw new Error(`Lokkit can't run this ${what} in ${own.worktree}: that isn't the worktree Lokkit made for ${session.build ? "it" : "its feature"}.`);
 		}
 	}
 
@@ -2424,7 +2455,8 @@ export class Sessions {
 	// agent has exited (review F5, live check RF7). macOS hides the environment of Apple's own
 	// programs (/usr/bin/perl, /bin/sh), so one that both detached and lost its parent carries no tag
 	// Lokkit can read. Row 37: such a process is still ended when its cwd is inside the session's own
-	// Build worktree (cwdOrphans). ponytail: one that changed its cwd out of that folder
+	// Build worktree (cwdOrphans), or a large feature's folder once no other planner runs there: the others' orphans
+	// aren't this one's to end. ponytail: one that changed its cwd out of that folder
 	// still escapes (traps). The groups and pids are recorded before SIGHUP, so one reused within the
 	// grace period would get the SIGKILL: improbable, since pids would have to wrap around first.
 	async #terminate(session: Session): Promise<void> {
@@ -2436,7 +2468,7 @@ export class Sessions {
 			await session.exited;
 			return;
 		}
-		const own = session.build?.worktree;
+		const own = sweeps(session, [...this.#sessions.values()].filter((s) => s !== session && s.driver));
 		const procs = await sessionProcesses(pid, `${SESSION_TAG}=${session.id}`, own === undefined ? undefined : { folder: own, project: session.project });
 		const groups = new Set(procs.filter((p) => !p.alone).map((p) => p.pgid).filter((g) => g !== pid));
 		const lone = procs.filter((p) => p.alone).map((p) => p.pid);
@@ -2504,7 +2536,7 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, severalTurn: -1, named: [], messageText: "", connectionTurn: -1, connectionRefused: "", proposed: undefined, telling: undefined, signIns: new Map(), signInsTold: new Set(), signInsLater: new Set(), signInCard: undefined, signInsOnCard: new Set(), said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: new Set(), summary: undefined };
+	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, feature: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, severalTurn: -1, named: [], messageText: "", connectionTurn: -1, connectionRefused: "", proposed: undefined, telling: undefined, signIns: new Map(), signInsTold: new Set(), signInsLater: new Set(), signInCard: undefined, signInsOnCard: new Set(), said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: new Set(), summary: undefined };
 }
 
 /**
@@ -2525,10 +2557,14 @@ function saidLine(text: string): string {
 	return line.length <= MAX_ORDER_SAID ? line : `${line.slice(0, MAX_ORDER_SAID - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 }
 
-/** Where a session runs: its project, or its Build's worktree. */
+/** Where a session runs: its project, its Build's worktree, or the folder of the large feature it plans a piece of. */
 function folder(session: Session): string {
-	return session.build?.worktree ?? session.project;
+	return session.build?.worktree ?? session.feature?.worktree ?? session.project;
 }
+
+/** The folder of its own whose orphans a session ends as it closes: its Build's worktree, or a large feature's folder if none of the `others` runs there. */
+export const sweeps = (session: Pick<Session, "build" | "feature">, others: readonly Pick<Session, "feature">[]): string | undefined =>
+	session.build?.worktree ?? (others.some((s) => s.feature?.id === session.feature?.id) ? undefined : session.feature?.worktree);
 
 /** The session's thread as it is saved. */
 function threadOf(session: Session): ThreadInfo {

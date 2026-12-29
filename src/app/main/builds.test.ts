@@ -2341,6 +2341,20 @@ test("a feature's deleted folder is made again from its branch at the next merge
 	await assert.rejects(elsewhere.folder(project, "trip-planner"), /isn't this feature's folder/);
 });
 
+test("the planner of a feature's piece gets the feature's folder, made again if it's gone; any other planner none", async (t) => {
+	const fx = await featuring(t);
+	const { builds, project, raw, folder, id, store } = fx;
+	const one = await fx.piece(1);
+	const planner = store.snapshot(project).groups![0]!.pieces[0]!.planner!;
+	assert.deepEqual(await builds.plannerFolder(project, planner), { id, worktree: folder });
+	assert.deepEqual([await builds.plannerFolder(project, THREAD), await builds.plannerFolder(project, OTHER)], [undefined, undefined]);
+	await mergedOk(builds.merge(project, one.build.id, one.head));
+	rmSync(folder, { recursive: true });
+	assert.deepEqual(await Promise.all([builds.plannerFolder(project, planner), builds.featureFolder(project, id)]), Array(2).fill({ id, worktree: folder }));
+	assert.deepEqual([await raw(folder, "rev-parse", "HEAD"), existsSync(join(folder, "1.txt"))], [one.head, true]);
+	await assert.rejects(builds.featureFolder(project, "g-000000000000"), /has no folder any more/);
+});
+
 for (const forward of [true, false]) for (const docs of [true, false]) {
 	test(`invariant 5: a quit between git's merge and its record is recorded by the next merge, never made twice (${forward ? "ordered" : "the user's"}, ${docs ? "with" : "without"} a docs commit)`, async (t) => {
 		const fx = await featuring(t, { docs });

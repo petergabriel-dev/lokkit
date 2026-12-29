@@ -11,7 +11,7 @@ import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import type { CommandSpec } from "./commands.ts";
 import { CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, WORK_CHANGED, WORK_TURN, type AddedServer, type AgentInput, type ChatEvent, type Cli, type Connector, type ProjectStateView, type SessionInfo, type SignInResult, type UsageInput, type UsageResult } from "./policy.ts";
-import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type ReadConnectors, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
+import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, sweeps, type BuildTarget, type SessionFeature, type SessionOptions, type ReadConnectors, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { readCodexUsage } from "./codex.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
 import { buildHandoff, conversationRows, HANDOFF_END } from "./handoff.ts";
@@ -100,7 +100,7 @@ interface Launch {
 	retried: string[][];
 }
 
-function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, addedServers, decrypt, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage, connectors, connectorsOn, signInTimes, signInStatus, heard }: { signInTimes?: (name: string, cli: Cli) => number; signInStatus?: (name: string, cli: Cli) => Promise<SignInResult>; /** Each server a session said it reached, or needs a sign-in for. */ heard?: string[]; connectors?: ReadConnectors; connectorsOn?: Connector[]; usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; addedServers?: AddedServer[]; decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>; failStart?: boolean | (() => boolean); confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, addedServers, decrypt, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage, connectors, connectorsOn, signInTimes, signInStatus, heard, feature }: { /** The feature a saved planner plans a piece of. */ feature?: SessionOptions["feature"]; signInTimes?: (name: string, cli: Cli) => number; signInStatus?: (name: string, cli: Cli) => Promise<SignInResult>; /** Each server a session said it reached, or needs a sign-in for. */ heard?: string[]; connectors?: ReadConnectors; connectorsOn?: Connector[]; usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; addedServers?: AddedServer[]; decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>; failStart?: boolean | (() => boolean); confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-sessions-")));
 	writeFileSync(join(dir, "claude"), FAKE_AGENT("9.9.9 (Claude Code)"));
 	writeFileSync(join(dir, "codex"), FAKE_AGENT("codex-cli 0.175.0"));
@@ -278,6 +278,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		...(decrypt ? { decrypt } : {}),
 		...(signInTimes ? { signInTimes } : {}),
 		...(signInStatus ? { signInStatus } : {}),
+		...(feature ? { feature } : {}),
 		...(heard ? { serverHeard: (name, cli, needed) => void heard.push(`${cli} ${name} ${needed}`) } : {}),
 		drivers: { claude: fake("claude"), codex: fake("codex") },
 		...(confirm ? { confirm } : {}),
@@ -2144,6 +2145,148 @@ test("invariants 1 and 5: a piece's planner starts from the record with its bloc
 	assert.deepEqual(await sessions.startPiece(planner.id, { choice: {}, block }, () => assert.fail("saved")), { ok: false, error: "The conversation isn't running." });
 	await sessions.close(1, id);
 	assert.deepEqual(await sessions.startPiece(id, { choice: {}, block }, () => assert.fail("saved")), { ok: false, error: "The conversation isn't running." });
+});
+
+// ── The planners of a large feature's pieces (ADR-0050) ──
+
+/** A large feature with an empty folder where Lokkit would have made it. */
+function featured(dir: string): SessionFeature {
+	const id = `g-${randomBytes(6).toString("hex")}`;
+	const worktree = join(dir, "worktrees", projectKey(PROJECT), id);
+	mkdirSync(worktree, { recursive: true });
+	return { id, worktree };
+}
+
+test("invariants 2 and 5: the planner of a large feature's piece runs in the feature's folder, in Plan, for both agents: at its start, a resume, a revision, an answer and an agent switch", async (t) => {
+	const own: { feature?: SessionFeature; planners: string[] } = { planners: [] };
+	const asked: string[] = [];
+	const { dir, sessions, last, store } = setup(t, {}, { saves: true, feature: async (project, planner) => {
+		asked.push(`${project} ${planner}`);
+		return own.planners.includes(planner) ? own.feature : undefined;
+	} });
+	own.feature = featured(dir);
+	const { worktree, id: group } = own.feature;
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	sessions.send(1, home.session.id, "build the trip planner");
+	const block = "The user approved this split. You plan piece 2 of 2: Sharing. Share a trip";
+	for (const cli of ["claude", "codex"] as const) {
+		const at = (id: string) => [last(id).input.cwd, last(id).input.mode, last(id).input.prompt];
+		const started = await sessions.startPiece(home.session.id, { choice: { cli }, block, feature: own.feature }, (thread) => {
+			assert.deepEqual(last(thread.id).sent, []);
+			store.upsertThread(PROJECT, thread);
+			own.planners.push(thread.id);
+		});
+		assert.ok(started.ok, JSON.stringify(started));
+		const { id } = started.session;
+		const there = [worktree, "plan", cli === "claude" ? "PLAN-PROMPT" : last(id).input.prompt];
+		assert.deepEqual(at(id), there);
+		assert.ok(last(id).sent[0]!.endsWith(`\n\n${block}\n${HANDOFF_END}\n\n\n${PLANNER_FIRST_MESSAGES.featurePiece}`));
+		assert.deepEqual(sessions.folder(1, id), { project: PROJECT, cli, feature: group });
+		assert.equal(sessions.byToken(last(id).token)!.cwd, worktree);
+		const saved = () => store.snapshot(PROJECT).threads.find((x) => x.id === id)!;
+		assert.deepEqual([saved().mode, saved().startedBy, saved().build], ["plan", home.session.id, undefined]);
+		for (const open of [() => sessions.resume(1, PROJECT, saved()), () => sessions.openPlanner(1, PROJECT, saved()), () => sessions.openPlanner(1, PROJECT, saved(), "answered")]) {
+			await sessions.close(1, id);
+			const again = await open();
+			assert.ok(again.ok, JSON.stringify(again));
+			assert.deepEqual([at(id), last(id).input.form, asked.at(-1)], [there, "resume", `${PROJECT} ${id}`]);
+		}
+		const other = cli === "claude" ? "codex" as const : "claude" as const;
+		const switched = await sessions.switchSession(1, id, { cli: other });
+		assert.ok(switched.ok, JSON.stringify(switched));
+		assert.deepEqual([last(id).cli, last(id).input.cwd], [other, worktree]);
+	}
+
+	// A planner of anything else, and a conversation, run in the project, as before.
+	assert.equal(last(home.session.id).input.cwd, PROJECT);
+	const plain = await sessions.startPiece(home.session.id, { choice: {}, block }, (thread) => store.upsertThread(PROJECT, thread));
+	assert.ok(plain.ok);
+	assert.deepEqual([last(plain.session.id).input.cwd, sessions.folder(1, plain.session.id)], [PROJECT, { project: PROJECT, cli: "claude" }]);
+	const saved = savedThread({ claudeSessionId: randomUUID() });
+	assert.ok((await sessions.openPlanner(1, PROJECT, saved)).ok);
+	assert.equal(last(saved.id).input.cwd, PROJECT);
+});
+
+test("invariant 5: a feature's folder that isn't Lokkit's own is refused before any launch, at a start, a resume and a revision", async (t) => {
+	const own: { feature?: SessionFeature; error?: string } = {};
+	const { dir, sessions, launches, store } = setup(t, {}, { saves: true, feature: async () => {
+		if (own.error) throw new Error(own.error);
+		return own.feature;
+	} });
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	sessions.send(1, home.session.id, "build it");
+	const count = launches.length;
+	const refused = async (feature: SessionFeature, error: RegExp) => {
+		own.feature = feature;
+		for (const cli of ["claude", "codex"] as const) {
+			const saved = savedThread({ cli, claudeSessionId: randomUUID(), codexThreadId: randomUUID() });
+			const opens: (() => ReturnType<Sessions["resume"]>)[] = [() => sessions.startPiece(home.session.id, { choice: { cli }, block: "x", feature }, () => assert.fail("saved")), () => sessions.resume(1, PROJECT, saved), () => sessions.openPlanner(1, PROJECT, saved)];
+			for (const open of opens) {
+				const result = await open();
+				assert.ok(!result.ok && error.test(result.error), JSON.stringify(result));
+			}
+		}
+		assert.deepEqual([launches.length, sessions.size, store.snapshot(PROJECT).threads.length], [count, 1, 1], "nothing started");
+	};
+	const good = featured(dir);
+	const outside = join(dir, "elsewhere");
+	mkdirSync(outside);
+	await refused({ ...good, worktree: outside }, /isn't one of Lokkit's own/);
+	await refused({ ...good, worktree: PROJECT }, /isn't one of Lokkit's own/);
+	await refused({ ...good, worktree: featured(dir).worktree }, /can't run this planner in .*: that isn't the worktree Lokkit made for its feature/);
+	const foreign = join(dir, "worktrees", "0".repeat(32), good.id);
+	mkdirSync(foreign, { recursive: true });
+	await refused({ ...good, worktree: foreign }, /isn't the worktree Lokkit made for its feature/);
+	const linked = featured(dir);
+	rmSync(linked.worktree, { recursive: true });
+	await refused(linked, /doesn't exist or can't be read/);
+	await run("/bin/ln", ["-s", outside, linked.worktree]);
+	await refused(linked, /isn't one of Lokkit's own/);
+	// Lokkit couldn't make it again: the reason, and nothing held.
+	own.error = "git: it can't be made again as it was";
+	assert.deepEqual(await sessions.resume(1, PROJECT, savedThread({ claudeSessionId: randomUUID() })), { ok: false, error: own.error });
+	assert.equal(launches.length, count);
+});
+
+test("before a feature's folder goes its planners end, in every window; opened afterwards each starts from its record in the project", async (t) => {
+	const own: { feature?: SessionFeature } = {};
+	const { dir, sessions, last, store } = setup(t, {}, { saves: true, feature: async (_project, planner) => (planner === other.id ? undefined : own.feature) });
+	const other = savedThread({ claudeSessionId: randomUUID() });
+	own.feature = featured(dir);
+	const planners = [savedThread({ claudeSessionId: randomUUID() }), savedThread({ cli: "codex", codexThreadId: randomUUID() })];
+	for (const [i, planner] of planners.entries()) {
+		store.upsertThread(PROJECT, planner);
+		assert.ok((await sessions.resume(i + 1, PROJECT, planner)).ok);
+		sessions.send(i + 1, planner.id, "What does it need?");
+	}
+	assert.ok((await sessions.resume(1, PROJECT, other)).ok);
+	const pids = planners.map((p) => last(p.id).pid);
+	await sessions.endPlanners("g-000000000000");
+	assert.deepEqual(planners.map((p) => sessions.live(p.id)), [true, true]);
+	await sessions.endPlanners(own.feature.id);
+	assert.deepEqual([...planners.map((p) => sessions.live(p.id)), sessions.live(other.id), ...pids.map(alive)], [false, false, true, false, false]);
+	own.feature = undefined;
+	for (const { id } of planners) {
+		// What the agent kept belongs to the folder that is gone, and ending it didn't save that again.
+		const saved = store.snapshot(PROJECT).threads.find((x) => x.id === id)!;
+		assert.deepEqual([saved.claudeSessionId, saved.codexThreadId], [undefined, undefined]);
+		const again = await sessions.resume(1, PROJECT, saved);
+		assert.ok(again.ok, JSON.stringify(again));
+		assert.deepEqual([last(id).input.cwd, last(id).input.form], [PROJECT, "start"]);
+		sessions.send(1, id, "And now?");
+		assert.match(last(id).sent[0]!, /What does it need\?[^]*And now\?$/);
+	}
+});
+
+test("a closing planner ends the orphans of its feature's folder only when no other planner runs there", () => {
+	const feature = { id: "g-000000000001", worktree: "/w/g-000000000001" };
+	const planner = { build: undefined, feature };
+	assert.equal(sweeps(planner, [{ feature: undefined }, { feature: { ...feature, id: "g-000000000002" } }]), feature.worktree);
+	assert.equal(sweeps(planner, [{ feature }]), undefined);
+	assert.equal(sweeps({ build: undefined, feature: undefined }, [{ feature: undefined }]), undefined, "never the project");
+	assert.equal(sweeps({ build: { id: "b-000000000001", worktree: "/w/b", others: [] }, feature: undefined }, [{ feature: undefined }]), "/w/b");
 });
 
 test("M9a T6: start_plan's path is once per user message, counted with the window's click; only a live Home of its own hands off", async (t) => {

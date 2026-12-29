@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { groupViews, nextPieces, pieceBlock, pieceKey } from "./groups.ts";
 import type { OrderPhase, OrderView, PieceView } from "./policy.ts";
-import { Store, type GroupInput, type ThreadRecord } from "./store.ts";
+import { Store, type Feature, type GroupInput, type ThreadRecord } from "./store.ts";
 
 const H = "33333333-3333-4333-8333-333333333333";
 const G = "55555555-5555-4555-8555-555555555555";
@@ -128,6 +128,11 @@ test("a start cut off before, between and after its steps: only a planner that g
 test("a piece's block names it and the others, left-out ones too, as one line each", () => {
 	const pieces = [{ title: "One", line: "The first" }, { title: "Two", line: "The second" }, { title: "Three", line: "The third", dropped: true as const }];
 	assert.equal(pieceBlock({ pieces }, 2), "The user ordered these together. You plan piece 2 of 3: Two. The second\nThe other pieces, each with its own planner:\n1. One: The first\n3. Three: The third (left out since)");
+	// Of a large feature, with what each waits for (ADR-0050).
+	const feature = { title: "trip planner" } as Feature;
+	const split = pieces.map((piece, i) => (i ? { ...piece, after: i === 1 ? [1] : [1, 2] } : piece));
+	assert.equal(pieceBlock({ pieces: split, feature }, 1), "The user approved this split. You plan piece 1 of 3: One. The first\nThe other pieces, each with its own planner:\n2. Two (after 1): The second\n3. Three (after 1, 2): The third (left out since)");
+	assert.equal(pieceBlock({ pieces: split, feature }, 2).split("\n")[0], "The user approved this split. You plan piece 2 of 3: Two. The second");
 });
 
 /** What a window gets of the newest group, with the phase each piece's order would have. */
