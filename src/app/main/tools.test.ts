@@ -39,10 +39,10 @@ const error = (result: ToolResult) => {
 	return result.content[0]!.text;
 };
 
-test("invariant 1: agents get exactly these twenty-eight tools, each with a handler, and none that discards, switches or commits; only approve_build and merge_build approve or merge, on the user's order", () => {
-	assert.deepEqual([...TOOL_NAMES].sort(), ["add_notes", "approve_build", "changes_done", "check_plan", "claim_checkout", "clear_plan", "connections", "diff_plans", "docs_check", "get_build", "get_notes", "get_plan", "get_work", "list_plans",
+test("invariant 1: agents get exactly these twenty-nine tools, each with a handler, and none that discards, switches or commits; only approve_build and merge_build approve or merge, on the user's order", () => {
+	assert.deepEqual([...TOOL_NAMES].sort(), ["add_notes", "approve_build", "ask_about_piece", "changes_done", "check_plan", "claim_checkout", "clear_plan", "connections", "diff_plans", "docs_check", "get_build", "get_notes", "get_plan", "get_work", "list_plans",
 		"merge_build", "needs_user", "order_several", "propose", "propose_plan_change", "read_conversation", "request_build", "restore_plan", "save_plan", "send_back", "start_plan", "stop_order", "take_order", "task_done"]);
-	assert.equal(TOOL_NAMES.length, 28);
+	assert.equal(TOOL_NAMES.length, 29);
 	assert.deepEqual(Object.keys(handlers).sort(), [...TOOL_NAMES].sort());
 	for (const tool of TOOLS) {
 		// M9a: start_plan is the one tool that starts anything, and only a Plan from its own Home (tested below).
@@ -55,10 +55,10 @@ test("invariant 1: agents get exactly these twenty-eight tools, each with a hand
 	}
 	const props = (name: string) => Object.keys(TOOLS.find((tool) => tool.name === name)!.inputSchema.properties).sort();
 	assert.deepEqual([props("request_build"), props("get_build"), props("task_done"), props("changes_done"), props("needs_user"), props("propose_plan_change"), props("propose"), props("start_plan"), props("get_work"), props("read_conversation"),
-		props("take_order"), props("approve_build"), props("merge_build"), props("send_back"), props("stop_order"), props("connections"), props("order_several")],
+		props("take_order"), props("approve_build"), props("merge_build"), props("send_back"), props("stop_order"), props("connections"), props("order_several"), props("ask_about_piece")],
 		[["cli", "effort", "model", "plan"], [], ["summary", "task"], ["summary"], ["reason"], ["proposal", "reason"], ["ui"], ["cli", "effort", "model"], ["plan"], ["offset", "row", "thread"],
-			["plan", "planner", "what"], ["plan"], ["checked", "note", "plan", "tests"], ["note", "plan"], ["group", "piece", "plan", "planner", "reason", "why"], ["changes"], ["pieces", "what"]]);
-	for (const name of ["take_order", "approve_build", "merge_build", "send_back", "stop_order", "connections", "order_several"]) assert.match(TOOLS.find((tool) => tool.name === name)!.description, /^Conversations only\./, name);
+			["plan", "planner", "what"], ["plan"], ["checked", "note", "plan", "tests"], ["note", "plan"], ["group", "piece", "plan", "planner", "reason", "why"], ["changes"], ["pieces", "what"], ["options", "plan", "question", "reason"]]);
+	for (const name of ["take_order", "approve_build", "merge_build", "send_back", "stop_order", "connections", "order_several", "ask_about_piece"]) assert.match(TOOLS.find((tool) => tool.name === name)!.description, /^Conversations only\./, name);
 });
 
 test("invariant 1: no tool call can make a plan active or completed, or change another thread's plan", async (t) => {
@@ -1151,13 +1151,14 @@ function orderSink(store: Store, project: string, answer: { ok: true; text: stri
 		sendBack: async (...args) => (calls.push(["sendBack", ...args]), answer),
 		end: (...args) => (calls.push(["end", ...args]), answer),
 		several: async (...args) => (calls.push(["several", ...args]), answer),
+		ask: (...args) => (calls.push(["ask", ...args]), answer),
 		list: (id) => (store.snapshot(project).orders ?? []).filter((o) => o.conversation === id),
 	};
 	return { sink, calls };
 }
-const ORDER_TOOLS = { take_order: { what: "build", plan: "p-0123456789ab" }, order_several: { what: "plan", pieces: [{ title: "a", line: "b" }, { title: "c", line: "d" }] }, approve_build: { plan: "p-0123456789ab" }, merge_build: { plan: "p-0123456789ab", checked: "a".repeat(40), tests: "passed", note: "" }, send_back: { plan: "p-0123456789ab", note: "Main's limit is gone" }, stop_order: { plan: "p-0123456789ab", why: "user", reason: "The user took it back" } };
+const ORDER_TOOLS = { take_order: { what: "build", plan: "p-0123456789ab" }, order_several: { what: "plan", pieces: [{ title: "a", line: "b" }, { title: "c", line: "d" }] }, approve_build: { plan: "p-0123456789ab" }, ask_about_piece: { plan: "p-0123456789ab", reason: "x", question: "y" }, merge_build: { plan: "p-0123456789ab", checked: "a".repeat(40), tests: "passed", note: "" }, send_back: { plan: "p-0123456789ab", note: "Main's limit is gone" }, stop_order: { plan: "p-0123456789ab", why: "user", reason: "The user took it back" } };
 
-test("Orders T9: the six order tools are refused in Plan and Build as error results, and reach nothing there", async (t) => {
+test("Orders T9: the order tools are refused in Plan and Build as error results, and reach nothing there", async (t) => {
 	const { store, project } = setup(t);
 	const { sink, calls } = orderSink(store, project);
 	const before = JSON.stringify(store.snapshot(project));
@@ -1179,6 +1180,7 @@ test("Orders T9: every argument is checked before the sink, which gets the calli
 	const call = (name: string, args: unknown) => callTool(store, { id: A, project, mode: "home", cwd: project }, name, args, undefined, undefined, undefined, undefined, undefined, undefined, sink);
 	const P = "p-0123456789ab";
 	const NEW = { title: "Quiet hours", line: "No sounds at night" };
+	const ASK = { plan: P, reason: "Two plans contradict each other", question: "Which clock?" };
 	const refusals: [string, unknown, string | RegExp][] = [
 		["take_order", { plan: P }, "Missing argument: what."],
 		["take_order", { what: "ship", plan: P }, 'what must be "build", "merge" or "build_and_merge".'],
@@ -1202,6 +1204,19 @@ test("Orders T9: every argument is checked before the sink, which gets the calli
 		["send_back", { plan: P, note: "x".repeat(2001) }, "note must be text of 1 to 2000 characters."],
 		["send_back", { plan: P, note: 7 }, "note must be text of 1 to 2000 characters."],
 		["send_back", { plan: P, note: "x", files: ["a"] }, /^Unknown argument: files\./],
+		["ask_about_piece", { plan: P, reason: "x" }, "Missing argument: question."],
+		["ask_about_piece", { ...ASK, plan: "../x" }, "plan must be a plan id, such as p-0123456789ab."],
+		["ask_about_piece", { ...ASK, reason: "x".repeat(201) }, "reason must be one line of 1 to 200 characters."],
+		["ask_about_piece", { ...ASK, reason: 7 }, "reason must be one line of 1 to 200 characters."],
+		["ask_about_piece", { ...ASK, question: "x".repeat(501) }, "question must be one line of 1 to 500 characters."],
+		["ask_about_piece", { ...ASK, question: "a\nb" }, "question must be one line of 1 to 500 characters."],
+		["ask_about_piece", { ...ASK, group: "g-0123456789ab" }, /^Unknown argument: group\./],
+		...["UTC", null, {}, [], [{ label: "UTC" }], Array(5).fill({ label: "UTC" })].map((options): [string, unknown, string] => ["ask_about_piece", { ...ASK, options }, "options must be a list of 2 to 4."]),
+		["ask_about_piece", { ...ASK, options: [{ label: "UTC" }, "x"] }, "Arguments must be an object."],
+		["ask_about_piece", { ...ASK, options: [{ label: "UTC" }, { note: "x" }] }, "Missing argument: label."],
+		["ask_about_piece", { ...ASK, options: [{ label: "UTC" }, { label: "x".repeat(81) }] }, "label must be one line of 1 to 80 characters."],
+		["ask_about_piece", { ...ASK, options: [{ label: "UTC" }, { label: "x", note: "x".repeat(201) }] }, "note must be one line of 1 to 200 characters."],
+		["ask_about_piece", { ...ASK, options: [{ label: "UTC" }, { label: "x", value: "y" }] }, /^Unknown argument: value\./],
 		["stop_order", { plan: P, why: "user" }, "Missing argument: reason."],
 		["stop_order", { plan: P, why: "bored", reason: "x" }, 'why must be "user" or "problem".'],
 		["stop_order", { plan: P, why: "user", reason: " " }, "reason must be one line of 1 to 200 characters."],
@@ -1241,6 +1256,8 @@ test("Orders T9: every argument is checked before the sink, which gets the calli
 	await call("order_several", { what: "plan_build_and_merge", pieces: [NEW, { ...NEW, plan: P }, { ...NEW, planner: B.toUpperCase() }] });
 	await call("stop_order", { group: "g-0123456789ab", why: "user", reason: "Never mind" });
 	await call("stop_order", { group: "g-0123456789ab", piece: 2, why: "user", reason: "Never mind" });
+	await call("ask_about_piece", ASK);
+	await call("ask_about_piece", { ...ASK, options: [{ label: "UTC", note: "The same everywhere" }, { label: "Local" }] });
 	assert.deepEqual(calls, [
 		["take", A, { what: "build_and_merge", planner: B }],
 		["approvePlan", A, P],
@@ -1250,6 +1267,8 @@ test("Orders T9: every argument is checked before the sink, which gets the calli
 		["several", A, { what: "plan_build_and_merge", pieces: [NEW, { ...NEW, plan: P }, { ...NEW, planner: B }] }],
 		["end", A, { group: "g-0123456789ab", why: "user", reason: "Never mind" }],
 		["end", A, { group: "g-0123456789ab", piece: 2, why: "user", reason: "Never mind" }],
+		["ask", A, ASK],
+		["ask", A, { ...ASK, options: [{ label: "UTC", note: "The same everywhere" }, { label: "Local" }] }],
 	]);
 	// The sink's refusal comes back as the error result.
 	const refusing = orderSink(store, project, { ok: false, error: "There's no open order from the user for that." });
@@ -1312,11 +1331,36 @@ test("get_work lists the conversation's open orders for several pieces, each pie
 	assert.deepEqual([one.state, one.build, one.reason, one.question, one.answer], ["waits for the user", build.thread, "The tests failed", "Which clock?", undefined]);
 	assert.deepEqual([two.state, two.planner, three.state], ["planning", E, "left out"]);
 	store.answerPiece(project, id, 1, "UTC");
-	assert.deepEqual([(await pieces())[0].state, (await pieces())[0].answer], ["Paused", "UTC"]);
+	assert.deepEqual([(await pieces())[0].state, (await pieces())[0].answer], ["Paused", { from: "the user", text: "UTC" }]);
+	// The one plan asked about says the same, marked as the user's words.
+	const detail = json(await callTool(store, session(A, "home"), "get_work", { plan: saved.id }, undefined, undefined, undefined, workSink([]), undefined, undefined, sink));
+	assert.deepEqual(detail.piece, { group: id, piece: 1, title: "One", line, reason: "The tests failed", question: "Which clock?", answer: { from: "the user", text: "UTC" } });
 	store.finishMerge(project, build.id, "e".repeat(40));
 	assert.equal((await pieces())[0].state, "merged");
 	store.cancelGroup(project, id);
 	assert.equal("groups" in await work(A), false);
+});
+
+test("get_plan gives a piece's planner what to change after the user's answer, as data, until it saves a new version; nobody else and no other plan", async (t) => {
+	const { store, project, session } = setup(t);
+	conversations(store, project);
+	planner(store, project, B);
+	planner(store, project, C);
+	const saved = store.savePlan(project, B, TWO_TASKS).plan;
+	const other = store.savePlan(project, C, plan("other")).plan;
+	const line = "What it does";
+	const { id } = store.takeGroup(project, { conversation: A, said: "x", build: true, merge: true, baseBranch: "main", pieces: [{ title: "One", line, plan: saved.id }, { title: "Two", line, plan: other.id }] });
+	const read = async (thread: string, args: unknown = {}) => (await callTool(store, session(thread, "plan"), "get_plan", args)).content.map((c) => c.text);
+	const plain = await read(B);
+	store.holdPiece(project, id, 1, { reason: "x", question: "Which clock?" });
+	store.answerPiece(project, id, 1, "UTC");
+	store.setPieceNote(project, id, 1, "Use UTC everywhere");
+	const noted = await read(B);
+	assert.deepEqual(noted, [...plain, "What to change, written by the conversation that ordered this plan, from the user's answer to its question:\n\nUse UTC everywhere", "Change only that: call save_plan with edits, basedOn this plan's id."]);
+	assert.deepEqual(await read(B, { id: saved.id }), noted);
+	for (const [thread, args] of [[C, {}], [C, { id: saved.id }], [B, { id: other.id }]] as const) assert.ok(!(await read(thread, args)).join().includes("UTC"), thread);
+	assert.equal((await callTool(store, session(B, "plan"), "save_plan", { edits: [{ old: "## Section 5", new: "Use UTC.\n## Section 5" }], basedOn: saved.id })).isError, undefined);
+	assert.ok(!(await read(B)).join().includes("What to change"));
 });
 
 // --- connections (ADR-0046) -------------------------------------------------------------------------
@@ -1467,7 +1511,7 @@ test("told: in the turn that tells the user what changed, no tool claims, takes 
 	conversations(store, project);
 	const reached: string[] = [];
 	const answer = async () => (reached.push("order"), { ok: true as const, text: "x" });
-	const orders: OrderSink = { take: () => assert.fail("take"), several: () => assert.fail("several"), approvePlan: answer, mergeChecked: answer, sendBack: answer, end: () => (reached.push("order"), { ok: true, text: "x" }), list: () => [] };
+	const orders: OrderSink = { take: () => assert.fail("take"), several: () => assert.fail("several"), ask: () => assert.fail("ask"), approvePlan: answer, mergeChecked: answer, sendBack: answer, end: () => (reached.push("order"), { ok: true, text: "x" }), list: () => [] };
 	const proposals: ProposalSink = { context: () => assert.fail("context"), post: () => assert.fail("post"), offer: () => assert.fail("offer") };
 	const connections: ConnectionSink = { read: async () => (reached.push("read"), { ok: true, text: "x" }), propose: () => assert.fail("propose") };
 	const call = (name: string, args: unknown, changed: ToolSession["changed"] = []) => callTool(store, { ...session(A, "home"), changed }, name, args, undefined, proposals,
@@ -1477,6 +1521,7 @@ test("told: in the turn that tells the user what changed, no tool claims, takes 
 	for (const [name, args] of [
 		["claim_checkout", {}], ["take_order", { what: "build", plan: planId }], ["order_several", { what: "plan", pieces: [{ title: "a", line: "b" }, { title: "c", line: "d" }] }], ["start_plan", {}], ["propose", {}],
 		["propose", { ui: 'root = ProposalCard("Done", [CommitOffer(["a.txt"], "Fix a")])' }],
+		["ask_about_piece", { plan: planId, reason: "x", question: "y" }],
 		["connections", { changes: [{ action: "turn_on", name: "github", where: "this_project" }] }], ["connections", { changes: null }],
 	] as const) assert.equal(error(await call(name, args)), WORK_TURN, name);
 	assert.deepEqual(reached, []);

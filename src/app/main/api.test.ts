@@ -1558,6 +1558,24 @@ test("Orders T11: order:cancel refuses a bad payload, a missing project and anot
 	assert.deepEqual(await call("order:cancel", 1, { id: group.id }, path), { ok: true });
 	assert.deepEqual([store.snapshot(path).groups![0]!.state, store.snapshot(path).orders!.at(-1)!.state], ["canceled", "canceled"]);
 	assert.equal(store.snapshot(other.path).groups![0]!.state, "open");
+	// The user's answer and Try again: the window's own project only, and only a piece that waits.
+	const mine = store.takeGroup(path, { conversation, said: "build both", build: true, merge: true, baseBranch: "main", pieces: [{ title: "Old", line: "x", plan: plan.id }, { title: "New", line: "y" }] });
+	for (const [where, g] of [[path, mine], [other.path, elsewhere]] as const) for (const n of [1, 2]) store.holdPiece(where, g.id, n, { reason: "x", ...(n === 1 ? { question: "Which clock?" } : {}) });
+	const kept = [path, other.path].map((where) => JSON.stringify(store.snapshot(where)));
+	const answered = { id: mine.id, piece: 1, answer: "UTC" };
+	for (const [method, payload, where, error] of [
+		["group:answer", { ...answered, piece: "1" }, path, REFUSED], ["group:answer", { ...answered, answer: "x".repeat(2001) }, path, REFUSED], ["group:answer", { ...answered, project: other.path }, path, REFUSED], ["group:retry", { id: mine.id, piece: 9 }, path, REFUSED], ["group:retry", mine.id, path, REFUSED],
+		["group:answer", answered, null, "Open a project first."], ["group:retry", { id: mine.id }, null, "Open a project first."],
+		["group:answer", { ...answered, id: elsewhere.id }, path, "That order is no longer kept."], ["group:retry", { id: elsewhere.id, piece: 2 }, path, "That order is no longer open."],
+		["group:answer", { ...answered, piece: 3 }, path, "That order has no piece 3."], ["group:retry", { id: mine.id, piece: 1 }, path, "That piece waits for your answer."], ["group:retry", { id: group.id }, path, "That order is no longer open."],
+	] as const) assert.deepEqual(await call(method, 1, payload, where), { ok: false, error }, `${method} ${JSON.stringify(payload).slice(0, 80)}`);
+	assert.deepEqual([path, other.path].map((where) => JSON.stringify(store.snapshot(where))), kept, "a refusal writes nothing");
+	assert.deepEqual(await call("group:answer", 1, answered, path), { ok: true });
+	assert.deepEqual(await call("group:answer", 1, answered, path), { ok: false, error: "That piece isn't waiting for an answer." }, "a second answer");
+	assert.deepEqual(await call("group:retry", 1, { id: mine.id, piece: 2 }, path), { ok: true });
+	assert.deepEqual(await call("group:retry", 1, { id: mine.id, piece: 2 }, path), { ok: false, error: "That piece doesn't wait for you any more." });
+	assert.deepEqual(await call("group:retry", 1, { id: mine.id }, path), { ok: true });
+	assert.deepEqual(store.snapshot(path).groups!.at(-1)!.pieces.map((p) => p.hold?.answer), ["UTC", undefined]);
 });
 
 test("Orders T11: D8 and the stopped line: no \"ready\" for a Build ordered merged, and a stopped order is sent until the user acts", (t) => {

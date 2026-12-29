@@ -19,10 +19,10 @@ import { diffPlans } from "./plans.ts";
 import {
 	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseConnectionCard, parseEmailAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
-	KEY_NOT_SAVED, KEY_UNREADABLE, showsEmail, parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseSignIn, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
+	KEY_NOT_SAVED, KEY_UNREADABLE, showsEmail, parseCancelWait, parseOfferCommit, parseOfferDecline, parseGroupAnswer, parseGroupRetry, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseSignIn, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type AppSettingsResult, type AppSettingsView, type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type FileSearchResult, type GitCheckResult, type ConnectionCardResult, type ConnectionResult, type ConnectorsResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
-	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SignInResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
+	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type GroupResult, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SignInResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import { readLoginPath, Sessions, type ReadConnectors, type ReadUsage, type StartDriver, type TokenSession } from "./sessions.ts";
@@ -392,7 +392,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const leaving = signIns;
 			// Builds: starting, merging and discarding go through `actions`, each behind the user's
 			// confirmation in a native dialog in the Electron process (invariants 1 and 10).
-			orders = new Orders({ store, sessions, advance: (project, order, step, signal) => actions.advance(project, order, step, signal), startPiece: (project, group, piece) => actions.startPiece(project, group, piece), full: (project) => builds.full(project), folder: (project, branch) => builds.folder(project, branch), notify: (project, title, kind) => notify(project, kind, notificationBody(basename(project), title, kind)), push: pushState });
+			orders = new Orders({ store, sessions, advance: (project, order, step, signal) => actions.advance(project, order, step, signal), startPiece: (project, group, piece) => actions.startPiece(project, group, piece), revise: (project, group, piece) => actions.revisePiece(project, group, piece), full: (project) => builds.full(project), folder: (project, branch) => builds.folder(project, branch), notify: (project, title, kind) => notify(project, kind, notificationBody(basename(project), title, kind)), push: pushState });
 			// ADR-0042: the ordered approve and merge mark what's in flight and stop orders through orders.ts.
 			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secrets.encrypt, signOut: (name) => leaving.leave(name), signInNeeded: (name, cli) => leaving.needed(name, cli) });
 			offers = new Offers({ store, git, sessions });
@@ -440,6 +440,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 						return owner === undefined ? { ok: false, error: NOT_RUNNING } : actions.mergeOrdered(owner, session.project, id, plan, checked);
 					},
 					sendBack: (id, plan, note) => actions.sendBack(session.project, id, plan, note),
+					ask: (id, input) => ordering.ask(session.project, id, input),
 					end: (id, input) => ordering.endSeveral(session.project, id, input) ?? ordering.end(session.project, id, input),
 					list: (id) => ordering.list(session.project, id),
 				}, {
@@ -956,6 +957,21 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		const result = orders.cancel(project, id);
 		pushState(project);
 		return result;
+	}));
+
+	// ADR-0049: the user's answer about one piece, and Try again, for an order of the window's own project. No tool reaches them.
+	window("group:answer", ({ orders }, { project, payload }) => guard((error): GroupResult => ({ ok: false, error }), (): GroupResult => {
+		const request = parseGroupAnswer(payload);
+		if (request === null) return { ok: false, error: REFUSED };
+		if (project === undefined) return { ok: false, error: "Open a project first." };
+		return orders.answer(project, request.id, request.piece, request.answer);
+	}));
+
+	window("group:retry", ({ orders }, { project, payload }) => guard((error): GroupResult => ({ ok: false, error }), (): GroupResult => {
+		const request = parseGroupRetry(payload);
+		if (request === null) return { ok: false, error: REFUSED };
+		if (project === undefined) return { ok: false, error: "Open a project first." };
+		return orders.retry(project, request.id, request.piece);
 	}));
 
 	window("checkout:cancel-wait", ({ sessions, orders }, { project, payload }) => guard(() => false, () => {

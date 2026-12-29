@@ -29,7 +29,7 @@ import {
 	type RevisionResult, type SessionResult, type SetupCommandResult, type TestCommandResult,
 } from "./policy.ts";
 import type { BuildTarget, Sessions } from "./sessions.ts";
-import { commandError, lastRecorded, MAX_SENT_BACK, StoreError, titlesOf, type BuildRecord, type Connections, type OrderRecord, type Store } from "./store.ts";
+import { commandError, lastRecorded, MAX_SENT_BACK, openPieces, pieceOf, StoreError, titlesOf, type BuildRecord, type Connections, type OrderRecord, type ProjectState, type Store } from "./store.ts";
 
 export interface ActionsOptions {
 	store: Store;
@@ -37,7 +37,7 @@ export interface ActionsOptions {
 		| "folder" | "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
 	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "ownerOf" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests" | "orderMessage" | "startPiece">;
 	/** ADR-0042: what's in flight, and stopping an order with its notice. */
-	orders: Pick<Orders, "several" | "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "again" | "updating" | "fixing" | "later" | "look">;
+	orders: Pick<Orders, "several" | "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "again" | "updating" | "fixing" | "later" | "look" | "flying">;
 	/** Docs setup's reads, and its one commit. */
 	git: Pick<Git, "repoState" | "untracked" | "commitPaths">;
 	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
@@ -56,6 +56,7 @@ const DOCS_CHANGED = "The project's files changed while the confirmation was ope
 const REVISION_CHANGED = "The revision or the Build changed while the confirmation was open, so nothing was switched. Read the revision again.";
 /** A piece that is held, or whose Build waits for the user: nothing goes on with it until they acted. */
 const PIECE_WAITS = "That piece waits for the user, so nothing was done. The others go on. End your turn.";
+const PLANNER_AT_WORK = "Its planner is changing that plan, as you asked. Lokkit asks you about it once it's saved again. End your turn.";
 const NO_ORDER = "There's no open order from the user for that. Ask the user, and take their order with take_order first.";
 const IN_FLIGHT = "Lokkit is already acting on that order.";
 const TESTING = "Lokkit is running the tests in this Build. Wait until they finish, or cancel the order, then resume it.";
@@ -413,6 +414,23 @@ export class BuildActions {
 	}
 
 	/**
+	 * Gives a piece's planner what the conversation sent back after the user's answer (orders.ts sees to it once): its session
+	 * opens or goes on with one fixed message, and get_plan gives it the note. Answers why it couldn't.
+	 */
+	async revisePiece(project: string, groupId: string, number: number): Promise<string | undefined> {
+		const { store, sessions } = this.#o;
+		const state = store.snapshot(project);
+		const at = openPieces(state).find((p) => p.group.id === groupId && p.number === number);
+		const owner = at && sessions.ownerOf(at.group.conversation);
+		if (owner === undefined) return "The conversation isn't running.";
+		const planner = state.plans.find((p) => p.id === at!.order?.plan)?.thread ?? at!.order?.planner;
+		const thread = state.threads.find((t) => t.id === planner);
+		if (!thread) return "Lokkit has no saved thread for the planner that wrote this plan.";
+		const opened = await sessions.openPlanner(owner, project, thread, "answered");
+		return opened.ok ? undefined : opened.error;
+	}
+
+	/**
 	 * approve_build: starts the plan's Build on the user's order, with no dialog. Answers once the preflight
 	 * passes; the Build starts behind the answer, with the conversation's own window as its owner. A preflight
 	 * or start refusal stops the order with Lokkit's own reason.
@@ -427,6 +445,7 @@ export class BuildActions {
 				&& (o.plan === plan.id || (o.plan === undefined && o.planner === plan.thread && plan.status === "draft")));
 			if (!plan || !order) return { ok: false, error: NO_ORDER };
 			if (!goesOn(state, order)) return { ok: false, error: PIECE_WAITS };
+			if (pieceOf(state, order)?.piece.note !== undefined) return { ok: false, error: PLANNER_AT_WORK };
 			const group = state.groups?.find((g) => g.id === order.group);
 			if (!orders.fly(order.id)) return { ok: false, error: IN_FLIGHT };
 			let handed = false;
@@ -530,15 +549,18 @@ export class BuildActions {
 	/**
 	 * send_back: the Build resolved a conflict wrongly, so the conversation returns it with what to correct (ADR-0048), under
 	 * the user's order to merge it given ahead. The order stays open and keeps its place in the line, which starts the
-	 * Build's agent. At most twice for one order: the third time nothing is sent, and the order stops.
+	 * Build's agent. At most twice for one order: the third time nothing is sent, and the order stops. For a piece of an
+	 * order for several (ADR-0049), also once after the user answered a question about it; before it has a Build, that
+	 * goes to its planner.
 	 */
 	sendBack(project: string, sessionId: string, planId: string, note: string): Promise<OrderedResult> {
 		return answer<OrderedResult>(async () => {
 			const { store, builds, orders } = this.#o;
 			const state = store.snapshot(project);
 			const build = state.builds.find((b) => b.plan === planId && b.status === "active");
-			const order = build && (state.orders ?? []).find((o) => o.conversation === sessionId && o.state === "open" && o.merge && o.buildId === build.id);
-			if (!build || !order) return { ok: false, error: NO_ORDER };
+			if (!build) return this.#toPlanner(project, state, sessionId, planId, note);
+			const order = (state.orders ?? []).find((o) => o.conversation === sessionId && o.state === "open" && o.merge && o.buildId === build.id);
+			if (!order) return { ok: false, error: NO_ORDER };
 			if (!goesOn(state, order)) return { ok: false, error: PIECE_WAITS };
 			if (order.head !== undefined) return { ok: false, error: `The user's order is to merge the Build as it is at ${order.head}, so nothing goes back to it. If something is wrong, call stop_order and tell the user.` };
 			if (!store.tracker(project, build.id).ready) return { ok: false, error: "The Build isn't finished yet, so there's nothing to send back. End your turn: Lokkit asks you when it's time to check it." };
@@ -546,7 +568,8 @@ export class BuildActions {
 			if (turn !== undefined) return { ok: false, error: turn };
 			if (!orders.fly(order.id)) return { ok: false, error: IN_FLIGHT };
 			try {
-				if (!build.followUps.some(({ update }) => update?.files.length)) return { ok: false, error: "This Build had no conflict to resolve, so nothing was sent back. If something is wrong, call stop_order and tell the user what you found." };
+				const answered = pieceOf(state, order)?.piece.hold?.answer !== undefined;
+				if (!answered && !build.followUps.some(({ update }) => update?.files.length)) return { ok: false, error: order.group !== undefined ? "This Build had no conflict to resolve, and there's no answer from the user about it, so nothing was sent back. If something is wrong, call ask_about_piece." : "This Build had no conflict to resolve, so nothing was sent back. If something is wrong, call stop_order and tell the user what you found." };
 				if (!await builds.upToDate(project, build.id)) {
 					orders.back(project, order);
 					return { ok: false, error: `${build.baseBranch} moved since you checked this Build, so nothing was sent back. Lokkit brings it up to date again, then asks you to check it again. End your turn.` };
@@ -559,6 +582,21 @@ export class BuildActions {
 				orders.landed(order.id);
 			}
 		});
+	}
+
+	/** send_back before a Build: what the user's answer changes in the plan goes to its planner. The plan is due again once that saved it. */
+	#toPlanner(project: string, state: ProjectState, sessionId: string, planId: string, note: string): OrderedResult {
+		const { store, orders } = this.#o;
+		const plan = state.plans.find((p) => p.id === planId && p.status === "draft");
+		const at = plan && openPieces(state).find(({ group, order }) => group.conversation === sessionId && order?.state === "open" && order.build && order.buildId === undefined
+			&& (order.plan === plan.id || (order.plan === undefined && order.planner === plan.thread)));
+		if (!at?.order) return { ok: false, error: NO_ORDER };
+		if (!goesOn(state, at.order)) return { ok: false, error: PIECE_WAITS };
+		if (at.piece.note !== undefined) return { ok: false, error: PLANNER_AT_WORK };
+		if (orders.flying(at.order.id)) return { ok: false, error: IN_FLIGHT };
+		if (at.piece.hold?.answer === undefined) return { ok: false, error: "There's no answer from the user about this piece, so nothing was sent back. If something is wrong with its plan, call ask_about_piece." };
+		store.setPieceNote(project, at.group.id, at.number, note);
+		return { ok: true, text: "Lokkit sent it to the planner with your note. Once the plan is saved again, Lokkit asks you to check it. End your turn." };
 	}
 
 	async #mergeOrdered(owner: number, project: string, order: OrderRecord, build: BuildRecord, checked: string, note: string, command: string | undefined): Promise<void> {

@@ -23,7 +23,7 @@ export type Mode = StartMode | "build";
 export type Form = "start" | "resume";
 /** Why a Build session is being launched; picks its first message. */
 export type Kick = "start" | "resume" | "changes" | "dismissed" | "update" | "correction";
-export type PlannerKick = "planChange" | "handoff" | "piece";
+export type PlannerKick = "planChange" | "handoff" | "piece" | "answered";
 
 export const CLIS: readonly Cli[] = ["claude", "codex"];
 export const START_MODES: readonly StartMode[] = ["plan", "home"];
@@ -48,6 +48,8 @@ export const PLANNER_FIRST_MESSAGES: Readonly<Record<PlannerKick, string>> = {
 	handoff: "Lokkit started this Plan conversation from the record above: the user's Home conversation, which reached a shared understanding of the work and handed it to you. Plan that work. Check the project where you need to, ask the user about anything still open, then save the plan.",
 	// ADR-0049: one piece of an order for several. Which one is in the record, as data.
 	piece: "Lokkit started this Plan conversation from the record above, for one piece of the work the user ordered. Plan only that piece. The other pieces are planned and built at the same time, each from the same branch, so don't count on their code. Check the project where you need to, ask the user about anything still open, then save the plan.",
+	// The user answered a question about its piece, and the conversation sent it back. What to change is in get_plan, as data.
+	answered: "Lokkit: the user answered a question about your plan. Call Lokkit's get_plan tool to read what to change, then save the plan again. Change only that.",
 };
 // M9c (ADR-0030): Lokkit's one message to Home when the user comes back and the project's work changed.
 // Fixed text only: the work itself reaches Home through get_work, marked as partly agent-written.
@@ -70,6 +72,9 @@ const pieceReady = (tests: string, passed: string, merge: string) => `Lokkit: a 
 export const PIECE_READY = pieceReady("Run the project's tests there, and change no file.", ", the tests pass", "");
 /** Instead of PIECE_READY in a project with a test command. */
 export const PIECE_READY_TESTED = pieceReady("Change no file there, and don't run the tests: Lokkit runs the project's test command itself after you call merge_build, and merges only if it passes.", "", ' and tests "none"');
+/** After Lokkit held a piece, so that the user gets a question with choices and not only a reason. */
+export const PIECE_STUCK = `Lokkit: a piece of the work the user ordered can't go on. Call get_work for the reason, and read the output above if tests failed. Find out why. Change nothing. Then call ask_about_piece with the cause and the choices the user has. ${PIECE_CLOSING}`;
+export const PIECE_STUCK_NOTICE = "Lokkit asked this conversation to find out why.";
 /**
  * ADR-0046: what Lokkit tells a conversation after the user's click on its connection card, once it is idle. Fixed text:
  * none of the agent's, and no name. The turn it starts gives no order and no other card (lokkitTurn).
@@ -737,6 +742,11 @@ export type GitCheckResult = StoreResult<{ ready: boolean; need?: "tools" | "rep
 /** M10c: what offer:commit and offer:decline answer. `canceled`: the user canceled the commit's wait. */
 export type OfferResult = { ok: true } | { ok: false; error: string; canceled?: true };
 
+/** What group:answer and group:retry answer (ADR-0049). */
+export type GroupResult = { ok: true } | { ok: false; error: string };
+/** The most pieces one order has, and the longest answer about one, in characters. */
+export const MAX_PIECES = 8;
+export const MAX_HOLD_ANSWER = 2000;
 /** ADR-0042: what order:cancel answers. */
 export type OrderCancelResult = { ok: true } | { ok: false; error: string };
 
@@ -821,6 +831,7 @@ export const WINDOW_METHODS = [
 	"offer:commit", "offer:decline",
 	// ADR-0042: the order line's Cancel order. No tool reaches it.
 	"order:cancel",
+	"group:answer", "group:retry",
 	// Onboarding: whether the project can take a Build, and the first thing it needs.
 	"git:check",
 	// M11a: a pasted image saved to the attachments cache, and the project's files for the @ list.
@@ -1324,6 +1335,23 @@ export function parseOrderCancel(value: unknown): string | null {
 	const r = record(value, ["id"]);
 	return r && typeof r.id === "string" && (ORDER_ID.test(r.id) || GROUP_ID.test(r.id)) ? r.id : null;
 }
+
+/** ADR-0049: `group:answer`, exactly `{ id, piece, answer }`: the user's words about a piece that waits for them. store.ts checks the text again. */
+export function parseGroupAnswer(value: unknown): { id: string; piece: number; answer: string } | null {
+	const r = record(value, ["id", "piece", "answer"]);
+	return r && typeof r.id === "string" && GROUP_ID.test(r.id) && isPiece(r.piece) && typeof r.answer === "string" && r.answer.trim() !== "" && r.answer.length <= MAX_HOLD_ANSWER
+		? { id: r.id, piece: r.piece, answer: r.answer } : null;
+}
+
+/** `group:retry` (Try again), `{ id, piece? }`: one held piece, or, without `piece`, the project folder the order waits for. */
+export function parseGroupRetry(value: unknown): { id: string; piece?: number } | null {
+	const r = record(value, ["id"]) ?? record(value, ["id", "piece"]);
+	if (!r || typeof r.id !== "string" || !GROUP_ID.test(r.id) || ("piece" in r && !isPiece(r.piece))) return null;
+	return { id: r.id, ...(isPiece(r.piece) ? { piece: r.piece } : {}) };
+}
+
+/** A piece's number, from 1 to the most an order has. */
+const isPiece = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= MAX_PIECES;
 
 /** `build:approve`. The window names a plan only: the Build's id, branch and folder are Lokkit's to choose. */
 /**

@@ -17,7 +17,7 @@ import { basename, isAbsolute, join } from "node:path";
 import { applyEdits, carryOver, checkPlan, type PlanEdit, type PlanTask } from "./plans.ts";
 import type { NotifyKind } from "./notify.ts";
 import { AWAY_MINUTES, conversationName, isAwayMinutes } from "../renderer/labels.ts";
-import { chatEvent, EFFORT, GROUP_ID, isAppSetting, isServerList, isConnectorList, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOWLIST, MODEL_ID, ORDER_ID, PART_LIMITS, START_SETTINGS, type AddedServer, type AppSetting, type AppSettings, type AppSettingsView, type BuildView, type ChatEvent, type Connector, type LoggedEvent, type MessagePart, type ModelOption, type ObjectKind, type ObjectSnapshot } from "./policy.ts";
+import { chatEvent, EFFORT, GROUP_ID, isAppSetting, isServerList, isConnectorList, isLogged, isMcpAllowlist, isModelList, MAX_HOLD_ANSWER, MAX_MCP_ALLOWLIST, MAX_PIECES, MODEL_ID, ORDER_ID, PART_LIMITS, START_SETTINGS, type AddedServer, type AppSetting, type AppSettings, type AppSettingsView, type BuildView, type ChatEvent, type Connector, type LoggedEvent, type MessagePart, type ModelOption, type ObjectKind, type ObjectSnapshot } from "./policy.ts";
 
 /**
  * state.json's version. Version 1 (M3) had no Builds; version 2 had no Code threads and no
@@ -75,8 +75,8 @@ export const MAX_ORDERS = 500;
 export const MAX_ORDER_SAID = 200;
 export const MAX_ORDER_REASON = 200;
 /** Groups (ADR-0049): pieces in one, groups kept per project, and the characters of what a piece and its hold say. */
+export { MAX_HOLD_ANSWER, MAX_PIECES };
 export const MIN_PIECES = 2;
-export const MAX_PIECES = 8;
 export const MAX_GROUPS = 50;
 export const MAX_PIECE_TITLE = 80;
 export const MAX_PIECE_LINE = 200;
@@ -85,7 +85,6 @@ export const MAX_HOLD_QUESTION = 500;
 export const MAX_HOLD_OPTIONS = 4;
 export const MAX_OPTION_LABEL = 80;
 export const MAX_OPTION_NOTE = 200;
-export const MAX_HOLD_ANSWER = 2000;
 export const PLAN_CLEARED = "The plan was cleared";
 /** An update of a Build (ADR-0048): conflicting files at most, and how often one order's fix may be sent back. */
 export const MAX_UPDATE_FILES = 500;
@@ -797,6 +796,8 @@ export class Store {
 		const { build, ready } = this.#tracker(project, state, order.buildId);
 		if (!ready) throw new StoreError(`Build ${build.id} isn't finished, so there's nothing to send back.`);
 		order.sentBack = sent === 0 ? 1 : 2;
+		// ADR-0049: this is what the user's answer about the piece was for.
+		delete pieceOf(state, order)?.piece.hold;
 		build.pendingChange = { note: change, at: this.#now(), by: "conversation" };
 		this.#write(project, state);
 		return build;
@@ -1809,12 +1810,14 @@ export class Store {
 		return this.#piece(project, groupId, number, ({ piece }) => piece.hold !== undefined && delete piece.hold);
 	}
 
-	/** What goes back to the piece's planner; without one it's cleared. A new version of the plan clears it too. */
+	/** What goes back to the piece's planner, which uses up the user's answer; without one it's cleared. A new version of the plan clears it too. */
 	setPieceNote(project: string, groupId: string, number: number, note?: string): GroupRecord {
 		const text = note === undefined ? undefined : this.#changeNote(note);
 		return this.#piece(project, groupId, number, ({ piece }) => {
 			if (text === undefined) return piece.note !== undefined && delete piece.note;
+			if (isHeld(piece)) throw new StoreError("That piece waits for the user.");
 			piece.note = text;
+			delete piece.hold;
 		});
 	}
 

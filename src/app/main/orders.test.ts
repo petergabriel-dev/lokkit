@@ -6,9 +6,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { AMBIGUOUS, CANCELED_NOTICE, GROUP_CANCELED_NOTICE, groupNotice, leftOutNotice, mergedNotice, NOT_OWN, Orders, startedNotice, stoppedNotice, takenNotice, UNDECIDED, workNotice, type Advanced, type SeveralInput } from "./orders.ts";
+import { AMBIGUOUS, answerNotice, CANCELED_NOTICE, GROUP_CANCELED_NOTICE, groupNotice, leftOutNotice, mergedNotice, NOT_OWN, Orders, startedNotice, stoppedNotice, takenNotice, UNDECIDED, workNotice, type Advanced, type SeveralInput } from "./orders.ts";
 import type { OrderMessage, WorkKey } from "./sessions.ts";
-import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED } from "./policy.ts";
+import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PIECE_STUCK_NOTICE } from "./policy.ts";
 import { IN_GROUP, projectKey, Store, type PlanRecord, type ThreadRecord } from "./store.ts";
 
 const H = "33333333-3333-4333-8333-333333333333";
@@ -1380,11 +1380,101 @@ test("told: a piece's saved plan and finished Build are its order's to say, also
 	live.add(H);
 	orders.idle(project, H, "home");
 	await pass();
-	assert.deepEqual(told, []);
+	assert.deepEqual([told, f.wakes.map((w) => w.message)], [[], [PIECE_STUCK]], "one message for each hold");
+	await free(f);
+	await free(f);
+	assert.deepEqual([told, f.wakes.map((w) => w.message)], [[], [PIECE_STUCK, PIECE_STUCK]]);
 	store.setNeedsUser(project, made.id, "Which colour?");
 	await pass();
 	assert.deepEqual(lines(f), [[H, "“Fix login” needs you."]]);
 	store.leaveOutPiece(project, id, 1);
 	await free(f);
 	assert.deepEqual(lines(f).slice(1), [[H, "“Add search” finished."]]);
+});
+
+test("pieces, invariant 1: ask_about_piece holds only a piece of the caller's own open order that nobody works on; every refusal changes nothing, and the user is told once", (t) => {
+	const f = fixture(t);
+	const { project, store, orders, draft, build, read, notices, notified, live } = f;
+	const [one, two, theirs] = [draft(P1, "Add search"), draft(P2, "Fix login"), draft(Q, "Theirs")];
+	const made = build(two, "b-000000000002");
+	const single = store.takeOrder(project, { conversation: H, build: true, merge: false, said: "x", plan: one.id });
+	const input = { reason: "Two plans contradict each other", question: "Which clock?", options: [{ label: "UTC" }, { label: "Local", note: "The user's own" }] };
+	const ask = (plan: string, id = H, more: object = {}) => orders.ask(project, id, { plan, ...input, ...more });
+	const refused = (answer: ReturnType<typeof ask>, error: RegExp) => {
+		assert.ok(!answer.ok);
+		assert.match(answer.error, error);
+	};
+	const before = [read(), notices.length, notified.length];
+	refused(ask(one.id), /isn't a piece of an open order of this conversation/);
+	assert.deepEqual([read(), notices.length, notified.length], before);
+	store.endOrder(project, single.id, "canceled");
+	const { id } = all(f, [{ title: "Search", plan: one.id }, { title: "Login", plan: two.id, buildId: made.id }, { title: "New" }]);
+	const now = [read(), notices.length, notified.length];
+	for (const answer of [ask(one.id, G), ask(theirs.id), ask("p-000000000000")]) refused(answer, /isn't a piece of an open order/);
+	const [first, second] = store.snapshot(project).orders!.filter((o) => o.group === id);
+	orders.fly(second!.id);
+	refused(ask(two.id), /^Lokkit is at work on that piece/);
+	orders.landed(second!.id);
+	refused(ask(one.id, H, { options: [{ label: "UTC" }, { label: "UTC" }] }), /2 to 4 different ones/);
+	assert.deepEqual([read(), notices.length, notified.length], now, "a refusal writes, says and notifies nothing");
+
+	const hold = (n: number) => store.snapshot(project).groups![0]!.pieces[n - 1]!.hold;
+	assert.deepEqual(ask(one.id), { ok: true, text: "Lokkit shows the user your question, and messages you once it is answered. The other pieces go on. End your turn." });
+	assert.deepEqual(hold(1), { ...input, at: hold(1)!.at });
+	assert.deepEqual([notices.at(-1), notified.at(-1)], [{ id: H, text: "“Search” can't go on: Two plans contradict each other." }, [project, "Search", "needsUser"]]);
+	refused(ask(one.id), /^The user was already asked/);
+	// A hold of Lokkit's gets the question; it was said and notified already.
+	store.holdPiece(project, id, 2, { reason: "The test command failed (exit 1)" });
+	const said = [notices.length, notified.length];
+	assert.ok(ask(two.id, H, { options: undefined }).ok);
+	assert.deepEqual([hold(2)!.question, notices.length, notified.length], ["Which clock?", ...said]);
+	// The answer, on one line in the notice. A second one is refused, and so are another project's group and a closed one.
+	assert.deepEqual(orders.answer(project, id, 1, "UTC,\nplease"), { ok: true });
+	assert.equal(notices.at(-1)!.text, "You answered “Search”: UTC, please");
+	assert.equal(notices.at(-1)!.text, answerNotice("Search", "UTC,\nplease"));
+	assert.deepEqual(orders.answer(project, id, 1, "No"), { ok: false, error: "That piece isn't waiting for an answer." });
+	assert.equal(orders.answer(`${project}-other`, id, 2, "No").ok, false);
+	assert.deepEqual([hold(1)!.answer, hold(2)!.answer], ["UTC,\nplease", undefined]);
+	assert.deepEqual([first!.state, live.size], ["open", 0]);
+	store.finishMerge(project, made.id, "e".repeat(40));
+	refused(ask(two.id), /isn't a piece of an open order/);
+	store.leaveOutPiece(project, id, 1);
+	refused(ask(one.id), /isn't a piece of an open order/);
+	orders.cancel(project, id);
+	assert.equal(orders.answer(project, id, 1, "x").ok, false);
+	assert.deepEqual(orders.retry(project, id), { ok: false, error: "That order is no longer open." });
+});
+
+test("pieces: once for each hold its conversation is asked to find out why, when it's free; not when it asked itself, nor for a piece without a plan; Try again asks about the piece again", async (t) => {
+	const f = fixture(t);
+	const { project, store, orders, live, wakes, draft } = f;
+	const [one, two] = [draft(P1, "Add search"), draft(P2, "Fix login")];
+	live.add(H);
+	f.status.set(H, "working");
+	const { id } = all(f, [{ title: "Search", plan: one.id }, { title: "Login", plan: two.id }, { title: "New" }]);
+	store.holdPiece(project, id, 3, { reason: "No planner could start" });
+	store.holdPiece(project, id, 2, { reason: "Two plans contradict each other", question: "Which clock?" });
+	store.holdPiece(project, id, 1, { reason: "The Build couldn't start" });
+	assert.equal(wakes.length, 0, "busy");
+	await free(f);
+	assert.deepEqual(wakes, [{ id: H, message: PIECE_STUCK, notice: PIECE_STUCK_NOTICE }]);
+	await free(f);
+	await free(f);
+	assert.equal(wakes.length, 1, "once for the hold, and not an undecided turn");
+	assert.equal(store.snapshot(project).groups![0]!.pieces[0]!.hold!.reason, "The Build couldn't start");
+	assert.deepEqual(orders.retry(project, id, 2), { ok: false, error: "That piece waits for your answer." });
+	assert.deepEqual(orders.retry(project, id, 1), { ok: true });
+	assert.deepEqual(wakes.slice(1).map((w) => w.message), [PIECE_PLAN_READY]);
+	assert.deepEqual(orders.retry(project, id, 1), { ok: false, error: "That piece doesn't wait for you any more." });
+	// Held once more: another hold, so it's asked again. Closed and opened, it's asked again too.
+	f.later();
+	store.holdPiece(project, id, 1, { reason: "The Build couldn't start" });
+	await free(f);
+	assert.deepEqual(wakes.slice(2).map((w) => w.message), [PIECE_STUCK]);
+	live.clear();
+	orders.exited(H);
+	live.add(H);
+	await free(f);
+	assert.deepEqual(wakes.slice(3).map((w) => w.message), [PIECE_STUCK]);
+	assert.deepEqual(f.told, []);
 });

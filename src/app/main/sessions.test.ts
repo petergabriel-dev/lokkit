@@ -1324,6 +1324,19 @@ test("openPlanner: a closed thread resumes with the planChange message; Claude i
 	assert.deepEqual([threads.at(-1)!.thread.id, threads.at(-1)!.thread.mode], [claude.id, "plan"]);
 });
 
+test("openPlanner, ADR-0049: after the user's answer a closed planner opens with that message, and its window hears of it first; a live one just gets it", async (t) => {
+	const { sessions, last, launches, opened } = setup(t);
+	const saved = savedThread({ claudeSessionId: randomUUID() });
+	for (const n of [1, 2]) {
+		const answer = await sessions.openPlanner(1, PROJECT, saved, "answered");
+		assert.ok(answer.ok, JSON.stringify(answer));
+		assert.deepEqual([opened.map((o) => [o.owner, o.session.id]), launches.length, last(saved.id).sent], [[[1, saved.id]], 1, Array(n).fill(PLANNER_FIRST_MESSAGES.answered)]);
+	}
+	const asked = savedThread({ claudeSessionId: randomUUID() });
+	assert.ok((await sessions.openPlanner(1, PROJECT, asked)).ok);
+	assert.equal(opened.length, 1, "for a plan change the window asked itself");
+});
+
 test("openPlanner: a live planner in this window gets the message, with no restart", async (t) => {
 	const { sessions, launches, last, exits } = setup(t);
 	const started = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }));

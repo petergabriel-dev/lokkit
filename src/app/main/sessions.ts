@@ -620,12 +620,12 @@ export class Sessions {
 
 	/**
 	 * Opens the planner thread a Build's plan change is for, with the fixed planChange message
-	 * (ADR-0018). The proposal itself reaches the planner through get_plan. A thread open in this
+	 * (ADR-0018), or the one of a piece whose question the user answered (ADR-0049). The proposal itself reaches the planner through get_plan. A thread open in this
 	 * window gets the message; a closed one resumes; a thread with no conversation to continue starts
 	 * a new one under the same thread id. A new or resumed Claude planner opens in Plan; Codex in its
 	 * saved mode, or Plan for a new conversation.
 	 */
-	async openPlanner(owner: number, project: string, thread: ThreadInfo): Promise<SessionResult> {
+	async openPlanner(owner: number, project: string, thread: ThreadInfo, kick: "planChange" | "answered" = "planChange"): Promise<SessionResult> {
 		const { id, cli } = thread;
 		if (typeof id !== "string" || !UUID.test(id) || (cli !== "claude" && cli !== "codex")) return { ok: false, error: "Lokkit can't open that planner." };
 		if (thread.build !== undefined || thread.mode === "build" || thread.mode === "home") return { ok: false, error: "A Build's thread isn't a planner. Lokkit opens the thread that wrote the plan." };
@@ -641,7 +641,7 @@ export class Sessions {
 				if (failed !== undefined) return refuse(failed);
 				if (this.#own(owner, id) !== live || !live.driver) return refuse("The planner closed before it got the message. Try again.");
 			}
-			this.#message(live, PLANNER_FIRST_MESSAGES.planChange, undefined, FIXED);
+			this.#message(live, PLANNER_FIRST_MESSAGES[kick], undefined, FIXED);
 			return { ok: true, session: info(live) };
 		}
 		// Just closed: its old process exits first.
@@ -663,7 +663,15 @@ export class Sessions {
 		try {
 			await this.#prepare(session);
 			await this.#launch(session, mode, resume ? "resume" : "start", generation);
-			this.#message(session, PLANNER_FIRST_MESSAGES.planChange);
+			// The window asked for a plan change's; this one Lokkit opens by itself, so the window hears of it first.
+			if (kick === "answered") {
+				try {
+					this.#options.events.opened?.(owner, info(session));
+				} catch {
+					// As for a new planner: it runs either way.
+				}
+			}
+			this.#message(session, PLANNER_FIRST_MESSAGES[kick]);
 			// A resumed planner may open in another mode than it was saved in: saved now, as the thread list shows it.
 			if (resume) this.#saveThread(session);
 			return { ok: true, session: info(session) };

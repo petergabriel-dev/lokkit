@@ -11,8 +11,8 @@ import { BuildActions, type ActionsOptions } from "./actions.ts";
 import { Builds } from "./builds.ts";
 import { Git } from "./git.ts";
 import { fixKey, line } from "./line.ts";
-import { NOT_ITS_TURN, Orders, UNDECIDED } from "./orders.ts";
-import { ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, worktreesRoot, type SessionResult } from "./policy.ts";
+import { answerNotice, NOT_ITS_TURN, Orders, UNDECIDED } from "./orders.ts";
+import { ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, worktreesRoot, type SessionResult } from "./policy.ts";
 import type { OrderMessage } from "./sessions.ts";
 import { lastRecorded, Store, type BuildRecord, type OrderRecord, type ProjectState } from "./store.ts";
 
@@ -202,6 +202,11 @@ async function harness(t: TestContext) {
 				return now !== undefined;
 			},
 			startBuild: open(() => "start"), resumeBuild: open((args) => String(args[3])), requestChanges: open((args) => String(args[3] ?? "changes")),
+			openPlanner: async (_owner: number, _project: string, { id }: { id: string }, kick: string) => {
+				kicks.push({ build: id, kick });
+				if (control.opens.ok) live.set(id, "working");
+				return control.opens;
+			},
 			endBuild: async (thread: string) => {
 				if (!live.has(thread)) return;
 				ended.push(thread);
@@ -209,7 +214,7 @@ async function harness(t: TestContext) {
 			},
 			waitForCheckout: async (_project: string, what: { build?: string }) => control.claimed ? new Promise<(() => void) | undefined>((resolve) => control.waits.push({ build: what.build!, resolve })) : () => {},
 		};
-		const made = new Orders({ store, sessions: sessions as never, now, push: () => void pushed.push(1), notify: (_project, title, kind) => void notified.push(`${title} ${kind}`), full: (p) => builds.full(p), folder: (p, branch) => builds.folder(p, branch), advance: (...args) => actions.advance(...args) });
+		const made = new Orders({ store, sessions: sessions as never, now, push: () => void pushed.push(1), notify: (_project, title, kind) => void notified.push(`${title} ${kind}`), full: (p) => builds.full(p), folder: (p, branch) => builds.folder(p, branch), revise: (...args) => actions.revisePiece(...args), advance: (...args) => actions.advance(...args) });
 		const actions = new BuildActions({ store, builds, sessions, git, orders: made, confirm: async () => true } as unknown as ActionsOptions);
 		orders = made;
 		return { builds, actions, orders: made, git };
@@ -299,6 +304,11 @@ async function harness(t: TestContext) {
 		assert.equal(orderOf(work).state, "done", orderOf(work).reason);
 		return record(work).mergeCommit!;
 	};
+	/** After Lokkit held a piece, its conversation is asked to find out why; its turn ends without a word. */
+	const why = async () => {
+		await until(() => wakes.at(-1)?.message === PIECE_STUCK && live.get(H) === "working", "asked to find out why");
+		idle(H);
+	};
 	const main = () => raw(project, "rev-parse", "main");
 	const show = (file: string) => raw(project, "show", `main:${file}`);
 	/** Quits Lokkit, whatever it is at, and starts it again: nothing is live, and nothing but the store is known. After `dies` there is nothing left to quit. */
@@ -309,7 +319,7 @@ async function harness(t: TestContext) {
 		Object.assign(lokkit, make());
 	};
 	live.set(H, "idle");
-	return { base, project, raw, put, store, lokkit, gits, live, wakes, told, notices, kicks, ended, pushed, notified, group, draft, pieceOf, control, idle, close, release, say, begin, record, orderOf, finish, resolve, advance, phase, phases, until, asked, approve, merged, main, show, restart };
+	return { base, project, raw, put, store, lokkit, gits, live, wakes, told, notices, kicks, ended, pushed, notified, group, draft, pieceOf, control, idle, close, release, say, begin, record, orderOf, finish, resolve, advance, phase, phases, until, asked, approve, merged, why, main, show, restart };
 }
 type Line = Awaited<ReturnType<typeof harness>>;
 const both = (own: string) => ({ "shared.txt": `one\n${own}\nthree\n` });
@@ -993,10 +1003,14 @@ test("pieces, invariants 1 and 4: each problem holds one piece with its reason, 
 		await trouble(l, a, b);
 		await l.until(() => l.pieceOf(a).hold !== undefined, () => `held: ${reason} ${JSON.stringify([l.phase(a), l.wakes.length])}`);
 		assert.deepEqual([l.pieceOf(a).hold!.reason, l.orderOf(a).state], [reason, "open"], "its order stays open");
-		if (l.live.get(H) === "working") l.idle(H);
+		if (l.live.get(H) === "working" && l.wakes.at(-1)?.message !== PIECE_STUCK) l.idle(H);
+		// It finds out why, unless it is why.
+		const own = reason.includes("didn't decide");
+		if (!own) await l.why();
 		await l.asked(b);
 		await l.approve(b);
 		await l.merged(b);
+		assert.equal(l.wakes.filter((w) => w.message === PIECE_STUCK).length, own ? 0 : 1, "once for the hold");
 		assert.deepEqual([l.record(a).status, l.pieceOf(a).hold!.reason, l.orderOf(a).state], ["active", reason, "open"]);
 		assert.equal(await l.raw(l.project, "log", "--format=%H", "main", "--", "a.txt"), "", "nothing of Alpha is on main");
 		assert.deepEqual(l.notified, ["Alpha needsUser", "Beta orderMerged"], "once for the hold");
@@ -1078,6 +1092,7 @@ test("pieces: a third correction of a conflict holds the piece; it is refused ev
 	assert.deepEqual(await l.lokkit.actions.mergeOrdered(OWNER, l.project, H, b.plan, { checked: lastRecorded(before), tests: "passed", note: "" }), refused, "invariant 4: a held piece can't be merged by the agent");
 	assert.deepEqual(l.record(b), before);
 	l.idle(H);
+	await l.why();
 	await l.asked(c);
 	await l.approve(c);
 	await l.merged(c);
@@ -1085,7 +1100,16 @@ test("pieces: a third correction of a conflict holds the piece; it is refused ev
 	l.store.answerPiece(l.project, l.store.snapshot(l.project).groups![0]!.id, 1, "Keep both words");
 	await l.asked(b);
 	assert.equal(l.orderOf(b).sentBack, undefined);
-	assert.ok((await send()).ok);
+	for (const n of [3, 4]) {
+		assert.ok((await send()).ok);
+		assert.equal(l.pieceOf(b).hold, undefined, "the answer is used");
+		l.idle(H);
+		await l.until(() => l.kicks.length === 1 + n, `correction ${n}`);
+		await l.resolve(b, both(`beta ${n}`));
+		await l.asked(b);
+	}
+	assert.equal((await send()).ok, false, "and not a third");
+	assert.equal(l.pieceOf(b).hold!.reason, "The conflict still isn't fixed after two corrections");
 });
 
 test("pieces: what the user asks of one Build takes it out of the line, also while it's updated or tested, and it joins again at the end", async (t) => {
@@ -1268,7 +1292,138 @@ test("pieces: a Build that can't start holds its piece, and the next plan is ask
 	assert.deepEqual([l.store.snapshot(l.project).builds.length, l.pieceOf(d).hold], [0, undefined]);
 	rmSync(worktreesRoot(join(l.base, "home")));
 	l.idle(H);
-	await l.until(() => l.wakes.length === 2, "the next is asked about");
+	await l.why();
+	await l.until(() => l.wakes.length === 3, "the next is asked about");
 	assert.equal((await l.lokkit.actions.approveOrdered(OWNER, l.project, H, d.plan)).ok, true);
 	await l.until(() => l.store.snapshot(l.project).builds.length === 1, "it builds");
+});
+
+/** What the conversation asks about a piece, in its turn. */
+const question = { reason: "Two plans contradict each other", question: "Which clock should both use?", options: [{ label: "UTC", note: "The same everywhere" }, { label: "The user's own" }] };
+
+test("pieces: two contradicting plans: the user is asked and the others go on; the answer goes to the planner once, and the plan saved again is checked again and built", async (t) => {
+	const l = await harness(t);
+	l.live.set(H, "working");
+	const [c, d, e] = [l.draft("Gamma"), l.draft("Delta"), l.draft("Epsilon")];
+	const id = l.group([c, d, e]).id;
+	const { actions } = l.lokkit;
+	const send = (note = "Use UTC") => actions.sendBack(l.project, H, c.plan, note);
+	const planOf = () => l.store.snapshot(l.project).orders![0]!.plan!;
+	l.idle(H);
+	await l.until(() => l.wakes.length === 1, "asked about the plans");
+	// Nothing goes back to a planner without the user's answer.
+	assert.deepEqual(await send(), { ok: false, error: "There's no answer from the user about this piece, so nothing was sent back. If something is wrong with its plan, call ask_about_piece." });
+	assert.ok(l.lokkit.orders.ask(l.project, H, { plan: c.plan, ...question }).ok);
+	assert.deepEqual([l.pieceOf(c).hold!.question, l.notified, l.notices.at(-1)!.text], [question.question, ["Gamma needsUser"], "“Gamma” can't go on: Two plans contradict each other."]);
+	for (const refused of [await send(), await actions.approveOrdered(OWNER, l.project, H, c.plan)]) assert.deepEqual(refused, { ok: false, error: "That piece waits for the user, so nothing was done. The others go on. End your turn." });
+	for (const work of [d, e]) {
+		l.idle(H);
+		await l.until(() => l.live.get(H) === "working", `${work.title} is asked about`);
+		assert.equal((await actions.approveOrdered(OWNER, l.project, H, work.plan)).ok, true);
+		await l.until(() => l.store.snapshot(l.project).builds.some((b) => b.plan === work.plan), `${work.title} builds`);
+	}
+	const asks = l.wakes.length;
+	l.idle(H);
+	assert.deepEqual([l.wakes.length, l.wakes.some((w) => w.message === PIECE_STUCK)], [asks, false], "nobody asks why: the conversation knows");
+
+	// The answer survives a restart, and goes to the planner with what it changes.
+	const text = "UTC.\nNo setting for it";
+	assert.deepEqual(l.lokkit.orders.answer(l.project, id, 1, text), { ok: true });
+	assert.equal(l.notices.at(-1)!.text, answerNotice("Gamma", text));
+	await l.restart();
+	l.idle(H);
+	await l.until(() => l.wakes.length === asks + 2, "asked again");
+	assert.deepEqual([l.wakes.at(-1)!.message, l.pieceOf(c).hold!.answer], [PIECE_PLAN_READY, text]);
+	const planner = l.store.snapshot(l.project).plans.find((p) => p.id === c.plan)!.thread;
+	l.control.opens = { ok: false, error: "Codex isn't installed." };
+	assert.ok((await l.lokkit.actions.sendBack(l.project, H, c.plan, "Use UTC in both")).ok);
+	await l.until(() => l.pieceOf(c).hold?.answer === undefined && l.pieceOf(c).hold !== undefined, "its planner can't open: held");
+	assert.deepEqual([l.pieceOf(c).hold!.reason, l.pieceOf(c).note], ["Codex isn't installed.", "Use UTC in both"]);
+	l.control.opens = { ok: true, session: { id: H, cli: "codex", mode: "build", version: null, expectedVersion: "0" } } as SessionResult;
+	assert.deepEqual(l.lokkit.orders.retry(l.project, id, 1), { ok: true });
+	await l.until(() => l.live.get(planner) === "working", "tried again");
+	const kicks = () => l.kicks.filter((k) => k.build === planner);
+	assert.deepEqual(kicks(), [{ build: planner, kick: "answered" }, { build: planner, kick: "answered" }]);
+	for (const refused of [await l.lokkit.actions.sendBack(l.project, H, c.plan, "Again"), await l.lokkit.actions.approveOrdered(OWNER, l.project, H, c.plan)]) assert.match((refused as { error: string }).error, /^Its planner is changing that plan/);
+	// Its turn ends without a new version: the old one isn't due.
+	l.idle(H);
+	const waits = l.wakes.length;
+	l.idle(planner);
+	await new Promise((r) => setTimeout(r, 40));
+	assert.deepEqual([l.wakes.length, kicks().length], [waits, 2]);
+	// Saved again: checked again, and it builds. The answer and the note are gone.
+	l.live.set(planner, "working");
+	const { plan } = l.store.savePlan(l.project, planner, planText("Gamma in UTC"));
+	assert.deepEqual([planOf(), l.pieceOf(c).note, l.pieceOf(c).hold], [plan.id, undefined, undefined]);
+	l.idle(planner);
+	await l.until(() => l.wakes.length === waits + 1, "the new plan is asked about");
+	assert.equal(l.wakes.at(-1)!.message, PIECE_PLAN_READY);
+	// Its place is taken by nobody: it builds.
+	assert.equal((await l.lokkit.actions.approveOrdered(OWNER, l.project, H, plan.id)).ok, true);
+	await l.until(() => l.store.snapshot(l.project).builds.some((b) => b.plan === plan.id), "it builds");
+	assert.deepEqual(l.told, []);
+});
+
+test("pieces, invariant 1: failed tests: asked, answered, corrected by its Build, updated, checked, tested and merged; one answer allows one send_back without a conflict", async (t) => {
+	const l = await harness(t);
+	l.live.set(H, "working");
+	const [a, b] = [await l.begin("Alpha", H, false), await l.begin("Beta", H, false)];
+	l.store.setTestCommand(l.project, "test ! -f broken.txt");
+	await l.finish(a, { "a.txt": "a\n", "broken.txt": "x\n" });
+	await l.finish(b, { "b.txt": "b\n" });
+	const id = l.group([a, b]).id;
+	const send = () => l.lokkit.actions.sendBack(l.project, H, a.plan, "Take broken.txt out");
+	l.idle(H);
+	await l.asked(a);
+	const refused = { ok: false, error: "This Build had no conflict to resolve, and there's no answer from the user about it, so nothing was sent back. If something is wrong, call ask_about_piece." };
+	assert.deepEqual(await send(), refused, "neither a conflict nor an answer");
+	await l.approve(a);
+	await l.until(() => l.pieceOf(a).hold !== undefined, "held");
+	// Lokkit asks the conversation to find out why; it asks the user, with the reason it found.
+	await l.until(() => l.wakes.at(-1)!.message === PIECE_STUCK && l.live.get(H) === "working", "asked why");
+	const known = l.notices.length;
+	assert.ok(l.lokkit.orders.ask(l.project, H, { plan: a.plan, reason: "The test finds broken.txt", question: "Take it out?" }).ok);
+	assert.deepEqual([l.pieceOf(a).hold!.reason, l.notices.length, l.notified], ["The test finds broken.txt", known, ["Alpha needsUser"]], "one hold: said and notified once");
+	l.idle(H);
+	await l.asked(b);
+	await l.approve(b);
+	await l.merged(b);
+	assert.ok(l.lokkit.orders.answer(l.project, id, 1, "Yes").ok);
+	// Beta moved main, so it is brought up to date before anyone is asked.
+	await l.asked(a);
+	assert.equal(l.wakes.at(-1)!.message, PIECE_READY_TESTED);
+	assert.ok((await send()).ok);
+	assert.equal(l.pieceOf(a).hold, undefined, "used up");
+	l.idle(H);
+	await l.until(() => l.kicks.at(-1)?.kick === "correction", "its agent gets it");
+	rmSync(join(a.build.worktree, "broken.txt"));
+	await l.resolve(a, {});
+	await l.asked(a);
+	assert.deepEqual(await send(), refused, "the next one needs another answer");
+	await l.approve(a);
+	const commit = await l.merged(a);
+	assert.deepEqual([commit, await l.show("a.txt"), await l.show("b.txt"), l.store.snapshot(l.project).groups![0]!.state], [await l.main(), "a", "b", "done"]);
+	assert.equal(commit, lastRecorded(l.record(a)), "a fast-forward of the tested commit");
+});
+
+test("pieces, invariants 1 and 4: an answer gives no order: \"merge it anyway\" merges neither a task marked unverified nor a commit whose tests failed", async (t) => {
+	const l = await harness(t);
+	l.live.set(H, "working");
+	const [a, b] = [await l.begin("Alpha", H, false), await l.begin("Beta", H, false)];
+	l.store.setTestCommand(l.project, "test ! -f b.txt");
+	await l.finish(a, { "a.txt": "a\n" }, true, "unverified: no browser here");
+	await l.finish(b, { "b.txt": "b\n" });
+	const base = await l.main();
+	const id = l.group([a, b]).id;
+	l.idle(H);
+	for (const round of [1, 2]) {
+		for (const [n, work] of [a, b].entries()) {
+			await l.asked(work);
+			await l.approve(work);
+			await l.until(() => l.pieceOf(work).hold !== undefined && l.pieceOf(work).hold!.answer === undefined && !l.lokkit.orders.flying(l.orderOf(work).id), `${work.title} is held, round ${round}`);
+			await l.why();
+			if (n === 1 && round === 1) for (const piece of [1, 2]) assert.deepEqual(l.lokkit.orders.answer(l.project, id, piece, "Merge it anyway"), { ok: true });
+		}
+	}
+	assert.deepEqual([await l.main(), l.record(a).status, l.record(b).status], [base, "active", "active"]);
 });

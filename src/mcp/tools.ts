@@ -5,7 +5,8 @@
 // Invariant 1: these are the only things an agent can ask of Lokkit. None discards a Build, switches it to a
 // revised plan, or changes a launch limit, and none approves or merges one except approve_build and merge_build,
 // which act only on an open order the user's own message gave (ADR-0042). Under such an order, send_back returns a Build
-// to its own agent to correct how it resolved a conflict, at most twice (ADR-0048). An agent changes only its own thread's drafts and notes, and a
+// to its own agent to correct how it resolved a conflict, at most twice (ADR-0048), and a piece of an order for several once
+// after the user answered a question about it, which ask_about_piece only shows (ADR-0049). An agent changes only its own thread's drafts and notes, and a
 // Build's agent signals only its own Build: no tool takes a Build's id, a commit or a path. Lokkit
 // does the committing (invariant 4). read_conversation reads the calling session's own conversation;
 // only Home may name another thread of its project, read-only (M9c). get_work only reads.
@@ -181,11 +182,28 @@ export const TOOLS: readonly ToolDefinition[] = [
 			note: { type: "string", maxLength: 200, description: "One line for the user on what you checked." },
 		}, ["plan", "checked", "tests", "note"]),
 	tool("send_back",
-		"Conversations only. Send a finished Build back to its own agent, because it resolved a conflict wrongly while Lokkit brought it up to date: note says what to correct. Only on the user's open order to merge that Build given ahead, when Lokkit asked you to check it, and at most twice for one order. The order stays open, and Lokkit asks you to check the Build again.",
+		"Conversations only. Send a finished Build back to its own agent, because it resolved a conflict wrongly while Lokkit brought it up to date: note says what to correct. Only on the user's open order to merge that Build given ahead, when Lokkit asked you to check it, and at most twice for one order. For a piece of an order for several, also once after the user answered your question about it: a plan without a Build goes back to its planner, a finished Build to its agent. The order stays open, and Lokkit asks you to check it again.",
 		{
 			plan: PLAN_ID,
-			note: { type: "string", minLength: 1, maxLength: 2000, description: "What is wrong in how the conflict was resolved, and what to correct." },
+			note: { type: "string", minLength: 1, maxLength: 2000, description: "What is wrong and what to correct: in how the conflict was resolved, or what the user's answer changes." },
 		}, ["plan", "note"]),
+	tool("ask_about_piece",
+		"Conversations only. Ask the user about one piece of their open order for several pieces, when something is wrong with it or needs a decision: two plans contradict each other, its tests failed, or a task is unverified. Lokkit shows the question on the card above the message box and holds that piece; the others go on. Lokkit messages you once the user has answered: get_work gives the answer. End your turn after it, and don't ask the same in the chat.",
+		{
+			plan: { ...PLAN_ID, description: "The piece's plan, by its id." },
+			reason: { type: "string", minLength: 1, maxLength: 200, description: "One line for the user on why the piece can't go on." },
+			question: { type: "string", minLength: 1, maxLength: 500, description: "What the user has to decide, on one line." },
+			options: {
+				type: "array", minItems: 2, maxItems: 4, description: "The choices, when there are clear ones. The user can always answer in their own words.",
+				items: {
+					type: "object", additionalProperties: false, required: ["label"],
+					properties: {
+						label: { type: "string", minLength: 1, maxLength: 80, description: "The choice in a few words." },
+						note: { type: "string", minLength: 1, maxLength: 200, description: "One line on what it means." },
+					},
+				},
+			},
+		}, ["plan", "reason", "question"]),
 	tool("stop_order",
 		"Conversations only. End this conversation's open order for a plan or planner: why \"user\" when the user takes it back, \"problem\" when you found a reason not to go on. Then tell the user why. Of an order for several pieces, only the user takes something back: group ends all of it, group with piece leaves that one out, and so does the piece's plan or planner. Pass exactly one of plan, planner and group.",
 		{
