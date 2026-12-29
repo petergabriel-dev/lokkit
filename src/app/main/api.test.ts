@@ -268,7 +268,8 @@ test("api: a session's methods reach its owner's session, and its events carry t
 	assert.equal(await call("email:answer", 7, { id, emailId: "e1", send: true }), true);
 	assert.equal(await call("email:answer", 8, { id, emailId: "e1", send: true }), false, "another window's");
 	assert.equal(await call("email:answer", 7, { id, emailId: "e1", send: true, to: "x@y.z" }), false, "nothing of the email comes from a page");
-	for (const method of ["connections:approve", "connections:decline"] as const) {
+	for (const method of ["connections:approve", "connections:decline", "split:approve"] as const) {
+		for (const bad of [undefined, null, "split-1", {}, { id: 7 }, { id: "a b" }, { id: ["split-1"] }, { id: "split-1", pieces: [] }, { id: "split-1", project: PROJECT }]) assert.deepEqual(await call(method, 7, bad), { ok: false, error: REFUSED });
 		assert.deepEqual(await call(method, 7, { id: "connections-1", changes: [] }), { ok: false, error: REFUSED }, "nothing of the change comes from a page");
 		assert.deepEqual(await call(method, 7, { id: "connections-1" }), { ok: false, error: "This card takes no answer any more, so nothing was changed." });
 	}
@@ -1592,7 +1593,7 @@ test("Orders T11: D8 and the stopped line: no \"ready\" for a Build ordered merg
 	assert.equal(mergeOrdered(store.snapshot(PROJECT), build.id), false);
 	const order = store.takeOrder(PROJECT, { conversation, build: false, merge: true, said: "merge it", plan: plan.id, buildId: build.id });
 	assert.equal(mergeOrdered(store.snapshot(PROJECT), build.id), true, "no ready notification while the order is open");
-	const views = new Orders({ store, sessions: { orderMessage: () => "x", markOrder: () => {}, live: () => false, postNotice: () => {}, liveSessions: () => [], orderWake: () => false, workWake: () => false } });
+	const views = new Orders({ store, sessions: { orderMessage: () => "x", markOrder: () => {}, live: () => false, postNotice: () => {}, liveSessions: () => [], postSplit: () => false, orderWake: () => false, workWake: () => false } });
 	store.setNeedsUser(PROJECT, build.id, "Which table?");
 	assert.equal(mergeOrdered(store.snapshot(PROJECT), build.id), false, "stopped: the Build is the user's again");
 	assert.deepEqual(views.views(PROJECT, store.snapshot(PROJECT)).map((v) => [v.id, v.phase, v.reason]), [[order.id, "stopped", "The Build needs you"]]);
@@ -1729,6 +1730,74 @@ test("rule 1: the connections tool over the socket shows a card in the user's ow
 	assert.match((await tool(add("weather"))).text, /Lokkit started this turn/);
 	// The log kept them all, for a replay.
 	assert.deepEqual(store.readConversation(path, started.session.id).map((e) => e.type).filter((type) => type.startsWith("connections")), ["connectionsRefused", "connections", "connectionsEnded"]);
+});
+
+test("rule 1: order_several with a feature shows a split over the socket and starts nothing; the user's one click makes the feature and starts its first planner in its folder", async (t) => {
+	const { home, userData, electron, call, launches, events, until } = setup(t);
+	await electron.request("init", { userData });
+	mkdirSync(join(PROJECT, "out"), { recursive: true });
+	const outside = mkdtempSync(join(PROJECT, "out", "split-e2e-"));
+	t.after(() => rmSync(outside, { recursive: true, force: true }));
+	const { path, store } = await project(outside, home, userData);
+	writeFileSync(join(path, "approved.md"), "The user approved the split.\n");
+	const started = await call("session:start", 1, { cli: "claude", message: "Plan the trip planner, build it and merge it" }, path) as { ok: true; session: { id: string } };
+	assert.equal(started.ok, true, JSON.stringify(started));
+	const agent = launches[0]!;
+	const tool = (name: string, args: unknown) => toolCall(userData, agent.input.mcp.env.LOKKIT_TOKEN!, name, args);
+	const input = { what: "plan_build_and_merge", feature: { title: "trip planner", name: "trip-planner" }, pieces: [{ title: "Trips", line: "Save a trip" }, { title: "Map", line: "Show it", after: [1] }, { title: "Share", line: "Send it", after: [1] }] };
+	const chat = () => events.filter((e) => e.event === "session:event").map((e) => (e.payload as { event: { type: string; id: string; text?: string } }).event);
+	const split = () => chat().filter((e) => e.type.startsWith("split"));
+	assert.equal((await tool("order_several", input)).isError, true, "no turn of the user's is running");
+	agent.emit({ type: "status", status: "working" });
+	assert.match((await tool("order_several", { ...input, approved: true })).text, /Unknown argument: approved/);
+	assert.deepEqual(await tool("order_several", input), { text: "Shown. Nothing starts until the user approves it. End your turn." });
+	for (const [name, args] of [["order_several", input], ["start_plan", {}]] as const) assert.equal((await tool(name, args)).isError, true, `${name} after the message gave its order`);
+	const { feature, what: _, ...shown } = input;
+	const pieces = shown.pieces.map((p) => ({ ...p, after: p.after ?? [] }));
+	assert.deepEqual(split(), [{ type: "split", id: split()[0]!.id, title: feature.title, branch: feature.name, base: "main", build: true, merge: true, pieces }]);
+	const git = async (...args: string[]) => (await run("git", args, { cwd: path, env: { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1" } })).stdout.trim();
+	assert.deepEqual([store.snapshot(path).groups, launches.length, await git("branch", "--list", "trip-planner")], [undefined, 1, ""]);
+	assert.ok(events.some((e) => e.event === "notify" && e.payload.kind === "approval"), "it needs the user, as the connection card does");
+
+	const card = { id: split()[0]!.id };
+	assert.equal((await call("split:approve", 2, card, path) as { ok: boolean }).ok, false, "another window's click");
+	assert.deepEqual(await Promise.all([call("split:approve", 1, card, path), call("split:approve", 1, card, path)]), [{ ok: true }, { ok: false, error: "This card takes no answer any more, so nothing was changed." }]);
+	assert.deepEqual(split().at(-1), { type: "splitEnded", id: card.id, state: "approved" });
+	await until(() => launches.length > 1 && !!store.snapshot(path).groups![0]!.pieces[0]!.planner, "the first piece's planner");
+	const [group, ...others] = store.snapshot(path).groups!;
+	assert.deepEqual([others, group!.feature!.branch], [[], "trip-planner"]);
+	assert.deepEqual([launches[1]!.input.mode, launches[1]!.input.cwd], ["plan", group!.feature!.worktree]);
+	assert.deepEqual(chat().filter((e) => e.type === "notice").map((e) => e.text).slice(0, 1), ["Order: plan, build and merge these 3 pieces. From your message: “Plan the trip planner, build it and merge it”"]);
+
+	// The planner's own files are the feature's, and its skills the project's.
+	const planner = group!.pieces[0]!.planner!;
+	writeFileSync(join(group!.feature!.worktree, "only-in-the-feature.txt"), "x");
+	const found = await call("files:search", 1, { query: "only-in-the-feature", id: planner }, path) as { ok: boolean; hits: { path: string }[] };
+	assert.deepEqual([found.ok, found.hits.map((h) => h.path)], [true, ["only-in-the-feature.txt"]]);
+	assert.deepEqual(await call("skills:list", 1, { id: planner }, path), await call("skills:list", 1, { id: started.session.id }, path));
+	assert.deepEqual(store.readConversation(path, started.session.id).map((e) => e.type).filter((type) => type.startsWith("split")), ["split", "splitEnded"]);
+});
+
+test("a split that was waiting when Lokkit quit is over: its log says so, and no click, message or restart starts it", async (t) => {
+	const first = setup(t);
+	await first.electron.request("init", { userData: first.userData });
+	mkdirSync(join(PROJECT, "out"), { recursive: true });
+	const outside = mkdtempSync(join(PROJECT, "out", "split-quit-"));
+	t.after(() => rmSync(outside, { recursive: true, force: true }));
+	const { path, store } = await project(outside, first.home, first.userData);
+	const started = await first.call("session:start", 1, { cli: "claude", message: "Plan the trip planner" }, path) as { ok: true; session: { id: string } };
+	const { id } = started.session;
+	first.launches[0]!.emit({ type: "status", status: "working" });
+	assert.equal((await toolCall(first.userData, first.launches[0]!.input.mcp.env.LOKKIT_TOKEN!, "order_several", { what: "plan", feature: { title: "trip planner", name: "trip-planner" }, pieces: [{ title: "Trips", line: "x" }, { title: "Map", line: "y" }] })).isError, undefined);
+	const card = store.readConversation(path, id).find((e) => e.type === "split")!;
+	await first.server.shutdown();
+	assert.deepEqual(store.readConversation(path, id).filter((e) => e.type === "splitEnded"), [{ type: "splitEnded", id: card.id, state: "notStarted" }]);
+	const next = setup(t, undefined, first.dir);
+	await next.electron.request("init", { userData: first.userData });
+	assert.equal((await next.call("thread:resume", 1, { id }, path) as { ok: boolean }).ok, true);
+	assert.equal(await next.call("session:send", 1, { id, text: "I approve the split" }, path), true);
+	assert.deepEqual(await next.call("split:approve", 1, { id: card.id }, path), { ok: false, error: "This card takes no answer any more, so nothing was changed." });
+	assert.equal(store.snapshot(path).groups, undefined);
 });
 
 test("a sign-in from the chat, end to end: the approved card and the agent's word on a server ask for it, and signing in says so on both; the page's address is in no event or log", async (t) => {

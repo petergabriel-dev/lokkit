@@ -57,7 +57,7 @@ test("invariant 1: agents get exactly these twenty-nine tools, each with a handl
 	assert.deepEqual([props("request_build"), props("get_build"), props("task_done"), props("changes_done"), props("needs_user"), props("propose_plan_change"), props("propose"), props("start_plan"), props("get_work"), props("read_conversation"),
 		props("take_order"), props("approve_build"), props("merge_build"), props("send_back"), props("stop_order"), props("connections"), props("order_several"), props("ask_about_piece")],
 		[["cli", "effort", "model", "plan"], [], ["summary", "task"], ["summary"], ["reason"], ["proposal", "reason"], ["ui"], ["cli", "effort", "model"], ["plan"], ["offset", "row", "thread"],
-			["plan", "planner", "what"], ["plan"], ["checked", "note", "plan", "tests"], ["note", "plan"], ["group", "piece", "plan", "planner", "reason", "why"], ["changes"], ["pieces", "what"], ["options", "plan", "question", "reason"]]);
+			["plan", "planner", "what"], ["plan"], ["checked", "note", "plan", "tests"], ["note", "plan"], ["group", "piece", "plan", "planner", "reason", "why"], ["changes"], ["feature", "pieces", "what"], ["options", "plan", "question", "reason"]]);
 	for (const name of ["take_order", "approve_build", "merge_build", "send_back", "stop_order", "connections", "order_several", "ask_about_piece"]) assert.match(TOOLS.find((tool) => tool.name === name)!.description, /^Conversations only\./, name);
 });
 
@@ -1180,6 +1180,7 @@ test("Orders T9: every argument is checked before the sink, which gets the calli
 	const call = (name: string, args: unknown) => callTool(store, { id: A, project, mode: "home", cwd: project }, name, args, undefined, undefined, undefined, undefined, undefined, undefined, sink);
 	const P = "p-0123456789ab";
 	const NEW = { title: "Quiet hours", line: "No sounds at night" };
+	const TRIP = { title: "trip planner", name: "trip-planner" };
 	const ASK = { plan: P, reason: "Two plans contradict each other", question: "Which clock?" };
 	const refusals: [string, unknown, string | RegExp][] = [
 		["take_order", { plan: P }, "Missing argument: what."],
@@ -1240,6 +1241,21 @@ test("Orders T9: every argument is checked before the sink, which gets the calli
 		["order_several", { what: "plan", pieces: [NEW, { ...NEW, plan: P, planner: B }] }, "Pass exactly one of plan and planner."],
 		["order_several", { what: "plan", pieces: [NEW, { ...NEW, plan: "../x" }] }, "plan must be a plan id, such as p-0123456789ab."],
 		["order_several", { what: "plan", pieces: [NEW, { ...NEW, branch: "main" }] }, /^Unknown argument: branch\./],
+		// A large feature (ADR-0050): its title and branch's name, and pieces that wait for earlier ones only.
+		...([
+			["trip planner", "Arguments must be an object."], [null, "Arguments must be an object."], [[], "Arguments must be an object."],
+			[{ title: "trip planner" }, "Missing argument: name."], [{ name: "trip-planner" }, "Missing argument: title."],
+			[{ ...TRIP, base: "main" }, /^Unknown argument: base\./],
+			...["Trip", "1trip", "trip/planner", "-trip", "trip planner", "", "../main", "a".repeat(41), 7].map((name) => [{ ...TRIP, name }, /^feature's name must be 1 to 40 letters/] as const),
+			...["", " ", "a\nb", "x".repeat(81), 7].map((title) => [{ ...TRIP, title }, /^feature's title must be one line of 1 to 80/] as const),
+		] as const).map(([feature, message]): [string, unknown, string | RegExp] => ["order_several", { what: "plan", feature, pieces: [NEW, NEW] }, message]),
+		...[0, "1", [0], [2], [3], [1, 1], ["1"], [1.5], [-1], null].map((after): [string, unknown, RegExp] => ["order_several", { what: "plan", feature: TRIP, pieces: [NEW, { ...NEW, after }] }, /^after lists the numbers of earlier pieces/]),
+		["order_several", { what: "plan", feature: TRIP, pieces: [NEW, NEW, NEW, { ...NEW, after: [2, 1] }] }, /^after lists the numbers of earlier pieces/],
+		["order_several", { what: "plan", feature: TRIP, pieces: [{ ...NEW, after: [1] }, NEW] }, /^after lists the numbers of earlier pieces/],
+		["order_several", { what: "plan", feature: TRIP, pieces: [NEW, { ...NEW, plan: P }] }, /^Every piece of a large feature is new work/],
+		["order_several", { what: "plan", feature: TRIP, pieces: [NEW, { ...NEW, planner: B }] }, /^Every piece of a large feature is new work/],
+		["order_several", { what: "plan", pieces: [NEW, { ...NEW, after: [1] }] }, /^after is for the pieces of one large feature/],
+		["order_several", { what: "plan", pieces: [NEW, { ...NEW, after: [] }] }, /^after is for the pieces of one large feature/],
 	];
 	for (const [name, args, message] of refusals) {
 		const text = error(await call(name, args));
@@ -1254,6 +1270,7 @@ test("Orders T9: every argument is checked before the sink, which gets the calli
 	await call("send_back", { plan: P, note: "Keep main's limit.\nAnd the test for it." });
 	await call("stop_order", { planner: B, why: "problem", reason: "The plan leaves a question open" });
 	await call("order_several", { what: "plan_build_and_merge", pieces: [NEW, { ...NEW, plan: P }, { ...NEW, planner: B.toUpperCase() }] });
+	await call("order_several", { what: "plan", feature: TRIP, pieces: [NEW, { ...NEW, after: [] }, { ...NEW, after: [1, 2] }] });
 	await call("stop_order", { group: "g-0123456789ab", why: "user", reason: "Never mind" });
 	await call("stop_order", { group: "g-0123456789ab", piece: 2, why: "user", reason: "Never mind" });
 	await call("ask_about_piece", ASK);
@@ -1265,6 +1282,7 @@ test("Orders T9: every argument is checked before the sink, which gets the calli
 		["sendBack", A, P, "Keep main's limit.\nAnd the test for it."],
 		["end", A, { planner: B, why: "problem", reason: "The plan leaves a question open" }],
 		["several", A, { what: "plan_build_and_merge", pieces: [NEW, { ...NEW, plan: P }, { ...NEW, planner: B }] }],
+		["several", A, { what: "plan", feature: TRIP, pieces: [NEW, { ...NEW, after: [] }, { ...NEW, after: [1, 2] }] }],
 		["end", A, { group: "g-0123456789ab", why: "user", reason: "Never mind" }],
 		["end", A, { group: "g-0123456789ab", piece: 2, why: "user", reason: "Never mind" }],
 		["ask", A, ASK],

@@ -17,7 +17,7 @@ import { basename, isAbsolute, join } from "node:path";
 import { applyEdits, carryOver, checkPlan, type PlanEdit, type PlanTask } from "./plans.ts";
 import type { NotifyKind } from "./notify.ts";
 import { AWAY_MINUTES, conversationName, isAwayMinutes } from "../renderer/labels.ts";
-import { chatEvent, EFFORT, FEATURE_BRANCH, GROUP_ID, isAppSetting, isServerList, isConnectorList, isLogged, isMcpAllowlist, isModelList, MAX_HOLD_ANSWER, MAX_MCP_ALLOWLIST, MAX_PIECES, MODEL_ID, ORDER_ID, PART_LIMITS, START_SETTINGS, type AddedServer, type AppSetting, type AppSettings, type AppSettingsView, type BuildView, type ChatEvent, type Connector, type LoggedEvent, type MessagePart, type ModelOption, type ObjectKind, type ObjectSnapshot } from "./policy.ts";
+import { chatEvent, EFFORT, FEATURE_BRANCH, GROUP_ID, isAfter, isAppSetting, isServerList, isConnectorList, isLogged, isMcpAllowlist, isModelList, MAX_FEATURE_TITLE, MAX_PIECE_LINE, MAX_PIECE_TITLE, MIN_PIECES, MAX_HOLD_ANSWER, MAX_MCP_ALLOWLIST, MAX_PIECES, MODEL_ID, ORDER_ID, PART_LIMITS, START_SETTINGS, type AddedServer, type AppSetting, type AppSettings, type AppSettingsView, type BuildView, type ChatEvent, type Connector, type LoggedEvent, type MessagePart, type ModelOption, type ObjectKind, type ObjectSnapshot } from "./policy.ts";
 
 /**
  * state.json's version. Version 1 (M3) had no Builds; version 2 had no Code threads and no
@@ -76,12 +76,8 @@ export const MAX_ORDERS = 500;
 export const MAX_ORDER_SAID = 200;
 export const MAX_ORDER_REASON = 200;
 /** Groups (ADR-0049): pieces in one, groups kept per project, and the characters of what a piece and its hold say. */
-export { MAX_HOLD_ANSWER, MAX_PIECES };
-export const MIN_PIECES = 2;
+export { MAX_FEATURE_TITLE, MAX_HOLD_ANSWER, MAX_PIECE_LINE, MAX_PIECE_TITLE, MAX_PIECES, MIN_PIECES };
 export const MAX_GROUPS = 50;
-export const MAX_PIECE_TITLE = 80;
-export const MAX_PIECE_LINE = 200;
-export const MAX_FEATURE_TITLE = 80;
 export const MAX_HOLD_REASON = 200;
 export const MAX_HOLD_QUESTION = 500;
 export const MAX_HOLD_OPTIONS = 4;
@@ -2722,9 +2718,6 @@ function isPiece(p: unknown): p is PieceRecord {
 		&& optional(p.planner, matches(UUID)) && optional(p.plan, matches(PLAN_ID)) && optional(p.order, matches(ORDER_ID)) && optional(p.hold, isHold)
 		&& optional(p.note, (n) => isText(n) && (n as string).trim() !== "" && (n as string).length <= MAX_CHANGE_NOTE && !UNSAFE.test(n as string)) && optional(p.dropped, (d) => d === true) && optional(p.after, (a) => Array.isArray(a) && a.length > 0);
 }
-
-/** The pieces a piece needs: earlier ones only, each once and in order, so there is no circle. */
-const isAfter = (after: readonly unknown[], number: number): boolean => after.every((n, i) => Number.isInteger(n) && (n as number) > (i === 0 ? 0 : after[i - 1] as number) && (n as number) < number);
 
 /** A feature as saved: its folder is named for its group, and nothing is being brought into one that is merged. */
 function isFeature(f: unknown, id: unknown): f is Feature {

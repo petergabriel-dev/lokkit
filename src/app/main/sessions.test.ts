@@ -11,7 +11,7 @@ import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import type { CommandSpec } from "./commands.ts";
 import { CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, WORK_CHANGED, WORK_TURN, type AddedServer, type AgentInput, type ChatEvent, type Cli, type Connector, type ProjectStateView, type SessionInfo, type SignInResult, type UsageInput, type UsageResult } from "./policy.ts";
-import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, sweeps, type BuildTarget, type SessionFeature, type SessionOptions, type ReadConnectors, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
+import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, sweeps, type BuildTarget, type SplitProposal, type SessionFeature, type SessionOptions, type ReadConnectors, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { readCodexUsage } from "./codex.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
 import { buildHandoff, conversationRows, HANDOFF_END } from "./handoff.ts";
@@ -4079,6 +4079,88 @@ async function carded(t: { after(fn: () => unknown): void }, more: Parameters<ty
 	const card = chat()[0]!.id;
 	return { ...s, id, chat, card, ends: () => chat().flatMap((e) => (e.type === "connectionsEnded" ? [e.state] : [])) };
 }
+
+const SPLIT: SplitProposal = { title: "trip planner", branch: "trip-planner", base: "main", build: true, merge: true, said: "Do it", pieces: [{ title: "Trips", line: "Save a trip", after: [] }, { title: "Map", line: "Show it", after: [1] }] };
+
+/** A conversation whose message proposed a split, with its agent still in that turn. */
+async function proposedSplit(t: { after(fn: () => unknown): void }) {
+	const s = setup(t);
+	const home = await s.sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	s.sessions.send(1, id, "Do it");
+	s.last(id).emit({ type: "status", status: "working" });
+	assert.ok(s.sessions.postSplit(id, SPLIT));
+	const chat = () => (s.events.get(id) ?? []).filter((e) => e.type === "split" || e.type === "splitEnded");
+	return { ...s, id, chat, card: chat()[0]!.id, ends: () => chat().flatMap((e) => (e.type === "splitEnded" ? [e.state] : [])) };
+}
+
+test("a split card: held by its session, given to one click of its own window, and ended once", async (t) => {
+	const { sessions, id, card, chat, ends, last } = await proposedSplit(t);
+	const { said: _, ...shown } = SPLIT;
+	assert.deepEqual(chat(), [{ type: "split", id: card, ...shown }], "the message's words stay with Lokkit");
+	assert.equal(sessions.postSplit(id, { ...SPLIT, title: "a\u202Eb" }), false, "one that can't be shown as it is");
+	assert.deepEqual(ends(), [], "leaves the open card alone");
+	assert.equal(sessions.takeSplit(2, card), undefined, "another window's click");
+	assert.equal(sessions.takeSplit(1, "split-other"), undefined);
+	assert.deepEqual(sessions.takeSplit(1, card), { session: id, project: PROJECT, ...SPLIT });
+	assert.equal(sessions.takeSplit(1, card), undefined, "a second click");
+	// Refused: it takes a click again.
+	sessions.releaseSplit(id, card);
+	assert.ok(sessions.takeSplit(1, card));
+	assert.equal(sessions.splitHeld(id, card), true);
+	const sent = last(id).sent.length;
+	sessions.approvedSplit(id, card);
+	sessions.approvedSplit(id, card);
+	sessions.releaseSplit(id, card);
+	assert.deepEqual([ends(), sessions.splitHeld(id, card), sessions.takeSplit(1, card)], [["approved"], false, undefined]);
+	last(id).emit({ type: "status", status: "idle" });
+	assert.equal(last(id).sent.length, sent, "the pieces' cards and notice say it; the agent gets no turn for it");
+});
+
+test("an open split card ends as Not started: on a new message, a new card, a switch of agent, a close, an agent that ended and a quit; the click under way outlives a message only", async (t) => {
+	const message = await proposedSplit(t);
+	message.sessions.send(1, message.id, "Make the map first");
+	assert.deepEqual([message.ends(), message.sessions.takeSplit(1, message.card)], [["notStarted"], undefined]);
+	const types = message.events.get(message.id)!.map((e) => e.type);
+	assert.ok(types.indexOf("splitEnded") < types.lastIndexOf("user"), "before the message");
+
+	const again = await proposedSplit(t);
+	assert.ok(again.sessions.postSplit(again.id, SPLIT));
+	assert.deepEqual(again.chat().map((e) => e.type), ["split", "splitEnded", "split"]);
+	assert.equal(again.sessions.takeSplit(1, again.card), undefined);
+	assert.ok(again.sessions.takeSplit(1, again.chat().at(-1)!.id));
+
+	const switched = await proposedSplit(t);
+	switched.last(switched.id).emit({ type: "status", status: "idle" });
+	assert.ok(switched.sessions.takeSplit(1, switched.card));
+	assert.ok((await switched.sessions.switchSession(1, switched.id, { cli: "codex" })).ok);
+	assert.deepEqual([switched.ends(), switched.sessions.splitHeld(switched.id, switched.card)], [["notStarted"], false], "though the click was being carried out: the save finds it gone");
+
+	const closed = await proposedSplit(t);
+	assert.ok(closed.sessions.takeSplit(1, closed.card));
+	await closed.sessions.close(1, closed.id);
+	assert.deepEqual([closed.ends(), closed.sessions.splitHeld(closed.id, closed.card)], [["notStarted"], false]);
+
+	const ended = await proposedSplit(t);
+	ended.last(ended.id).end();
+	await until(() => ended.ends().length > 0);
+	assert.deepEqual(ended.ends(), ["notStarted"]);
+
+	const quit = await proposedSplit(t);
+	await quit.sessions.closeAll();
+	assert.deepEqual(quit.ends(), ["notStarted"]);
+
+	// A message while the click is carried out: the feature starts, or the refused card ends as the message would have ended it.
+	for (const works of [true, false]) {
+		const under = await proposedSplit(t);
+		assert.ok(under.sessions.takeSplit(1, under.card));
+		under.sessions.send(1, under.id, "And hurry");
+		assert.deepEqual([under.ends(), under.sessions.splitHeld(under.id, under.card)], [[], true]);
+		under.sessions[works ? "approvedSplit" : "releaseSplit"](under.id, under.card);
+		assert.deepEqual(under.ends(), [works ? "approved" : "notStarted"]);
+	}
+});
 
 test("rule 10: a card gives its change to one click of its own window, and its end is told once the conversation is idle, in a turn that gives nothing", async (t) => {
 	const { sessions, last, id, card, ends, events } = await carded(t);

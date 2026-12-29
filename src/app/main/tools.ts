@@ -7,9 +7,9 @@ import { TOOL_NAMES } from "../../mcp/tools.ts";
 import type { Builds } from "./builds.ts";
 import { conversationRows, type ConversationRow } from "./handoff.ts";
 import { checkPlan, diffPlans, type PlanEdit, type PlanTask } from "./plans.ts";
-import type { AskInput, EndInput, SeveralInput } from "./orders.ts";
+import { SPLIT_IS_NEW, type AskInput, type EndInput, type SeveralInput } from "./orders.ts";
 import { BUILD_STATE_WORDS, buildState } from "../renderer/labels.ts";
-import { connectionRequests, GROUP_ID, WORK_TURN, type AgentStatus, type Cli, type ConnectionRequest, type Mode, type SessionResult } from "./policy.ts";
+import { connectionRequests, FEATURE_BRANCH, GROUP_ID, isAfter, MAX_FEATURE_TITLE, WORK_TURN, type AgentStatus, type Cli, type ConnectionRequest, type Mode, type SessionResult } from "./policy.ts";
 import { againSummary, offerSummary, parseProposal, proposalOptions, type ProposalContext } from "./proposals.ts";
 import { buildViews, conversationOf, isHeld, lastRecorded, MAX_CHANGE_NOTE, MAX_HOLD_OPTIONS, MAX_HOLD_QUESTION, MAX_HOLD_REASON, MAX_NEEDS_USER, MAX_OPTION_LABEL, MAX_OPTION_NOTE, MAX_PLAN_CHANGE_PROPOSAL, MAX_PIECE_LINE, MAX_PIECE_TITLE, MAX_PIECES, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, MIN_PIECES, openPieces, pieceFinished, pieceOf, planView, StoreError, titlesOf, type BuildRecord, type GroupRecord, type OrderRecord, type PieceRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker, type WorkEvent, workEvents } from "./store.ts";
 
@@ -504,14 +504,19 @@ export const handlers: Readonly<Record<string, Handler>> = {
 
 	// ADR-0049: one order for several pieces, from the user's message in this turn. actions.ts reads the branch, orders.ts checks and records.
 	async order_several(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, orders) {
-		const args = parse(raw, ["what", "pieces"]);
+		const args = parse(raw, ["what", "pieces"], ["feature"]);
 		if (mode !== "home") throw new ArgumentError(`order_several is for conversations only. This is a ${mode} session.`);
 		const { what, pieces } = args;
+		const feature = args.feature === undefined ? undefined : featureOf(args.feature);
 		if (what !== "plan" && what !== "plan_and_build" && what !== "plan_build_and_merge") throw new ArgumentError('what must be "plan", "plan_and_build" or "plan_build_and_merge".');
 		if (!Array.isArray(pieces) || pieces.length < MIN_PIECES || pieces.length > MAX_PIECES) throw new ArgumentError(`pieces must be a list of ${MIN_PIECES} to ${MAX_PIECES}.`);
-		return answered(await sink(orders).several(id, { what, pieces: pieces.map((piece: unknown) => {
-			const p = parse(piece, ["title", "line"], ["planner", "plan"]);
+		return answered(await sink(orders).several(id, { what, ...(feature ? { feature } : {}), pieces: pieces.map((piece: unknown, i) => {
+			const p = parse(piece, ["title", "line"], ["planner", "plan", "after"]);
+			if (feature && (p.planner !== undefined || p.plan !== undefined)) throw new ArgumentError(SPLIT_IS_NEW);
+			if (!feature && p.after !== undefined) throw new ArgumentError("after is for the pieces of one large feature. Pieces without feature don't depend on each other.");
+			if (p.after !== undefined && !isAfter(p.after, i + 1)) throw new ArgumentError("after lists the numbers of earlier pieces, each once and in order. List a piece after the ones it needs.");
 			return {
+				...(p.after !== undefined ? { after: p.after as number[] } : {}),
 				title: textLine(p.title, "title", MAX_PIECE_TITLE, true), line: textLine(p.line, "line", MAX_PIECE_LINE, true),
 				...(p.plan !== undefined || p.planner !== undefined ? orderTarget(p) : {}),
 			};
@@ -704,6 +709,13 @@ function orderTarget(args: Record<string, unknown>): { plan: string } | { planne
 	const thread = args.planner;
 	if (typeof thread !== "string" || !THREAD_ID.test(thread)) throw new ArgumentError("planner must be a planner's thread id, as start_plan or get_work gives it.");
 	return { planner: thread.toLowerCase() };
+}
+
+/** order_several's feature (ADR-0050): its title, and the name of its branch. */
+function featureOf(value: unknown): { title: string; name: string } {
+	const f = parse(value, ["title", "name"]);
+	if (typeof f.name !== "string" || !FEATURE_BRANCH.test(f.name)) throw new ArgumentError("feature's name must be 1 to 40 letters a to z, digits and -, starting with a letter.");
+	return { title: textLine(f.title, "feature's title", MAX_FEATURE_TITLE, true), name: f.name };
 }
 
 /** stop_order's group, alone or with one piece's number. */

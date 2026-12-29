@@ -793,6 +793,20 @@ export type OfferResult = { ok: true } | { ok: false; error: string; canceled?: 
 export type GroupResult = { ok: true } | { ok: false; error: string };
 /** The most pieces one order has, and the longest answer about one, in characters. */
 export const MAX_PIECES = 8;
+export const MIN_PIECES = 2;
+/** The title and the line of one piece, and a large feature's title, as one writes it after "the". */
+export const MAX_PIECE_TITLE = 80;
+export const MAX_PIECE_LINE = 200;
+export const MAX_FEATURE_TITLE = 80;
+/** A large feature split into pieces (ADR-0050), as its card shows it: its branch, the branch it goes into, what the user ordered, and which pieces each one waits for. */
+export interface Split {
+	title: string;
+	branch: string;
+	base: string;
+	build: boolean;
+	merge: boolean;
+	pieces: { title: string; line: string; after: number[] }[];
+}
 export const MAX_HOLD_ANSWER = 2000;
 /** ADR-0042: what order:cancel answers. */
 export type OrderCancelResult = { ok: true } | { ok: false; error: string };
@@ -862,7 +876,7 @@ export const REFUSED = "Lokkit refused that request.";
  * channels. The Electron process checks the sender; the server checks the payload (`api.ts`).
  */
 export const WINDOW_METHODS = [
-	"session:start", "session:close", "session:send", "session:stop", "session:answer", "email:answer", "connections:approve", "connections:decline", "session:history", "session:set-model", "session:switch", "session:plan-handoff", "session:what-now",
+	"session:start", "session:close", "session:send", "session:stop", "session:answer", "email:answer", "connections:approve", "connections:decline", "split:approve", "session:history", "session:set-model", "session:switch", "session:plan-handoff", "session:what-now",
 	"auth:status", "auth:login", "auth:cancel", "state:get",
 	// How much of an agent's plan limits is left. A read, and no tool reaches it.
 	"usage:get",
@@ -941,6 +955,8 @@ export type MergeResult = ActionResult<{ kind: "ff" | "merge"; commit: string; w
 export type DiscardResult = ActionResult<object>;
 /** `connections:approve` and `connections:decline`. */
 export type ConnectionCardResult = ActionResult<object>;
+/** `split:approve`. */
+export type SplitResult = ActionResult<object>;
 export type SetupCommandResult = ActionResult<{ setupCommand?: string }>;
 export type TestCommandResult = ActionResult<{ testCommand?: string }>;
 /** `settings:project`: what Defaults and Builds show for one saved project. */
@@ -2463,6 +2479,10 @@ export type ChatEvent =
 	| { type: "connectionsEnded"; id: string; state: ConnectionsEnd; needs?: string[]; signIn?: string[] }
 	/** One Lokkit refused, since the user's message didn't name `name` (D3). */
 	| { type: "connectionsRefused"; id: string; action: ConnectionAction; name: string }
+	/** A large feature split into pieces (ADR-0050), waiting for the user's click: nothing has started. */
+	| ({ type: "split"; id: string } & Split)
+	/** How the card `id` ended: with the user's click, or without one. */
+	| { type: "splitEnded"; id: string; state: "approved" | "notStarted" }
 	/** Lokkit's word that the server `name`, on here, needs the user's sign-in for this agent, or has it now: one row, by id. */
 	| { type: "signIn"; id: string; name: string; state: "needed" | "signedIn" }
 	/** `turnEnded` (L20): waiting for an answer to a question whose turn is over, so no turn runs. */
@@ -2573,6 +2593,10 @@ export function sessionPath(path: string, cwd: string): string {
 }
 
 const str = (value: unknown): value is string => typeof value === "string";
+
+/** The pieces that piece `number` waits for: earlier ones only, each once and in order, so there is no circle. */
+export const isAfter = (after: unknown, number: number): after is number[] =>
+	Array.isArray(after) && after.every((n, i) => Number.isInteger(n) && (n as number) > (i === 0 ? 0 : after[i - 1] as number) && (n as number) < number);
 
 function chatQuestions(value: unknown): ChatQuestion[] | null {
 	if (!Array.isArray(value) || value.length === 0) return null;
@@ -2704,6 +2728,17 @@ export function chatEvent(value: unknown): ChatEvent | null {
 		case "connectionsRefused":
 			return id && ["turn_on", "turn_off", "add", "remove"].includes(e.action as string) && shownServer(e.name)
 				? { type: "connectionsRefused", id, action: e.action as ConnectionAction, name: e.name } : null;
+		case "split": {
+			// Refused, never cut or cleaned: the user approves exactly what the card shows.
+			const line = (text: unknown, max: number) => str(text) && text.trim() !== "" && text.length <= max && seen(text) === text && !/[\n\t]/.test(text);
+			if (!id || !line(e.title, MAX_FEATURE_TITLE) || !str(e.branch) || !FEATURE_BRANCH.test(e.branch) || !line(e.base, CHAT_LIMITS.detail) || typeof e.build !== "boolean" || typeof e.merge !== "boolean" || (e.merge && !e.build)) return null;
+			if (!Array.isArray(e.pieces) || e.pieces.length < MIN_PIECES || e.pieces.length > MAX_PIECES) return null;
+			const pieces = e.pieces.map((p) => record(p, ["title", "line", "after"]));
+			if (!pieces.every((p, i) => p && line(p.title, MAX_PIECE_TITLE) && line(p.line, MAX_PIECE_LINE) && isAfter(p.after, i + 1))) return null;
+			return { type: "split", id, title: e.title as string, branch: e.branch, base: e.base as string, build: e.build, merge: e.merge, pieces: pieces as unknown as Split["pieces"] };
+		}
+		case "splitEnded":
+			return id && (e.state === "approved" || e.state === "notStarted") ? { type: "splitEnded", id, state: e.state } : null;
 		case "signIn":
 			return id && (e.state === "needed" || e.state === "signedIn") && shownServer(e.name) ? { type: "signIn", id, name: e.name, state: e.state } : null;
 		case "status":
@@ -2722,7 +2757,7 @@ export function chatEvent(value: unknown): ChatEvent | null {
 }
 
 /** The kinds of chat event a conversation's log keeps: deltas, status and conversation ids are never logged. */
-export const LOGGED_EVENTS = ["user", "text", "tool", "question", "settled", "email", "emailed", "notice", "proposal", "connections", "connectionsEnded", "connectionsRefused", "signIn", "command"] as const satisfies readonly ChatEvent["type"][];
+export const LOGGED_EVENTS = ["user", "text", "tool", "question", "settled", "email", "emailed", "notice", "proposal", "connections", "connectionsEnded", "connectionsRefused", "split", "splitEnded", "signIn", "command"] as const satisfies readonly ChatEvent["type"][];
 /** An event a conversation's log keeps. */
 export type LoggedEvent = Extract<ChatEvent, { type: (typeof LOGGED_EVENTS)[number] }>;
 export const isLogged = (event: ChatEvent): event is LoggedEvent => (LOGGED_EVENTS as readonly string[]).includes(event.type);
@@ -3153,8 +3188,8 @@ export function parseEmailAnswer(value: unknown): { id: string; emailId: string;
 	return { id: r.id, emailId: r.emailId, send: r.send };
 }
 
-/** `connections:approve` and `connections:decline`: `{ id }` exactly, the card's. Never a change, a name or a session. */
-export function parseConnectionCard(value: unknown): string | null {
+/** `connections:approve`, `connections:decline` and `split:approve`: `{ id }` exactly, the card's. Never a change, a split, a name or a session. */
+export function parseCardId(value: unknown): string | null {
 	const r = record(value, ["id"]);
 	return r && str(r.id) && CHAT_ID.test(r.id) ? r.id : null;
 }

@@ -1390,7 +1390,8 @@ function names(tasks: readonly PlanTask[]): TaskNames {
 const STRAY_DECISIONS = "Lokkit would rebuild the decisions index, but the project's decisions folder has files git doesn't track. Commit or remove them, then merge.";
 const exists = (path: string): Promise<boolean> => access(path).then(() => true, () => false);
 
-const onBranch = (now: string | null, needed: string) => `The project is on ${now ?? "no branch"}, not ${needed}.`;
+/** Why the checkout isn't the one needed. */
+export const onBranch = (now: string | null, needed: string) => `The project is on ${now ?? "no branch"}, not ${needed}.`;
 const movedText = (base: string) => `${base} has moved since this Build was brought up to date with it.`;
 
 function conflictText(base: string): string {

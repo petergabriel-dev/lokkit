@@ -18,7 +18,7 @@ import {
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, summaryLine, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, WORK_CHANGED, WORK_TURN, type WhatNowResult,
 	skillsConfirmation, commandConfirmation, type CommandListResult, type CommandRunResult, type Confirmation, type MessagePart, type SendResult, type StartParts,
-	type AddedServer, type OpenServer, type ServerTrouble, type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type ConnectionAction, type ConnectionChange, type ConnectionRequest, type ConnectionsEnd, type Connector, type ConnectorRead, type ListedConnector, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type SignInInput, type SignInResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
+	type AddedServer, type OpenServer, type ServerTrouble, type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type ConnectionAction, type ConnectionChange, type ConnectionRequest, type ConnectionsEnd, type Connector, type ConnectorRead, type ListedConnector, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type SignInInput, type SignInResult, type Skills, type StartMode, type Split, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
 } from "./policy.ts";
 import type { PlannerKind } from "./notify.ts";
 import type { ModelLists, ProposalContext } from "./proposals.ts";
@@ -263,6 +263,11 @@ export interface TokenSession {
 /** Which event of a conversation's work: store.ts's workEvents names them. */
 export type WorkKey = Pick<WorkEvent, "plan" | "key">;
 
+/** A split a conversation proposed (ADR-0050): what its card shows, and the message that ordered it. */
+export interface SplitProposal extends Split {
+	said: string;
+}
+
 /** A large feature, by its group's id, and its folder: where the planners of its pieces run (ADR-0050). */
 export interface SessionFeature {
 	id: string;
@@ -344,6 +349,8 @@ interface Session {
 	connectionTurn: number;
 	/** The last refused change shown, by its message, so a second try shows no second line. */
 	connectionRefused: string;
+	/** The split its card shows, until it ends; `applying` while the user's click is carried out (ADR-0050). */
+	split: (SplitProposal & { id: string; turn: number; applying?: true }) | undefined;
 	/** The connection change on the open card. Held here only: a page and the log get its words. */
 	proposed: (ConnectionProposal & { id: string; applying?: true }) | undefined;
 	/** Lokkit's fixed message about the user's click on it, until the conversation is idle. */
@@ -903,6 +910,7 @@ export class Sessions {
 		const changed = idle();
 		if (changed) return refuse(changed);
 		this.#dropConnections(session);
+		this.#dropSplit(session);
 		this.#sessions.set(id, next);
 		this.#advance(session.project, session);
 		// Not current any more, so its last events and its exit are neither sent nor logged.
@@ -1249,6 +1257,7 @@ export class Sessions {
 		}
 		// One being saved right now keeps its yes.
 		if (!session.proposed?.applying) this.#dropConnections(session);
+		if (!session.split?.applying) this.#dropSplit(session);
 		session.userTurns += 1;
 		session.unwakeable.clear();
 		// Orders: what this message holds, for this message only.
@@ -1323,6 +1332,59 @@ export class Sessions {
 		if (!s) return;
 		s.orderTurn = s.userTurns;
 		if (several) s.severalTurn = s.userTurns;
+	}
+
+	// ── A large feature's split (ADR-0050) ──
+
+	/** Logs, then shows, the split orders.ts has checked. Nothing is recorded and nothing starts: only the user's click does that (rule 1). False when it can't be shown as it is. */
+	postSplit(id: string, split: SplitProposal): boolean {
+		const s = this.#sessions.get(id);
+		const { said: _, ...shown } = split;
+		const event = chatEvent({ type: "split", id: `split-${randomUUID()}`, ...shown });
+		if (!s || event?.type !== "split") return false;
+		// An earlier one still open would be a second yes to give.
+		this.#dropSplit(s);
+		s.split = { ...split, id: event.id, turn: s.userTurns };
+		this.#deliver(s, event);
+		if (![...s.emails.values()].includes("waiting")) this.#approval(s);
+		return true;
+	}
+
+	/** The user's one click on an open card of this window's: the split Lokkit holds, for the caller to start, or undefined when that card takes no answer any more. A second click gets nothing. */
+	takeSplit(owner: number, card: string): (SplitProposal & { session: string; project: string }) | undefined {
+		const s = [...this.#sessions.values()].find((session) => session.owner === owner && session.split?.id === card);
+		if (!s?.split || s.split.applying) return undefined;
+		s.split.applying = true;
+		const { id: _, applying: __, turn: ___, ...split } = s.split;
+		return { ...split, session: s.id, project: s.project };
+	}
+
+	/** Whether that click still counts: the conversation wasn't closed or switched meanwhile. No await between this and the save. */
+	splitHeld(id: string, card: string): boolean {
+		return this.#sessions.get(id)?.split?.id === card;
+	}
+
+	/** Nothing was started: the card takes a click again. A message the user sent meanwhile ends it, as it would have. */
+	releaseSplit(id: string, card: string): void {
+		const s = this.#sessions.get(id);
+		if (s?.split?.id !== card) return;
+		delete s.split.applying;
+		if (s.userTurns !== s.split.turn) this.#dropSplit(s);
+	}
+
+	/** The split was recorded: its card says so. */
+	approvedSplit(id: string, card: string): void {
+		const s = this.#sessions.get(id);
+		if (s?.split?.id !== card) return;
+		s.split = undefined;
+		this.#deliver(s, { type: "splitEnded", id: card, state: "approved" });
+	}
+
+	/** An open card ends as "Not started": the user wrote instead, or the conversation closed, ended or changed agents. */
+	#dropSplit(session: Session): void {
+		const card = session.split?.id;
+		session.split = undefined;
+		if (card !== undefined) this.#deliver(session, { type: "splitEnded", id: card, state: "notStarted" });
 	}
 
 	// ── Connection changes from the chat (ADR-0046) ──
@@ -1691,6 +1753,7 @@ export class Sessions {
 		for (const question of [...session.asked]) this.#deliver(session, { type: "settled", id: question, how: "withdrawn" });
 		for (const [email, state] of [...session.emails]) this.#deliver(session, { type: "emailed", id: email, state: state === "sending" ? "unknown" : "notSent" });
 		this.#dropConnections(session);
+		this.#dropSplit(session);
 		this.#sessions.delete(id);
 		this.#advance(session.project, session);
 		const done = this.#terminate(session);
@@ -2407,6 +2470,7 @@ export class Sessions {
 				session.ended = true;
 				session.summary = undefined;
 				this.#dropConnections(session);
+				this.#dropSplit(session);
 				this.#advance(session.project, session);
 			}
 			// The thread is saved before `exited` resolves, so quitting waits for it.
@@ -2524,6 +2588,7 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 			break;
 		case "connections":
 		case "connectionsRefused":
+		case "split":
 		case "user":
 		case "notice":
 		case "proposal":
@@ -2536,7 +2601,7 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, feature: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, severalTurn: -1, named: [], messageText: "", connectionTurn: -1, connectionRefused: "", proposed: undefined, telling: undefined, signIns: new Map(), signInsTold: new Set(), signInsLater: new Set(), signInCard: undefined, signInsOnCard: new Set(), said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: new Set(), summary: undefined };
+	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, feature: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, severalTurn: -1, named: [], messageText: "", connectionTurn: -1, connectionRefused: "", split: undefined, proposed: undefined, telling: undefined, signIns: new Map(), signInsTold: new Set(), signInsLater: new Set(), signInCard: undefined, signInsOnCard: new Set(), said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: new Set(), summary: undefined };
 }
 
 /**

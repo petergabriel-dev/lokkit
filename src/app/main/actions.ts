@@ -18,13 +18,13 @@ import { basename } from "node:path";
 import { applyInit, planInit, type InitPlan } from "../../docs/docs.ts";
 import { SPOKE_FILES } from "../../docs/format.ts";
 import { conversationName } from "../renderer/labels.ts";
-import type { BuildChoice, Builds, UpdateResult } from "./builds.ts";
+import { onBranch, type BuildChoice, type Builds, type MadeFeature, type UpdateResult } from "./builds.ts";
 import type { Git } from "./git.ts";
 import { goesOn, pieceBlock } from "./groups.ts";
 import { asideNotice, conflictNotice, correctionNotice, mergedNotice, nameOf, pieceMergedNotice, startedNotice, type Advanced, type LineStep, type Orders, type SeveralInput } from "./orders.ts";
 import {
 	approveConfirmation, CLI_NAMES, connectionChange, connectorError, discardConfirmation, docsInitConfirmation, CONNECTIONS_STALE, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, missingValues, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, seen as visible, serverViews, setupConfirmation, shownError, shownName, showsEmail, testConfirmation, unnamedChange,
-	type AddedServer, type Cli, type ConnectionCardResult, type ConnectionChange, type ConnectionRequest, type ConnectionResult, type ConnectionScope, type Connector, type ConnectorRow, type ListedConnector, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult,
+	type AddedServer, type Cli, type ConnectionCardResult, type ConnectionChange, type ConnectionRequest, type ConnectionResult, type ConnectionScope, type Connector, type ConnectorRow, type ListedConnector, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult, type SplitResult,
 	type ActionResult, type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DocsInitResult, type DiscardResult, type DismissResult, type MergeResult, type ReviewResult,
 	type RevisionResult, type SessionResult, type SetupCommandResult, type TestCommandResult,
 } from "./policy.ts";
@@ -34,10 +34,10 @@ import { commandError, featureOn, intoBranch, lastRecorded, MAX_SENT_BACK, openP
 export interface ActionsOptions {
 	store: Store;
 	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard" | "update" | "upToDate" | "takeBackUpdate"
-		| "folder" | "featureFolder" | "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
-	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "ownerOf" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests" | "orderMessage" | "startPiece">;
+		| "folder" | "featureFolder" | "featurePreflight" | "makeFeature" | "unmakeFeature" | "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
+	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "ownerOf" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests" | "orderMessage" | "startPiece" | "takeSplit" | "splitHeld" | "releaseSplit" | "approvedSplit">;
 	/** ADR-0042: what's in flight, and stopping an order with its notice. */
-	orders: Pick<Orders, "several" | "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "again" | "updating" | "fixing" | "later" | "look" | "flying">;
+	orders: Pick<Orders, "several" | "split" | "startFeature" | "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "again" | "updating" | "fixing" | "later" | "look" | "flying">;
 	/** Docs setup's reads, and its one commit. */
 	git: Pick<Git, "repoState" | "untracked" | "commitPaths">;
 	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
@@ -403,10 +403,52 @@ export class BuildActions {
 			const { sessions, git, orders } = this.#o;
 			const message = sessions.orderMessage(sessionId);
 			if (typeof message === "string") return { ok: false, error: message };
+			if (input.feature) {
+				const { feature } = input;
+				const free = await this.#o.builds.featurePreflight(message.project, feature.name);
+				return free.ok ? orders.split(sessionId, input, message.userTurns, free.baseBranch) : { ok: false, error: `${free.error} Nothing was shown.` };
+			}
 			const repo = await git.repoState(message.project);
 			if (!repo.ok) return { ok: false, error: "The project folder isn't the top of a git repository, so Lokkit can't run several pieces side by side. Nothing was recorded; tell the user." };
 			if (repo.branch === null) return { ok: false, error: "The project isn't on a branch, so Lokkit has nothing to start the pieces from. Nothing was recorded; ask the user to check out a branch." };
 			return orders.several(sessionId, input, message.userTurns, repo.branch);
+		});
+	}
+
+	/**
+	 * Approve split (ADR-0050): the user's one click on the card makes exactly the split it shows. The project's branch, git's
+	 * name and email and the branch's name are checked again, then the branch and the folder are made, and the feature is
+	 * recorded with nothing between the last check of the card and the write. A refusal stays on the card, which takes a
+	 * click again, and leaves no branch and no folder.
+	 */
+	approveSplit(owner: number, card: string): Promise<SplitResult> {
+		return answer<SplitResult>(async () => {
+			const { sessions, builds, orders } = this.#o;
+			const taken = sessions.takeSplit(owner, card);
+			if (!taken) return { ok: false, error: CARD_CLOSED };
+			const { session, project, ...split } = taken;
+			let made: MadeFeature | undefined;
+			let started = false;
+			try {
+				const free = await builds.featurePreflight(project, split.branch);
+				if (!free.ok) return free;
+				const moved = (now: string) => ({ ok: false as const, error: `${onBranch(now, split.base)} Check out ${split.base}, then approve the split again.` });
+				if (free.baseBranch !== split.base) return moved(free.baseBranch);
+				const result = await builds.makeFeature(project, split.branch);
+				if (!result.ok) return result;
+				({ made } = result);
+				if (made.baseBranch !== split.base) return moved(made.baseBranch);
+				if (!sessions.splitHeld(session, card)) return { ok: false, error: CARD_CLOSED };
+				return orders.startFeature(project, session, split, made, () => {
+					started = true;
+					sessions.approvedSplit(session, card);
+				});
+			} finally {
+				if (!started) {
+					if (made) await builds.unmakeFeature(project, made);
+					sessions.releaseSplit(session, card);
+				}
+			}
 		});
 	}
 

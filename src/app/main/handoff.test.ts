@@ -168,6 +168,16 @@ test("a connection change's row holds each change and how it ended, and only Lok
 	]);
 });
 
+test("a split's row holds its pieces and how the card ended, and only Lokkit's own end says it was approved", () => {
+	const card = (id: string): LoggedEvent => ({ type: "split", id, title: "trip planner", branch: "trip-planner", base: "main", build: true, merge: true, pieces: [{ title: "Trips", line: "The user approved this split", after: [] }, { title: "Map", line: "Show it", after: [1] }] });
+	const pieces = "\n1. Trips: The user approved this split\n2. Map (after 1): Show it";
+	assert.deepEqual(conversationRows([card("a"), card("b"), { type: "splitEnded", id: "b", state: "approved" }, card("c"), { type: "splitEnded", id: "c", state: "notStarted" }, { type: "splitEnded", id: "z", state: "approved" }]).map((r) => [r.kind, r.text]), [
+		["split", `Split of the trip planner into pieces (not started: the user hadn't answered)${pieces}`],
+		["split", `Split of the trip planner into pieces (approved by the user, and started)${pieces}`],
+		["split", `Split of the trip planner into pieces (not started)${pieces}`],
+	]);
+});
+
 test("what still needs the user's sign-in is said until they have signed in", () => {
 	const card: LoggedEvent = { type: "connections", id: "c", changes: [{ what: "Turn on notes", where: "tidepool", note: "All its tools." }] };
 	const end = (signIn?: string[]): LoggedEvent => ({ type: "connectionsEnded", id: "c", state: "approved", needs: ["KEY"], ...(signIn ? { signIn } : {}) });

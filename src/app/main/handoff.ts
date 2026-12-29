@@ -16,7 +16,7 @@ export const HANDOFF_END = "--- end of Lokkit's record ---";
 /** One row of a conversation, as the handoff and read_conversation number it: from 1, in log order. */
 export interface ConversationRow {
 	n: number;
-	kind: "user" | "agent" | "tool" | "question" | "email" | "connections" | "notice" | "proposal";
+	kind: "user" | "agent" | "tool" | "question" | "email" | "connections" | "split" | "notice" | "proposal";
 	/** The row's whole text, one row per id: a tool row is its latest state. */
 	text: string;
 	/** A tool row's output and diff, kept apart so the handoff can keep a part of them. */
@@ -96,6 +96,14 @@ export function conversationRows(events: readonly LoggedEvent[]): ConversationRo
 			case "connectionsRefused":
 				put(`connections:${event.id}`, { kind: "connections", text: `Change to the connections (refused: the user's message didn't name ${event.name})` });
 				break;
+			case "split":
+				put(`split:${event.id}`, { kind: "split", text: [`Split of the ${event.title} into pieces (${SPLIT_WORDS.waiting})`, ...event.pieces.map((p, i) => `${i + 1}. ${p.title}${p.after.length ? ` (after ${p.after.join(", ")})` : ""}: ${p.line}`)].join("\n") });
+				break;
+			case "splitEnded": {
+				const row = at.get(`split:${event.id}`);
+				if (row) row.text = row.text.replace(`(${SPLIT_WORDS.waiting})`, () => `(${SPLIT_WORDS[event.state]})`);
+				break;
+			}
 			case "signIn":
 				put(`notice:${event.id}`, { kind: "notice", text: event.state === "needed" ? `${event.name} needs the user to sign in. It didn't work here until then.` : `The user signed in to ${event.name}.` });
 				break;
@@ -117,11 +125,13 @@ export function conversationRows(events: readonly LoggedEvent[]): ConversationRo
 }
 
 /** The kinds of row a reply can be placed before: those `Sessions` names in a text's `before`. */
-const PLACED = ["user", "notice", "question", "email", "connections", "proposal"] as const;
+const PLACED = ["user", "notice", "question", "email", "connections", "split", "proposal"] as const;
 /** An email's state in the record: only Lokkit's own "sent" says that one went out. */
 const EMAIL_WORDS = { waiting: "not sent: the user hadn't answered", sending: "the user chose Send; whether it went out isn't known", sent: "sent", notSent: "not sent", unknown: "the user chose Send; whether it went out isn't known" } as const;
 /** A connection change's state in the record: only "approved" says that one was made. */
 const CONNECTION_WORDS = { waiting: "not made: the user hadn't answered", approved: "approved by the user, and made", notChanged: "not made", stale: "not made: the connections had changed since" } as const;
+/** A split's state in the record: only "approved" says that its work started (ADR-0050). */
+const SPLIT_WORDS = { waiting: "not started: the user hadn't answered", approved: "approved by the user, and started", notStarted: "not started" } as const;
 const QUESTION_END_WORDS = { chat: "answered in the user's next message", stopped: "not answered: stopped", withdrawn: "not answered" } as const;
 
 export interface Handoff {

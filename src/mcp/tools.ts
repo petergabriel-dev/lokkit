@@ -154,11 +154,11 @@ export const TOOLS: readonly ToolDefinition[] = [
 			planner: PLANNER,
 		}, ["what"]),
 	tool("order_several",
-		"Conversations only. Record the user's one order for 2 to 8 separate pieces of work from their message in this turn: new features, plans and Builds this conversation already has, or both. Only when the user tells you to in their own words, with only the pieces and only the steps they asked for. One message gives one order, so call neither take_order nor start_plan for the same message. The pieces must not depend on each other: each is planned and built from the same branch, at most three at a time, and they merge one at a time. Lokkit starts a planner for each new piece itself. For existing work, list all of the conversation's open work of that kind, or only what the user named.",
+		"Conversations only. Record the user's one order for 2 to 8 separate pieces of work from their message in this turn: new features, plans and Builds this conversation already has, or both. Only when the user tells you to in their own words, with only the pieces and only the steps they asked for. One message gives one order, so call neither take_order nor start_plan for the same message. At most three pieces are planned or built at a time, and they merge one at a time. Lokkit starts a planner for each new piece itself. Without feature, the pieces must not depend on each other: each is planned and built from the same branch. For existing work, list all of the conversation's open work of that kind, or only what the user named. With feature, the pieces are parts of one large feature that is too much for one plan: read the code first, and say in after what each piece needs. Lokkit then shows the split on a card and starts nothing until the user approves it there: end your turn, and never say that work has started. The feature gets its own branch, the pieces merge into it, and it is merged once, when all of them are in.",
 		{
 			what: { type: "string", enum: ["plan", "plan_and_build", "plan_build_and_merge"], description: "What the user ordered for every piece. To merge Builds that exist already: plan_build_and_merge." },
 			pieces: {
-				type: "array", minItems: 2, maxItems: 8, description: "The pieces, in the order the user gave them.",
+				type: "array", minItems: 2, maxItems: 8, description: "The pieces, in the order the user gave them. Of a large feature: each one after the pieces it needs, first the one that several of them need.",
 				items: {
 					type: "object", additionalProperties: false, required: ["title", "line"],
 					properties: {
@@ -166,7 +166,15 @@ export const TOOLS: readonly ToolDefinition[] = [
 						line: { type: "string", minLength: 1, maxLength: 200, description: "One line on what the user wants from it, for its planner." },
 						planner: PLANNER,
 						plan: { ...PLAN_ID, description: "For work that exists: the plan, by its id. One with a Build is merged when it's done." },
+						after: { type: "array", maxItems: 7, items: { type: "integer", minimum: 1, maximum: 7 }, description: "Only with feature: the numbers of the earlier pieces this one needs, in order. It starts once they are in. Leave it out for a piece that needs none." },
 					},
+				},
+			},
+			feature: {
+				type: "object", additionalProperties: false, required: ["title", "name"], description: "Only when the pieces are parts of one large feature. Every piece is new work then.",
+				properties: {
+					title: { type: "string", minLength: 1, maxLength: 80, description: "The feature's title, as you would write it after \"the\", such as \"trip planner\"." },
+					name: { type: "string", pattern: "^[a-z][a-z0-9-]{0,39}$", description: "The name of the feature's new branch, such as trip-planner." },
 				},
 			},
 		}, ["what", "pieces"]),

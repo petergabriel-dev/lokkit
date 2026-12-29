@@ -12,7 +12,7 @@ import { Builds, UNCOMMITTED_REFUSAL } from "./builds.ts";
 import { Git } from "./git.ts";
 import { Orders } from "./orders.ts";
 import { worktreesRoot, type ClaudeServer, type CodexServer, type Confirmation, type ConnectionRequest, type ConnectionScope, type Connector, type ConnectorRead, type ListedConnector, type ServerInput, type ServerTrouble, type SessionResult } from "./policy.ts";
-import type { BuildTarget, ConnectionMessage, ConnectionProposal, OrderMessage } from "./sessions.ts";
+import type { BuildTarget, ConnectionMessage, ConnectionProposal, OrderMessage, SplitProposal } from "./sessions.ts";
 import { projectKey, Store, StoreError } from "./store.ts";
 
 const run = promisify(execFile);
@@ -53,7 +53,7 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 	const notices: { id: string; text: string; agent?: true }[] = [];
 	const failed: { id: string; command: string; output: string }[] = [];
 	const pushed: string[] = [];
-	const orders = new Orders({ store, sessions: { orderMessage: () => state.order, markOrder: () => void (state.order = "This message already gave an order."), live: () => state.live, postNotice: (id, text) => void notices.push({ id, text }), liveSessions: () => [], orderWake: () => false, workWake: () => false }, push: (p) => void pushed.push(p), folder: (p, branch) => real.folder(p, branch) });
+	const orders = new Orders({ store, sessions: { orderMessage: () => state.order, markOrder: () => void (state.order = "This message already gave an order."), live: () => state.live, postNotice: (id, text) => void notices.push({ id, text }), liveSessions: () => [], postSplit: (_id, split) => (state.splits.push(split), true), orderWake: () => false, workWake: () => false }, push: (p) => void pushed.push(p), folder: (p, branch) => real.folder(p, branch) });
 
 	// Every call that matters, in order.
 	const log: string[] = [];
@@ -113,6 +113,9 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 		refused: [] as string[],
 		card: "open" as "open" | "taken" | "gone",
 		ended: [] as string[][],
+		/** The splits a conversation proposed, and the last one's card. */
+		splits: [] as SplitProposal[],
+		split: "open" as "open" | "taken" | "approved" | "gone",
 		session: SESSION as SessionResult, answers: [] as (boolean | Error)[], during: undefined as (() => unknown) | undefined,
 		// The user's own MCP servers, as Sessions.userMcpServers reads them (row 43).
 		mcp: { claude: {} as Record<string, ClaudeServer>, codex: [] as CodexServer[] },
@@ -198,6 +201,14 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 				state.turnedOn = [...turnedOn];
 				state.ended.push([how, ...needs]);
 			},
+			takeSplit: (owner, card) => {
+				if (owner !== 7 || card !== "split" || state.split !== "open") return undefined;
+				state.split = "taken";
+				return { session: H, project, ...state.splits.at(-1)! };
+			},
+			splitHeld: () => state.split === "taken",
+			releaseSplit: () => void (state.split = state.split === "taken" ? "open" : state.split),
+			approvedSplit: () => void (state.split = "approved"),
 			postAgentNote: (id, text) => void notices.push({ id, text, agent: true }),
 			postFailedTests: (id, command, output) => void failed.push({ id, command, output }) },
 		orders,
@@ -2104,6 +2115,99 @@ test("several: a piece's planner starts with the project's planner default, else
 	store.cancelGroup(project, id);
 	assert.throws(() => two![2](planner), /already ended/);
 	assert.equal(await actions.startPiece(project, "g-000000000000", 1), "That piece is no longer in the order.");
+});
+
+test("a large feature's split: shown with the branch it goes into, and only the click makes the branch, the folder and the feature", async (t) => {
+	const fx = await fixture(t);
+	const { project, root, store, actions, state, raw, notices, count, saved } = fx;
+	const input = { what: "plan_build_and_merge" as const, feature: { title: "trip planner", name: "trip-planner" }, pieces: [{ title: "Trips", line: "Save a trip" }, { title: "Map", line: "Show it", after: [1] }] };
+	const message: OrderMessage = { owner: 7, project, userTurns: 1, named: [], text: "do it", said: "Plan the trip planner, build it and merge it" };
+	const branches = () => raw(project, "for-each-ref", "--format=%(refname:short)", "refs/heads");
+	const before = [await branches(), await raw(project, "worktree", "list")];
+	const nothing = async (why: string) => assert.deepEqual([await branches(), await raw(project, "worktree", "list"), store.snapshot(project).groups, notices, existsSync(join(root, projectKey(project))) ? readdirSync(join(root, projectKey(project))) : []], [...before, undefined, [], []], why);
+	const refused = async (error: RegExp) => {
+		const answer = await actions.orderSeveral(H, input);
+		assert.equal(answer.ok, false);
+		if (!answer.ok) assert.match(answer.error, error);
+		assert.deepEqual(state.splits, []);
+	};
+	// Before the card: the message, the name, the branch and git's identity.
+	state.order = "Lokkit started this turn, so it gives no order.";
+	await refused(/^Lokkit started this turn/);
+	assert.equal(count("builds.featurePreflight"), 0, "git isn't read for a turn that gives no order");
+	state.order = message;
+	await raw(project, "branch", "trip-planner");
+	await refused(/already has something called trip-planner.*Nothing was shown\.$/);
+	await raw(project, "branch", "-D", "trip-planner");
+	await raw(project, "checkout", "-q", "--detach");
+	await refused(/isn't on a branch.*Nothing was shown\.$/);
+	await raw(project, "checkout", "-q", "main");
+	assert.equal(state.order, message, "a refusal leaves the message its order");
+	// Two calls at once show one card; a plan or a file has no say in it.
+	const both = await Promise.all([actions.orderSeveral(H, input), actions.orderSeveral(H, input)]);
+	assert.deepEqual(both.map((a) => a.ok).sort(), [false, true]);
+	assert.deepEqual(state.splits.map((s) => [s.branch, s.base, s.said, s.build, s.merge]), [["trip-planner", "main", message.said, true, true]]);
+	await nothing("the card starts nothing");
+
+	const click = async (error: RegExp) => {
+		const answer = await actions.approveSplit(7, "split");
+		assert.equal(answer.ok, false);
+		if (!answer.ok) assert.match(answer.error, error);
+	};
+	assert.equal((await actions.approveSplit(8, "split")).ok, false, "another window's");
+	assert.equal((await actions.approveSplit(7, "other")).ok, false);
+	// The name taken, the branch changed and git's name gone between the card and the click: the card takes a click again.
+	await raw(project, "branch", "trip-planner");
+	await click(/already has something called trip-planner/);
+	await raw(project, "branch", "-D", "trip-planner");
+	await raw(project, "checkout", "-q", "-b", "elsewhere");
+	await click(/^The project is on elsewhere, not main\. Check out main, then approve the split again\.$/);
+	await raw(project, "checkout", "-q", "main");
+	await raw(project, "branch", "-D", "elsewhere");
+	assert.equal(state.split, "open");
+	await nothing("a refused click leaves nothing");
+	// The save fails, or the conversation is closed while the folder is made: what was made is gone again.
+	const take = store.takeGroup.bind(store);
+	store.takeGroup = () => { throw new StoreError("disk full"); };
+	await click(/disk full/);
+	store.takeGroup = take;
+	assert.equal(state.split, "open");
+	await nothing("a failed save removes the branch and the folder");
+	const make = fx.real.makeFeature.bind(fx.real);
+	fx.real.makeFeature = async (...args) => {
+		const made = await make(...args);
+		state.split = "gone";
+		return made;
+	};
+	await click(/takes no answer any more/);
+	fx.real.makeFeature = make;
+	assert.equal(state.split, "gone");
+	await nothing("closed meanwhile");
+	// The checkout changes branch between the check and the folder.
+	state.split = "open";
+	const free = fx.real.featurePreflight.bind(fx.real);
+	fx.real.featurePreflight = async (...args) => {
+		const answer = await free(...args);
+		await raw(project, "checkout", "-q", "-b", "elsewhere");
+		return answer;
+	};
+	await click(/^The project is on elsewhere, not main\./);
+	fx.real.featurePreflight = free;
+	await raw(project, "checkout", "-q", "main");
+	await raw(project, "branch", "-D", "elsewhere");
+	await nothing("moved meanwhile");
+
+	// Two clicks at once make one feature, on the branch the card showed.
+	const clicks = await Promise.all([actions.approveSplit(7, "split"), actions.approveSplit(7, "split")]);
+	assert.deepEqual(clicks, [{ ok: true }, { ok: false, error: "This card takes no answer any more, so nothing was changed." }]);
+	assert.equal(state.split, "approved");
+	const [group, ...others] = store.snapshot(project).groups!;
+	assert.deepEqual([others, group!.baseBranch, group!.said, group!.feature!.branch, group!.feature!.title, group!.pieces.map((p) => p.after)], [[], "main", message.said, "trip-planner", "trip planner", [undefined, [1]]]);
+	assert.equal(await raw(group!.feature!.worktree, "rev-parse", "--abbrev-ref", "HEAD"), "trip-planner");
+	assert.deepEqual(notices, [{ id: H, text: `Order: plan, build and merge these 2 pieces. From your message: “${message.said}”` }]);
+	assert.equal((await actions.approveSplit(7, "split")).ok, false);
+	assert.equal(store.snapshot(project).groups!.length, 1);
+	assert.equal(store.snapshot(project).plans.find((p) => p.id === saved.id)!.status, "draft");
 });
 
 test("a piece of a large feature: the user's own Approve Build and Merge, and an ordered one, go to the feature's branch without the checkout", async (t) => {

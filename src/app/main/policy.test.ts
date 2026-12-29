@@ -17,7 +17,7 @@ import {
 	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
-	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, sessionPath, summaryLine, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, claudeUsageOptions, claudeConnectorOptions, claudeAccount, connectorList, connectionRequests, unnamedChange, connectionChange, codexUsageLaunch, usageLimit, usageLimits, isModelList, modelList, parseAnswer, parseConnectionCard, CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, parseEmailAnswer, askRules, emailCard, emailTool, MAX_EMAIL, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput, type Connector,
+	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, sessionPath, summaryLine, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, claudeUsageOptions, claudeConnectorOptions, claudeAccount, connectorList, connectionRequests, unnamedChange, connectionChange, codexUsageLaunch, usageLimit, usageLimits, isModelList, modelList, parseAnswer, parseCardId, CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, parseEmailAnswer, askRules, emailCard, emailTool, MAX_EMAIL, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput, type Connector,
 	commandConfirmation, parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation,
 } from "./policy.ts";
 import { validatePlanDocsTags } from "./plans.ts";
@@ -988,10 +988,24 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		const at = api.indexOf(`window("connections:${method}"`);
 		assert.ok(at > 0 && api.indexOf(`window("connections:${method}"`, at + 1) === -1, "handled once");
 		const body = api.slice(at, api.indexOf("\n\t});", at));
-		assert.ok(body.includes("parseConnectionCard(payload)") && body.includes(call), body);
+		assert.ok(body.includes("parseCardId(payload)") && body.includes(call), body);
 		assert.equal(api.split(`.${name}(`).length, 2, "from the window's request only");
 		assert.ok(!main.includes(`"connections:${method}"`) && !read("main/tools.ts").includes(name), "no tool answers one");
 		assert.ok(read("preload/preload.ts").includes(`${name}: (id: string): Promise<ConnectionCardResult> => ipcRenderer.invoke("connections:${method}", { id }),`));
+	}
+	// The split card's one button (ADR-0050): the card's id alone, for the split the server process holds. No tool, message or restart reaches it.
+	{
+		const at = api.indexOf('window("split:approve"');
+		assert.ok(at > 0 && api.indexOf('window("split:approve"', at + 1) === -1, "handled once");
+		const body = api.slice(at, api.indexOf("\n\t});", at));
+		assert.ok(body.includes("parseCardId(payload)") && body.includes("actions.approveSplit(owner, id)"), body);
+		assert.equal(api.split(".approveSplit(").length, 2, "from the window's request only");
+		for (const file of ["main/main.ts", "main/tools.ts", "main/orders.ts", "main/sessions.ts", "main/store.ts", "main/builds.ts"]) assert.doesNotMatch(read(file), /approveSplit|"split:approve"/, file);
+		// What it leads to is reached from that one path alone.
+		const rest = ["main/api.ts", "main/tools.ts", "main/orders.ts", "main/sessions.ts", "main/store.ts", "main/builds.ts"].map(read).join("\n");
+		assert.doesNotMatch(rest, /\.(startFeature|takeSplit|makeFeature)\(/);
+		for (const name of ["startFeature", "takeSplit", "makeFeature"]) assert.equal(read("main/actions.ts").split(`.${name}(`).length, 2, name);
+		assert.ok(read("preload/preload.ts").includes('approveSplit: (id: string): Promise<SplitResult> => ipcRenderer.invoke("split:approve", { id }),'));
 	}
 	// ADR-0042: order:cancel checks its payload, and cancels only an order of the window's own project; main names it only through WINDOW_METHODS.
 	{
@@ -1587,9 +1601,9 @@ test("M8a: refused(method) is each window request's refusal from before the serv
 	// Settings (ADR-0043): five settings:* requests, in place of defaults:set, setup-command:set, mcp-servers:get and mcp-servers:set.
 	// settings.json: settings:get and settings:set. The test command: settings:test-command.
 	// A server's browser sign-in: five signin:* requests.
-	// ADR-0049: group:answer and group:retry.
-	assert.equal(WINDOW_METHODS.length, 69);
-	assert.equal(new Set(WINDOW_METHODS).size, 69);
+	// ADR-0049: group:answer and group:retry. ADR-0050: split:approve.
+	assert.equal(WINDOW_METHODS.length, 70);
+	assert.equal(new Set(WINDOW_METHODS).size, 70);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1847,7 +1861,7 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
 	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list and T3 object:snapshot, reads;
 	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; the Usage panel usage:get, a read; settings:*, by a project's key, and the whole app's settings:get and settings:set; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 69);
+	assert.equal(WINDOW_METHODS.length, 70);
 	assert.ok(!WINDOW_METHODS.some((m) => /(^|[:-])mode($|[:-])|switch-to/.test(m)), "no mode request (set-model is the model picker)");
 });
 
@@ -2756,6 +2770,27 @@ test("a sign-in line's event is a server's name and one of two states, logged, a
 	assert.ok(LOGGED_EVENTS.includes("signIn"));
 });
 
+test("a split's event is logged, and refused rather than cut or cleaned: the user approves exactly what the card shows", () => {
+	const piece = { title: "Trips", line: "Save a trip", after: [] as number[] };
+	const card = { type: "split", id: "split-1", title: "trip planner", branch: "trip-planner", base: "main", build: true, merge: true, pieces: [piece, { ...piece, title: "Map", after: [1] }, { ...piece, title: "Share", after: [1, 2] }] };
+	assert.deepEqual(chatEvent({ ...card, said: "x", group: "g-0123456789ab" }), card);
+	assert.deepEqual(chatEvent({ ...card, build: false, merge: false }), { ...card, build: false, merge: false });
+	assert.ok(chatEvent({ ...card, pieces: Array(8).fill(piece) }));
+	const bad: Record<string, unknown[]> = {
+		id: [undefined, 7, "", "a b"], title: [undefined, 7, "", " ", "a\nb", "a\u202Eb", "x".repeat(81)], branch: [undefined, 7, "", "Trip", "a/b", "--force", "a".repeat(41)], base: [undefined, 7, "", "a\nb", "a\u202Eb"],
+		build: [undefined, 1, false], merge: [undefined, "yes"],
+		pieces: [undefined, "two", {}, [], [piece], Array(9).fill(piece), [piece, null], [piece, "x"],
+			...[{ title: "" }, { title: 7 }, { title: "x".repeat(81) }, { title: "a\u202Eb" }, { title: "a\nb" }, { line: " " }, { line: "x".repeat(201) }, { line: "a\tb" }, { planner: "x" },
+				{ after: undefined }, { after: "1" }, { after: [2] }, { after: [3] }, { after: [0] }, { after: [1, 1] }, { after: ["1"] }, { after: [1.5] }].map((more) => [piece, { ...piece, ...more }]),
+			[{ ...piece, after: [2] }, { ...piece, after: [1] }], [piece, piece, { ...piece, after: [2, 1] }]],
+	};
+	for (const [key, values] of Object.entries(bad)) for (const value of values) assert.equal(chatEvent({ ...card, [key]: value }), null, `${key} ${JSON.stringify(value)}`);
+	for (const state of ["approved", "notStarted"]) assert.deepEqual(chatEvent({ type: "splitEnded", id: "split-1", state, by: "x" }), { type: "splitEnded", id: "split-1", state });
+	for (const more of [{ state: "waiting" }, { state: "approving" }, { state: undefined }, { id: "a b" }]) assert.equal(chatEvent({ type: "splitEnded", id: "split-1", state: "approved", ...more }), null);
+	assert.ok(LOGGED_EVENTS.includes("split") && LOGGED_EVENTS.includes("splitEnded"));
+	for (const payload of [{ id: "split-1", title: "x" }, { id: "split-1", pieces: [] }, { id: "split-1", project: "/x" }, { id: ["split-1"] }]) assert.equal(parseCardId(payload), null, "the card's id alone");
+});
+
 test("a connection card's end: its state, the names of what it needs, and requests that carry the card's id alone", () => {
 	const ended = { type: "connectionsEnded", id: "connections-1", state: "approved" };
 	assert.deepEqual(chatEvent({ ...ended, by: "x" }), ended);
@@ -2763,8 +2798,8 @@ test("a connection card's end: its state, the names of what it needs, and reques
 	assert.deepEqual(chatEvent({ ...ended, signIn: ["notes"] }), { ...ended, signIn: ["notes"] });
 	for (const state of ["notChanged", "stale"]) assert.deepEqual(chatEvent({ ...ended, state }), { ...ended, state });
 	for (const bad of [{ state: "applying" }, { state: undefined }, { needs: [] }, { needs: ["KEY=secret"] }, { needs: "KEY" }, { signIn: [] }, { signIn: "notes" }, { signIn: ["a\u202Eb"] }, { signIn: Array(9).fill("notes") }, { id: "a b" }]) assert.equal(chatEvent({ ...ended, ...bad }), null, JSON.stringify(bad));
-	assert.equal(parseConnectionCard({ id: "connections-1" }), "connections-1");
-	for (const bad of [undefined, null, "connections-1", {}, { id: 7 }, { id: "" }, { id: "a b" }, { id: "connections-1", changes: [] }, { id: "connections-1", name: "github" }]) assert.equal(parseConnectionCard(bad), null, JSON.stringify(bad));
+	assert.equal(parseCardId({ id: "connections-1" }), "connections-1");
+	for (const bad of [undefined, null, "connections-1", {}, { id: 7 }, { id: "" }, { id: "a b" }, { id: "connections-1", changes: [] }, { id: "connections-1", name: "github" }]) assert.equal(parseCardId(bad), null, JSON.stringify(bad));
 	for (const text of [CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED]) assert.match(text, /^Lokkit: [^\n]+ Don't change files, start a plan or show a card in this turn\.$/);
 	// A server that waits for a key is one Lokkit may have saved; any other text in a value's place isn't.
 	const server = (value: unknown) => [{ name: "w", command: "npx w", variables: [{ name: "KEY", value }] }];

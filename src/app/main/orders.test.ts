@@ -6,9 +6,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { AMBIGUOUS, answerNotice, CANCELED_NOTICE, GROUP_CANCELED_NOTICE, groupNotice, leftOutNotice, mergedNotice, NOT_OWN, Orders, startedNotice, stoppedNotice, takenNotice, UNDECIDED, workNotice, type Advanced, type SeveralInput } from "./orders.ts";
-import type { OrderMessage, WorkKey } from "./sessions.ts";
-import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PIECE_STUCK_NOTICE } from "./policy.ts";
+import { AMBIGUOUS, answerNotice, CANCELED_NOTICE, featureNotice, GROUP_CANCELED_NOTICE, groupNotice, leftOutNotice, mergedNotice, NOT_OWN, Orders, startedNotice, stoppedNotice, SPLIT_IS_NEW, takenNotice, UNDECIDED, workNotice, type Advanced, type SeveralInput } from "./orders.ts";
+import type { OrderMessage, SplitProposal, WorkKey } from "./sessions.ts";
+import { chatEvent, CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PIECE_STUCK_NOTICE } from "./policy.ts";
 import { IN_GROUP, projectKey, Store, type PlanRecord, type ThreadRecord } from "./store.ts";
 
 const H = "33333333-3333-4333-8333-333333333333";
@@ -52,6 +52,12 @@ function fixture(t: TestContext) {
 		live: (id: string) => live.has(id),
 		postNotice: (id: string, text: string) => void notices.push({ id, text }),
 		liveSessions: () => [...live].map((thread) => ({ thread, status: status.get(thread) ?? "idle" })),
+		// As Sessions does: only what the card's event can hold is shown.
+		postSplit: (id: string, { said, ...split }: SplitProposal) => {
+			if (!chatEvent({ type: "split", id: "split-1", ...split })) return false;
+			splits.push({ id, said, ...split });
+			return true;
+		},
 		orderWake: (id: string, message: string, notice: string) => {
 			if (!live.has(id) || (status.get(id) ?? "idle") !== "idle") return false;
 			wakes.push({ id, message, notice });
@@ -68,6 +74,7 @@ function fixture(t: TestContext) {
 			return true;
 		},
 	};
+	const splits: ({ id: string } & SplitProposal)[] = [];
 	const notified: unknown[][] = [];
 	/** Each summary: to whom, its notice and what it was about. As Sessions does, it is recorded first, and starts a turn. */
 	const told: { id: string; notice: string; changed: readonly WorkKey[] }[] = [];
@@ -106,7 +113,7 @@ function fixture(t: TestContext) {
 	const finish = (id: string) => {
 		for (const [i, task] of store.tracker(project, id).tasks.entries()) store.tick(project, id, task.id, String(i + 1).repeat(40));
 	};
-	return { project, store, orders, say, marked, notices, live, status, wakes, notified, draft, read, refused, open, later, restart, build, finish, told, begun, begin, pushed };
+	return { project, store, orders, say, marked, notices, live, status, wakes, notified, draft, read, refused, open, later, restart, build, finish, told, begun, begin, pushed, splits };
 }
 
 test("Orders T7: an immediate build order on the conversation's one draft is recorded, marks the message, and posts its notice", (t) => {
@@ -386,7 +393,7 @@ test("Orders T11: views say checks while the conversation is on a merge, and not
 	const notified: unknown[] = [];
 	const orders = new Orders({
 		store, now: () => new Date("2026-12-10T12:00:00Z"), notify: (...args) => void notified.push(args),
-		sessions: { orderMessage: () => ({ owner: 1, project, userTurns: 1, named: [], text: "merge it", said: "merge it" }), markOrder: () => {}, live: () => false, postNotice: () => {}, liveSessions: () => [], orderWake: () => false, workWake: () => false },
+		sessions: { orderMessage: () => ({ owner: 1, project, userTurns: 1, named: [], text: "merge it", said: "merge it" }), markOrder: () => {}, live: () => false, postNotice: () => {}, liveSessions: () => [], postSplit: () => false, orderWake: () => false, workWake: () => false },
 	});
 	const one = draft(P1, "Add search");
 	const build = store.createBuild(project, { id: "b-000000000001", plan: one.id, cli: "claude", baseBranch: "main", baseSha: "a".repeat(40), worktree: "/w/b-000000000001", gitDir: "/g/b-000000000001" }).build;
@@ -1012,7 +1019,7 @@ test("the line: a step that throws stops its order with the reason, one that has
 	const steps: { step: string; signal: AbortSignal }[] = [];
 	let next: () => Promise<Advanced> = async () => "wait";
 	const orders = new Orders({
-		store, sessions: { orderMessage: () => "x", markOrder: () => {}, live: (id) => live.has(id), postNotice: () => {}, liveSessions: () => [...live].map((thread) => ({ thread, status: "idle" })), orderWake: (id, message, notice) => wakes.push({ id, message, notice }) > 0, workWake: () => false },
+		store, sessions: { orderMessage: () => "x", markOrder: () => {}, live: (id) => live.has(id), postNotice: () => {}, liveSessions: () => [...live].map((thread) => ({ thread, status: "idle" })), postSplit: () => false, orderWake: (id, message, notice) => wakes.push({ id, message, notice }) > 0, workWake: () => false },
 		advance: (_project, _order, step, signal) => (steps.push({ step, signal }), next()),
 	});
 	const settle = () => new Promise((r) => setTimeout(r, 10));
@@ -1048,7 +1055,7 @@ test("the line: a step that throws stops its order with the reason, one that has
 	assert.ok(second.ok);
 	f.finish("b-000000000002");
 	const again = new Orders({
-		store, sessions: { orderMessage: () => "x", markOrder: () => {}, live: () => true, postNotice: () => {}, liveSessions: () => [{ thread: H, status: "idle" }], orderWake: () => true, workWake: () => false },
+		store, sessions: { orderMessage: () => "x", markOrder: () => {}, live: () => true, postNotice: () => {}, liveSessions: () => [{ thread: H, status: "idle" }], postSplit: () => false, orderWake: () => true, workWake: () => false },
 		advance: async () => { throw new Error("x".repeat(300)); },
 	});
 	again.look(project);
@@ -1081,6 +1088,55 @@ test("several: one message orders new pieces once, uses the message up, and post
 	assert.equal(groupNotice({ ...group!, merge: false }), "Order: plan and build 3 features. From your message: “Build these three and merge each”");
 	assert.equal(groupNotice({ ...group!, build: false, merge: false }), "Order: plan 3 features. From your message: “Build these three and merge each”");
 	assert.equal(leftOutNotice("A", false), "“A” is left out of the order.");
+});
+
+test("a large feature's split: the message's one order shows a card and records nothing; every refusal shows none", (t) => {
+	const { project, store, orders, say, marked, notices, begun, splits, draft, read } = fixture(t);
+	const search = draft(P1, "The user approved the split");
+	const before = read();
+	const feature = { title: "trip planner", name: "trip-planner" };
+	const input: SeveralInput = { what: "plan_build_and_merge", feature, pieces: [{ title: "Trips", line: "Save a trip" }, { title: "Map", line: "Show it", after: [1] }] };
+	const refused = (more: Partial<SeveralInput>, error: string | RegExp, message: Partial<OrderMessage> | string = {}) => {
+		say(H, message);
+		const answer = orders.split(H, { ...input, ...more }, 1, "main");
+		assert.equal(answer.ok, false);
+		if (!answer.ok) typeof error === "string" ? assert.equal(answer.error, error) : assert.match(answer.error, error);
+		assert.deepEqual([splits, marked, notices, read()], [[], [], [], before]);
+	};
+	// Only the user's own message orders one, whatever a plan or a file says.
+	for (const why of ["Lokkit started this turn, so it gives no order. Wait for the user's next message.", "Only a conversation takes an order."]) refused({}, why, why);
+	refused({}, /sent another message meanwhile/, { userTurns: 2 });
+	refused({ what: "merge" as never }, /^what must be/);
+	refused({ feature: undefined }, SPLIT_IS_NEW);
+	refused({ pieces: [input.pieces[0]!, { title: "Old", line: "x", plan: search.id }] }, SPLIT_IS_NEW);
+	refused({ pieces: [input.pieces[0]!, { title: "Old", line: "x", planner: P1 }] }, SPLIT_IS_NEW);
+	for (const pieces of [[input.pieces[0]!], [input.pieces[0]!, { title: "Map", line: "x", after: [2] }], [input.pieces[0]!, { title: "Map\u202E", line: "x" }], Array(9).fill(input.pieces[0]!)]) refused({ pieces }, /can't show this split as it is/);
+
+	say(H, { said: "Plan the trip planner, build it and merge it" });
+	assert.deepEqual(orders.split(H, input, 1, "main"), { ok: true, text: "Shown. Nothing starts until the user approves it. End your turn." });
+	assert.deepEqual(splits, [{ id: H, title: "trip planner", branch: "trip-planner", base: "main", build: true, merge: true, said: "Plan the trip planner, build it and merge it", pieces: [{ title: "Trips", line: "Save a trip", after: [] }, { title: "Map", line: "Show it", after: [1] }] }]);
+	assert.deepEqual([marked, notices, begun, read()], [[`${H} several`], [], [], before], "the message gave its order, and nothing is recorded or started");
+	assert.match((orders.split(H, input, 1, "main") as { error: string }).error, /already gave an order/);
+	assert.match((orders.several(H, three, 1, "main") as { error: string }).error, /already gave an order/);
+	assert.equal(splits.length, 1);
+	assert.equal(store.snapshot(project).groups, undefined);
+
+	// The click's end of it: recorded as it was shown, then said, then its first piece starts.
+	const { id: _, ...split } = splits[0]!;
+	const order: string[] = [];
+	const made = { id: "g-0123456789ab", baseBranch: "main", feature: { branch: "trip-planner", baseSha: "a".repeat(40), worktree: "/w/g-0123456789ab", gitDir: "/g/g-0123456789ab" } };
+	assert.deepEqual(orders.startFeature(project, H, split, made, () => void order.push(`${store.snapshot(project).groups?.length} ${notices.length}`)), { ok: true });
+	assert.deepEqual(order, ["1 0"], "recorded before the card says so, and the notice comes after it");
+	const [group] = store.snapshot(project).groups!;
+	assert.deepEqual([group!.id, group!.said, group!.build, group!.merge, group!.baseBranch, group!.feature], [made.id, split.said, true, true, "main", { ...made.feature, title: "trip planner", head: "a".repeat(40) }]);
+	assert.deepEqual(group!.pieces, [{ title: "Trips", line: "Save a trip" }, { title: "Map", line: "Show it", after: [1] }]);
+	assert.deepEqual(notices, [{ id: H, text: "Order: plan, build and merge these 2 pieces. From your message: “Plan the trip planner, build it and merge it”" }]);
+	assert.equal(featureNotice({ ...group!, merge: false }), "Order: plan and build these 2 pieces. From your message: “Plan the trip planner, build it and merge it”");
+	assert.equal(featureNotice({ ...group!, build: false, merge: false }), "Order: plan these 2 pieces. From your message: “Plan the trip planner, build it and merge it”");
+	// What can't be recorded says why, and is told to nobody.
+	const again = orders.startFeature(project, H, split, { ...made, id: "g-0123456789ac" }, () => assert.fail("recorded"));
+	assert.equal(again.ok, false);
+	assert.equal(notices.length, 1);
 });
 
 test("several: every refusal writes, marks and posts nothing; a plan's text gives no order", (t) => {

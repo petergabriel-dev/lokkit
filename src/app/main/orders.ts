@@ -8,11 +8,11 @@
 // It also tells each conversation, once, that its work finished or got stuck (ADR-0047): after the orders, which say it
 // themselves for what they are due for.
 import { conversationName } from "../renderer/labels.ts";
-import type { FolderTrouble } from "./builds.ts";
+import type { FolderTrouble, MadeFeature } from "./builds.ts";
 import { currentDraft, goesOn, groupViews, nextPieces, pieceKey } from "./groups.ts";
 import { finishedBuild, fixKey, givenAhead, line, type Place } from "./line.ts";
 import { CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, buildCap, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PIECE_STUCK_NOTICE, seen, type GroupView, type OrderPhase, type OrderView } from "./policy.ts";
-import type { OrderMessage, WorkKey } from "./sessions.ts";
+import type { OrderMessage, SplitProposal, WorkKey } from "./sessions.ts";
 import { buildViews, conversationOf, IN_GROUP, intoBranch, isHeld, lastRecorded, openPieces, pieceOf, StoreError, titlesOf, workEvents, workInGroup, type BuildRecord, type GroupInput, type GroupRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type WorkEvent } from "./store.ts";
 
 /**
@@ -25,6 +25,8 @@ export interface OrderSessions {
 	markOrder(id: string, several?: boolean): void;
 	live(id: string): boolean;
 	postNotice(id: string, text: string): void;
+	/** Shows a large feature's split for the user's click. False when it can't be shown as it is. */
+	postSplit(id: string, split: SplitProposal): boolean;
 	liveSessions(project: string): { thread: string; status: string }[];
 	orderWake(id: string, message: string, notice: string, key: string): boolean;
 	workWake(id: string, keys: readonly string[], record: () => { changed: readonly WorkKey[]; notice: string } | undefined): boolean;
@@ -68,8 +70,10 @@ export type SeveralWhat = "plan" | "plan_and_build" | "plan_build_and_merge";
 export const SEVERAL_WHATS: readonly SeveralWhat[] = ["plan", "plan_and_build", "plan_build_and_merge"];
 export interface SeveralInput {
 	what: SeveralWhat;
-	/** A piece with neither planner nor plan is new. */
-	pieces: readonly { title: string; line: string; planner?: string; plan?: string }[];
+	/** The pieces are parts of one large feature (ADR-0050): its title as one writes it after "the", and its branch's name. All of them are new, and nothing starts until the user approves the split. */
+	feature?: { title: string; name: string };
+	/** A piece with neither planner nor plan is new. `after`: the pieces of the same feature it needs, by number. */
+	pieces: readonly { title: string; line: string; planner?: string; plan?: string; after?: readonly number[] }[];
 }
 /** ask_about_piece (ADR-0049): why the piece can't go on, and what the user can choose. */
 export interface AskInput {
@@ -88,6 +92,7 @@ export const CANCELED_NOTICE = "Order canceled.";
 export const GROUP_CANCELED_NOTICE = "Order canceled. Nothing more is merged. Builds that are running keep going.";
 const ONE_PIECE = "That order is one piece of a larger one. Cancel the whole order instead.";
 const ASK_INSTEAD = "That is part of an order for several pieces, which goes on for the others. Call ask_about_piece with what is wrong and what the user can choose.";
+export const SPLIT_IS_NEW = "Every piece of a large feature is new work, so leave out planner and plan. Work that exists started from the project's own branch.";
 export const NOT_ITS_TURN = "Builds ordered ahead merge one at a time, and it isn't this one's turn yet. Lokkit asks you to check it when it is. End your turn.";
 
 /** A reason ends with a full stop, so it reads as a sentence before Lokkit's own. */
@@ -105,6 +110,9 @@ export function takenNotice(order: Pick<OrderRecord, "build" | "merge" | "plan" 
 /** The same for an order for several pieces (Chat.md, "Several features"). */
 export const groupNotice = ({ build, merge, pieces, said }: Pick<GroupRecord, "build" | "merge" | "pieces" | "said">): string =>
 	`Order: ${merge ? "plan, build and merge" : build ? "plan and build" : "plan"} ${pieces.length} features. From your message: “${said}”`;
+/** The same for a large feature whose split the user approved (Chat.md, "One large feature"). */
+export const featureNotice = ({ build, merge, pieces, said }: Pick<GroupRecord, "build" | "merge" | "pieces" | "said">): string =>
+	`Order: ${merge ? "plan, build and merge" : build ? "plan and build" : "plan"} these ${pieces.length} pieces. From your message: “${said}”`;
 /** `others`: another piece is still at work. */
 export const leftOutNotice = (title: string, others: boolean) => `“${title}” is left out of the order.${others ? " The others go on." : ""}`;
 
@@ -327,12 +335,9 @@ export class Orders {
 	 */
 	several(sessionId: string, input: SeveralInput, turn: number, baseBranch: string): { ok: true; group: GroupRecord; text: string } | { ok: false; error: string } {
 		const { store, sessions } = this.#o;
-		const message = sessions.orderMessage(sessionId);
-		if (typeof message === "string") return { ok: false, error: message };
-		if (message.userTurns !== turn) return { ok: false, error: "The user sent another message meanwhile, so Lokkit recorded nothing. Read it first." };
-		if (!SEVERAL_WHATS.includes(input.what)) return { ok: false, error: `what must be "plan", "plan_and_build" or "plan_build_and_merge".` };
-		const build = input.what !== "plan";
-		const merge = input.what === "plan_build_and_merge";
+		const asked = this.#asked(sessionId, input, turn);
+		if ("error" in asked) return { ok: false, error: asked.error };
+		const { message, build, merge } = asked;
 		let group: GroupRecord;
 		let state: ProjectState;
 		try {
@@ -357,6 +362,48 @@ export class Orders {
 		sessions.postNotice(sessionId, groupNotice(group));
 		const next = merge ? "plans them, builds them and merges them one at a time" : build ? "plans them and builds each one when its plan is saved" : "gives each one its own planner";
 		return { ok: true, group, text: `Lokkit recorded the order for ${group.pieces.length} pieces. Lokkit ${next}, and messages you when a piece needs you. The user sees every piece above the message box. Say in a line what you ordered, then end your turn.` };
+	}
+
+	/** The user's current message, still the one in `turn`, and what it ordered for every piece. */
+	#asked(sessionId: string, { what }: SeveralInput, turn: number): { message: OrderMessage; build: boolean; merge: boolean } | { error: string } {
+		const message = this.#o.sessions.orderMessage(sessionId);
+		if (typeof message === "string") return { error: message };
+		if (message.userTurns !== turn) return { error: "The user sent another message meanwhile, so Lokkit recorded nothing. Read it first." };
+		if (!SEVERAL_WHATS.includes(what)) return { error: `what must be "plan", "plan_and_build" or "plan_build_and_merge".` };
+		return { message, build: what !== "plan", merge: what === "plan_build_and_merge" };
+	}
+
+	/**
+	 * order_several with `feature` (ADR-0050): shows the split of one large feature on a card, with what the user's message
+	 * ordered and the branch the feature goes into. It records and starts nothing, but the message has given its order. As
+	 * in `several`, actions.ts read the repository first, and from here on nothing waits.
+	 */
+	split(sessionId: string, input: SeveralInput, turn: number, base: string): { ok: true; text: string } | { ok: false; error: string } {
+		const { sessions } = this.#o;
+		const asked = this.#asked(sessionId, input, turn);
+		if ("error" in asked) return { ok: false, error: asked.error };
+		const { feature, pieces } = input;
+		if (!feature || pieces.some((p) => p.planner !== undefined || p.plan !== undefined)) return { ok: false, error: SPLIT_IS_NEW };
+		const shown = sessions.postSplit(sessionId, {
+			title: feature.title, branch: feature.name, base, build: asked.build, merge: asked.merge, said: asked.message.said, pieces: pieces.map(({ title, line, after }) => ({ title, line, after: [...after ?? []] })),
+		});
+		if (!shown) return { ok: false, error: "Lokkit can't show this split as it is. Use plain one-line text, and let each piece wait only for earlier ones." };
+		sessions.markOrder(sessionId, true);
+		return { ok: true, text: "Shown. Nothing starts until the user approves it. End your turn." };
+	}
+
+	/** The user approved that split, and its branch and folder are made: records the feature and says so. The store's change starts its first planners. */
+	startFeature(project: string, conversation: string, { title, build, merge, said, pieces }: SplitProposal, { id, baseBranch, feature }: MadeFeature, recorded: () => void): { ok: true } | { ok: false; error: string } {
+		let group: GroupRecord;
+		try {
+			group = this.#o.store.takeGroup(project, { id, conversation, said, build, merge, baseBranch, feature: { ...feature, title }, pieces });
+		} catch (error) {
+			return { ok: false, error: describe(error) };
+		}
+		this.#projects.add(project);
+		recorded();
+		this.#o.sessions.postNotice(conversation, featureNotice(group));
+		return { ok: true };
 	}
 
 	/** What each piece of a list names, as the store takes it, or why the list can't be ordered. */
