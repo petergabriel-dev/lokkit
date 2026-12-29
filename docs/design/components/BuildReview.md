@@ -279,3 +279,30 @@ Return after a refresh never reaches Merge. Refused offers keep L25, L37 and L45
 ### Cleanup (2026-12-28)
 
 Worker window plan, task 12. Removed with the single-column Review: `.review-body`, `.review-intro`, `.review-summary`, `.review-commit*`, `.review-actions`, `.review-field` and `.review-buttons`. `.review-diff` stays: it is still the setup command's output block in the setup notice.
+
+## Brought up to date (2026-12-29)
+
+Frozen in the Part 2 plan (`p-846681066274`), task 2 (2026-12-29). Before a merge ordered ahead, Lokkit brings the Build up to date with the branch it merges into ([OrderLine](OrderLine.md#the-merge-line-2026-12-29)). Review shows that as one row, with only what was changed by hand, and none of the other side's commits. Everything not named here stays as above.
+
+- **File path:** `src/app/renderer/BuildReview.tsx`, `src/app/renderer/diff.ts` ([DiffView](DiffView.md#a-conflicts-fix-2026-12-29)).
+- **Base component:** reuse BuildReview, `DiffFileView` and `RawDiff`.
+- **Design delta:** an update's row title and the line under it → the words below; one line of `--ink-muted` text above an update's diff; the uncommitted-files warning → the conflicting files while an update waits; "You asked for changes" → the conversation's name for its correction. Everything else unchanged.
+- **Props/types:** `ReviewCommit.kind` gains `"update"`, with an `unread` mark; `BuildReview` gains the waiting update's branch and files; `BuildView.pendingChange` gains `by`.
+
+| Variant | The row, under "Brought up to date with ‹branch›" | The right pane |
+|---|---|---|
+| No conflict | No conflicts | Nothing was changed by hand. |
+| A conflict fixed | conflict fixed · N files +a −d | "Only what was changed to fix the conflict. Lines with <<<<<<< and >>>>>>> show where the two sides differed.", then one block per file |
+| A conflict left as git had it, or a diff that can't be paired with its files | conflict fixed · N files | the same line, then the whole diff raw |
+| Unreadable | conflict fixed | "Lokkit couldn't read how the conflict was fixed. Use Refresh changes in “…”.", `role="alert"`, `--danger` |
+
+- **An update waits for the Build:** in place of the uncommitted-files warning, the same Alert says "‹branch› has moved, and these files conflict. The Build is fixing them:" and lists the files.
+- **A correction the conversation asked for:** "‹conversation› asked for a correction: ‹note›". Never "You asked for changes", which stays for the user's own request.
+- **"N finished tasks"** still counts tasks only.
+- **States:** default, hover, focus-visible and active as the rows above; disabled: no bar while the Build isn't ready, so also while an update waits; loading "Loading review…"; empty "Nothing was changed by hand."; error the unreadable variant.
+- **Tokens (by name):** `--ink`, `--ink-muted`, `--type-body`, `--type-caption`, `--float-selected`, `--float-hover`, `--focus`, `--danger`, `--space-2`, `--space-3`, `--space-4`, and DiffView's; the waiting update's Alert keeps the warning's `--attention` and `--attention-tint`. No new token.
+- **Layout per breakpoint:** the two panes above; the list is 240 px wide in a content box up to 900 px and 300 px above.
+- **Motion:** none, with or without `prefers-reduced-motion`.
+- **Accessibility:** the row is a button with `aria-current`; the pane's label is "Changes: Brought up to date with ‹branch›"; the words say what the colours show.
+- **Agent text** (invariant 10): paths, diffs, notes, branch and conversation names are plain React text.
+- **Verification viewports:** 900 × 600 and 1440 × 900 (a desktop-only window), light, dark and Reduce transparency.

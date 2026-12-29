@@ -87,3 +87,17 @@ The shared diff view and its Copy: one file of a git diff as a block with line n
 | `--danger` on `--diff-del-word` | 4.55 (the modal) | 5.53 (its sheen) |
 
 **The marks' alpha was lowered:** the handoff tints a line 11% and a changed word 26% of `--build` or `--danger`. At 26% over the line's 11%, `--ink-muted`, `--build` and `--danger` fall to 3.53–4.42, so the mark lays the same 11% again over its line's, about 21% in all: the most that keeps every pair at 4.5:1 in both themes. The fills keep the handoff's 11%.
+
+## A conflict's fix (2026-12-29)
+
+Frozen in the Part 2 plan (`p-846681066274`), task 2 (2026-12-29), for Review's update rows ([BuildReview](BuildReview.md#brought-up-to-date-2026-12-29)). The diff is git's `--remerge-diff`: what the Build changed in the files as git's own merge had left them, markers included. Everything not named here stays as above.
+
+- **File path:** `src/app/renderer/diff.ts`. `Diff.tsx` is unchanged.
+- **Base component:** reuse the reader and `DiffFileView`.
+- **Design delta:** none. The markers `<<<<<<<`, `=======` and `>>>>>>>` are ordinary removed lines, with their sign, number and tint.
+- **The reader:** a line that starts with `remerge ` (such as `remerge CONFLICT (content): Merge conflict in a.txt`) is a header line, dropped like `index …`.
+- **A section with no matching file** (a conflict the Build left as git had it has a section and no entry in `files`) gives the raw view of the whole diff. Nothing is ever left out.
+- **States:** default, hover, focus-visible, active, copied, disabled and loading as above; empty is Review's "Nothing was changed by hand."; error is the raw variant.
+- **Layout, motion, accessibility:** unchanged; no motion.
+- **Tokens:** those above. No new token.
+- **Verification viewports:** as BuildReview's.

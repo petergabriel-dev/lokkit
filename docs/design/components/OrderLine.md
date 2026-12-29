@@ -23,14 +23,19 @@ Main says which phase it is (`OrderView.phase`); the window never works one out.
 | `next` (D11) | `git-merge` | ‹conversation› checks it next | “‹said›” (window only) | Cancel order |
 | `checks`, Build | `loader-circle`, turning | ‹conversation› is checking it before it merges | “‹said›” (window only) | Cancel order |
 | `checks`, plan (D12) | `loader-circle`, turning | ‹conversation› is checking the plan before it builds | “‹said›” (window only) | Cancel order |
+| `behind`, Build (2026-12-29) | `clock` | Waits to merge into ‹branch› | After ‹title› | Cancel order |
+| `line`, Build (2026-12-29) | `clock` | Next to merge into ‹branch› | After ‹title› | Cancel order |
+| `update`, Build (2026-12-29) | `loader-circle`, turning | Bringing it up to date | With ‹branch› | Cancel order |
+| `conflict`, Build (2026-12-29) | `loader-circle`, turning | Fixing a conflict before it merges | With ‹title›, in ‹file›. Then ‹conversation› checks it. | Cancel order |
 | `tests`, Build (2026-12-28) | `loader-circle`, turning | Lokkit is running the tests before it merges | “‹said›” (window only) | Cancel order |
 | `waits`, Build | `clock` | Waits until you open ‹conversation› | It checks the Build there, then merges it. | Open conversation, Cancel order |
 | `waits`, plan | `clock` | Waits until you open ‹conversation› | It checks the plan there, then builds it. | Open conversation, Cancel order |
 | `stopped` | `circle-alert` | Order stopped | ‹reason› Nothing was merged. | none: it's over (D1) |
 
 - **Tests** (2026-12-28, the Settings plan, step 3; not drawn): only in a project with a test command, and only for a merge ordered ahead, after the conversation has checked the Build. Cancel order ends the command. It doesn't need the user. When the tests don't pass the order stops with one of "The test command failed (exit ‹code›)", "The test command took longer than 10 minutes" or "Lokkit couldn't run the test command", and the conversation gets a row with the end of the output ([Chat](Chat.md#settings-and-connections-2026-12-28)).
+- **The line** (2026-12-29, [below](#the-merge-line-2026-12-29)): `line`, `behind`, `update` and `conflict`, only for a merge ordered ahead.
 - **Stopped:** for an order to build only, "Nothing was built." in place of "Nothing was merged." A reason that lacks a full stop gets one.
-- `waits` and `stopped` show their own text beside the words in both places; the other phases show “‹said›” there in the window, and nothing on a row.
+- `waits`, `stopped`, `line`, `behind`, `update` and `conflict` show their own text beside the words in both places; the other phases show “‹said›” there in the window, and nothing on a row.
 - **Waits (D10)** and **stopped** count as needing the user; the other phases don't ([Chat](Chat.md#orders-2026-12-27)).
 
 ## Look
@@ -38,7 +43,7 @@ Main says which phase it is (`OrderView.phase`); the window never works one out.
 - **The line:** one flex row, `gap: var(--space-2)`, at least `--size-button-large` (36 px) high, `align-items: center`, padded `0 var(--space-1) 0 var(--space-3)`, a 1 px `--glass-stroke` border, `--radius-md`, `--order-fill` behind (light `--steel-950-a04`, dark `--white-a06`).
 - **Icon:** [Icon](Icon.md) at `line` size (`--size-icon-line`, 14 px), `--ink-muted`.
 - **Words:** `--type-body-strong`, `--ink`. They wrap anywhere and are never cut.
-- **Beside them:** `--type-body`. They fill the rest of the row. For `open`, `next`, `checks` and `tests`: `--ink-muted`, one line, cut with "…". For `waits` and `stopped`: `--ink`, wrapping, so a reason is never cut.
+- **Beside them:** `--type-body`. They fill the rest of the row. For `open`, `next`, `checks`, `tests`, `line`, `behind`, `update` and `conflict`: `--ink-muted`, one line, cut with "…". For `waits` and `stopped`: `--ink`, wrapping, so a reason is never cut.
 - **Text padding:** the words and the text beside them are padded `var(--space-1)` top and bottom, so wrapped text keeps clear of the border while a one-line row stays 36 px.
 - **Buttons:** at the end (`margin-left: auto`), `gap: var(--space-1)`, the quiet text button (`button button-quiet`, `--size-button` high) with visible words. Never icons alone.
 - **Waits and stopped:** the border, the icon and the words are `--attention`, with `--attention-tint` behind in place of `--order-fill`.
@@ -57,13 +62,13 @@ Main says which phase it is (`OrderView.phase`); the window never works one out.
 - **Default:** as its phase.
 - **Hover, focus-visible, active:** the buttons as the quiet Button, with the 2 px `--focus` ring offset 2 px. The line itself takes no focus.
 - **Disabled:** Cancel order is `aria-disabled="true"` while its request is pending, so it keeps focus; a second press does nothing.
-- **Loading:** the turning `loader-circle` in `checks` and `tests`.
+- **Loading:** the turning `loader-circle` in `checks`, `tests`, `update` and `conflict`.
 - **Empty:** no order renders nothing.
 - **Error:** a refused Cancel shows its one-line refusal under the line, `--type-body` in `--danger`, plain text, `role="alert"`, `margin-top: var(--space-1)`. The line and Cancel order stay.
 
 ## Motion
 
-- `loader-circle` turns once per `--duration-spin`, linear, infinite, in `checks` and `tests` only: a new `@keyframes` in `app.css`, the same as `strip.css`'s `tab-spin`.
+- `loader-circle` turns once per `--duration-spin`, linear, infinite, in `checks`, `tests`, `update` and `conflict` only: a new `@keyframes` in `app.css`, the same as `strip.css`'s `tab-spin`.
 - `prefers-reduced-motion: reduce` sets `animation: none`; the rule joins `app.css`'s reduced-motion block.
 - No other motion: the line appears, changes and goes without a transition.
 
@@ -82,7 +87,7 @@ Main says which phase it is (`OrderView.phase`); the window never works one out.
 - **Base component:** new. Buttons reuse `button button-quiet`; icons reuse `Icon` with `size="line"`.
 - **Design delta (redesign):** OrderLine: nothing → the drawn line. WorkerModal: header → error → tabs becomes header → error → order line → tabs. WorkRow: the card's last line (TaskBar, preview or ApproveBuild) is followed by the order line, and ReplyBox moves under it. Everything else unchanged.
 - **Props/types:** `order: OrderView`; `withSaid: boolean` (true in the window); `onCancel(id): Promise<string | undefined>` (a refusal or nothing); `onOpen(conversationId): void`; `focusAfter(): void`.
-- **Variants:** the ten rows of the phase table.
+- **Variants:** the rows of the phase table.
 - **States:** as above.
 - **Tokens (by name):** `--order-fill`, `--glass-stroke`, `--radius-md`, `--attention`, `--attention-tint`, `--ink`, `--ink-muted`, `--danger`, `--focus`, `--space-1`, `--space-2`, `--space-3`, `--space-6`, `--size-button-large`, `--size-button`, `--size-icon-line`, `--type-body`, `--type-body-strong`, `--duration-spin`, `--surface-solid`.
 - **Layout per breakpoint:** as Look; the window is desktop only.
@@ -90,3 +95,52 @@ Main says which phase it is (`OrderView.phase`); the window never works one out.
 - **Accessibility:** as Accessibility.
 - **No `style` attribute.** Colours, spacing, radius, type and motion come only from tokens.
 - **Verification viewports:** 900 × 600 and 1440 × 900 (a desktop-only window, drawn at these sizes), dark and light, Reduce transparency and Reduce motion.
+
+## The merge line (2026-12-29)
+
+Frozen in the Part 2 plan (`p-846681066274`), task 2 (2026-12-29), from the handoff's section 7.3 ([`reference/several-builds/images/08-window-fixing.png`](../reference/several-builds/images/08-window-fixing.png) and [`09-window-next.png`](../reference/several-builds/images/09-window-next.png)). The pictures' feature branch and `git merge` row are samples from later parts. Everything not named here stays as above.
+
+Builds ordered ahead merge one at a time, each brought up to date first. The order line says where a Build is in that line.
+
+- **File path:** `src/app/renderer/OrderLine.tsx`; the state words in `labels.ts` (`buildWords`), used by `work.ts`; `app.css` only where the loader's rule lists phases.
+- **Base component:** reuse OrderLine.
+- **Design delta:** icon, words and the text beside them → the four new rows; a Build's state words "Done" and "Building" → the words below. Size, colour, spacing, border, radius and type unchanged.
+- **Props/types:** `OrderView` gains the phases `line`, `behind`, `update` and `conflict`, and with them `branch` (the branch it merges into), `after` (a title), `files` (the conflicting paths) and `with` (the titles of the Builds on the other side). The component's props stay.
+
+### Words
+
+- **`line`:** first behind the one that merges now. **`behind`:** further back. "After" names the order just before it in the line.
+- **`update`:** Lokkit itself is at work: the merge, the generated docs, the commit, the setup command.
+- **`conflict`:** the Build fixes a conflict. It stays while the Build makes a correction the conversation asked for.
+- **Beside `conflict`,** by what is known:
+
+  | Case | Beside the words |
+  |---|---|
+  | One Build, one file | With ‹title›, in ‹file›. Then ‹conversation› checks it. |
+  | Two or more files | With ‹title›, in ‹file› and N more. Then ‹conversation› checks it. |
+  | Several Builds on the other side | With ‹title› and N more, in ‹file›. Then ‹conversation› checks it. |
+  | No Build known | In ‹file›. Then ‹conversation› checks it. |
+  | No file known (a correction) | Then ‹conversation› checks it. |
+
+- **The state words** beside a Build's title, in the window and on a row (`buildWords`): `line` "Next to merge"; `behind` "Waits to merge"; `conflict` "Fixing a conflict" while the Build runs; `update` stays "Done". A paused Build stays "Paused", and one that asks stays "Needs you".
+- **None of the four needs the user:** no `--attention`, no count, no announcement in the chat's status region. A row in one of them ranks with a Build that is building.
+- **The project's tab** shows work under way in `update`, as in `tests`. In `conflict` the running Build already does.
+
+### States
+
+- **Default:** as its phase.
+- **Hover, focus-visible, active:** Cancel order as the quiet Button; the line itself takes no focus.
+- **Disabled:** Cancel order is `aria-disabled="true"` while its request is pending.
+- **Loading:** the turning loader in `update` and `conflict`.
+- **Empty:** not applicable: no order, no line.
+- **Error:** a refused Cancel under the line, as above.
+
+### Layout, motion, accessibility
+
+- **Layout per breakpoint:** one row; at 900 × 600 the text beside the words is cut first with "…", then the words wrap. On a row the line spans the card's inner width. A title of 100 characters or a path of 200 never widens it.
+- **Motion:** the existing loader at `--duration-spin`; `prefers-reduced-motion: reduce` sets `animation: none`. `line` and `behind` don't move.
+- **Accessibility:** `role="status"`, read once for each change; the user's message stays in the `title` and the description; the icon is `aria-hidden`; every phase is in words; Cancel order works by keyboard, with the focus rule above.
+- **Agent text** (invariant 10): titles, paths, branch and conversation names are plain React text on one line.
+- **Contrast:** the pairs of the order line's tests in `tokens.test.ts` cover the four phases: `--ink` and `--ink-muted` on `--order-fill`.
+- **Tokens (by name):** `--order-fill`, `--glass-stroke`, `--radius-md`, `--ink`, `--ink-muted`, `--danger`, `--focus`, `--space-1`, `--space-2`, `--space-3`, `--size-button-large`, `--size-icon-line`, `--type-body`, `--type-body-strong`, `--duration-spin`, `--surface-solid`. No new token.
+- **Verification viewports:** 900 × 600 and 1440 × 900 (a desktop-only window), light, dark, Reduce transparency and Reduce motion.

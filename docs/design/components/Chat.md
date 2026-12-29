@@ -1054,3 +1054,32 @@ When work in a conversation finishes or needs the user, and no order makes the s
 - **Motion:** none; no token and no trigger. Nothing to reduce under `prefers-reduced-motion`. The view follows it as it follows any new row.
 - **Accessibility:** a plain paragraph with no link or control. It moves no focus and has no `role="status"` or `aria-live` of its own: the status region still says "Agent replied" once, for the answer. The region keeps `tabIndex=0` and its label.
 - **Verification viewports:** 900×600, 1200×800 and 1440×900, in light, dark and Reduce transparency, each with a short title, three titles and titles at their longest.
+
+## The merge line (2026-12-29)
+
+Frozen in the Part 2 plan (`p-846681066274`), task 2 (2026-12-29), from the handoff's sections 7.3 and 7.4 ([`reference/several-builds/images/08-window-fixing.png`](../reference/several-builds/images/08-window-fixing.png)). Everything not named here stays as above.
+
+### Transcript: a conflict, a correction, and a branch that moved
+
+- **File path:** `src/app/renderer/Chat.tsx` (`Transcript`), unchanged.
+- **Base component:** reuse the Transcript's plain notice (`chat-row chat-notice chat-muted`).
+- **Design delta:** none; only the messages are new.
+- **Props/types:** the existing `notice` event, `level: "info"`, plain `text`, no `plan`.
+- **Variants** (‹conversation› is its name, ‹title› a plan's title, each on one line):
+
+  | Where | When | Notice |
+  |---|---|---|
+  | The Build's chat | Lokkit starts the Build to fix a conflict | ‹conversation› asked this Build to fix a conflict with “‹title›”. |
+  | The Build's chat | the same, and no Build is known on the other side | ‹conversation› asked this Build to fix a conflict with “‹branch›”. |
+  | The Build's chat | the conversation sent the fix back | ‹conversation› asked this Build to correct how it fixed a conflict. |
+  | The conversation | the branch moved after the check | ‹branch› moved, so Lokkit is bringing “‹title›” up to date again. |
+
+  - The notices hold names and titles only: no note, path, reason or tool text. The correction's note is in Review.
+  - Lokkit starts the merge itself, so the Build's chat has no `git merge` row for it.
+- **States:** default a muted paragraph; hover, focus-visible, active and disabled none, since it isn't a control; loading the transcript's own "working…"; empty no notice; error the existing error notice when the Build's agent can't start.
+- **Tokens, layout, motion, accessibility:** as "Lokkit tells the conversation" above. No motion, no new token.
+- **Verification viewports:** 900 × 600 and 1440 × 900, in light, dark and Reduce transparency.
+
+### WorkRow: the state words
+
+A Build's row reads "Next to merge", "Waits to merge", "Fixing a conflict" or "Done" with an order in `line`, `behind`, `conflict` or `update` ([OrderLine](OrderLine.md#the-merge-line-2026-12-29)). Such a row doesn't need the user and ranks with one that is building.
