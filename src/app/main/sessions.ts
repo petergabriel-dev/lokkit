@@ -2272,6 +2272,7 @@ export class Sessions {
 			// Codex names its thread when the driver opens it. The first name is kept: Resume continues that thread.
 			// The agent's model list: kept for set-model's checks and saved for Build approval.
 			const idleFrom = session.status;
+			let turnOver = false;
 			if (event.type === "status" && current()) {
 				const before = session.status;
 				session.status = event.status;
@@ -2280,7 +2281,7 @@ export class Sessions {
 				// L24: its agent's turn ended, by itself or with its process: activity, saved once per turn, never per delta.
 				if (inTurn && (session.turnEnded || (event.status !== "working" && event.status !== "waiting"))) {
 					session.activeAt = new Date().toISOString();
-					if (session.messaged) this.#saveThread(session);
+					turnOver = true;
 				}
 				// M9b: a planner's question, or its turn's end. Starting to idle is the launch, not a reply,
 				// and a turn the user stopped ends without one.
@@ -2330,13 +2331,14 @@ export class Sessions {
 			if (event.type === "status" && current() && event.status === "idle" && (idleFrom === "working" || idleFrom === "waiting" || session.resumed)) {
 				session.resumed = false;
 				// Its turn comes first: an order due is looked at again at the next idle.
-				if (this.#tell(session)) return;
-				try {
+				if (!this.#tell(session)) try {
 					events.idle?.(session.owner, session.project, session.id, session.mode);
 				} catch (error) {
 					console.error(`lokkit: couldn't report an idle session: ${error instanceof Error ? error.message : String(error)}`);
 				}
 			} else if (event.type === "status" && event.status === "idle") this.#free(session);
+			// Last: a save has the orders looked at. What that asks this conversation next isn't what the turn that ended here left undecided.
+			if (turnOver && session.messaged) this.#saveThread(session);
 		};
 		const driver = (this.#options.drivers ?? DRIVERS)[session.cli](input, onEvent, (name, now) => {
 			if (!current() || !(on.includes(name) || connectors.some((c) => c.name === name))) return;

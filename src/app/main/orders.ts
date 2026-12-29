@@ -785,7 +785,6 @@ export class Orders {
 	 * (a planner's turn ending makes its plan ready), Lokkit looks for what's due.
 	 */
 	idle(project: string, sessionId: string, mode: string): void {
-		this.#projects.add(project);
 		if (mode === "home") this.#turnEnded(project, sessionId);
 		this.look(project);
 	}
@@ -852,7 +851,11 @@ export class Orders {
 	 */
 	look(project: string): void {
 		if (this.#quitting) return;
-		this.#projects.add(project);
+		if (!this.#projects.has(project)) {
+			this.#projects.add(project);
+			// The first look since Lokkit started: the status of the session that was opened came before anyone knew its project.
+			this.moved();
+		}
 		let state: ProjectState;
 		try {
 			state = this.#o.store.snapshot(project);
