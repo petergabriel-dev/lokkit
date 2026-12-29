@@ -12,14 +12,14 @@ import { applyInit, planInit } from "../../docs/docs.ts";
 import { confirmOver, secretsOver, serve } from "./api.ts";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
-import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WORK_CHANGED, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type SecretStorage, type SignInInput, type WindowMethod } from "./policy.ts";
+import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WORK_CHANGED, WORK_TURN, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type SecretStorage, type SignInInput, type WindowMethod } from "./policy.ts";
 import type { AgentSignIn } from "./signins.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
 import { ATTACH_REFUSED, NOT_A_REPOSITORY } from "./attachments.ts";
 import { OFFER_CHANGED } from "./offers.ts";
 import { mergeOrdered, Orders } from "./orders.ts";
-import { projectKey, Store } from "./store.ts";
+import { projectKey, Store, workEvents } from "./store.ts";
 
 // The server's side of the protocol, driven as the Electron process drives it, over ports joined in
 // memory. The agents are fake: a script that answers --version and the sign-in status, then waits on
@@ -75,17 +75,19 @@ interface Launch {
 
 const SIGN_IN_PAGE = "https://auth.example/authorize?state=hush";
 
-function setup(t: TestContext, envExtra: (dir: string) => Record<string, string | undefined> = () => ({})) {
-	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lk-api-")));
+/** `dir` is an earlier setup's folder: Lokkit started again on the same saved state. */
+function setup(t: TestContext, envExtra: (dir: string) => Record<string, string | undefined> = () => ({}), dir = realpathSync(mkdtempSync(join(tmpdir(), "lk-api-")))) {
 	// A home of its own, with a git identity for Builds.
 	const home = join(dir, "home");
-	mkdirSync(home);
+	mkdirSync(home, { recursive: true });
 	writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Test User\n\temail = test@example.invalid\n[init]\n\tdefaultBranch = main\n");
 	for (const name of ["claude", "codex"]) {
 		writeFileSync(join(dir, name), FAKE_AGENT);
 		chmodSync(join(dir, name), 0o755);
 	}
 	const launches: Launch[] = [];
+	/** Runs as a message reaches an agent, before the agent has it. A throw is where Lokkit ends in between. */
+	const sending: { before?: (text: string) => void } = {};
 	// No test signs in to a real server: `signing.done` settles the fake CLI's.
 	const signing = { done: Promise.withResolvers<void>(), left: 0, asked: [] as string[], outs: [] as string[] };
 	const signer = (cli: Cli) => (input: SignInInput): AgentSignIn => {
@@ -117,6 +119,7 @@ function setup(t: TestContext, envExtra: (dir: string) => Record<string, string 
 				return exitCode;
 			},
 			send(text, _instructions, extras) {
+				sending.before?.(text);
 				launch.sent.push(text);
 				launch.extras.push(extras);
 				onEvent({ type: "user", id: `user-${launch.sent.length}`, text });
@@ -185,7 +188,7 @@ function setup(t: TestContext, envExtra: (dir: string) => Record<string, string 
 		}
 		assert.fail(`timed out waiting for ${what}`);
 	};
-	return { dir, home, userData, electron, server, close, launches, events, call, until, signing };
+	return { dir, home, userData, electron, server, close, launches, sending, events, call, until, signing };
 }
 
 const alive = (pid: number) => {
@@ -1598,7 +1601,8 @@ for (const command of [undefined, "test -f search.txt"]) test(`Orders T15: "plan
 	// A conversation can't start in a temporary folder, so this project lives in the repo's own ignored out/.
 	mkdirSync(join(PROJECT, "out"), { recursive: true });
 	const outside = mkdtempSync(join(PROJECT, "out", "orders-e2e-"));
-	t.after(() => rmSync(outside, { recursive: true, force: true }));
+	// Retried: Lokkit may still be removing the merged Build's branch, after the notification this test ends on.
+	t.after(() => rmSync(outside, { recursive: true, force: true, maxRetries: 10 }));
 	const { path, store } = await project(outside, home, userData);
 	if (command !== undefined) {
 		electron.handle("confirm", () => true);
@@ -1762,14 +1766,14 @@ async function telling(t: TestContext) {
 	const planner = launches[1]!;
 	status(conversation, "idle");
 	/** The planner saves a plan and ends its turn. */
-	const saves = async (title: string) => {
-		status(planner, "working");
-		await works(planner, "save_plan", { text: PLAN_TEXT.replace("# Build it", `# ${title}`) });
-		status(planner, "idle");
+	const saves = async (title: string, by = planner) => {
+		status(by, "working");
+		await works(by, "save_plan", { text: PLAN_TEXT.replace("# Build it", `# ${title}`) });
+		status(by, "idle");
 		return store.snapshot(path).plans.at(-1)!;
 	};
 	const summaries = (launch = conversation) => launch.sent.filter((m) => m === WORK_CHANGED).length;
-	const notices = () => events.flatMap((e) => e.event === "session:event" && e.payload.id === id ? [e.payload.event as { type: string; text?: string }] : [])
+	const notices = (of = events) => of.flatMap((e) => e.event === "session:event" && e.payload.id === id ? [e.payload.event as { type: string; text?: string }] : [])
 		.filter((e) => e.type === "notice" && e.text!.endsWith("Lokkit told this conversation.")).map((e) => e.text!.replace(" Lokkit told this conversation.", ""));
 	/** The user clicks Approve Build, and the Build's agent starts. */
 	const approves = async (plan: { id: string }) => {
@@ -1787,7 +1791,24 @@ async function telling(t: TestContext) {
 		await works(agent, "task_done", { task: store.tracker(path, buildId).tasks[0]!.id, summary: "Added search" });
 	};
 	const settle = () => new Promise((r) => setTimeout(r, 60));
-	return { ...all, path, store, id, conversation, planner, tool, works, status, saves, summaries, notices, approves, build, finishes, settle };
+	const git = async (cwd: string, ...args: string[]) => (await run("git", args, { cwd, env: { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1" } })).stdout.trim();
+	/** Lokkit ends, and starts again on what is on disk; `meanwhile` runs in between. `opens` is the window opening a saved conversation. */
+	let running = all;
+	const restarts = async (meanwhile?: () => void) => {
+		running.close();
+		await running.server.shutdown();
+		meanwhile?.();
+		running = setup(t, undefined, all.dir);
+		const now = running;
+		await now.electron.request("init", { userData });
+		const opens = async (thread: string) => {
+			const opened = await now.call("thread:resume", 1, { id: thread }, path) as { ok: boolean };
+			assert.equal(opened.ok, true, JSON.stringify(opened));
+			return now.launches.at(-1)!;
+		};
+		return { ...now, opens };
+	};
+	return { ...all, path, store, id, conversation, planner, tool, works, status, saves, summaries, notices, approves, build, finishes, settle, git, restarts };
 }
 
 test("told: through the server, with no order: a saved plan, a Build that stops by itself, asks, and finishes each reach the conversation once, after the window's state; a close tells nothing, and the notifications are as before", async (t) => {
@@ -1844,4 +1865,255 @@ test("told: through the server, with no order: a saved plan, a Build that stops 
 	assert.equal((await call("session:what-now", 1, { id }, path) as { ok: boolean }).ok, false);
 	assert.doesNotMatch(JSON.stringify(events.filter((e) => e.event === "state:changed").map((e) => e.payload)), /"told"|"stopped":\{/);
 	assert.equal(store.snapshot(path).builds[0]!.told, build(buildId).ticks[0]!.commit);
+});
+
+/** `work`, or a failure after 10 s, so a merge that waits for the agent fails its test and never hangs it. */
+function within<T>(work: Promise<T>, what: string): Promise<T> {
+	const late = Promise.withResolvers<never>();
+	const timer = setTimeout(() => late.reject(new Error(`timed out waiting for ${what}`)), 10_000);
+	return Promise.race([work, late.promise]).finally(() => clearTimeout(timer));
+}
+
+type Reviewed = { ok: true; review: { head: string; merge: { refused?: string } } };
+type Merged = { ok: boolean; kind?: string; commit?: string; error?: string; canceled?: true; warnings?: string[] };
+type Checkout = { holder?: { thread?: string }; waiting: string[]; merges: string[] };
+
+for (const ordered of [false, true]) test(`told: the user's Merge finishes while the conversation is still writing its summary: a Build started with ${ordered ? "an order that only builds" : "Approve Build"}, over real git`, async (t) => {
+	const { call, electron, launches, events, until, path, store, id, conversation, tool, works, status, saves, summaries, approves, build, finishes, settle, git } = await telling(t);
+	const confirms: { message: string }[] = [];
+	electron.handle("confirm", (value) => {
+		confirms.push((value as { confirmation?: { message: string } }).confirmation ?? value as { message: string });
+		return true;
+	});
+	const plan = await saves("Quiet hours");
+	await until(() => summaries() === 1, "the saved plan's summary");
+	status(conversation, "working");
+	status(conversation, "idle");
+	let made: { buildId: string; agent: Launch };
+	if (ordered) {
+		assert.equal(await call("session:send", 1, { id, text: "Build it" }, path), true);
+		status(conversation, "working");
+		await works(conversation, "take_order", { what: "build", plan: plan.id });
+		await works(conversation, "approve_build", { plan: plan.id });
+		await until(() => launches.length === 3 && store.snapshot(path).orders?.[0]?.state === "done", "the ordered Build");
+		status(conversation, "idle");
+		made = { buildId: store.snapshot(path).orders![0]!.buildId!, agent: launches[2]! };
+	} else made = await approves(plan);
+	const { buildId, agent } = made;
+	const asked = confirms.length;
+	const base = await git(path, "rev-parse", "HEAD");
+	await finishes(buildId, agent);
+	await until(() => summaries() === 2, "the finished Build's summary");
+	// The reply is held here: nothing below ends the conversation's turn until the merge was checked.
+	status(conversation, "working");
+	const from = events.length;
+	const sent = conversation.sent.length;
+	const held = async () => assert.deepEqual(await tool(conversation, "claim_checkout", {}), { text: WORK_TURN, isError: true }, "still in its summary turn");
+	for (const [name, args] of [["take_order", { what: "merge", plan: plan.id }], ["start_plan", {}], ["propose", {}], ["connections", { changes: [] }]] as const) {
+		assert.deepEqual(await tool(conversation, name, args), { text: WORK_TURN, isError: true }, name);
+	}
+	const { review } = await call("build:review", 1, { buildId }, path) as Reviewed;
+	assert.deepEqual([review.head, review.merge.refused], [build(buildId).ticks[0]!.commit, undefined]);
+	for (const [name, args] of [["approve_build", { plan: plan.id }], ["merge_build", { plan: plan.id, checked: review.head, tests: "passed", note: "Read it." }]] as const) {
+		const reply = await tool(conversation, name, args);
+		assert.ok(reply.isError, `${name} has no order: ${reply.text}`);
+	}
+	await held();
+	assert.deepEqual([build(buildId).status, await git(path, "rev-parse", "HEAD"), confirms.length, launches.length], ["active", base, asked, 3], "nothing was approved, merged or started");
+
+	const merged = await within(call("build:merge", 1, { buildId, head: review.head }, path) as Promise<Merged>, "the merge");
+	assert.deepEqual(merged, { ok: true, kind: "ff", commit: review.head, warnings: [] });
+	assert.equal(confirms.length, asked + 1);
+	assert.match(confirms.at(-1)!.message, /^Merge “Quiet hours” into main\?$/);
+	// What git and the saved state say, with the agent still writing.
+	assert.deepEqual([await git(path, "rev-parse", "HEAD"), await git(path, "branch", "--show-current"), await git(path, "status", "--porcelain")], [review.head, "main", ""]);
+	assert.equal(readFileSync(join(path, "search.txt"), "utf8"), "search\n");
+	assert.deepEqual([build(buildId).status, store.snapshot(path).plans.find((p) => p.id === plan.id)!.status], ["merged", "completed"]);
+	assert.equal(existsSync(build(buildId).worktree), false);
+	assert.deepEqual((await call("state:get", 1, undefined, path) as { checkout: Checkout }).checkout, { waiting: [], merges: [] });
+	const seen = events.slice(from).flatMap((e) => e.event === "state:changed" ? [(e.payload.state as { checkout: Checkout }).checkout] : []);
+	assert.ok(seen.length > 0 && seen.every((c) => !c.merges.length && !c.waiting.length && c.holder?.thread === undefined), "the merge never waited");
+	await held();
+	assert.equal(conversation.sent.length, sent);
+
+	status(conversation, "idle");
+	await settle();
+	assert.equal(summaries(), 2, "a merge brings no summary");
+	assert.ok(workEvents(store.snapshot(path)).every((e) => e.told));
+});
+
+test("told: during a summary turn a merge still waits for a conversation that really holds the checkout, can be canceled, and is refused once the Build is no longer at the reviewed commit", async (t) => {
+	const { call, electron, launches, until, path, conversation, tool, works, status, saves, summaries, approves, build, finishes, git } = await telling(t);
+	const plan = await saves("Quiet hours");
+	await until(() => summaries() === 1, "the saved plan's summary");
+	status(conversation, "working");
+	status(conversation, "idle");
+	const { buildId, agent } = await approves(plan);
+	await finishes(buildId, agent);
+	await until(() => summaries() === 2, "the finished Build's summary");
+	status(conversation, "working");
+	const base = await git(path, "rev-parse", "HEAD");
+	const { review } = await call("build:review", 1, { buildId }, path) as Reviewed;
+	const merge = () => within(call("build:merge", 1, { buildId, head: review.head }, path) as Promise<Merged>, "the merge");
+	const checkout = async () => (await call("state:get", 1, undefined, path) as { checkout: Checkout }).checkout;
+	const unmerged = async (what: string) => assert.deepEqual([build(buildId).status, await git(path, "rev-parse", "HEAD"), existsSync(join(path, "search.txt"))], ["active", base, false], what);
+	const { worktree } = build(buildId);
+	const moves = async () => {
+		writeFileSync(join(worktree, "stray.txt"), "stray\n");
+		await git(worktree, "add", "-A");
+		await git(worktree, "commit", "-q", "-m", "stray");
+	};
+
+	// Moved before the click, and again while the confirmation shows.
+	let confirms = 0;
+	electron.handle("confirm", () => ++confirms > 0);
+	await moves();
+	const early = await merge();
+	assert.deepEqual([early.ok, confirms], [false, 0], JSON.stringify(early));
+	await unmerged("moved before the click");
+	await git(worktree, "reset", "-q", "--hard", review.head);
+	electron.handle("confirm", async () => {
+		confirms++;
+		await moves();
+		return true;
+	});
+	const late = await merge();
+	assert.deepEqual([late.ok, late.canceled, confirms], [false, undefined, 1], JSON.stringify(late));
+	await unmerged("moved while the confirmation showed");
+	assert.deepEqual(await checkout(), { waiting: [], merges: [] }, "a refused merge gives the checkout back");
+	await git(worktree, "reset", "-q", "--hard", review.head);
+	electron.handle("confirm", () => ++confirms > 0);
+
+	// Another conversation, in a turn of the user's own, holds the checkout.
+	const other = await call("session:start", 1, { cli: "claude", message: "Fix the readme" }, path) as { ok: true; session: { id: string } };
+	assert.equal(other.ok, true, JSON.stringify(other));
+	const holder = launches.at(-1)!;
+	status(holder, "working");
+	await works(holder, "claim_checkout", {});
+	const canceled = merge();
+	const waits = { holder: { thread: other.session.id }, waiting: [], merges: [buildId] };
+	const waiting = async () => {
+		for (const deadline = Date.now() + 10_000; Date.now() < deadline; await new Promise((r) => setTimeout(r, 20))) if ((await checkout()).merges.length) break;
+		const now = await checkout();
+		assert.deepEqual({ ...now, holder: { thread: now.holder?.thread } }, waits);
+	};
+	await waiting();
+	assert.deepEqual(await tool(conversation, "claim_checkout", {}), { text: WORK_TURN, isError: true });
+	await waiting();
+	assert.equal(await call("checkout:cancel-wait", 1, { build: buildId }, path), true);
+	assert.equal((await canceled).canceled, true);
+	await unmerged("canceled");
+	const goes = merge();
+	await waiting();
+	await unmerged("waiting");
+	status(holder, "idle");
+	assert.deepEqual(await goes, { ok: true, kind: "ff", commit: review.head, warnings: [] });
+	assert.deepEqual([build(buildId).status, await git(path, "rev-parse", "HEAD")], ["merged", review.head]);
+	assert.deepEqual(await tool(conversation, "claim_checkout", {}), { text: WORK_TURN, isError: true }, "still in its summary turn");
+	assert.deepEqual(await checkout(), { waiting: [], merges: [] });
+});
+
+type Work = { builds: { plan: string; done: number; total: number; changed?: true }[]; drafts: { title: string; changed?: true }[] };
+
+test("told: Lokkit started again from disk tells what finished while the conversation was closed, once; what it recorded isn't told again, sent or not, and stays in get_work", async (t) => {
+	t.mock.method(console, "error", () => {});
+	const { call, sending, until, path, store, id, conversation, works, status, saves, summaries, notices, approves, build, finishes, settle, restarts } = await telling(t);
+	const work = async (launch: Launch) => JSON.parse(await works(launch, "get_work", {})) as Work;
+	const thread = store.snapshot(path).threads.find((th) => th.mode === "plan" && th.id !== THREAD)!.id;
+	const plan = await saves("Quiet hours");
+	await until(() => summaries() === 1, "the saved plan's summary");
+	status(conversation, "working");
+	status(conversation, "idle");
+	const { buildId, agent } = await approves(plan);
+	// Closed before the Build finishes, so nothing is sent.
+	assert.equal(await call("session:close", 1, { id }, path), true);
+	await finishes(buildId, agent);
+	await settle();
+	assert.deepEqual([summaries(), build(buildId).told], [1, undefined]);
+
+	let now = await restarts();
+	let open = await now.opens(id);
+	await until(() => summaries(open) === 1, "the pending summary");
+	assert.deepEqual(notices(now.events), ["“Quiet hours” finished."]);
+	assert.equal(build(buildId).told, build(buildId).ticks[0]!.commit);
+	assert.deepEqual((await work(open)).builds.map((b) => [b.plan, b.done, b.total, b.changed]), [[plan.id, 1, 1, true]]);
+	const live = now.events.flatMap((e) => e.event === "session:event" && e.payload.id === id ? [e.payload.event as ChatEvent] : []).findLast((e) => e.type === "notice")!;
+	const saved = await now.call("session:history", 1, { id }, path) as ChatEvent[];
+	assert.equal(saved.filter((e) => "id" in e && e.id === (live as { id: string }).id).length, 1, "the logged notice is the one shown, under its id");
+
+	// Sent before Lokkit ended: only what comes later is told.
+	const later = async (title: string) => {
+		await saves(title, await now.opens(thread));
+		await until(() => summaries(open) === 1, `the summary of ${title}`);
+		await settle();
+		assert.deepEqual([summaries(open), notices(now.events)], [1, [`“${title}” finished.`]], "nothing old is told");
+		status(open, "working");
+		status(open, "idle");
+	};
+	now = await restarts();
+	open = await now.opens(id);
+	assert.deepEqual((await work(open)).builds.map((b) => [b.plan, b.done, b.total, b.changed]), [[plan.id, 1, 1, undefined]], "still there to see");
+	await later("Later");
+
+	// Lokkit ends after the record and before the agent has the message.
+	let recorded: string | undefined;
+	now.sending.before = (text) => {
+		if (text !== WORK_CHANGED) return;
+		recorded = store.snapshot(path).plans.at(-1)!.told;
+		throw new Error("ended");
+	};
+	const lost = await saves("Lost", now.launches.at(-1)!);
+	await until(() => recorded !== undefined, "the record");
+	assert.equal(recorded, lost.id, "on disk before the send");
+	assert.equal(summaries(open), 1, "never sent");
+	now = await restarts();
+	open = await now.opens(id);
+	assert.ok((await work(open)).drafts.some((d) => d.title === "Lost" && d.changed === undefined), "still there to see");
+	await later("Newer");
+	assert.equal(sending.before, undefined);
+});
+
+for (const upgraded of [false, true]) test(`told: Lokkit started again ${upgraded ? "on a project from before version 9" : "from disk"} wakes a reopened conversation for its open order, and tells nothing old`, async (t) => {
+	const { userData, call, until, path, store, id, conversation, works, status, saves, summaries, notices, approves, finishes, settle, restarts } = await telling(t);
+	const thread = store.snapshot(path).threads.find((th) => th.mode === "plan" && th.id !== THREAD)!.id;
+	const hears = async (count: number) => {
+		await until(() => summaries() === count, `summary ${count}`);
+		status(conversation, "working");
+		status(conversation, "idle");
+	};
+	const old = await saves("Old and finished");
+	await hears(1);
+	const first = await approves(old);
+	await finishes(first.buildId, first.agent, "old.txt");
+	await hears(2);
+	const plan = await saves("Quiet hours");
+	await hears(3);
+	const { buildId, agent } = await approves(plan);
+	assert.equal(await call("session:send", 1, { id, text: "Merge quiet hours when it's done" }, path), true);
+	status(conversation, "working");
+	await works(conversation, "take_order", { what: "merge", plan: plan.id });
+	status(conversation, "idle");
+	await finishes(buildId, agent);
+	await until(() => conversation.sent.includes(ORDER_BUILD_READY), "the order's first wake");
+	assert.equal(summaries(), 3);
+	const order = () => store.snapshot(path).orders!.at(-1)!;
+	const now = await restarts(() => {
+		if (!upgraded) return;
+		const file = join(userData, "projects", projectKey(path), "state.json");
+		const state = JSON.parse(readFileSync(file, "utf8"), (key, value) => (key === "told" || key === "stopped" ? undefined : value)) as { version: number };
+		assert.equal(state.version, 9);
+		writeFileSync(file, JSON.stringify({ ...state, version: 8 }));
+	});
+	assert.equal(order().state, "open");
+	const open = await now.opens(id);
+	await until(() => open.sent.includes(ORDER_BUILD_READY), "the order's wake");
+	status(open, "working");
+	status(open, "waiting");
+	await settle();
+	assert.deepEqual(open.sent.filter((m) => m === ORDER_BUILD_READY || m === WORK_CHANGED), [ORDER_BUILD_READY]);
+	await works(open, "stop_order", { plan: plan.id, why: "user", reason: "Not now" });
+	status(open, "idle");
+	await saves("New", await now.opens(thread));
+	await until(() => summaries(open) === 1, "the new plan's summary");
+	assert.deepEqual(notices(now.events), ["“New” finished."]);
 });

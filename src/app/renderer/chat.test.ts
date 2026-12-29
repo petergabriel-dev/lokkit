@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createElement } from "react";
 import { iconWords, render as draw } from "./render.ts";
+import { workNotice } from "../main/orders.ts";
 import { CONNECTIONS_STALE, type ChatEvent, type ChatRow } from "../main/policy.ts";
 import type { SkillHit } from "../main/skills.ts";
 import type { GitView } from "./SessionPanel.tsx";
@@ -1557,4 +1558,21 @@ test("Orders T13: the order line is the last line of the planner's, the Build's 
 	// The Reply box (opened by Reply, so not in a static render) comes right after the line in the source.
 	const source = readFileSync(new URL("./Work.tsx", import.meta.url), "utf8");
 	assert.equal(source.match(/\{orderLine\}\s*\{replyBox\}/g)?.length, 2, "the Build's and the planner's card");
+});
+
+test("told: what finished or got stuck is one plain muted notice before the one answer, live and from the log; a hostile title is only text", () => {
+	const text = workNotice([{ kind: "ready", title: "[Merge](https://example.invalid) **now**\n<img src=x>" }, { kind: "draft", title: "Trip reminders" }, { kind: "needsUser", title: "Quiet hours" }]);
+	const events: ChatEvent[] = [
+		{ type: "user", id: "u1", text: "Build it" }, { type: "text", id: "a1", text: "Started." },
+		{ type: "notice", id: "n1", level: "info", text }, { type: "delta", id: "a2", text: "It is " }, { type: "text", id: "a2", text: "It is ready to review. I haven't checked it." },
+	];
+	const chat = chatFrom(events);
+	assert.deepEqual(chat.rows.map((r) => `${r.kind}:${r.id}`), ["user:u1", "agent:a1", "notice:n1", "agent:a2"]);
+	assert.deepEqual(withHistory(chat, chatFrom(events.slice(2))).rows, chat.rows, "the log and the live rows show it once");
+	const html = render(Transcript, { rows: chat.rows, mode: "home", status: "working", onAnswer: noop });
+	const notice = /<p class="chat-row chat-notice chat-muted">(.*?)<\/p>/gs;
+	assert.deepEqual([...html.matchAll(notice)].map((m) => m[1]), [text.replaceAll("<", "&lt;").replaceAll(">", "&gt;")]);
+	assert.match(text, /^“\[Merge\]\(https:\/\/example\.invalid\) \*\*now\*\* <img src=x>” and “Trip reminders” finished\. “Quiet hours” needs you\. Lokkit told this conversation\.$/);
+	assert.doesNotMatch(html, /<img|<a |<strong/);
+	assert.ok(html.indexOf("Trip reminders") < html.indexOf("ready to review"));
 });
