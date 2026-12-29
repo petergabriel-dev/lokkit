@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { applyInit, planInit } from "../../docs/docs.ts";
+import { conversationName } from "../renderer/labels.ts";
 import { BuildActions } from "./actions.ts";
 import { Builds, UNCOMMITTED_REFUSAL } from "./builds.ts";
 import { Git } from "./git.ts";
@@ -399,6 +400,84 @@ test("resume, review and request changes reach only this project's active Builds
 	const gone = await actions.resume(7, project, { buildId: second.id });
 	assert.deepEqual(gone, { ok: false, error: `Build ${second.id} is discarded, so it has no session to open.` });
 	assert.deepEqual(await actions.discard(7, project, second.id), { ok: false, error: `Build ${second.id} is discarded, so there's nothing to discard.` });
+});
+
+test("invariant 5: a conflict or a correction goes to the Build's agent in the conversation's window with its notice, and Resume picks the message by what waits", async (t) => {
+	const { project, store, real, actions, saved, calls, raw, start, finish, notices, state } = await fixture(t);
+	const build = await start();
+	assert.deepEqual(await actions.fix(7, project, build.id, H), { ok: false, error: `Build ${build.id} has no conflict to fix.` });
+	await finish(build.id);
+	const move = async (file: string) => {
+		writeFileSync(join(project, file), `${file} on main\n`);
+		await raw(project, "add", "-A");
+		await raw(project, "commit", "-q", "-m", "on main");
+		return raw(project, "rev-parse", "HEAD");
+	};
+	const from = await move("task-0.txt");
+	// A quit cut the update short: it is undone before the agent starts, and what waits then is nothing.
+	store.startUpdate(project, build.id, from);
+	await raw(build.worktree, "merge", "--no-commit", "--no-ff", from).catch(() => {});
+	calls.length = 0;
+	assert.deepEqual(await actions.resume(7, project, { buildId: build.id }), SESSION);
+	assert.deepEqual([calls.at(-1)!.args[3], await raw(build.worktree, "status", "--porcelain")], ["resume", ""]);
+	assert.equal(store.snapshot(project).builds[0]!.pendingUpdate, undefined);
+
+	assert.deepEqual(await real.update(project, build.id, new AbortController().signal), { how: "conflict" });
+	writeFileSync(join(build.worktree, "task-0.txt"), "half\n");
+	calls.length = 0;
+	assert.deepEqual(await actions.fix(7, project, build.id, H), SESSION);
+	assert.deepEqual([calls.length, calls[0]!.name, calls[0]!.args[0], calls[0]!.args[3]], [1, "requestChanges", 7, "update"]);
+	const name = conversationName(store.snapshot(project).threads.find((x) => x.id === H)!);
+	assert.deepEqual(notices, [{ id: build.thread, text: `${name} asked this Build to fix a conflict with “main”.` }]);
+	assert.deepEqual(await actions.resume(7, project, { buildId: build.id }), SESSION);
+	assert.equal(calls.at(-1)!.args[3], "update");
+	assert.equal(readFileSync(join(build.worktree, "task-0.txt"), "utf8"), "half\n", "the agent's work stays");
+	// One Build known on the other side is named by its plan.
+	store.clearUpdate(project, build.id);
+	store.startUpdate(project, build.id, from);
+	store.setUpdateConflict(project, build.id, { files: ["task-0.txt"], with: [build.id] });
+	await actions.fix(7, project, build.id, H);
+	assert.equal(notices.at(-1)!.text, `${name} asked this Build to fix a conflict with “${saved.title}”.`);
+
+	// While Lokkit itself is at it, its agent is gone first and nothing opens there.
+	store.clearUpdate(project, build.id);
+	await raw(build.worktree, "merge", "--abort");
+	await raw(project, "revert", "--no-edit", from);
+	await move("other.txt");
+	store.setSetupCommand(project, "touch ran; mv ran ../ran; sleep 600");
+	const cancel = new AbortController();
+	calls.length = 0;
+	const updating = actions.update(project, build.id, cancel.signal);
+	assert.deepEqual(await actions.resume(7, project, { buildId: build.id }), { ok: false, error: "Lokkit is bringing this Build up to date. Wait until it's done, or cancel the order, then resume it." });
+	assert.deepEqual(calls, [{ name: "endBuild", args: [build.thread] }]);
+	for (let i = 0; i < 1000 && !existsSync(join(build.worktree, "..", "ran")); i++) await new Promise((r) => setTimeout(r, 5));
+	assert.deepEqual(await actions.resume(7, project, { buildId: build.id, message: "Go on" }), { ok: false, error: "Lokkit is bringing this Build up to date. Wait until it's done, or cancel the order, then resume it." });
+	cancel.abort();
+	assert.deepEqual(await updating, { how: "stopped" });
+	assert.deepEqual(await actions.resume(7, project, { buildId: build.id }), SESSION);
+	assert.equal(calls.at(-1)!.args[3], "resume");
+	store.setSetupCommand(project, "");
+	const again = await move("task-1.txt");
+	assert.deepEqual(await actions.update(project, build.id, new AbortController().signal), { how: "conflict" });
+	assert.equal(store.snapshot(project).builds[0]!.pendingUpdate!.from, again);
+
+	// A window that can't open it: no notice, and the reason comes back.
+	state.session = { ok: false, error: "That Build's session is open in another window. Close it there first." };
+	assert.deepEqual(await actions.fix(7, project, build.id, H), state.session);
+	assert.equal(notices.length, 2);
+	state.session = SESSION;
+
+	store.clearUpdate(project, build.id);
+	await raw(build.worktree, "merge", "--abort");
+	const order = store.takeOrder(project, { conversation: H, build: false, merge: true, plan: saved.id, buildId: build.id, said: "merge it when it's done" });
+	store.sendBack(project, order.id, "Keep `rm -rf` out");
+	await actions.fix(7, project, build.id, H);
+	assert.deepEqual([calls.at(-1)!.args[3], notices.at(-1)], ["correction", { id: build.thread, text: `${name} asked this Build to correct how it fixed a conflict.` }]);
+	await actions.resume(7, project, { buildId: build.id });
+	assert.equal(calls.at(-1)!.args[3], "correction");
+	store.setPendingChange(project, build.id, "The user's own");
+	await actions.resume(7, project, { buildId: build.id });
+	assert.equal(calls.at(-1)!.args[3], "changes");
 });
 
 test("merge, discard and setup-command confirmations say what will happen, and a refusal shows no dialog", async (t) => {

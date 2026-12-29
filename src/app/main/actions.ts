@@ -17,9 +17,10 @@ import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { applyInit, planInit, type InitPlan } from "../../docs/docs.ts";
 import { SPOKE_FILES } from "../../docs/format.ts";
-import type { Builds } from "./builds.ts";
+import { conversationName } from "../renderer/labels.ts";
+import type { Builds, UpdateResult } from "./builds.ts";
 import type { Git } from "./git.ts";
-import { mergedNotice, startedNotice, type Orders } from "./orders.ts";
+import { conflictNotice, correctionNotice, mergedNotice, startedNotice, type Orders } from "./orders.ts";
 import {
 	approveConfirmation, CLI_NAMES, connectionChange, connectorError, discardConfirmation, docsInitConfirmation, CONNECTIONS_STALE, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, missingValues, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, seen as visible, serverViews, setupConfirmation, shownError, shownName, showsEmail, testConfirmation, unnamedChange,
 	type AddedServer, type Cli, type ConnectionCardResult, type ConnectionChange, type ConnectionRequest, type ConnectionResult, type ConnectionScope, type Connector, type ConnectorRow, type ListedConnector, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult,
@@ -27,11 +28,11 @@ import {
 	type RevisionResult, type SessionResult, type SetupCommandResult, type TestCommandResult,
 } from "./policy.ts";
 import type { BuildTarget, Sessions } from "./sessions.ts";
-import { commandError, lastRecorded, StoreError, type BuildRecord, type Connections, type OrderRecord, type Store } from "./store.ts";
+import { commandError, lastRecorded, StoreError, titlesOf, type BuildRecord, type Connections, type OrderRecord, type Store } from "./store.ts";
 
 export interface ActionsOptions {
 	store: Store;
-	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard"
+	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "runTests" | "merge" | "discard" | "update" | "takeBackUpdate"
 		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
 	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests">;
 	/** ADR-0042: what's in flight, and stopping an order with its notice. */
@@ -55,6 +56,7 @@ const REVISION_CHANGED = "The revision or the Build changed while the confirmati
 const NO_ORDER = "There's no open order from the user for that. Ask the user, and take their order with take_order first.";
 const IN_FLIGHT = "Lokkit is already acting on that order.";
 const TESTING = "Lokkit is running the tests in this Build. Wait until they finish, or cancel the order, then resume it.";
+const UPDATING = "Lokkit is bringing this Build up to date. Wait until it's done, or cancel the order, then resume it.";
 const MCP_CHANGED = "Your MCP servers changed while the confirmation was open, so nothing was saved. Try again.";
 
 /** What the user's own agents' settings hold now. */
@@ -212,8 +214,8 @@ const ONE_CARD = "This message already gave a card. One message gives one: wait 
 
 export class BuildActions {
 	readonly #o: ActionsOptions;
-	/** Builds whose worktree the test command has: no session opens there (invariant 5). */
-	readonly #testing = new Set<string>();
+	/** Builds whose worktree Lokkit has, for the test command or an update, with why: no session opens there (invariant 5). */
+	readonly #busy = new Map<string, string>();
 
 	constructor(options: ActionsOptions) {
 		this.#o = options;
@@ -251,13 +253,21 @@ export class BuildActions {
 
 	/**
 	 * Opens a paused Build's session again. No confirmation: the user approved this Build, and it gets nothing more.
-	 * M10b: a `message` is the user's Reply, sent in place of the fixed first message.
+	 * M10b: a `message` is the user's Reply, sent in place of the fixed first message. The kick says what waits: a
+	 * conflict, a correction, the user's changes, or the next task.
 	 */
 	resume(owner: number, project: string, { buildId, message }: { buildId: string; message?: string }): Promise<SessionResult> {
-		return answer<SessionResult>(() => {
-			const { build, target } = this.#target(project, buildId);
-			if (this.#testing.has(buildId)) return { ok: false, error: TESTING };
-			const kick = build.pendingChange ? "changes" : "resume";
+		return answer<SessionResult>(async () => {
+			let { build, target } = this.#target(project, buildId);
+			const refused = () => this.#busy.has(buildId) ? { ok: false as const, error: this.#busy.get(buildId)! } : undefined;
+			if (refused()) return refused()!;
+			if (build.pendingUpdate && !build.pendingUpdate.files.length) {
+				const undone = await this.#o.builds.takeBackUpdate(project, buildId);
+				if (!undone.ok) return undone;
+				if (refused()) return refused()!;
+				({ build, target } = this.#target(project, buildId));
+			}
+			const kick = fixKick(build) ?? (build.pendingChange ? "changes" : "resume");
 			return message === undefined ? this.#o.sessions.resumeBuild(owner, project, target, kick) : this.#o.sessions.resumeBuild(owner, project, target, kick, message);
 		});
 	}
@@ -273,6 +283,40 @@ export class BuildActions {
 			if (!marked.ok) return marked;
 			return { ok: true, session: await this.#o.sessions.requestChanges(owner, project, this.#target(project, buildId).target) };
 		});
+	}
+
+	/**
+	 * Gives the Build's agent the conflict or the correction that waits, for the conversation whose order it is under, in
+	 * that conversation's window (ADR-0048). It continues its own conversation, open or closed, with one fixed message.
+	 */
+	fix(owner: number, project: string, buildId: string, conversation: string): Promise<SessionResult> {
+		return answer<SessionResult>(async () => {
+			const { store, sessions } = this.#o;
+			const { build, target } = this.#target(project, buildId);
+			const kick = fixKick(build);
+			if (!kick) return { ok: false, error: `Build ${build.id} has no conflict to fix.` };
+			const opened = await sessions.requestChanges(owner, project, target, kick);
+			if (opened.ok) {
+				const state = store.snapshot(project);
+				const thread = state.threads.find((t) => t.id === conversation);
+				const who = thread ? conversationName(thread) : "The conversation";
+				sessions.postNotice(build.thread, kick === "update" ? conflictNotice(who, titlesOf(state, build.pendingUpdate!.with)[0] ?? build.baseBranch) : correctionNotice(who));
+			}
+			return opened;
+		});
+	}
+
+	/** Brings a finished Build up to date (ADR-0048), with its agent gone first: one writer per worktree (invariant 5), so nothing opens there meanwhile. */
+	async update(project: string, buildId: string, signal: AbortSignal): Promise<UpdateResult> {
+		this.#busy.set(buildId, UPDATING);
+		try {
+			await this.#o.sessions.endBuild(this.#build(project, buildId).thread);
+			return await this.#o.builds.update(project, buildId, signal);
+		} catch (error) {
+			return { how: "failed", reason: reasonLine(error instanceof Error ? error.message : String(error)) };
+		} finally {
+			this.#busy.delete(buildId);
+		}
 	}
 
 	/** Merge: of the commit the review showed, after the confirmation, with the Build's session ended first. */
@@ -430,7 +474,7 @@ export class BuildActions {
 	 */
 	async #testsPass(project: string, order: OrderRecord, build: BuildRecord, checked: string, command: string): Promise<boolean> {
 		const { store, builds, sessions, orders } = this.#o;
-		this.#testing.add(build.id);
+		this.#busy.set(build.id, TESTING);
 		try {
 			const signal = orders.testing(project, order.id, build.id, checked);
 			// One writer per worktree (invariant 5): the agent is gone before Lokkit's command runs there.
@@ -456,7 +500,7 @@ export class BuildActions {
 			orders.stop(project, order.id, reasonLine(error instanceof Error ? error.message : String(error)));
 			return false;
 		} finally {
-			this.#testing.delete(build.id);
+			this.#busy.delete(build.id);
 		}
 	}
 
@@ -953,6 +997,10 @@ export class BuildActions {
 		};
 	}
 }
+
+/** The first message for what waits in a Build that Lokkit brings up to date: a conflict, or a correction to its fix. */
+const fixKick = (build: BuildRecord): "update" | "correction" | undefined =>
+	build.pendingUpdate?.files.length ? "update" : build.pendingChange?.by === "conversation" ? "correction" : undefined;
 
 /** The same files to create, with the same content, the same skipped, and the same pointer blocks. */
 function samePlan(a: InitPlan, b: InitPlan): boolean {

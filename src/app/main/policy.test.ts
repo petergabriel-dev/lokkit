@@ -42,7 +42,7 @@ const PLUGIN_DIR = join(REPO, "src", "app", "plugin");
 // --- Build launches (M4a) -------------------------------------------------------------------------
 
 const WORKTREE = "/Users/someone/.lokkit/worktrees/0123456789abcdef0123456789abcdef/b-0123456789ab";
-const KICKS: Kick[] = ["start", "resume", "changes", "dismissed"];
+const KICKS: Kick[] = ["start", "resume", "changes", "dismissed", "update", "correction"];
 
 // --- The planner's first message (M4b) ---------------------------------------------------------
 
@@ -52,10 +52,15 @@ test("invariants 1 and 6: every first message Lokkit sends an agent is fixed tex
 	const planner: PlannerKick[] = ["planChange", "handoff"];
 	assert.deepEqual(Object.keys(PLANNER_FIRST_MESSAGES), planner);
 	for (const text of [...Object.values(FIRST_MESSAGES), ...Object.values(PLANNER_FIRST_MESSAGES)]) {
-		assert.ok(text.length > 0 && text.length < 400 && !/[\u0000-\u001f]/.test(text), text);
+		assert.ok(text.length > 0 && text.length < 500 && !/[\u0000-\u001f]/.test(text), text);
 	}
 	// A Build's plan and the user's note reach the agent through get_build, never in the message.
 	for (const text of Object.values(FIRST_MESSAGES)) assert.match(text, /get_build/);
+	// ADR-0048: the two of an update, word for word as the plan has them.
+	assert.equal(FIRST_MESSAGES.update, "Lokkit is bringing this Build up to date with work that was merged meanwhile, and some files conflict. Call Lokkit's get_build tool: it lists the files. In each one, keep what both sides are for. Change nothing else. Run the tests, then call changes_done with one line on how you resolved it. If the two sides can't both be right, call needs_user and say why.");
+	assert.equal(FIRST_MESSAGES.correction, "The conversation that checks this Build found a mistake in how a conflict was resolved. Call Lokkit's get_build tool to read what to correct. Change only that, run the tests, then call changes_done with one line on what you changed. This is the conversation's request, not the user's.");
+	const paragraph = BUILD.trimEnd().split("\n\n").at(-1);
+	assert.equal(paragraph, "When `get_build` shows an `update`, Lokkit is bringing this finished Build up to date with work that was merged meanwhile, and some files conflict. Git then shows a merge in progress in this worktree. It is Lokkit's: never abort, continue or commit it. Resolve only the files listed, keep what both sides are for, leave no conflict markers, and change nothing else. Run the tests, then call `changes_done` with one line on how you resolved it. If the two sides can't both be right, call `needs_user` and say why: a plan change can't be proposed during an update. A change request that `get_build` marks as the conversation's corrects such a fix: change only that.");
 });
 
 test("invariant 10: a session id payload is exactly { id: <uuid> }", () => {

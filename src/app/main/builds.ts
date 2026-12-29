@@ -595,6 +595,22 @@ export class Builds {
 		}
 	}
 
+	/** Before the user resumes the Build: an update that a quit cut short, and that no agent has seen, is undone. Any other stays. */
+	takeBackUpdate(project: string, buildId: string): Promise<StoreResult<object>> {
+		return this.#serial(project, buildId, async () => {
+			try {
+				const { build } = this.#o.store.tracker(project, buildId);
+				const tree = await this.#tree(project, build);
+				// Committed just before the quit: then it's recorded, and there's nothing to undo.
+				const now = (await this.#repair(project, this.#o.store.tracker(project, buildId), tree)).build.pendingUpdate;
+				if (now && !now.files.length) await this.#takeBack(project, buildId, tree);
+				return { ok: true };
+			} catch (error) {
+				return refusal(error);
+			}
+		});
+	}
+
 	/** Undoes an update no agent has worked on: the worktree is as it was, then the record goes. */
 	async #takeBack(project: string, buildId: string, tree: BuildTree): Promise<void> {
 		await this.#o.git.undoUpdate(tree);

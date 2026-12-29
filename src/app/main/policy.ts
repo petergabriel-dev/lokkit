@@ -22,7 +22,7 @@ export type StartMode = "plan" | "home";
 export type Mode = StartMode | "build";
 export type Form = "start" | "resume";
 /** Why a Build session is being launched; picks its first message. */
-export type Kick = "start" | "resume" | "changes" | "dismissed";
+export type Kick = "start" | "resume" | "changes" | "dismissed" | "update" | "correction";
 export type PlannerKick = "planChange" | "handoff";
 
 export const CLIS: readonly Cli[] = ["claude", "codex"];
@@ -36,6 +36,9 @@ export const FIRST_MESSAGES: Readonly<Record<Kick, string>> = {
 	changes: "The user asked for changes. Call Lokkit's get_build tool to read them.",
 	// Dismiss proposal (ADR-0018): the agent was told to wait for the user's decision, so this is it.
 	dismissed: "The user dismissed your plan change. The plan stays as it is. Call Lokkit's get_build tool first.",
+	// ADR-0048: bringing the Build up to date conflicted, or the conversation sent the fix back. The files and the note are in get_build.
+	update: "Lokkit is bringing this Build up to date with work that was merged meanwhile, and some files conflict. Call Lokkit's get_build tool: it lists the files. In each one, keep what both sides are for. Change nothing else. Run the tests, then call changes_done with one line on how you resolved it. If the two sides can't both be right, call needs_user and say why.",
+	correction: "The conversation that checks this Build found a mistake in how a conflict was resolved. Call Lokkit's get_build tool to read what to correct. Change only that, run the tests, then call changes_done with one line on what you changed. This is the conversation's request, not the user's.",
 };
 // A planner's first message when a Build proposes a plan change (ADR-0018). Fixed text only: the
 // proposal, which the Build agent wrote, reaches the planner through get_plan.

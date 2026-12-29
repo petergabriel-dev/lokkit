@@ -598,18 +598,19 @@ export class Sessions {
 	}
 
 	/**
-	 * The user asked for changes at review. A running session of the Build gets the fixed "changes"
-	 * message; a closed one opens again with it. The note itself reaches the agent through get_build.
+	 * The user asked for changes at review, or Lokkit has a conflict or a correction for the Build (ADR-0048).
+	 * A running session of the Build gets the kick's fixed message; a closed one opens again with it. The
+	 * note and the files reach the agent through get_build.
 	 */
-	async requestChanges(owner: number, project: string, build: BuildTarget): Promise<SessionResult> {
+	async requestChanges(owner: number, project: string, build: BuildTarget, kick: "changes" | "update" | "correction" = "changes"): Promise<SessionResult> {
 		if (typeof build.thread === "string") await this.#dropEnded(build.thread);
 		const session = typeof build.thread === "string" ? this.#sessions.get(build.thread) : undefined;
-		if (!session) return this.resumeBuild(owner, project, build, "changes");
+		if (!session) return this.resumeBuild(owner, project, build, kick);
 		const refuse = (error: string): SessionResult => ({ ok: false, error, running: session.driver !== undefined });
 		if (session.build?.id !== build.id || session.project !== project) return refuse("That session isn't this Build's.");
 		if (session.owner !== owner) return refuse("That Build's session is open in another window. Close it there first.");
 		if (!session.driver) return refuse("This Build's session is still starting. Try again in a moment.");
-		this.#message(session, FIRST_MESSAGES.changes, undefined, FIXED);
+		this.#message(session, FIRST_MESSAGES[kick], undefined, FIXED);
 		return { ok: true, session: info(session) };
 	}
 

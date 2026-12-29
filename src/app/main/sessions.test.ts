@@ -1140,6 +1140,30 @@ test("request changes: a running Build gets the fixed message with no restart; a
 	assert.deepEqual([opened.input.form, opened.input.conversation, opened.sent], ["resume", conversation, [FIRST_MESSAGES.changes]]);
 });
 
+test("invariant 5: a conflict or a correction reaches the Build's own conversation with its fixed message: live, closed or paused, with both agents, and never a second session", async (t) => {
+	const { dir, sessions, last, launches } = setup(t);
+	for (const cli of ["claude", "codex"] as const) {
+		for (const kick of ["update", "correction"] as const) {
+			const saved = randomUUID();
+			const build = target(dir, cli, cli === "claude" ? { claudeSessionId: saved } : { codexThreadId: saved });
+			// Never opened since Lokkit started, as after a quit.
+			assert.ok((await sessions.requestChanges(1, PROJECT, build, kick)).ok);
+			assert.deepEqual([last(build.thread).input.form, last(build.thread).input.conversation, last(build.thread).sent], ["resume", saved, [FIRST_MESSAGES[kick]]], `${cli} ${kick}, closed`);
+			const before = launches.length;
+			assert.ok((await sessions.requestChanges(1, PROJECT, build, kick)).ok);
+			assert.deepEqual([launches.length, last(build.thread).sent], [before, [FIRST_MESSAGES[kick], FIRST_MESSAGES[kick]]], `${cli} ${kick}, live`);
+			const elsewhere = await sessions.requestChanges(2, PROJECT, build, kick);
+			assert.ok(!elsewhere.ok && /open in another window/.test(elsewhere.error));
+			// Ended just now, as Lokkit does before an update: the old process is gone before the new one starts.
+			const ending = sessions.endBuild(build.thread);
+			assert.ok((await sessions.requestChanges(1, PROJECT, build, kick)).ok);
+			await ending;
+			assert.deepEqual([launches.length, last(build.thread).sent], [before + 1, [FIRST_MESSAGES[kick]]], `${cli} ${kick}, paused`);
+			await sessions.close(1, build.thread);
+		}
+	}
+});
+
 test("resumeBuild continues a saved conversation, or starts a new one in the same worktree", async (t) => {
 	const { dir, sessions, last, threads } = setup(t);
 	// Claude with a saved conversation continues it, with the kick's message.

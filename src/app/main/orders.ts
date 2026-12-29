@@ -58,6 +58,10 @@ export function takenNotice(order: Pick<OrderRecord, "build" | "merge" | "plan" 
 export const startedNotice = (title: string) => `Build of “${title}” started on your order.`;
 export const mergedNotice = (title: string, sha: string, said: string) => `Merged “${title}” as ${sha.slice(0, 7)} on your order: “${said}”`;
 
+/** In the Build's chat, as its agent gets a conflict or a correction (ADR-0048): `other` is the plan on the other side, or the branch. */
+export const conflictNotice = (conversation: string, other: string) => `${conversation} asked this Build to fix a conflict with “${other}”.`;
+export const correctionNotice = (conversation: string) => `${conversation} asked this Build to correct how it fixed a conflict.`;
+
 /** The chat notice when an order stops, saying what was and wasn't done. */
 export function stoppedNotice(order: Pick<OrderRecord, "build" | "merge" | "buildId">, reason: string, title: string): string {
 	const why = `Order stopped: ${sentence(reason)}`;
