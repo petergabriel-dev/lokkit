@@ -429,7 +429,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				if (folder && "branch" in folder) sessions.onBranch(project, folder.branch);
 				pushState(project);
 			}, orders, offers });
-			const gitActions = new GitActions({ store, git, sessions, offers });
+			const gitActions = new GitActions({ store, git, sessions, offers, repos, changed: pushState });
 			const offered = offers;
 			const ordering = orders;
 			const channel = new Channel<TokenSession>({

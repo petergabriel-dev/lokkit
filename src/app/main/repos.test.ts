@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import type { RepoSummary } from "./git.ts";
+import { GitError, type RepoSummary } from "./git.ts";
 import { CHECK_FLOOR_MS, Repos } from "./repos.ts";
 
 const P = "/project";
@@ -10,7 +10,7 @@ const START = Date.parse("2026-12-30T10:00:00Z");
 /** Repos over a fake git: each read and fetch waits for `finish`, unless `auto`. */
 function fixture({ auto = true } = {}) {
 	const calls = { recheck: 0, reconcile: 0, pushed: 0, reads: 0, atOnce: 0, most: 0, fetched: [] as string[] };
-	const world = { summary: MAIN as RepoSummary | undefined | Error, held: false, now: START, fetch: "ok" as "ok" | "fails" | "hangs", auto };
+	const world = { summary: MAIN as RepoSummary | undefined | Error, held: false, now: START, fetch: "ok" as "ok" | "fails" | "says" | "hangs", auto };
 	const waiting: (() => void)[] = [];
 	const repos = new Repos({
 		git: {
@@ -26,6 +26,7 @@ function fixture({ auto = true } = {}) {
 			fetch: async (_project, remote, signal) => {
 				calls.fetched.push(remote);
 				if (world.fetch === "fails") throw new Error("https://token@github.com");
+				if (world.fetch === "says") throw new GitError("git fetch failed: exit 128", 128, "", { text: "Permission denied (publickey).", signIn: true });
 				if (world.fetch === "hangs") await new Promise((_, reject) => signal!.addEventListener("abort", () => reject(new Error("canceled")), { once: true }));
 			},
 		},
@@ -218,4 +219,26 @@ test("reads: one that Lokkit's own change began and ended under isn't used, and 
 	finish();
 	await after;
 	assert.deepEqual([calls.pushed, calls.recheck, (repos.view(P) as { branch: string }).branch], [pushed + 1, 1, "map-tiles"]);
+});
+
+test("a check answers whether it worked, git's words when it failed, or that it was canceled; two that ask at once get the same answer", async () => {
+	const { repos, calls, world } = fixture();
+	assert.deepEqual(await repos.check(P, true), { ok: true });
+	assert.equal(await repos.check(P, false), undefined, "one that nobody asked for, too soon");
+	world.fetch = "says";
+	const said = { ok: false, said: { text: "Permission denied (publickey).", signIn: true } };
+	assert.deepEqual(await Promise.all([repos.check(P, true), repos.check(P, true)]), [said, said]);
+	assert.doesNotMatch(JSON.stringify(repos.view(P)), /denied/, "the pane isn't told the words");
+	world.fetch = "fails";
+	assert.deepEqual(await repos.check(P, true), { ok: false });
+	world.fetch = "hangs";
+	const both = Promise.all([repos.check(P, true), repos.check(P, true)]);
+	await settled();
+	repos.cancel(P);
+	assert.deepEqual(await both, [{ ok: false, canceled: true }, { ok: false, canceled: true }]);
+	assert.equal(calls.fetched.length, 4);
+	const { remote: _, ...none } = MAIN;
+	world.summary = none;
+	await repos.read(P);
+	assert.equal(await repos.check(P, true), undefined, "no remote");
 });

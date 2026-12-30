@@ -1,4 +1,4 @@
-// The one sequence of checks of a switch (ADR-0053) and of a commit (ADR-0054), on real repositories and a real store, with Sessions faked: its
+// The one sequence of checks of a switch (ADR-0053), of a commit and of a pull (ADR-0054), on real repositories and a real store, with Sessions faked: its
 // queue for the checkout, its live sessions and the branch it is told.
 import { strict as assert } from "node:assert";
 import { execFile } from "node:child_process";
@@ -8,8 +8,9 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { Git } from "./git.ts";
-import { GitActions, openWork, switchNotice, type CommitRequest, type CommitResult, type SwitchRequest, type SwitchResult } from "./gitActions.ts";
+import { GitActions, openWork, switchNotice, type CommitRequest, type CommitResult, type PullRequest, type PullResult, type SwitchRequest, type SwitchResult } from "./gitActions.ts";
 import type { AgentStatus, CheckoutView, CheckoutWait, Mode } from "./policy.ts";
+import { Repos } from "./repos.ts";
 import { Store, type GroupInput, type ThreadRecord } from "./store.ts";
 
 const run = promisify(execFile);
@@ -31,7 +32,7 @@ async function until(check: () => boolean): Promise<void> {
 /** The checkout's line, as Sessions keeps it: one hold, then the waits in the order they came. */
 function line() {
 	let holder: CheckoutView["holder"];
-	type Kind = "switch" | "commit";
+	type Kind = "switch" | "commit" | "pull";
 	const waits = new Map<Kind, (release: (() => void) | undefined) => void>();
 	const log: string[] = [];
 	const next = () => {
@@ -53,7 +54,7 @@ function line() {
 		sessions: {
 			waitForCheckout: (_project: string, what: CheckoutWait) => new Promise<(() => void) | undefined>((resolve) => {
 				const [[kind, yes]] = Object.entries(what) as [[Kind, unknown]];
-				assert.ok(yes === true && (kind === "switch" || kind === "commit"));
+				assert.ok(yes === true && ["switch", "commit", "pull"].includes(kind));
 				assert.equal(waits.size, 0, "one waits at a time");
 				waits.set(kind, resolve);
 				next();
@@ -104,10 +105,13 @@ async function fixture(t: TestContext) {
 	const queue = line();
 	const live: Live[] = [];
 	const told: (string | null)[] = [];
-	const git = new Git({ PATH: process.env.PATH, HOME: home });
+	const git = new Git({ PATH: process.env.PATH, HOME: home }, { wrap: (bin, args) => ({ command: bin, args: [...args] }) });
+	const repos = new Repos({ git, held: () => "lokkit" in (queue.sessions.checkout().holder ?? {}), changed: () => {}, orders: { recheck: () => {} }, offers: { reconcile: async () => {} } });
+	/** What the page heard: what runs or waits, each time that changed. */
+	const heard: unknown[] = [];
 	/** What a conversation edits, as Offers finds it. */
 	const editing: { now?: { conversation: string; files: Set<string> } } = {};
-	const actions = new GitActions({ store, git, offers: { whose: async () => ({ changed: new Map(), ...(editing.now ? { editing: editing.now } : {}) }) }, sessions: {
+	const actions = new GitActions({ store, git, repos, changed: () => { heard.push(actions.view(project)); }, offers: { whose: async () => ({ changed: new Map(), ...(editing.now ? { editing: editing.now } : {}) }) }, sessions: {
 		...queue.sessions, liveSessions: () => live.map((s) => ({ cli: "claude" as const, ...s })),
 		onBranch: (_project, branch) => { queue.log.push(`told ${branch}`); told.push(branch); },
 	} });
@@ -151,7 +155,7 @@ async function fixture(t: TestContext) {
 	};
 	const finish = (id: string) => store.tracker(project, id).tasks.forEach((task, i) => store.tick(project, id, task.id, sha(String(i + 1))));
 	const work = (from: string | null = "main") => openWork(store.snapshot(project), live, from);
-	return { root, home, project, raw, write, read, branch, store, queue, live, told, git, actions, editing, panel, commit, kept, go, on, look, refused, savePlan, build, finish, work };
+	return { root, home, project, raw, write, read, branch, store, queue, live, told, git, repos, heard, actions, editing, panel, commit, kept, go, on, look, refused, savePlan, build, finish, work };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
@@ -708,6 +712,259 @@ test("commit: an error that nobody expected lets go of the checkout and says tha
 	t.mock.method(fx.git, "printOf", async () => { throw new Error(`EACCES ${fx.root}`); });
 	assert.deepEqual(await fx.kept(again), { ok: false, error: "Nothing was committed: Lokkit couldn't read the project folder with git." });
 	assert.deepEqual([fx.queue.log, fx.actions.view(fx.project)], [["hold commit", "release", "hold commit", "release"], undefined]);
+});
+
+// --- the pull (ADR-0054) ---
+
+/** `fixture`, with a local bare repository as its remote, and someone else's clone of it. */
+async function remoted(t: TestContext) {
+	const fx = await fixture(t);
+	const [bare, other] = [join(fx.root, "origin.git"), join(fx.root, "other")];
+	const at = async (cwd: string, ...args: string[]) => (await run("git", args, { cwd, env: { PATH: process.env.PATH, HOME: fx.home, GIT_CONFIG_NOSYSTEM: "1" } })).stdout.trim();
+	await at(fx.root, "init", "-q", "--bare", bare);
+	await fx.raw("remote", "add", "origin", bare);
+	await fx.raw("push", "-q", "-u", "origin", "main");
+	await at(fx.root, "clone", "-q", bare, other);
+	/** Someone else's commit on the remote's main, null for a file it deletes. The project doesn't know of it yet. */
+	const theirs = async (files: Record<string, string | null>, title = "theirs") => {
+		for (const [path, text] of Object.entries(files)) {
+			if (text === null) await at(other, "rm", "-q", "--", path);
+			else {
+				mkdirSync(dirname(join(other, path)), { recursive: true });
+				writeFileSync(join(other, path), text);
+				await at(other, "add", "-f", "--", path);
+			}
+		}
+		await at(other, "commit", "-q", "-m", title);
+		await at(other, "push", "-q", "origin", "main");
+		return at(other, "rev-parse", "HEAD");
+	};
+	const mine = async (path: string, text: string) => {
+		fx.write(path, text);
+		await fx.raw("add", "--", path);
+		await fx.raw("commit", "-q", "-m", "mine", "--", path);
+	};
+	const pull = (request: Partial<PullRequest> = {}) => fx.actions.pull(1, fx.project, { branch: "main", ...request });
+	/** All that a pull may not change when it says so: only what the check brought is new. */
+	const same = async () => {
+		const { refs, ...rest } = await fx.look();
+		return { ...rest, refs: refs.split("\n").filter((line) => !line.includes("refs/remotes/")) };
+	};
+	const stays = async (request: Partial<PullRequest> = {}): Promise<Extract<PullResult, { ok: false }>> => {
+		const before = await same();
+		const answer = await pull(request);
+		assert.ok(!answer.ok, "it pulled");
+		assert.deepEqual(await same(), before);
+		return answer;
+	};
+	return { ...fx, bare, other, at, theirs, mine, pull, same, stays };
+}
+function inWay(answer: PullResult) {
+	assert.ok(!answer.ok && "ask" in answer, JSON.stringify(answer));
+	return answer.ask;
+}
+
+test("pull: nothing new, only theirs, and both sides; what is staged, edited and new comes along, and nobody is told of another branch", async (t) => {
+	const fx = await remoted(t);
+	assert.deepEqual(await fx.pull(), { ok: true, pulled: 0 });
+	assert.deepEqual(fx.queue.log, [], "nothing new asks for nothing");
+	fx.write("c.txt", "edited\n");
+	fx.write("staged.txt", "staged\n");
+	await fx.raw("add", "staged.txt");
+	fx.write("new.txt", "new\n");
+	await fx.theirs({ "a.txt": "theirs\n" });
+	const tip = await fx.theirs({ "b.txt": null });
+	assert.deepEqual(await fx.pull(), { ok: true, pulled: 2 });
+	assert.deepEqual([await fx.raw("rev-parse", "HEAD"), fx.read("a.txt"), await fx.raw("status", "--porcelain")], [tip, "theirs\n", "M c.txt\nA  staged.txt\n?? new.txt"]);
+	assert.deepEqual(fx.queue.log, ["hold pull", "release"]);
+	await fx.mine("mine.txt", "mine\n");
+	await fx.theirs({ "their.txt": "theirs\n" });
+	assert.deepEqual(await fx.pull(), { ok: true, pulled: 1 });
+	assert.equal(await fx.raw("log", "-1", "--format=%s"), "Merge main from origin");
+	assert.deepEqual([fx.read("mine.txt"), fx.read("their.txt"), await fx.raw("status", "--porcelain")], ["mine\n", "theirs\n", "M c.txt\nA  staged.txt\n?? new.txt"]);
+	assert.deepEqual([fx.told, fx.actions.view(fx.project)], [[], undefined]);
+	assert.deepEqual([fx.heard[0], fx.heard.at(-1)], [{ doing: "pull", waits: false }, undefined], "the page hears of its start and its end");
+});
+
+test("pull: a clash changes nothing and names the files, at most 50 of them", async (t) => {
+	const fx = await remoted(t);
+	const names = Array.from({ length: 53 }, (_, i) => `many/${String(i).padStart(2, "0")}.txt`);
+	await fx.theirs({ "a.txt": "theirs\n", ...Object.fromEntries(names.map((name) => [name, "theirs\n"])) });
+	await fx.mine("a.txt", "mine\n");
+	assert.deepEqual(await fx.stays(), { ok: false, clash: { files: ["a.txt"], total: 1 } });
+	for (const name of names) fx.write(name, "mine\n");
+	await fx.raw("add", "-A");
+	await fx.raw("commit", "-qm", "many");
+	const many = await fx.stays();
+	assert.ok("clash" in many && many.clash.files.length === 50 && many.clash.total === 54);
+	assert.deepEqual(fx.queue.log, []);
+});
+
+test("pull, invariant 4: files in the way are answered as a switch's are, each kind of them, and nothing is overwritten or brought back", async (t) => {
+	const fx = await remoted(t);
+	await fx.theirs({ "a.txt": "theirs\n", "b.txt": "theirs\n", "new.txt": "theirs\n", "x.log": "theirs\n", ".claude/settings.json": "{}\n" });
+	fx.write("a.txt", "mine\n");
+	unlinkSync(join(fx.project, "b.txt"));
+	fx.write("new.txt", "mine\n");
+	fx.write("c.txt", "mine\n");
+	const three = inWay(await fx.stays());
+	assert.deepEqual([three.files.map((file) => file.path), three.total, three.others, three.ignored], [["a.txt", "b.txt", "new.txt"], 3, 1, undefined]);
+	assert.match(three.print!, /^[0-9a-f]{64}$/);
+	fx.write("x.log", "SECRET\n");
+	fx.write(".claude/settings.json", "SECRET\n");
+	const all = await fx.stays();
+	const ask = inWay(all);
+	assert.deepEqual([ask.ignored, ask.settings, ask.print, ask.total], [{ path: "x.log", count: 1 }, { path: ".claude/settings.json", count: 1 }, undefined, 5]);
+	assert.doesNotMatch(JSON.stringify(all), /SECRET/);
+	assert.deepEqual(fx.queue.log, [], "none asked for the checkout");
+	// Whatever the page sends, those are never committed.
+	assert.equal((await fx.stays({ commit: { message: "m", print: three.print! } }) as { error?: string }).error, "Nothing was committed: files changed since you opened this. Check them, then press Commit and pull again.");
+});
+
+test("commit and pull: the files the user saw, then everything again: it goes on, clashes, or finds another in the way, and says what it committed", async (t) => {
+	const fx = await remoted(t);
+	// Both sides made the same new file: once it is committed, the two agree.
+	await fx.theirs({ "new.txt": "same\n" });
+	fx.write("new.txt", "same\n");
+	fx.write("c.txt", "mine\n");
+	const same = inWay(await fx.stays());
+	fx.queue.log.length = 0;
+	assert.deepEqual(await fx.pull({ commit: { message: " Mine ", print: same.print! } }), { ok: true, pulled: 1, committed: 1 });
+	assert.deepEqual(fx.queue.log, ["hold pull", "release"], "one hold for both");
+	assert.deepEqual([await fx.raw("log", "-1", "--format=%s", "HEAD^1"), await fx.raw("status", "--porcelain")], ["Mine", "M c.txt"]);
+
+	const tip = await fx.theirs({ "a.txt": "theirs\n" });
+	fx.write("a.txt", "mine\n");
+	const seen = inWay(await fx.stays());
+	fx.write("a.txt", "mine, edited\n");
+	const again = await fx.stays({ commit: { message: "m", print: seen.print! } });
+	assert.equal((again as { error?: string }).error, "Nothing was committed: files changed since you opened this. Check them, then press Commit and pull again.");
+	assert.equal(inWay(again).files[0]!.diff, "@@ -1 +1 @@\n-a.txt\n+mine, edited");
+	assert.deepEqual(await fx.pull({ commit: { message: "Clashes", print: inWay(again).print! } }), { ok: false, clash: { files: ["a.txt"], total: 1 }, committed: 1 });
+	assert.deepEqual([await fx.raw("log", "-1", "--format=%s"), fx.read("a.txt"), await fx.raw("status", "--porcelain")], ["Clashes", "mine, edited\n", "M c.txt"]);
+	assert.notEqual(await fx.raw("rev-parse", "HEAD"), tip);
+	for (const message of ["", "x".repeat(2001)]) assert.match((await fx.stays({ commit: { message, print: "x" } }) as { error: string }).error, /^A commit message is 1 to 2000/);
+});
+
+test("commit and pull: a refusal after the commit says first what was committed", async (t) => {
+	const fx = await remoted(t);
+	await fx.theirs({ "new.txt": "same\n", "b.txt": "theirs\n" });
+	// git refuses an edit it was told not to report, which Lokkit's own look can't see.
+	await fx.raw("update-index", "--skip-worktree", "b.txt");
+	fx.write("b.txt", "hidden\n");
+	fx.write("new.txt", "same\n");
+	const seen = inWay(await fx.stays());
+	const answer = await fx.pull({ commit: { message: "Mine", print: seen.print! } });
+	assert.ok(!answer.ok && "error" in answer);
+	assert.match(answer.error!, /^Committed 1 file on main\. Nothing was changed\. git says: .*b\.txt/);
+	assert.deepEqual([await fx.raw("log", "-1", "--format=%s"), fx.read("b.txt")], ["Mine", "hidden\n"]);
+});
+
+test("pull, invariant 5: it waits while a conversation edits, and what changed meanwhile is found again under the hold", async (t) => {
+	const fx = await remoted(t);
+	await fx.theirs({ "a.txt": "theirs\n" });
+	const during = async (change: () => unknown): Promise<PullResult> => {
+		fx.queue.edits(H);
+		const pending = fx.pull();
+		await until(() => fx.queue.waits.size === 1);
+		assert.deepEqual(fx.actions.view(fx.project), { doing: "pull", count: 1, waits: true });
+		assert.deepEqual(await fx.actions.pull(1, fx.project, { branch: "main" }), { ok: false, error: "Lokkit is waiting to pull. Cancel that first." });
+		await change();
+		const before = await fx.look();
+		fx.queue.free();
+		const answer = await pending;
+		if (!answer.ok) assert.deepEqual(await fx.look(), before);
+		assert.equal(fx.queue.log.at(-1), "release");
+		return answer;
+	};
+	const edited = await during(() => fx.write("a.txt", "edited meanwhile\n"));
+	assert.deepEqual([inWay(edited).files.map((file) => file.path), edited.waited], [["a.txt"], true]);
+	await fx.raw("restore", "a.txt");
+	assert.deepEqual(await during(() => fx.mine("a.txt", "by the conversation\n")), { ok: false, clash: { files: ["a.txt"], total: 1 }, waited: true });
+	await fx.raw("reset", "-q", "--hard", "HEAD~1");
+	assert.deepEqual(await during(() => fx.raw("switch", "-q", "other")), { ok: false, error: "Nothing was changed: the project folder is no longer on main.", moved: true, waited: true });
+	await fx.raw("switch", "-q", "main");
+	assert.deepEqual(await during(() => fx.raw("commit", "-q", "--allow-empty", "-m", "by the conversation")), { ok: true, pulled: 1, waited: true });
+	assert.equal(await fx.raw("log", "-1", "--format=%s"), "Merge main from origin");
+});
+
+test("pull: Cancel ends the check or the wait and changes nothing, and nothing ends the move", async (t) => {
+	const fx = await remoted(t);
+	await fx.theirs({ "a.txt": "theirs\n" });
+	const canceled = { ok: false, error: "Canceled.", canceled: true };
+	const before = await fx.look();
+	await fx.raw("config", "remote.origin.uploadpack", "sleep 60; false");
+	const checking = fx.pull();
+	await until(() => (fx.repos.view(fx.project) as { check?: { running?: true } } | undefined)?.check?.running === true);
+	assert.deepEqual(await fx.go(), { ok: false, error: "Lokkit is pulling already." });
+	fx.actions.cancel(fx.project);
+	assert.deepEqual(await checking, canceled);
+	await fx.raw("config", "--unset", "remote.origin.uploadpack");
+	assert.deepEqual(await fx.look(), before);
+
+	fx.queue.edits(H);
+	const waiting = fx.pull();
+	await until(() => fx.queue.waits.size === 1);
+	fx.actions.cancel(fx.project);
+	assert.deepEqual(await waiting, canceled);
+	const { refs: _, ...folder } = before, { refs: __, ...now } = await fx.look();
+	assert.deepEqual([now, fx.actions.view(fx.project)], [folder, undefined]);
+	fx.queue.free();
+	const move = fx.git.pullTo.bind(fx.git);
+	t.mock.method(fx.git, "pullTo", async (...args: Parameters<typeof move>) => {
+		fx.actions.cancel(fx.project);
+		return move(...args);
+	});
+	assert.deepEqual(await fx.pull(), { ok: true, pulled: 1 });
+});
+
+test("pull: what can't work is refused in words: a remote that is gone, none at all, a merge under way, no branch, another branch, no common history, no name", async (t) => {
+	const fx = await remoted(t);
+	const says = async (request: Partial<PullRequest> = {}) => (await fx.stays(request) as { error: string }).error;
+	await fx.theirs({ "a.txt": "theirs\n" });
+	assert.equal(await says({ branch: "other" }), "Nothing was changed: the project folder is no longer on other.");
+	await fx.raw("switch", "-q", "--detach");
+	assert.match(await says(), /^Nothing was changed: no branch is checked out/);
+	await fx.raw("switch", "-q", "main");
+	await fx.branch("clash", { "a.txt": "clash\n" });
+	await fx.raw("switch", "-q", "other");
+	await assert.rejects(fx.raw("merge", "clash"));
+	assert.equal(await says({ branch: "other" }), "Nothing was changed: a merge is in progress in the project folder. Finish or abort it with git first.");
+	await fx.raw("merge", "--abort");
+	await fx.raw("switch", "-q", "main");
+
+	await fx.mine("mine.txt", "mine\n");
+	const config = readFileSync(join(fx.home, ".gitconfig"));
+	writeFileSync(join(fx.home, ".gitconfig"), "[user]\n\tuseConfigOnly = true\n");
+	assert.equal(await says(), "Nothing was changed. Git has no user.name and user.email here, so Lokkit can't merge the two. Set them, then pull again.");
+	writeFileSync(join(fx.home, ".gitconfig"), config);
+	await fx.at(fx.other, "checkout", "-q", "--orphan", "fresh");
+	await fx.at(fx.other, "commit", "-qm", "fresh");
+	await fx.at(fx.other, "push", "-qf", "origin", "fresh:main");
+	assert.equal(await says(), "Nothing was changed. git says: refusing to merge unrelated histories");
+
+	rmSync(fx.bare, { recursive: true });
+	assert.deepEqual(await fx.stays(), { ok: false, error: "Lokkit couldn't reach origin. Nothing was changed.", said: { text: "… does not appear to be a git repository" } });
+	// The branch has another remote than when the folder was last read.
+	await fx.raw("remote", "add", "second", fx.other);
+	await fx.raw("config", "branch.main.remote", "second");
+	assert.deepEqual(fx.queue.log, []);
+	assert.deepEqual(await fx.pull(), { ok: true, pulled: 1 });
+	assert.equal(await fx.raw("log", "-1", "--format=%s"), "Merge main from second", "it asked that one");
+	await fx.raw("remote", "remove", "second");
+	await fx.raw("remote", "remove", "origin");
+	assert.equal(await says(), "Nothing was changed: this project has no remote to pull from.");
+});
+
+test("pull: an error that nobody expected lets go of the checkout, and never claims what it doesn't know", async (t) => {
+	const fx = await remoted(t);
+	t.mock.method(console, "error", () => {});
+	await fx.theirs({ "a.txt": "theirs\n" });
+	t.mock.method(fx.git, "pullTo", async () => { throw new Error(`EACCES ${fx.root}`); });
+	assert.deepEqual(await fx.stays(), { ok: false, error: "Lokkit couldn't tell whether git pulled. Check the project folder with git status." });
+	t.mock.method(fx.git, "pull", async () => { throw new Error(`EACCES ${fx.root}`); });
+	assert.deepEqual(await fx.stays(), { ok: false, error: "Nothing was changed: Lokkit couldn't read the project folder with git." });
+	assert.deepEqual([fx.queue.log, fx.actions.view(fx.project)], [["hold pull", "release"], undefined]);
 });
 
 // --- the open work on the branch being left ---

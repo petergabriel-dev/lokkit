@@ -1,5 +1,5 @@
-// The user's actions on the project folder's git, from the Git pane: the switch to another branch (ADR-0053) and the
-// commit of the files the user ticked (ADR-0054). Every way to do one goes through its one sequence of checks, and one
+// The user's actions on the project folder's git, from the Git pane: the switch to another branch (ADR-0053), the
+// commit of the files the user ticked and the pull (ADR-0054). Every way to do one goes through its one sequence of checks, and one
 // runs at a time for each project. Runs no git itself: git.ts does.
 //
 // Invariant 5: it acts only while it holds the checkout, and looks at everything again once it does, since the
@@ -7,10 +7,11 @@
 // page showed, and only while they hold what it showed. Invariant 10: the page names a branch and what it has
 // seen; the files, the work and the commits are found here. No tool reaches it (invariant 1).
 import { buildState, planThreadName, type BuildState } from "../renderer/labels.ts";
-import { GitError, gitSays, isAgentSettings, MAX_UNCOMMITTED, type BranchTarget, type Busy, type Git, type RepoSummary, type WayChange } from "./git.ts";
+import { GitError, gitSays, isAgentSettings, MAX_UNCOMMITTED, type BranchTarget, type Busy, type Git, type Pull, type RepoSummary, type Said, type WayChange } from "./git.ts";
 import { currentDraft } from "./groups.ts";
 import type { Offers } from "./offers.ts";
 import type { CheckoutView, CheckoutWait } from "./policy.ts";
+import type { Repos } from "./repos.ts";
 import type { Sessions } from "./sessions.ts";
 import { buildViews, featureFor, featureOn, homeBranch, notInMain, offerMessage, StoreError, type OrderRecord, type PieceRecord, type ProjectState, type Store } from "./store.ts";
 
@@ -37,17 +38,20 @@ export interface KeptFiles {
 	count: number;
 }
 
+/** The files in the way of a switch or a pull. */
+export interface WayFiles {
+	/** At most MAX_WAY_FILES, the ones Lokkit can't commit first, of `total`. */
+	files: WayChange[]; total: number;
+	/** Uncommitted files that would come along. */
+	others: number;
+	ignored?: KeptFiles; settings?: KeptFiles;
+	/** What the files hold, for `commit`. Absent when Lokkit can't commit them: one is kept, or no branch is checked out. */
+	print?: string;
+}
+
 /** Why the switch hasn't happened, for the user to decide on. `committed`: the files it committed on the branch being left before it asked. */
 export type SwitchAsk = BranchTarget & { committed?: number } & (
-	| {
-		/** At most MAX_WAY_FILES, the ones Lokkit can't commit first, of `total`. */
-		files: WayChange[]; total: number;
-		/** Uncommitted files that would come along. */
-		others: number;
-		ignored?: KeptFiles; settings?: KeptFiles;
-		/** What the files hold, for `commit`. Absent when Lokkit can't commit them: one is kept, or no branch is checked out. */
-		print?: string;
-	}
+	| WayFiles
 	| { work: OpenWork[]; along: number }
 );
 
@@ -85,17 +89,35 @@ export interface Stopped {
 /** `committed`: how many files. */
 export type CommitResult = { ok: true; committed: number; waited?: true } | Stopped;
 
-/** A commit that waits for the checkout or holds it, for the pane. `count`: its files. */
+export interface PullRequest {
+	/** The branch the page showed. The folder must still be on it. */
+	branch: string;
+	/** Commit and pull: the message, and the print of the files the user saw. */
+	commit?: { message: string; print: string };
+}
+
+/** `pulled`: how many commits came in. `committed`: the files it committed first. `clash`: the files both sides changed, at most MAX_WAY_FILES of `total`. */
+export type PullResult =
+	| { ok: true; pulled: number; committed?: number; waited?: true }
+	| { ok: false; clash: { files: string[]; total: number }; committed?: number; waited?: true }
+	| { ok: false; ask: WayFiles & { committed?: number }; error?: string; waited?: true }
+	/** `said`: git's own words, when the remote couldn't be checked. */
+	| (Stopped & { said?: Said });
+
+/** A commit or a pull, for the pane: it waits for the checkout, or runs. `count`: its files or commits, once that is known. */
 export interface Working {
-	doing: "commit";
-	count: number;
+	doing: "commit" | "pull";
+	count?: number;
 	waits: boolean;
 }
 
 export interface GitActionsOptions {
 	store: Pick<Store, "snapshot">;
-	git: Pick<Git, "summary" | "branches" | "branchTip" | "switchTip" | "cantSwitch" | "inTheWay" | "changesOf" | "printOf" | "fingerprint" | "commitOffer" | "switchTo">;
+	git: Pick<Git, "summary" | "branches" | "branchTip" | "switchTip" | "cantSwitch" | "inTheWay" | "changesOf" | "printOf" | "fingerprint" | "commitOffer" | "switchTo" | "pull" | "pullTo">;
 	offers: Pick<Offers, "whose">;
+	repos: Pick<Repos, "check" | "cancel" | "read">;
+	/** `view` answers something else now. */
+	changed(project: string): void;
 	sessions: Pick<Sessions, "liveSessions" | "onBranch"> & {
 		waitForCheckout(project: string, what: CheckoutWait, owner: number): Promise<(() => void) | undefined>;
 		cancelWait(project: string, what: CheckoutWait): boolean;
@@ -104,10 +126,10 @@ export interface GitActionsOptions {
 }
 
 export const MAX_WAY_FILES = 50;
-const WAIT = { switch: { switch: true }, commit: { commit: true } } as const;
-const WAY_CHANGED = "Nothing was committed: files changed since you opened this. Check them, then press Commit and switch again.";
-const FILES_CHANGED = "Nothing was committed: files changed since you opened this. Check them, then press Commit again.";
-const DOING = { switch: "switching", commit: "committing" } as const;
+const WAIT = { switch: { switch: true }, commit: { commit: true }, pull: { pull: true } } as const;
+const filesChanged = (button: string) => `Nothing was committed: files changed since you opened this. Check them, then press ${button} again.`;
+const DOING = { switch: "switching", commit: "committing", pull: "pulling" } as const;
+const CANCELED = { ok: false, error: "Canceled.", canceled: true } as const;
 const UNSURE = "Lokkit couldn't tell whether the commit was made. Check the project folder with git log.";
 const unread = (did: string) => `Nothing was ${did}: Lokkit couldn't read the project folder with git.`;
 const BUSY: Record<Busy, string> = { merge: "a merge", rebase: "a rebase", "cherry-pick": "a cherry-pick", revert: "a revert" };
@@ -120,8 +142,9 @@ type Clear = { along: number };
 type Way = Awaited<ReturnType<Git["inTheWay"]>> & { print?: string };
 
 type Kind = keyof typeof WAIT;
-/** What runs or waits, from its first check to its end. `asked`: it has asked for the checkout. `waits`: and doesn't have it yet. */
-type Running = { asked?: true; waits?: boolean } & ({ kind: "switch"; request: SwitchRequest } | { kind: "commit"; count: number });
+type PullPlan = Extract<Pull, { kind: "forward" }>;
+/** What runs or waits, from its first check to its end. `asked`: the pane shows it. `waits`: it has asked for the checkout and doesn't have it yet. */
+type Running = { asked?: true; waits?: boolean } & ({ kind: "switch"; request: SwitchRequest } | { kind: "commit"; count: number } | { kind: "pull"; count?: number; cancel: AbortController });
 
 export class GitActions {
 	readonly #o: GitActionsOptions;
@@ -137,7 +160,7 @@ export class GitActions {
 		const now = this.#running.get(project);
 		if (!now?.asked) return undefined;
 		const waits = this.#waits(project, now);
-		return now.kind === "switch" ? { to: now.request.to, isNew: now.request.how === "new", commits: now.request.commit !== undefined, waits } : { doing: now.kind, count: now.count, waits };
+		return now.kind === "switch" ? { to: now.request.to, isNew: now.request.how === "new", commits: now.request.commit !== undefined, waits } : { doing: now.kind, ...(now.count === undefined ? {} : { count: now.count }), waits };
 	}
 
 	/** It is told that it has the checkout a moment after the page is. */
@@ -176,11 +199,11 @@ export class GitActions {
 			const hold = this.#hold(owner, project, mine);
 			if (mine.waits) waited = { waited: true };
 			release = await hold;
-			if (!release) return { ok: false, error: "Canceled.", canceled: true };
+			if (!release) return CANCELED;
 			const stop = await this.#cantCommit(project, request);
 			if (stop) return { ...stop, ...waited };
 			const done = await this.#commitNow(project, request.files.map((file) => file.path), request.message);
-			if (done === null) return { ...refuse(FILES_CHANGED), moved: true, ...waited };
+			if (done === null) return { ...refuse(filesChanged("Commit")), moved: true, ...waited };
 			// git can fail, or be ended for taking too long, after it made the commit.
 			if ("refused" in done) return { ...refuse((await this.#o.git.summary(project))?.head === request.head ? `Nothing was committed. ${done.refused}` : UNSURE), ...waited };
 			return { ok: true, committed: done.files.length, ...waited };
@@ -205,7 +228,7 @@ export class GitActions {
 		const paths = files.map((file) => file.path);
 		const [held, { editing }] = await Promise.all([git.fingerprint(project, paths), offers.whose(project, paths)]);
 		const prints = await Promise.all(files.map(async ({ path, print }) => held.has(path) && !isAgentSettings(path) && !editing?.files.has(path) && await git.printOf(project, [path]) === print));
-		return prints.every(Boolean) ? undefined : { ...refuse(FILES_CHANGED), moved: true };
+		return prints.every(Boolean) ? undefined : { ...refuse(filesChanged("Commit")), moved: true };
 	}
 
 	/** Makes the user's commit of exactly these files, which the caller has checked. `null`: none is uncommitted any more. */
@@ -218,6 +241,110 @@ export class GitActions {
 			console.error(`lokkit: couldn't commit in the project folder: ${describe(error)}`);
 			return { refused: `Lokkit couldn't commit.${error instanceof GitError ? ` git says: ${gitSays(error)}` : ""}` };
 		}
+	}
+
+	/** Ends a pull while it checks the remote or waits. Once the branch is being moved, nothing does. */
+	cancel(project: string): void {
+		const now = this.#running.get(project);
+		if (now?.kind !== "pull") return;
+		now.cancel.abort();
+		this.#o.repos.cancel(project);
+		this.#o.sessions.cancelWait(project, WAIT.pull);
+	}
+
+	/** Checks the remote, then brings what is new into the branch, or says what stands in the way. */
+	async pull(owner: number, project: string, request: PullRequest): Promise<PullResult> {
+		const taken = this.#taken(project);
+		if (taken) return taken;
+		const mine: Running = { kind: "pull", asked: true, cancel: new AbortController() };
+		this.#running.set(project, mine);
+		this.#o.changed(project);
+		let release: (() => void) | undefined;
+		let waited = {};
+		try {
+			if (request.commit) offerMessage(request.commit.message);
+			const before = await this.#o.git.summary(project);
+			const stop = stopped(before, request.branch, "changed");
+			if (stop) return stop;
+			const unreached = await this.#reach(project, before!.remote, "changed");
+			if (unreached) return unreached;
+			// The files of a commit are looked at under the hold alone: the user has just seen them.
+			const first = await this.#pullPlan(project, request.branch, request.commit === undefined);
+			if ("ok" in first) return first;
+			if (mine.cancel.signal.aborted) return CANCELED;
+			mine.count = first.behind;
+			const hold = this.#hold(owner, project, mine);
+			if (mine.waits) waited = { waited: true };
+			release = await hold;
+			return release ? { ...await this.#pullHeld(project, request), ...waited } : CANCELED;
+		} catch (error) {
+			if (error instanceof StoreError) return refuse(error.message);
+			console.error(`lokkit: couldn't pull into the project folder: ${describe(error)}`);
+			return { ...refuse(unread("changed")), ...waited };
+		} finally {
+			this.#running.delete(project);
+			this.#o.changed(project);
+			release?.();
+		}
+	}
+
+	/** Checks the branch's remote, or answers why that didn't work. */
+	async #reach(project: string, remote: RepoSummary["remote"], did: "changed" | "sent"): Promise<(Stopped & { said?: Said }) | undefined> {
+		if (!remote) return refuse(`Nothing was ${did}: this project has no remote to ${did === "sent" ? "push to" : "pull from"}.`);
+		// The check goes by the last read, and the folder may be on a branch with another remote since.
+		await this.#o.repos.read(project);
+		const checked = await this.#o.repos.check(project, true);
+		if (checked?.ok) return undefined;
+		return checked?.canceled ? CANCELED : { ...refuse(`Lokkit couldn't reach ${remote.word}. Nothing was ${did}.`), ...(checked?.said ? { said: checked.said } : {}) };
+	}
+
+	/** Under Lokkit's hold: the commit, if one was asked for, then everything but the check of the remote again, then the move. */
+	async #pullHeld(project: string, { branch, commit }: PullRequest): Promise<PullResult> {
+		const { git } = this.#o;
+		let committed = 0;
+		if (commit) {
+			const stop = stopped(await git.summary(project), branch, "changed");
+			if (stop) return stop;
+			const done = await this.#commitWay(project, commit, async () => {
+				const plan = await git.pull(project, branch);
+				return plan.kind === "forward" ? this.#wayTo(project, plan.commit) : { files: [], others: 0 };
+			}, "Commit and pull");
+			if (typeof done === "object") return done.way ? { ok: false, ask: await this.#wayFiles(project, done.way), error: done.error } : refuse(`${done.error} Nothing was changed.`);
+			committed = done;
+		}
+		const first = committed ? { committed } : {};
+		const words = (error: string) => refuse(committed ? `Committed ${counted(committed, "file")} on ${branch}. ${error}` : error);
+		let plan: PullResult | PullPlan;
+		try {
+			plan = await this.#pullPlan(project, branch);
+		} catch (error) {
+			console.error(`lokkit: couldn't pull into the project folder: ${describe(error)}`);
+			return words(unread("changed"));
+		}
+		if ("ok" in plan) {
+			if (!plan.ok && "ask" in plan) return { ...plan, ask: { ...plan.ask, ...first } };
+			return plan.ok || "clash" in plan ? { ...plan, ...first } : { ...plan, ...words(plan.error) };
+		}
+		try {
+			const done = await git.pullTo(project, branch, plan);
+			return done.ok ? { ok: true, pulled: plan.behind, ...first } : words(done.error);
+		} catch (error) {
+			console.error(`lokkit: couldn't pull into the project folder: ${describe(error)}`);
+			return words("Lokkit couldn't tell whether git pulled. Check the project folder with git status.");
+		}
+	}
+
+	/** Where the branch would go, or why it doesn't: nothing new, a clash, or files in the way. Changes nothing. */
+	async #pullPlan(project: string, branch: string, look = true): Promise<PullResult | PullPlan> {
+		const { git } = this.#o;
+		const stop = stopped(await git.summary(project), branch, "changed");
+		if (stop) return stop;
+		const plan = await git.pull(project, branch);
+		if (plan.kind === "none") return { ok: true, pulled: 0 };
+		if (plan.kind === "refused") return refuse(`Nothing was changed. ${plan.error}`);
+		if (plan.kind === "conflict") return { ok: false, clash: { files: plan.files.slice(0, MAX_WAY_FILES), total: plan.files.length } };
+		const way = look ? await this.#wayTo(project, plan.commit) : undefined;
+		return way?.files.length ? { ok: false, ask: await this.#wayFiles(project, way) } : plan;
 	}
 
 	/** Switches the project folder, or says what stands in the way. A pick takes the place of one that waits. */
@@ -239,7 +366,7 @@ export class GitActions {
 			const hold = this.#hold(owner, project, mine);
 			waited = mine.waits === true;
 			release = await hold;
-			if (!release) return { ok: false, error: "Canceled.", canceled: true };
+			if (!release) return CANCELED;
 			const done = await this.#held(project, request);
 			return waited && !done.ok ? { ...done, waited } : done;
 		} catch (error) {
@@ -280,19 +407,26 @@ export class GitActions {
 		return { ok: true, switched: { along: look.along, ...(committed ? { committed } : {}) } };
 	}
 
-	/** Commits the files in the way, if they are what the user saw. Answers how many, or why it didn't. */
-	async #commit(project: string, request: SwitchRequest, { message, print }: NonNullable<SwitchRequest["commit"]>): Promise<number | SwitchResult> {
+	/** The switch's own commit. Answers how many files, or why it didn't. */
+	async #commit(project: string, request: SwitchRequest, commit: NonNullable<SwitchRequest["commit"]>): Promise<number | SwitchResult> {
 		const stop = await this.#refusal(project, request);
 		if (stop) return stop;
-		const way = await this.#way(project, request);
+		const done = await this.#commitWay(project, commit, () => this.#way(project, request), "Commit and switch");
+		if (typeof done === "number") return done;
+		return done.way ? { ok: false, ask: { ...target(request), ...await this.#wayFiles(project, done.way) }, error: done.error } : refuse(`${done.error} Nothing was switched.`);
+	}
+
+	/** Commits the files in the way, if they are what the user saw. Answers how many, or why it didn't, with the files as they are now. `button`: what the user pressed. */
+	async #commitWay(project: string, { message, print }: { message: string; print: string }, find: () => Promise<Way>, button: string): Promise<number | { error: string; way?: Way }> {
+		const way = await find();
 		// Someone committed or removed them meanwhile, so nothing is left to commit.
 		if (!way.files.length) return 0;
-		if (way.print === undefined || way.print !== print) return { ok: false, ask: await this.#filesAsk(project, request, way), error: WAY_CHANGED };
+		if (way.print === undefined || way.print !== print) return { error: filesChanged(button), way };
 		const done = await this.#commitNow(project, way.files.map((file) => file.path), message);
 		if (done === null) return 0;
 		if (!("refused" in done)) return done.files.length;
-		const now = await this.#way(project, request);
-		return now.files.length ? { ok: false, ask: await this.#filesAsk(project, request, now), error: done.refused } : refuse(`${done.refused} Nothing was switched.`);
+		const now = await find();
+		return { error: done.refused, ...(now.files.length ? { way: now } : {}) };
 	}
 
 	/** What refuses a switch whatever the files and the work are, or says that the folder is there already. */
@@ -317,30 +451,36 @@ export class GitActions {
 		const stop = await this.#refusal(project, request);
 		if (stop) return stop;
 		const way = await this.#way(project, request);
-		if (way.files.length) return { ok: false, ask: await this.#filesAsk(project, request, way, committed) };
+		if (way.files.length) return { ok: false, ask: { ...target(request), ...(committed ? { committed } : {}), ...await this.#wayFiles(project, way) } };
 		const work = request.yes ? [] : openWork(this.#o.store.snapshot(project), this.#o.sessions.liveSessions(project), request.from);
 		return work.length ? { ok: false, ask: { ...target(request), ...(committed ? { committed } : {}), work, along: way.others } } : { along: way.others };
 	}
 
 	/** A new branch starts at the current commit, so no file is in its way. */
-	async #way(project: string, { to, how, from }: SwitchRequest): Promise<Way> {
+	async #way(project: string, { to, how }: SwitchRequest): Promise<Way> {
 		const { git } = this.#o;
 		if (how === "new") return { files: [], others: (await git.summary(project))?.files ?? 0 };
 		const tip = await git.switchTip(project, { to, how });
 		if (tip === null) throw new Error("the branch is gone");
+		return this.#wayTo(project, tip);
+	}
+
+	/** What is in the way of taking the folder's files to commit `tip`. */
+	async #wayTo(project: string, tip: string): Promise<Way> {
+		const { git } = this.#o;
 		const way = await git.inTheWay(project, tip);
-		const can = from !== null && way.files.length > 0 && !way.files.some((file) => file.kept);
+		const can = way.files.length > 0 && !way.files.some((file) => file.kept) && (await git.summary(project))?.branch != null;
 		return can ? { ...way, print: await git.printOf(project, way.files.map((file) => file.path)) } : way;
 	}
 
 	/** `way` was read before the changes are: what changes in between refuses the commit, and is never committed unseen. */
-	async #filesAsk(project: string, request: SwitchRequest, { files, others, print }: Way, committed = 0): Promise<SwitchAsk> {
+	async #wayFiles(project: string, { files, others, print }: Way): Promise<WayFiles> {
 		const shown = [...files].sort((a, b) => Number(b.kept !== undefined) - Number(a.kept !== undefined)).slice(0, MAX_WAY_FILES);
 		const kept = (why: "ignored" | "settings") => {
 			const all = files.filter((file) => file.kept === why);
 			return all[0] ? { [why]: { path: all[0].path, count: all.length } } : {};
 		};
-		return { ...target(request), ...(committed ? { committed } : {}), files: await this.#o.git.changesOf(project, shown), total: files.length, others, ...kept("ignored"), ...kept("settings"), ...(print !== undefined ? { print } : {}) };
+		return { files: await this.#o.git.changesOf(project, shown), total: files.length, others, ...kept("ignored"), ...kept("settings"), ...(print !== undefined ? { print } : {}) };
 	}
 }
 
@@ -351,7 +491,7 @@ export function switchNotice({ to, how, from }: Pick<SwitchRequest, "to" | "how"
 }
 
 /** What stands in the way of anything Lokkit could do here, whatever it is: `did` says what it hasn't done. */
-function stopped(now: RepoSummary | undefined, from: string | null, did: "switched" | "committed"): Stopped | undefined {
+function stopped(now: RepoSummary | undefined, from: string | null, did: "switched" | "committed" | "changed"): Stopped | undefined {
 	if (!now) return refuse(unread(did));
 	const nothing = `Nothing was ${did}: `;
 	if (now.busy) return refuse(`${nothing}${BUSY[now.busy]} is in progress in the project folder. Finish or abort it with git first.`);

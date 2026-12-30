@@ -2,7 +2,7 @@
 // outside Lokkit, so an answer is never trusted for long: a page asks again and again, and so does the server when a
 // claim or its own hold of the folder ends. One read at a time for each project, and nothing is sent when nothing
 // changed. All of it is in memory. Runs no git itself: git.ts does.
-import type { Git, RepoSummary } from "./git.ts";
+import { GitError, type Git, type RepoSummary, type Said } from "./git.ts";
 import type { Switching } from "./gitActions.ts";
 
 /** A check nobody asked for waits this long after the last one ended. */
@@ -17,6 +17,9 @@ export interface GitState extends Omit<RepoSummary, "remote"> {
 	/** The switch that waits for the folder or is at it (ADR-0053). api.ts adds it. */
 	switching?: Switching;
 }
+
+/** How a check of the remote ended. `said`: git's words, cleaned for the page, for the user's own pull or push only. */
+export type Checked = { ok: true } | { ok: false; said?: Said; canceled?: true };
 
 export interface ReposOptions {
 	git: Pick<Git, "summary" | "fetch">;
@@ -40,7 +43,7 @@ interface Repo {
 	next?: Promise<void>;
 	/** How the last check ended, and of which remote. `at` is when one last worked. */
 	check?: { remote: string; at?: number; failed: boolean; ended: number };
-	checking?: { done: Promise<void>; cancel: AbortController };
+	checking?: { done: Promise<Checked>; cancel: AbortController };
 	/** The answer the page has. */
 	sent?: string;
 }
@@ -90,24 +93,28 @@ export class Repos {
 
 	/**
 	 * Checks the project's remote. Two at once are one. One that nobody asked for is skipped after a failure, which can be
-	 * a sign-in the user would be asked for again, and within a minute of the last one.
+	 * a sign-in the user would be asked for again, and within a minute of the last one: then, and without a remote, the
+	 * answer is undefined.
 	 */
-	async check(project: string, asked: boolean): Promise<void> {
+	async check(project: string, asked: boolean): Promise<Checked | undefined> {
 		const repo = this.#repo(project);
 		// The read that runs is enough to know the remote.
 		if (!repo.last) await (repo.reading ?? this.read(project));
 		if (repo.checking) return repo.checking.done;
 		const remote = repo.last?.summary?.remote?.name;
-		if (this.#closed || remote === undefined) return;
+		if (this.#closed || remote === undefined) return undefined;
 		const before = repo.check?.remote === remote ? repo.check : undefined;
-		if (!asked && before && (before.failed || this.#now() - before.ended < CHECK_FLOOR_MS)) return;
+		if (!asked && before && (before.failed || this.#now() - before.ended < CHECK_FLOOR_MS)) return undefined;
 		const cancel = new AbortController();
-		const done = this.#o.git.fetch(project, remote, cancel.signal).then(() => false, () => true).then((failed) => {
-			const ended = this.#now(), at = failed ? before?.at : ended;
-			repo.check = { remote, failed, ended, ...(at === undefined ? {} : { at }) };
+		const done = this.#o.git.fetch(project, remote, cancel.signal).then((): Checked => ({ ok: true }), (error): Checked => ({
+			ok: false, ...(cancel.signal.aborted ? { canceled: true as const } : error instanceof GitError && error.said ? { said: error.said } : {}),
+		})).then(async (result) => {
+			const ended = this.#now(), at = result.ok ? ended : before?.at;
+			repo.check = { remote, failed: !result.ok, ended, ...(at === undefined ? {} : { at }) };
 			repo.checking = undefined;
 			this.#send(project, repo);
-			return this.read(project);
+			await this.read(project);
+			return result;
 		});
 		repo.checking = { done, cancel };
 		this.#send(project, repo);
