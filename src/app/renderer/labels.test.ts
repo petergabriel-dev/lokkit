@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { ago, buildState, buildWords, BUILD_STATE_WORDS, duration, CHECKOUT_LABELS, conversationName, dateFormat, MODE_LABELS, MODE_LIMITS, noteWhen, planChangeLine, planStatus, planThreadName, reviewSummary, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
+import { dayOf, ago, buildState, buildWords, BUILD_STATE_WORDS, duration, CHECKOUT_LABELS, conversationName, dateFormat, MODE_LABELS, MODE_LIMITS, noteWhen, planChangeLine, planStatus, planThreadName, reviewSummary, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
 
 const MORNING = "2026-12-10T09:05:00Z";
 const AFTERNOON = "2026-12-10T16:10:00Z";
@@ -19,6 +19,16 @@ test("a 24-hour locale keeps its two-digit hour", () => {
 
 test("a time that isn't a date shows nothing", () => {
 	assert.equal(when("not a date"), "");
+});
+
+test("dayOf: Today, Yesterday, then the date in the user's own format, on the user's calendar", () => {
+	const at = (iso: string, zone: string, locale = "en-US", now = "2026-12-30T02:00:00Z") => dayOf(iso, new Date(now), locale, zone);
+	// 2 AM in London is still the evening before in Los Angeles.
+	assert.deepEqual(["2026-12-30T01:00:00Z", "2026-12-29T09:00:00Z", "2026-12-28T09:00:00Z"].map((iso) => at(iso, "Europe/London")), ["Today", "Yesterday", "Dec 28"]);
+	assert.deepEqual(["2026-12-30T01:00:00Z", "2026-12-29T09:00:00Z", "2026-12-28T09:00:00Z"].map((iso) => at(iso, "America/Los_Angeles")), ["Today", "Today", "Yesterday"]);
+	assert.deepEqual([at("2026-12-24T09:00:00Z", "UTC", "en-GB"), at("2025-12-24T09:00:00Z", "UTC", "en-GB")], ["24 Dec", "24 Dec 2025"]);
+	assert.equal(at("2026-12-31T09:00:00Z", "UTC"), "Today", "a commit from a clock that is ahead");
+	assert.equal(at("no date", "UTC"), "");
 });
 
 test("ago: minutes for the last hour, hours today, then Yesterday, the day, and the year when it isn't this one", () => {

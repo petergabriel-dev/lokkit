@@ -224,10 +224,18 @@ export function ago(iso: string, now: Date, locale?: string, timeZone?: string):
 	const words = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"} ago`;
 	if (minutes < 1) return "Just now"; // a clock set back gives a future time
 	if (minutes < 60) return words(minutes, "minute");
+	const then = dayOf(iso, now, locale, timeZone);
+	return then === "Today" ? words(Math.floor(minutes / 60), "hour") : then;
+}
+
+/** The day, for the branch list: "Today", "Yesterday", or the date in the user's own format, with its year when it isn't this one. "" when it isn't a date. */
+export function dayOf(iso: string, now: Date, locale?: string, timeZone?: string): string {
+	const date = new Date(iso);
+	if (Number.isNaN(date.getTime())) return "";
 	// Calendar days in the user's time zone; Swedish dates are written 2026-12-18.
 	const day = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone });
 	const [then, today] = [day.format(date), day.format(now)];
-	if (then === today) return words(Math.floor(minutes / 60), "hour");
+	if (then >= today) return "Today"; // another computer's clock can be ahead
 	if (Date.parse(today) - Date.parse(then) === 86_400_000) return "Yesterday";
 	return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", ...(then.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }), timeZone }).format(date);
 }

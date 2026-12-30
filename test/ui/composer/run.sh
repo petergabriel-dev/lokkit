@@ -40,6 +40,8 @@ done
 # Their own lines: Welcome and agents with the first message, the Usage panel, icon buttons, the agent picker, and Plans and notes.
 matrix setup "?app&open=none"
 matrix usage "?app"
+# The Git pane and its branch list (GitPane.md), with their screenshots in out/ui-composer/shots.
+matrix git "?app&pane"
 matrix icons "?app"
 matrix picker "?app&usage=near,reached"
 matrix library "?app"

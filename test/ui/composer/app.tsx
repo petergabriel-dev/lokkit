@@ -296,7 +296,13 @@ function fixture() {
 		state, logs, calls, answers, open, texts, diffs, tasks, reviews, delay: 30,
 		push: () => say("state", structuredClone(state)),
 		agents, usage, git: params.get("git"),
-		branches: { base: "main", recent: [], remote: [], merged: [] } as { base?: string } & Record<"recent" | "remote" | "merged", BranchView[]>,
+		branches: {
+			base: "main",
+			recent: [{ name: "main", at: minutesAgo(5), current: true }, { name: "map-tiles", at: minutesAgo(24 * 60), ahead: 4 }, { name: "harbor-notes", at: minutesAgo(6 * 24 * 60), ahead: 1 },
+				{ name: "pricing-page", at: minutesAgo(7 * 24 * 60), ahead: 2, worktree: "~/Projects/tidepool-pricing" }, { name: "station-search", at: minutesAgo(30), ahead: 3, lokkit: true }],
+			remote: [{ name: "tide-chart-ios", at: minutesAgo(8 * 24 * 60), ahead: 2 }, { name: "offline-maps", at: minutesAgo(11 * 24 * 60) }],
+			merged: ["old-header", "fix-login", "tide-icons", "new-footer", "first-map"].map((name, i) => ({ name, at: minutesAgo((20 + i) * 24 * 60) })),
+		} as { base?: string } & Record<"recent" | "remote" | "merged", BranchView[]>,
 		settings: { ["1".padStart(32, "0")]: { defaults: { home: { cli: "claude", model: "opus", effort: "high" } }, setupCommand: "npm ci", allowed: ["playwright", "tide-gauges"] } } as Record<string, { defaults?: object; setupCommand?: string; testCommand?: string; allowed?: string[] }>,
 		app: { appearance: "system", keepAwake: false, quiet: [] } as AppSettingsView,
 		servers: [
