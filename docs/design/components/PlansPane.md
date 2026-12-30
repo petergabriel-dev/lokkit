@@ -391,3 +391,11 @@ Frozen in the Orders plan (`p-5f7496e2275b`), task 2 (2026-12-27), from the hand
 - **Needs you:** a plan whose item has an order in `waits` or `stopped` is in "Needs you"; one whose order is `open`, `next` or `checks` isn't, because the conversations' count leaves it out.
 - **No order line** here: the list stays read-only, with no Cancel order.
 - **Tokens, layout, motion:** unchanged.
+
+## A single order waits for its branch (2026-12-30)
+
+Frozen in the plan "Git pane, piece 2" (`p-4000c2c089f0`), task 2 (2026-12-30). Everything not named here stays as above.
+
+- **The state words** (`planStatus`): a Build that is ready to review reads "Waiting for you" with an order in `away` or `dirty` ([OrderLine](OrderLine.md#a-single-order-waits-for-its-branch-2026-12-30)), as with one in `waits`.
+- **Needs you:** a plan whose item has an order in `away` or `dirty` is in "Needs you", ranked as one in `waits`.
+- **No order line** here, as before. Tokens, layout and motion are unchanged.
