@@ -1006,6 +1006,12 @@ test("M10a T5: a logged card Lokkit no longer draws shows as its summary, with n
 	}
 });
 
+test("what the conversation did with git is a notice in the small type, as plain text; an order's isn't", () => {
+	const line = (id: string) => render(Transcript, { rows: [{ kind: "notice" as const, id, level: "info" as const, text: "Pushed 2 commits from <b>main</b>." }], mode: "home", status: "idle", onAnswer: noop });
+	assert.match(line("git-1"), /<p class="chat-row chat-notice chat-muted chat-git">Pushed 2 commits from &lt;b&gt;main&lt;\/b&gt;\.<\/p>/);
+	assert.match(line("order-1"), /<p class="chat-row chat-notice chat-muted">Pushed/);
+});
+
 test("M10a T14: the Busy, waiting and free notices draw as Lokkit's notices, as plain text", () => {
 	const texts = [
 		"Busy: <b>Header</b> work is editing. This conversation makes the change when the checkout is free.",

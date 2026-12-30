@@ -296,7 +296,7 @@ export class GitActions {
 
 	/** What Lokkit did, in the chat of the conversation whose message asked for it, with that message's words. */
 	#line(id: string, text: string, said: string): void {
-		this.#o.sessions.postNotice(id, `${text}${said ? ` From your message: “${said}”` : ""}`);
+		this.#o.sessions.postNotice(id, `${text}${said ? ` From your message: “${said}”` : ""}`, "git-line");
 	}
 
 	/**

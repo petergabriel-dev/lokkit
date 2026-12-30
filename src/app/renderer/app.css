@@ -3228,8 +3228,6 @@ fieldset.settings-part {
    --space-6 in from each side when narrower. The transcript stays full width, so its scrollbar is at the edge; each
    row keeps its own --space-3. */
 .worker-panel .chat-transcript {
-	/* Keep absolute screen-reader labels in long tool logs from extending the dialog's scroll area. */
-	position: relative;
 	padding-block-start: var(--space-4);
 	padding-inline: max(var(--space-6) - var(--space-3), (100% - var(--size-composer)) / 2 - var(--space-3));
 }
@@ -4718,6 +4716,8 @@ fieldset.settings-part {
 /* --- Chat: Transcript (Worklog, M7; docs/design/components/Chat.md) --- */
 
 .chat-transcript {
+	/* Keep absolute screen-reader labels in long rows and cards from extending what scrolls around it: the page, or the dialog. */
+	position: relative;
 	flex: 1;
 	min-height: 0;
 	overflow-y: auto;
@@ -4823,6 +4823,12 @@ fieldset.settings-part {
 
 .chat-notice.error {
 	color: var(--danger);
+}
+
+/* What the conversation did with git (docs/design/components/ApprovalCards.md). */
+.chat-git {
+	font: var(--type-caption);
+	overflow-wrap: anywhere;
 }
 
 .chat-tool {

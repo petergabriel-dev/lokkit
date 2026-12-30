@@ -1712,9 +1712,9 @@ export class Sessions {
 		this.#post(id, { type: "connectionsRefused", id: `connections-${randomUUID()}`, action, name });
 	}
 
-	/** Lokkit's notice in a held session's chat: logged, capped and plain, as every event. Nothing when it isn't held. */
-	postNotice(id: string, text: string): void {
-		this.#post(id, { type: "notice", id: `order-${randomUUID()}`, level: "info", text });
+	/** Lokkit's notice in a held session's chat: logged, capped and plain, as every event. Nothing when it isn't held. `about`: "git-line" draws it as picture 14 does. */
+	postNotice(id: string, text: string, about: "order" | "git-line" = "order"): void {
+		this.#post(id, { type: "notice", id: `${about}-${randomUUID()}`, level: "info", text });
 	}
 
 	/** An agent's note (merge_build's), as its own text row in a held session's chat. Nothing when it isn't held. */

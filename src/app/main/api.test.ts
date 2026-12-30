@@ -2958,7 +2958,7 @@ test("ADR-0055, invariants 1, 5 and 10: a switch the user asked for shows its op
 	s.status(editor, "idle");
 	assert.deepEqual(await again, { ok: true });
 	assert.deepEqual([await s.on(), cards().at(-1)], ["map-tiles", { type: "switchEnded", id: second, state: "switched" }]);
-	assert.deepEqual(chat().filter((e) => e.type === "notice" && e.text.startsWith("Switched")).map((e) => e.type === "notice" && e.text), ["Switched to map-tiles. Your uncommitted change came along. From your message: “Then do switch to map-tiles”"]);
+	assert.deepEqual(chat().filter((e) => e.type === "notice" && e.text.startsWith("Switched")).map((e) => e.type === "notice" && [e.id.slice(0, 4), e.text]), [["git-", "Switched to map-tiles. Your uncommitted change came along. From your message: “Then do switch to map-tiles”"]]);
 	await s.settle();
 	assert.deepEqual(sent(), quiet, "neither the conversation, a planner nor a Build got a message");
 	assert.deepEqual(s.store.snapshot(path).builds, work.builds, "nothing merged and nothing stopped");

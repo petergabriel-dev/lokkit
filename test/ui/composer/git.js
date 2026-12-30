@@ -823,7 +823,7 @@ async page => {
     ["switching", [first, asked2()], async () => { await never(); await asks.getByRole("button", { name: "Switch", exact: true }).click(); }],
     ["refused", [first, asked2()], async () => { await page.evaluate(() => { window.lk.answers.answerGit = { ok: false, error: "Nothing was switched: the open work has changed. Look at it again." }; }); await asks.getByRole("button", { name: "Switch", exact: true }).click(); }],
     // Under it, the lines of picture 14.
-    ["switched", [said("Push main, then switch to map-tiles. I want to look at the harbor map."), asked2(), ended2("switched"), ...["Pushed 2 commits from main to GitHub.", "Switched to map-tiles. Your 3 uncommitted changes came along."].map((text, i) => ({ type: "notice", id: `n${i}`, level: "info", text: `${text} From your message: “Push main, then switch to map-tiles. I want to look at the harbor map.”` }))]],
+    ["switched", [said("Push main, then switch to map-tiles. I want to look at the harbor map."), asked2(), ended2("switched"), ...["Pushed 2 commits from main to GitHub.", "Switched to map-tiles. Your 3 uncommitted changes came along."].map((text, i) => ({ type: "notice", id: `git-${i}`, level: "info", text: `${text} From your message: “Push main, then switch to map-tiles. I want to look at the harbor map.”` }))]],
     ["not-switched", [first, asked2(), ended2("notSwitched")]],
   ]);
 
@@ -903,6 +903,96 @@ async page => {
     ["many", [PULL, fixCard(1)], fixed({ files: PATHS, total: 248 }, { ok: true, files: PATHS.map((path, i) => i % 3 ? { path, side: ["yours", "theirs"][i % 2] } : { path, diff: HAND }), total: 248 })],
     ["long-path", [PULL, fixCard(1)], async () => { await fixed({}, { ok: true, files: [{ path: PATHS[195], diff: HAND }, { path: PATHS[194], side: "yours" }], total: 2 })(); await merged.locator(".preview-line[aria-expanded]").first().click(); }],
   ]);
+
+  // Both cards at their worst, in each look, at the smallest and the largest window.
+  const words = (n, text) => text.repeat(Math.ceil(n / text.length)).slice(0, n);
+  const LONGEST = words(200, "a-very-long-branch-name/"), OTHER = words(200, "harbor-office-tides-"), DEEP = `${words(297, "stations-with-a-long-name/")}.ts`;
+  const TWELVE = Array.from({ length: 12 }, (_, i) => ({ kind: ["build", "ordered", "planner"][i % 3], title: `${i + 1} ${i === 1 ? "<b>Tide</b> " : ""}${words(80, i % 2 ? "Astationwithonewordthatneverends" : "Stations and their tides, day by day, ")}`.slice(0, 80), ...(i % 3 ? {} : { state: "ready to review", done: i, total: 12, ordered: true }) }));
+  const MESSAGE = words(2000, "Pull main, merge the two versions of every station's words, then push it all and show me the harbor map. ");
+  // As gitActions.ts draws it: the user's words on one line of at most 200 characters.
+  const quotes = (id, text) => ({ type: "notice", id, level: "info", text: `${text} From your message: “${MESSAGE.slice(0, 199)}…”` });
+  const BIG = `@@ -1,3000 +1,3000 @@\n${Array.from({ length: 3000 }, (_, i) => `${i % 2 ? "+" : "-"}const station${i} = "${words(60, "a line ")}";`).join("\n")}`;
+  const MOST = { ok: true, total: 248, files: [
+    { path: DEEP, diff: HAND }, { path: "src/huge.ts", diff: BIG }, { path: "data/tides.json", word: "long" }, { path: "logo.png", word: "binary" }, { path: "empty.txt", word: "empty" },
+    { path: `yours/${DEEP}`.slice(0, 300), side: "yours" }, { path: "theirs.ts", side: "theirs" }, { path: "gone.ts", side: "deleted" }, { path: "<img src=x>.md", diff: HAND, also: true }, { path: `also/${DEEP}`.slice(0, 300), diff: HAND, also: true },
+    ...Array.from({ length: 190 }, (_, i) => ({ path: `src/stations/${i}.ts`, side: ["yours", "theirs", "deleted"][i % 3] })),
+  ] };
+  const LONGFIX = { branch: LONGEST, remote: "a-remote-with-a-long-name-of-its-own", files: MOST.files.map((file) => file.path), total: 248 };
+  const worstSwitch = asked2({ from: OTHER, to: LONGEST, work: TWELVE, along: 5000 });
+  /** What must hold for a card: inside the transcript, nothing cut or outside it but a path's one line, its targets, its buttons whole and under the pointer, and the page still. */
+  const holds2 = (card) => card.evaluate((el) => {
+    const box = (e) => e.getBoundingClientRect(), own = box(el), port = box(el.closest(".chat-transcript")), shown = [...el.querySelectorAll("*")].filter((e) => e.checkVisibility() && !e.closest(".visually-hidden, svg, .preview-body"));
+    const buttons = [...el.querySelectorAll(".approval-actions .button")];
+    buttons.at(-1)?.scrollIntoView({ block: "end" });
+    return {
+      inside: own.left >= port.left && own.right <= port.right,
+      wide: [...new Set(shown.filter((e) => e.clientWidth && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow !== "ellipsis").map((e) => e.className || e.tagName))],
+      out: [...new Set(shown.filter((e) => box(e).left < own.left || box(e).right > own.right + .5).map((e) => e.className || e.tagName))],
+      targets: [...el.querySelectorAll("button")].every((e) => box(e).height >= 24 && box(e).width >= 24),
+      buttons: buttons.every((b) => { const r = box(b); return b.scrollWidth <= b.clientWidth && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("button") === b; }),
+      still: document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight && el.closest(".chat-transcript").scrollLeft === 0,
+    };
+  });
+  const HOLDS2 = { inside: true, wide: [], out: [], targets: true, buttons: true, still: true };
+  const sizes = [[900, 600], [1440, 900]];
+  /** Draws one chat, then checks and photographs `cards` in every look. `at`: where each picture stands, by name. */
+  const worst = async (name, draw, cards, at) => {
+    await page.setViewportSize({ width: 1280, height: 800 }); await converse(); await draw(); await wait(120);
+    for (const [look, scheme, solid] of looks.slice(0, 3)) {
+      await media(scheme, solid);
+      for (const [width, height] of sizes) {
+        await page.setViewportSize({ width, height }); await wait(80);
+        const held = [];
+        for (const card of await cards.all()) held.push(await holds2(card));
+        check(`${name}, ${look}, ${width}×${height}`, held, held.map(() => HOLDS2));
+        for (const [part, [spot, block]] of Object.entries(at)) {
+          await spot().evaluate((el, block) => el.scrollIntoView({ block }), block); await wait(40);
+          await page.screenshot({ path: `shots/worst-${name}-${part}-${look}-${width}.png` });
+        }
+      }
+    }
+    await media("dark", false);
+  };
+  const ends2 = (card) => ({ top: [() => card, "start"], end: [() => card, "end"] });
+  await worst("switch", () => emit(said(MESSAGE), worstSwitch, idle), asks, ends2(asks));
+  check("  each piece of open work, its markup as text, and the branches in full", [await asks.getByRole("listitem").count(), await asks.locator("b").count(), await asks.locator(".approval-title").textContent(), await asks.getByRole("button").allTextContents()], [12, 0, `Switch to ${LONGEST}?`, ["Switch", `Stay on ${OTHER}`]]);
+  const line = centre.locator(".chat-notice").last();
+  await worst("line", () => emit(said(MESSAGE), quotes("git-1", `Pushed 1284 commits from ${LONGEST} to a-remote-with-a-long-name-of-its-own.`), idle), line, { end: [() => line, "end"] });
+  check("  the message is whole, and the line keeps inside", [await centre.getByText(MESSAGE.trim(), { exact: true }).count(), await line.evaluate((el) => el.scrollWidth <= el.clientWidth)], [1, true]);
+  const fixes2 = async () => { await setFix({ ...FIX, ...LONGFIX }, MOST); await emit(PULL, fixCard(1), idle); await wait(200); };
+  await worst("merge", fixes2, merged, ends2(merged));
+  check("  200 files of 248, each with its word, and markup as text", [await merged.getByRole("listitem").count(), (await merged.getByRole("listitem").allInnerTexts()).slice(2, 8).map((text) => text.split("\n").at(-1)), await merged.getByRole("listitem").last().textContent(), await merged.locator("img, b").count()], [201, ["Too long to show", "Binary", "Empty", "Kept yours", "Took a-remote-with-a-long-name-of-its-own's", "Deleted"], "and 48 more files", 0]);
+  await worst("merge-open", async () => { await fixes2(); for (const i of [3, 1, 0]) await merged.locator(".preview-line[aria-expanded]").nth(i).click(); }, merged, { path: [() => merged.getByRole("listitem").first(), "start"], huge: [() => merged.getByRole("listitem").nth(1), "start"], also: [() => merged.getByRole("listitem").nth(9), "start"] });
+  const words3 = merged.getByRole("listitem").first().locator(".preview-text").first();
+  check("  open, a path of 300 characters is read in full", await words3.evaluate((el) => [el.textContent.length, el.scrollWidth <= el.clientWidth]), [300, true]);
+  // An ended switch, an older fix card and a new one, one after the other.
+  const older = () => setFix({ ...FIX, card: "fix-2" });
+  await worst("history", async () => { await older(); await emit(said("Switch to map-tiles."), asked2(), ended2("notSwitched"), PULL, fixCard(1), said("Keep the words from GitHub in src/alerts/copy.ts."), fixCard(2), idle); await wait(120); }, centre.locator(".approval-card"), { top: [() => asks, "start"], end: [() => merged.last(), "end"] });
+  check("  only the last has buttons", [await centre.locator(".approval-card .approval-end").allTextContents(), await centre.locator(".approval-card").evaluateAll((all) => all.map((el) => el.querySelectorAll(".approval-actions button").length))], [["Not switched", "A newer version is below.", ""], [0, 0, 2]]);
+  // Each reason, with the longest names it can hold, on both cards.
+  const server = "Lokkit didn't answer. Check the project folder with git log, then try again.";
+  const WHY = {
+    switch: [`Nothing was switched: files on ${OTHER} are in the way of ${LONGEST}.`, "Nothing was switched: the open work has changed. Look at it again.", `Nothing was switched: ${LONGEST} is checked out in another folder.`, server],
+    merge: [`${LONGEST} has moved since. Throw this away and pull again.`, `Switch back to ${LONGEST} first.`, `Commit ${DEEP} and 49 more files first. This merge has its own versions of them.`, `Move or rename ${DEEP} first. This merge has its own version of it.`, server],
+  };
+  for (const [name, card, press, draw] of [["switch", asks, () => asks.getByRole("button", { name: "Switch", exact: true }), () => emit(said("Switch."), worstSwitch, idle)], ["merge", merged, () => press2("Commit"), async () => { await setFix({ ...FIX, ...LONGFIX, files: [DEEP], total: 1 }, { ok: true, files: [{ path: DEEP, diff: HAND }], total: 1 }); await emit(PULL, fixCard(1), idle); }]]) {
+    await page.setViewportSize({ width: 1280, height: 800 }); await converse(); await draw(); await wait();
+    for (const [i, reason] of WHY[name].entries()) {
+      await refuses(reason); await press().click(); await wait();
+      for (const [look, scheme, solid] of looks.slice(0, 3)) {
+        await media(scheme, solid);
+        for (const [width, height] of sizes) {
+          await page.setViewportSize({ width, height }); await wait(30);
+          const got = [await card.getByRole("alert").textContent(), await holds2(card)], want = [reason, HOLDS2];
+          if (JSON.stringify(got) !== JSON.stringify(want)) check(`${name}, reason ${i + 1}, ${look}, ${width}×${height}`, got, want);
+          await card.evaluate((el) => el.scrollIntoView({ block: "end" }));
+          if (i !== 3) await page.screenshot({ path: `shots/worst-${name}-reason-${i + 1}-${look}-${width}.png` });
+        }
+      }
+      await media("dark", false);
+    }
+    check(`${name}: every reason is whole, with both buttons in reach, in every look`, [await off(card), await endOf(card)], [[null, null], ""]);
+  }
 
   // The clock, last: it stays installed.
   await page.clock.install();

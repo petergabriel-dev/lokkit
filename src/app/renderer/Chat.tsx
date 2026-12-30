@@ -418,7 +418,7 @@ function Row({ row, mode, onAnswer, onEmail, connections, splits, onGit, error, 
 					{row.text}
 				</p>
 			) : (
-				<p className="chat-row chat-notice chat-muted">{row.text}</p>
+				<p className={`chat-row chat-notice chat-muted${row.id.startsWith("git-") ? " chat-git" : ""}`}>{row.text}</p>
 			);
 		}
 	}

@@ -345,7 +345,8 @@ test("chat previews: a diff's lines, their marks and the sticky top line meet WC
 		});
 		t.diagnostic(`| \`${fg}\` on ${layers.slice(1).map((l) => `\`${l}\``).join(" + ")} | ${cells.join(" | ")} |`);
 	}
-	for (const fg of ["--ink", "--ink-muted"]) {
+	// An open file's counts are on it too.
+	for (const fg of ["--ink", "--ink-muted", "--build", "--danger"]) {
 		const cells = ([["light", light], ["dark", dark]] as const).map(([theme, tokens]) => {
 			const ratio = contrast(rgba(tokens, fg), over(rgba(tokens, "--glass-fill"), rgba(tokens, "--ambient-base")));
 			assert.ok(ratio >= 4.5, `${theme}: ${fg} on the sticky top line is ${ratio.toFixed(2)}, needs 4.5`);
