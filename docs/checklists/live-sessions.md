@@ -3728,3 +3728,47 @@ Start the server in a second Terminal window: `<node> <repo>/test/fakes/mcp-serv
 | LF13 | Look at the split card and at the group card, with four and with eight pieces, at 900×600 and 1440×900, each in light and in dark. | As in [ApprovalCards](../design/components/ApprovalCards.md) and [GroupCard](../design/components/GroupCard.md). The message box is always whole. | Not run. |
 | LF14 | Look at both cards at both sizes with Reduce transparency on, then with Reduce motion on. | Readable on solid surfaces. With Reduce motion the loader and the chevron stand still. | Not run. |
 | LF15 | Do LF2, LF4 and the question of LF7 with the keyboard only, then with VoiceOver. | Every row, option and button can be reached and has a name. VoiceOver reads what each piece waits for, and says once that the feature merged or needs you. The focus never moves by itself. | Not run. |
+
+## 42. An order waits for its branch
+
+- **Purpose:** check on a Mac, with the real app and agents, what the Build of plan `p-4000c2c089f0` checked only with fake agents, real git and a browser on fixtures ([ADR-0051](../engineering/decisions/ADR-0051-single-orders-wait-for-their-branch.md)).
+- **When:** on the packaged app made from that Build. **Run §36 and §39 first:** this part uses the same orders and the same line. **Not run yet.**
+- **Written:** 2026-12-30.
+- **Rules:** §14's. OB2 to OB9 once with Claude Code and once with Codex. No step uses Gmail or another connector.
+- **Data:** never your own data folder or a real project: a throwaway repository with two branches, `main` and `map-tiles`, and Lokkit started from Terminal.app with its own `--user-data-dir` ([dev-workflow](../engineering/dev-workflow.md), "A separate test copy"). `state.json` becomes version 13 there, which an earlier Lokkit refuses. Quit it before you delete that folder.
+- **Switching:** in Terminal.app, with `git switch`. Then click Lokkit's window: it looks at the folder when it gets the focus.
+- **Cost:** each order is a planner, a Build and at least two turns of the conversation, on your plan with that agent. Use small features.
+
+### 42.1 The app's own checks
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| OB1 | In Terminal.app, outside any agent's session, in the worktree: `npm test`, then `npm run typecheck`. | 0 failures and nothing skipped. In the Build's own session five tests fail, because sandboxes can't nest (§37.1, ST1), and four are skipped. | Not run. |
+
+### 42.2 A switch away at each step
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| OB2 | On `main`, ask for a small feature: "plan it, build it, and merge it when it's done". Switch to `map-tiles` before the plan is saved. | Once the plan is saved, the line says "Waits until you're back on main", the row says "Waiting for you", and no Build starts. | Not run. |
+| OB3 | After OB2, switch back to `main`, click Lokkit's window and write nothing. | Within a second or so the line changes. The agent checks the plan once, and the Build starts from `main`. | Not run. |
+| OB4 | Switch to `map-tiles` while that Build is at work. Let it finish. | At work the line says "Merges when it's done and you're back on main". Finished, it says "Waits until you're back on main". The chat gets no message about it. | Not run. |
+| OB5 | Stay on `map-tiles` and order another small feature, built and merged. | It is built from `map-tiles` and merged there, while the first one still waits. `git log main` hasn't changed. | Not run. |
+| OB6 | Switch back to `main`. While the agent checks the Build, switch to `map-tiles` again, and let it try to merge. | Nothing is merged. The agent says so in a line, and the order stays open. Back on `main` it is asked once more, and the Build merges into `main` only. | Not run. |
+| OB7 | With a finished Build that nothing ordered, switch to `map-tiles` and write "merge it". Then switch back. | It waits, then merges after the switch back. `git log` on `map-tiles` hasn't changed. | Not run. |
+
+### 42.3 Uncommitted files, a restart and Cancel
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| OB8 | With a finished Build that waits, go back to `main` with a changed file that git tracks. Commit it. Then do the same once more with another order, and put the file back in place of committing it. | The line says "Waits until the files on main are committed". Both times it goes on by itself once the file is committed or put back. | Not run. |
+| OB9 | While an order waits on `map-tiles`, quit Lokkit and start it again. Wait a minute, then open the conversation. Then switch back. | Nothing starts before you open it. Then the order still waits for `main`. The agent may be asked once in vain, and nothing starts or merges. After the switch it goes on. | Not run. |
+| OB10 | Press Cancel order while an order waits. Switch back to `main`. | The line goes. Nothing is asked, started or merged. | Not run. |
+| OB11 | On `map-tiles`, let an ordered Build finish while another app is in front and the conversation is still open in Lokkit. | One notification: the plan's title and "is waiting for the project folder". No second one when it goes from another branch to uncommitted files. With "An agent needs you" off in Settings there is none. | Not run. |
+
+### 42.4 How it looks and reads
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| OB12 | Look at both waiting lines and the line of a Build at work, on the row and in the worker window, at 900×600 and 1440×900, each in light and in dark. | As in [OrderLine](../design/components/OrderLine.md). No word is cut, also with a very long branch name, and Cancel order stays at the end. | Not run. |
+| OB13 | The same with Reduce transparency on, then with Reduce motion on. | Readable on solid surfaces. Nothing moves. | Not run. |
+| OB14 | Do OB4 and OB10 with the keyboard only, then with VoiceOver. | Cancel order can be reached and has its name. VoiceOver says once that an order is waiting for you, and reads the line with your message. The focus never moves by itself. | Not run. |

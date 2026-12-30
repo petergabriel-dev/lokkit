@@ -435,9 +435,9 @@
 
 ### A `state.json` field belongs to the version that added it
 
-- **What goes wrong:** `store.ts` `parseState` accepts versions 2 to `STATE_VERSION` and refuses a field in a file older than the version that added it (`version < 6` for offers, `< 7` for orders, `< 8` for `testCommand` and `connectors`, `< 9` for `told` and `stopped`, `< 10` for updates, corrections and `sentBack`). A new field without such a check is accepted from a file no Lokkit wrote.
+- **What goes wrong:** `store.ts` `parseState` accepts versions 2 to `STATE_VERSION` and refuses a field in a file older than the version that added it (`version < 6` for offers, `< 7` for orders, `< 8` for `testCommand` and `connectors`, `< 9` for `told` and `stopped`, `< 10` for updates, corrections and `sentBack`, `< 13` for an order's `branch`). A new field without such a check is accepted from a file no Lokkit wrote.
 - **What to do:** at the next version, raise `STATE_VERSION`, add one `version < N` check for the new field, carry it in `relink`, and add a test that reads a file of the old version. Until version 8 (2026-12-28) each check named the versions inline and had to be edited one by one.
-- **Source:** `store.ts` `parseState`; `store.test.ts` "Orders T4: a version 6 file with offers and planners reads as this version with no orders; orders come only with version 7"; "version 8: a version 7 file reads as 8 with nothing added and nothing lost; a newer version, and a test command or connectors in an older one, are refused and kept".
+- **Source:** `store.ts` `parseState`; `store.test.ts` "Orders T4: a version 6 file with offers and planners reads as this version with no orders; orders come only with version 7"; "version 8: a version 7 file reads as 8 with nothing added and nothing lost; a newer version, and a test command or connectors in an older one, are refused and kept"; "version 13: files of version 7 to 12 read as 13 with nothing added or lost, and refuse the field; a damaged one is never overwritten".
 
 ### A missing receipt means "not told yet" only from version 9
 
@@ -808,6 +808,7 @@
 
 - **What goes wrong:** M8b writes `state.json` as version 3 the first time it saves a project. An older Lokkit refuses a version it doesn't know and stops writing that project's state, so a pinned older copy (the packaged app) can't use any project the dev build has opened.
 - **What to do:** move the pinned copy forward with M8b before using both on the same projects. A dev run shares `~/Library/Application Support/Lokkit` with the packaged app ([dev-workflow](dev-workflow.md)), so even `npm start` upgrades the user's real state.
+- **Again at version 13** (2026-12-30, [ADR-0051](decisions/ADR-0051-single-orders-wait-for-their-branch.md)): the first save writes 13, and a packaged Lokkit from before that refuses it. Move the packaged copy forward first.
 - **Source:** `STATE_VERSION` in `src/app/main/store.ts`; [ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md) (M8b amendment).
 
 ### Uncommitted Code edits block a Build's merge
@@ -1394,3 +1395,9 @@
 - **What goes wrong:** the last piece merges as a fast-forward, so the whole feature is at the very commit the conversation was asked about for that piece. Keyed by the commit alone, the question about the whole counted as already asked, and the feature waited for good (found and fixed on 2026-12-30).
 - **What to do:** put what is asked about into the key as well as the commit (`buildKey` and `wholeKey` in `src/app/main/orders.ts`).
 - **Source:** `src/app/main/line.test.ts` ("invariants 1 and 4: a whole feature is checked, tested by the conversation and merged into main once; its planners end, one notification is sent, and reverting it gives main back").
+
+### A refusal that only has to wait must leave a mark first
+
+- **What goes wrong:** the conversation is asked about an order, calls `merge_build`, and hears that the project folder isn't ready. If nothing remembers that, the order is due again as soon as its turn ends, so it is asked again, refused again, and so on. Each round costs the user a turn.
+- **What to do:** call `Orders.later(project, order, folder)` before the tool answers. It leaves the mark that keeps the order from being due, and `recheck` clears it. The answer has to tell the agent to end its turn. A new reason to wait also needs something that looks again, or the order waits for good.
+- **Source:** `src/app/main/actions.ts` (`approveOrdered`, `mergeOrdered`); `src/app/main/orders.test.ts` ("waiting for the folder: a finished Build waits for the branch and then for its files, as one wait with one notification; it is asked about again at the same commit after each wait"); `src/app/main/line.test.ts` (the tests that start with "waits for its branch", which list every message).
