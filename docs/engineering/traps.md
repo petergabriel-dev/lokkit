@@ -1412,8 +1412,8 @@
 ### `git fetch` runs programs that the project's settings name
 
 - **What goes wrong:** `core.sshCommand` and `remote.<name>.uploadpack` in `.git/config` are commands, and git runs them at a fetch. An agent can write that file, so a fetch outside the data-folder rule would run an agent's program with a way into Lokkit's data ([invariant 2](invariants.md)). Turning hooks off doesn't help.
-- **What to do:** start every git call that reaches a remote through `wrap`, as `Git.fetch` does. Don't try to list the settings: there are many.
-- **Source:** `src/app/main/git.test.ts` ("fetch: SSH gets BatchMode=yes after the user's own arguments, or as plain ssh, and nothing can ask"); `src/app/main/sandbox.test.ts` ("invariant 2: a program the project's git config names can't write inside the protected folder when Lokkit checks a remote"), which is skipped inside a Lokkit session.
+- **What to do:** start every git call that reaches a remote through `wrap`, as `Git.fetch` and `Git.push` do. Don't try to list the settings: there are many.
+- **Source:** `src/app/main/git.test.ts` ("fetch: SSH gets BatchMode=yes after the user's own arguments, or as plain ssh, and nothing can ask"); `src/app/main/sandbox.test.ts` ("invariant 2: a program the project's git config names can't write inside the protected folder when Lokkit checks a remote or pushes"), which is skipped inside a Lokkit session.
 
 ### What `git fetch` started outlives it
 
@@ -1423,7 +1423,7 @@
 
 ### `git status` and `git add` run a filter program outside the data-folder rule
 
-- **What goes wrong:** with `filter.<name>.clean` in `.git/config` and a matching line in `.gitattributes`, `git status` runs that program on a changed file, and so does `git add`. An agent can write both files, and Lokkit's own git runs outside the rule. A merge and a switch run `filter.<name>.smudge` the same way, for each file they write. **This is open:** it is older than the Git pane, which reads the status more often and, since [ADR-0053](decisions/ADR-0053-lokkit-switches-the-project-folder-when-the-user-picks-a-branch.md), switches.
+- **What goes wrong:** with `filter.<name>.clean` in `.git/config` and a matching line in `.gitattributes`, `git status` runs that program on a changed file, and so does `git add`. An agent can write both files, and Lokkit's own git runs outside the rule. A commit runs `clean` too. A merge, a switch and a pull run `filter.<name>.smudge` the same way, for each file they write. **This is open:** it is older than the Git pane, which reads the status more often and, since [ADR-0053](decisions/ADR-0053-lokkit-switches-the-project-folder-when-the-user-picks-a-branch.md), switches, and since [ADR-0054](decisions/ADR-0054-lokkit-commits-pushes-and-pulls-when-the-user-clicks-it.md) commits and pulls.
 - **What to do:** don't take a git call for harmless because it only reads. Closing this needs a decision of its own: turning filters off would break Git LFS, and running every git call under the rule hasn't been tried.
 - **Source:** tried in a scratch repository on git 2.51.1 with hooks and fsmonitor off, 2026-12-30.
 
@@ -1456,3 +1456,33 @@
 - **What goes wrong:** `home.md` says that a message starting with "Lokkit:" is Lokkit's, not the user's. After a switch, the first line of the user's own message is "Lokkit: the project folder is now on ‹branch›. …". Without more, an agent could take "build it and merge it" below that line for Lokkit's words and not follow it.
 - **What to do:** keep the paragraph in `src/app/prompts/home.md` that names this one line, and change it together with `branchLine` in `src/app/main/policy.ts`. Any other line put in front of a user's message needs its own words there. Whether an order counts is decided by who sent the message, never by its text.
 - **Source:** `src/app/main/policy.test.ts` checks the sentence; `src/app/main/api.test.ts` ("ADR-0053, invariant 1: a switch starts no turn, shows one line in the chat, and goes with the next message, whose order still works"). With real agents: §43 of the [live-session checklist](../checklists/live-sessions.md), not run yet.
+
+### A real merge overwrites ignored files and refuses staged ones
+
+- **What goes wrong:** when both sides have new commits, `git merge` writes over a file that `.gitignore` names, such as `.env`, even with `--no-overwrite-ignore`. It also refuses when anything is staged, however unrelated. `merge --ff-only` does neither.
+- **What to do:** never merge in the project folder for a pull. Make the merge commit with `merge-tree` and `commit-tree`, then move the branch forward to it, as `Git.pull` and `Git.pullTo` do. Look with `Git.inTheWay` first all the same: moving forward brings back a file the user deleted.
+- **Source:** tried on git 2.51.1, 2026-12-30; `src/app/main/git.test.ts` ("pull, invariant 4: …").
+
+### A push that was cut off can have arrived
+
+- **What goes wrong:** git prints a push's status line only at the end. One that is ended before that, by Cancel, a time limit or a lost connection, prints nothing, and the remote may have the commits. A line that says `[remote failure]` doesn't tell either.
+- **What to do:** never say "Nothing was sent" for it. Check the remote again and ask whether its branch holds the commit (`Git.arrived`). That check can't tell for a clone of one branch, or a push address of its own, so then say that Lokkit can't tell. Pushing the same commit again is safe. A server can still finish just after that look.
+- **Source:** tried on git 2.51.1, 2026-12-30; `src/app/main/gitActions.test.ts` ("push: one that is cut off is settled by asking the remote: it had arrived, it hadn't, or nobody can tell"); `src/app/main/git.test.ts` ("arrived: …").
+
+### `merge.autoStash` and `mergeOptions` change what a pull does
+
+- **What goes wrong:** with `merge.autoStash`, even a move forward stashes the user's files and can leave them in conflict. `branch.<name>.mergeOptions` adds options to every merge into that branch: `--squash` leaves the branch where it was, and `-s ours` makes git forget `--ff-only` and commit a merge that drops the other side's changes. Each ends with exit code 0.
+- **What to do:** pass `--no-autostash` and `--no-squash`, and clear the setting with `-c branch.<name>.mergeOptions=`. Then check that the branch is at the commit that was asked for. Exit code 0 isn't enough.
+- **Source:** tried on git 2.51.1, 2026-12-30; `Git.pullTo` in `src/app/main/git.ts` and its tests in `src/app/main/git.test.ts` ("pull, invariant 4: …").
+
+### One push can go to several places, or under another name
+
+- **What goes wrong:** a remote can have several push addresses, and git sends to each. A mirror sends every branch. `remote.pushDefault` and `branch.<name>.pushRemote` name another remote, and a branch made from `origin/main` follows `main`, so its commits would go there. `push.followTags` adds tags.
+- **What to do:** give the remote, the full commit id and `refs/heads/<name>` each time, with `--no-follow-tags`. Ask `Git.pushable` first, and push nothing where git itself would send the branch elsewhere.
+- **Source:** tried on git 2.51.1, 2026-12-30; `src/app/main/git.test.ts` ("pushable: …", "push, invariant 4: …").
+
+### Git LFS and a push without hooks
+
+- **What goes wrong:** Git LFS uploads its files in its pre-push hook, and Lokkit runs git with hooks off. The push would work, and the remote would have pointers to files that nobody can download.
+- **What to do:** look for `filter=lfs` in every `.gitattributes` of the commit, and send the user to Terminal. For any other pre-push hook, say that Lokkit doesn't run it. Husky keeps a file for each hook in `.husky/_`, so there the project's own is `.husky/pre-push`, which needn't be executable.
+- **Source:** `Git.pushable` in `src/app/main/git.ts`; `src/app/main/git.test.ts` ("pushable: not with Git LFS, nor where git would send the branch elsewhere or to more places; and whether a hook of the project's own would run"), 2026-12-30.

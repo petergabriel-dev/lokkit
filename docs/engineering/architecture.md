@@ -62,7 +62,7 @@ renderer ◀──IPC── main.ts: to the owner tab, or the project's tab ◀�
 
 1. **Start:** `main.ts` takes the single-instance lock, reads the login shell's PATH (packaged app only), then starts `server.js` on `process.execPath` with `ELECTRON_RUN_AS_NODE=1`, no `execArgv`, no `NODE_OPTIONS`, and `stdio: ["ignore", "inherit", "inherit", "ipc"]`. It sends `init { userData, packaged, pathNote? }`; the server makes the data folder, opens the store and listens on the socket. Only then does the first window open. A failed `init` shows "Lokkit can't start" and exits.
 2. **The channel** (`rpc.ts`): Node's IPC channel on fd 3, a socket pair with no path or name. Messages are requests, responses by id and events, either way. A handler that throws answers `{ ok: false, error }`; a request in flight when the channel closes is rejected, and the window gets the method's refusal value (`refused` in `policy.ts`). No process the server starts holds fd 3: every spawn has a three-entry `stdio`.
-3. **Window requests:** the window methods (`WINDOW_METHODS`; 75: orders for several pieces added `group:answer` and `group:retry`, large features `split:approve`, the Git pane `git:view`, `git:branches`, `git:fetch` and `git:cancel`, and its switch `git:switch`) keep their channel names. `main.ts` checks the sender (`senderTab`, since project tabs; `senderWindow` before) and adds the owner and project from the tab's own state, never the payload. `api.ts` runs the same parser and call as `main.ts` did before M8a.
+3. **Window requests:** the window methods (`WINDOW_METHODS`; 80: orders for several pieces added `group:answer` and `group:retry`, large features `split:approve`, the Git pane `git:view`, `git:branches`, `git:fetch` and `git:cancel`, its switch `git:switch`, and its panels `git:files`, `git:commits`, `git:commit`, `git:pull` and `git:push`) keep their channel names. `main.ts` checks the sender (`senderTab`, since project tabs; `senderWindow` before) and adds the owner and project from the tab's own state, never the payload. `api.ts` runs the same parser and call as `main.ts` did before M8a.
 4. **Approvals:** `actions.ts` is unchanged: read, confirm, read again, act. Its `confirm` is a request to the Electron process, which selects the owner's tab and shows the native dialog on the one window. Only its confirm button counts; a stopped tab or a closed channel counts as No.
 5. **Ending:** Quit sends `shutdown`, which ends every session and removes the socket, then the app exits. If the Electron process goes (quit, crash, `kill -9`) the channel closes and the server does the same, then exits; so do `SIGINT`, `SIGTERM` and `SIGHUP` to the server. If the server goes first, the app shows "Lokkit has to quit" and exits. The server takes `SIGUSR1`, refuses to run with an inspector open or without the channel, and logs an uncaught error to stderr and carries on.
 
@@ -661,7 +661,7 @@ Settings ─▶ settings:set { name, value } ─▶ store: settings.json ─▶ 
 
 ### The Git pane (built 2026-12-30)
 
-Above Conversations: the project folder's branch, its uncommitted files, what there is to push or pull, and a list of the branches. Since its third piece the user switches and creates branches there (below); committing, pulling and pushing come later ([ADR-0051](decisions/ADR-0051-the-git-pane-reads-the-project-folder-and-checks-its-remote.md), [GitPane](../design/components/GitPane.md)). Tested on real git and in a browser on fixtures; the live checks are §42 of the [live-session checklist](../checklists/live-sessions.md), not run yet.
+Above Conversations: the project folder's branch, its uncommitted files, what there is to push or pull, and a list of the branches. Since its third piece the user switches and creates branches there, and since its fourth commits, pulls and pushes (both below) ([ADR-0051](decisions/ADR-0051-the-git-pane-reads-the-project-folder-and-checks-its-remote.md), [GitPane](../design/components/GitPane.md)). Tested on real git and in a browser on fixtures; the live checks are §42 of the [live-session checklist](../checklists/live-sessions.md), not run yet.
 
 ```text
 useGitReads (open, focus, shown, 15 s) ──git:view──▶ Repos.read ──▶ Git.summary ──▶ changed? ──▶ state:changed { git }
@@ -695,6 +695,30 @@ the next message in a conversation or to a planner there ──▶ #message puts
 5. **git's part** (`Git.switchTo`): `git switch` with hooks off and a time limit of its own. If git stops part-way, Lokkit puts the files back and compares `git status` with what it was.
 6. **Who tells `Sessions` the branch** (`onBranch`): `GitActions` before it lets go of the hold, and `Repos` when a read finds a change, so a switch in Terminal counts too. `#message` compares it with the branch of the conversation's last message (`ThreadRecord.branch`) and puts one line in front if it differs. The user's row and the record don't get the line. Builds, and planners in a feature's folder, never hear it.
 7. **The chat's line** (`switchNotice`): `api.ts` adds "You switched to ‹branch›…" to the conversation in view, and starts no turn.
+
+#### Commit, pull and push (built 2026-12-30)
+
+The pane's second row opens two panels: the uncommitted files, and what a push would send or a pull would bring in ([ADR-0054](decisions/ADR-0054-lokkit-commits-pushes-and-pulls-when-the-user-clicks-it.md), [GitPanels](../design/components/GitPanels.md)). Tested on real git with a bare repository in a temp folder as the remote, with fake agents, and in a browser on fixtures; the live checks are §44 of the checklist, not run yet.
+
+```text
+"3 uncommitted" | "Show files" on an order ──git:files──▶ Git.uncommitted + Offers.whose ──▶ FilesPanel
+  Commit [and push] ──git:commit { branch, head, files + prints, message, push }──▶ GitActions.commit
+      ──▶ waitForCheckout({ commit }) ──▶ look again ──▶ commit ──▶ release ──▶ GitActions.push, if asked
+"Pull 3" | "Push 2" ──git:commits { way }──▶ Git.commitList + Git.pushable ──▶ SyncPanel
+  Pull ──git:pull { branch, commit }──▶ check the remote ──▶ Git.pull (merge-tree, commit-tree) ──▶ clash: SyncPanel names the files
+      ──▶ files in the way: SwitchDialog ──▶ waitForCheckout({ pull }) ──▶ look again ──▶ Git.pullTo (merge --ff-only)
+  Push ──git:push { branch, head }──▶ Git.pushable ──▶ check the remote ──▶ something to pull: SyncPanel shows it
+      ──▶ Git.push (data-folder rule) ──▶ no word from git: check again, Git.arrived
+```
+
+1. **The five requests,** each for the tab's own project: `git:files` and `git:commits` read, `git:commit`, `git:pull` and `git:push` act. The page names what it showed, never a command, a folder, a remote or an address. No tool reaches them.
+2. **One action at a time for each project** (`GitActions`): a commit, a pull, a push or a switch. A second one is refused in words; only a switch takes the place of a switch that waits. What waits or runs is in the project's state as `git.working`.
+3. **The files** (`Git.uncommitted`): at most 200 by path, 1 MiB of changes, and a print of each. `Offers.whose` adds the conversations that surely changed a file, and the one that edits it now.
+4. **The pull** (`Git.pull`, `Git.pullTo`): the merge commit is made first, and nothing points to it until the branch moves forward to it. The move and its put-back are the switch's (`#moveFolder`).
+5. **The push** (`Git.push`): one commit to the branch of the same name, with no checkout and no wait. Lokkit's second use of the network: `fetch` and `push` start git through one function, `#talk`. Quitting ends it, with all it started.
+6. **git's words** (`#said`): at most 4 lines and 500 characters, without a place or a secret, for the page only.
+7. **After it:** the read that follows every hold and every push tells the orders and the offers, as for a commit in Terminal. So an order that waited for uncommitted files goes on by itself.
+8. **The page** (`useGitWork`, `stepWork`): closing a panel ends nothing. What an action came to is in its open panel, else in the pane's alert. No panel and no dialog opens after a wait.
 
 ### Flow
 

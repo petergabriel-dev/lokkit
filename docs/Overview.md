@@ -106,7 +106,7 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
 - **Later:**
   - chat views, for example Codex through its app-server; *brought into v1 as M7 (user, 2026-12-14), for both agents*;
   - checkpoints;
-  - push and PRs, and git-host and issue-tracker integrations;
+  - PRs, and git-host and issue-tracker integrations (*pushing a branch came with the Git pane, 2026-12-30, [ADR-0054](engineering/decisions/ADR-0054-lokkit-commits-pushes-and-pulls-when-the-user-clicks-it.md)*);
   - remote and mobile access;
   - other agents;
   - scratch worktrees for planning (*2026-12-10: brought into v1 as M4b, [roadmap](roadmap.md) row 42; removed in M7, 2026-12-14, when agents got full access*);

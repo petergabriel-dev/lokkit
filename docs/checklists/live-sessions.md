@@ -3799,7 +3799,7 @@ The remote isn't on github.com, so the pane and the list say "origin" where a Gi
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| GP1 | In Terminal.app, outside any agent's session, in the worktree: `npm test`, then `npm run typecheck`. | 0 failures and nothing skipped. In the Build's own session five tests fail, because there is no process list there, and the five that write under the data-folder rule are skipped. One of those is this plan's: "a program the project's git config names can't write inside the protected folder when Lokkit checks a remote". | Not run. |
+| GP1 | In Terminal.app, outside any agent's session, in the worktree: `npm test`, then `npm run typecheck`. | 0 failures and nothing skipped. In the Build's own session five tests fail, because there is no process list there, and the five that write under the data-folder rule are skipped. One of those is this plan's: "a program the project's git config names can't write inside the protected folder when Lokkit checks a remote or pushes". | Not run. |
 
 ### 42.2 What the pane shows
 
@@ -3961,3 +3961,112 @@ Start each step clean. SW15 goes on from SW14.
 |---|---|---|---|
 | SW21 | At 900×600 and 1440×900, in light and in dark, then with Reduce transparency and Reduce motion: look at the dialogs of SW7 and SW14, the wait of SW16 and the alert of SW17. | As in [SwitchDialog](../design/components/SwitchDialog.md) and [GitPane](../design/components/GitPane.md). Nothing is cut, and the page doesn't scroll behind a dialog. | Not run. |
 | SW22 | With the keyboard only, then with VoiceOver: open the list, move with the arrow keys, type a new name, and create it. Then open the dialogs of SW7 and SW14, and close each with Escape. Then the wait of SW16 and the alert of SW17. | Every control can be reached and has a name. VoiceOver reads the row that Enter would take, a refused name, each dialog's title and words, that the switch waits and for whom, and the alert. After Escape the focus is on the branch button. | Not run. |
+
+## 44. Commit, push and pull in Lokkit
+
+- **Purpose:** check on a Mac, with the real app and agents, what the Build of plan `p-b18624a0c75c` checked only with fake agents, real git on temp folders and a browser on fixtures ([ADR-0054](../engineering/decisions/ADR-0054-lokkit-commits-pushes-and-pulls-when-the-user-clicks-it.md)).
+- **When:** before that Build merges, from its worktree. Run §42 and §43 first: this part uses the same pane and the same dialog. **Not run yet.**
+- **Written:** 2026-12-30.
+- **Rules:** §14's. CP5 to CP7 once with Claude Code and once with Codex. No step uses Gmail or another connector.
+- **Data:** never your own data folder. Except in CP25, never a real project: a throwaway folder with a local bare repository as its remote, so nothing leaves this Mac. Use the packaged app (`npm run package`), started from Terminal.app with `--user-data-dir="$HOME/Library/Application Support/Lokkit-live-44"` ([dev-workflow](../engineering/dev-workflow.md), "A separate test copy"). Quit it before you delete that folder.
+- **Cost:** CP7 is a planner, a Build and a few turns, on your plan with that agent. CP5, CP6 and CP19 are a short message each.
+
+Make the throwaway folder in Terminal.app, then open `/tmp/gp44/project` in Lokkit:
+
+```sh
+mkdir /tmp/gp44 && cd /tmp/gp44
+git init -q --bare remote.git
+git init -q -b main project && cd project
+for f in a b c d; do echo one > $f.txt; done
+echo .env > .gitignore
+git add -A && git commit -qm "First"
+git remote add origin /tmp/gp44/remote.git && git push -q -u origin main
+git clone -q -b main /tmp/gp44/remote.git /tmp/gp44/other
+```
+
+The remote isn't on github.com, so Lokkit says "origin" where a GitHub project says "GitHub". `other` stands for another computer. After you push from it, go to Lokkit's list of branches and press Check now, so that the pane shows what there is to pull.
+
+**To start a step clean,** in `project`. It deletes every uncommitted file and unpushed commit there, so run it only in this folder:
+
+```sh
+git switch -q main && git fetch -q && rm -f .env && git reset -q --hard origin/main && git clean -fdq
+```
+
+### 44.1 The app's own checks
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| CP1 | In Terminal.app, outside any agent's session, in the worktree: `npm test`, then `npm run typecheck`. | 0 failures and nothing skipped. In the Build's own session five tests fail, because there is no process list there, and the five that write under the data-folder rule are skipped. One of those is this plan's: "a program the project's git config names can't write inside the protected folder when Lokkit checks a remote or pushes". | Not run. |
+
+### 44.2 Commit
+
+Start each step clean, except CP3, which goes on from CP2.
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| CP2 | `echo mine > a.txt; echo mine > d.txt; echo x > new.txt; rm c.txt; mkdir -p .claude; echo '{}' > .claude/settings.json`. In Lokkit press "4 uncommitted". Open a row, take the tick off `d.txt`, type a message, and press Commit 3 files. | Four files with their changes, all ticked, and "Lokkit never commits agent settings files. Commit .claude/settings.json with git." The panel closes after the commit, and the pane says "1 uncommitted" and "Push 1". `git log -1 --stat` has your message and only `a.txt`, `c.txt` and `new.txt`. | Not run. |
+| CP3 | Press "1 uncommitted" and type a message. In Terminal `echo more >> d.txt`. Press Commit 1 file. Look at the change, tick the file, and press it again. | First "Nothing was committed: files changed since you opened this. Check them, then press Commit again." with your message still there, and the new change in the row. Then it is committed. | Not run. |
+| CP4 | `echo mine > a.txt; echo mine > b.txt; git add b.txt`. Open the panel, leave only `a.txt` ticked, and commit. | `git log -1 --stat` has only `a.txt`. `git status` shows `b.txt` still staged. | Not run. |
+| CP5 | Ask a conversation: "Claim the checkout, add a line to `d.txt`, and only then run `sleep 60`." Open the panel while it sleeps, then again when its turn is over. | First "‹conversation› is editing this. You can commit it when it's done." under `d.txt`, which can't be ticked. Then "Changed by ‹conversation›", and it can. | Not run. |
+| CP6 | `echo mine > a.txt`. Ask as in CP5. While it sleeps, commit `a.txt`, and press Cancel in the pane. Commit it again, and write nothing. | "Committing 1 file when ‹conversation› stops editing." with Cancel. After Cancel nothing is committed. The second one is committed by itself at the turn's end, with no panel and no dialog. | Not run. |
+
+### 44.3 "Show files" on a real order
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| CP7 | Start clean. "Plan a small text file, build it, and merge it when it's done." While its Build is at work, `echo mine > a.txt`. Hide the left column. Once the Build is finished, look at its order line and press Show files there. Close the panel with Escape, open the Build's window, and press it there. Commit the file. | "Waits until the files on main are committed" with Show files and Cancel order. Each press shows the left column with the files panel open, and closes the window. After the commit the conversation checks the Build, and it merges into main. Lokkit never pushes any of it: the pane says "Push" with the count. | Not run. |
+
+### 44.4 Push
+
+Start each step clean, except CP9, which goes on from CP8.
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| CP8 | `git switch -q -c notes; echo n > n.txt; git add n.txt; git commit -qm Notes`. Press Push in the pane, look at the panel, and press Push 1 commit. | "Push notes to origin" and "notes isn't on origin yet. This puts it there." with the commit. The panel closes, and nothing is left to push. `git status -sb` says `notes...origin/notes`, and `git -C /tmp/gp44/remote.git log -1 --format=%s notes` says "Notes". | Not run. |
+| CP9 | `echo o > o.txt`. Open the files panel, and use Commit and push. Then make two commits in Terminal, press Push 2, and push. | One press commits and pushes. Then the panel lists the two commits, the newest first, and `git -C /tmp/gp44/remote.git log -3 --format=%s notes` has all three. | Not run. |
+| CP10 | A refusal: run the first block below, then `echo p > p.txt; git add p.txt; git commit -qm P`, and push from Lokkit. Then run the second block, and press Try again. | "origin refused the push. Nothing was sent." with "Git said:", "No pushes on Fridays." and "pre-receive hook declined", and Close and Try again. Try again pushes it. | Not run. |
+| CP11 | Something new there: in `/tmp/gp44/other`, `git pull -q; echo t > t.txt; git add t.txt; git commit -qm T; git push -q`. In `project` make a commit. In Lokkit, without Check now, push. | The panel turns into "Pull into main" with "T", and "You also have 1 commit that origin doesn't. …". Nothing was sent: the remote's log ends with "T". | Not run. |
+| CP12 | A hook of the project's own: `printf '#!/bin/sh\nexit 1\n' > .git/hooks/pre-push; chmod +x .git/hooks/pre-push`, and make a commit. Open the push panel, and push. Then `rm .git/hooks/pre-push`. | "This project has a check that runs before a push. Lokkit doesn't run it." The push works. | Not run. |
+| CP13 | Git LFS: `echo '*.psd filter=lfs diff=lfs merge=lfs -text' > .gitattributes; git add .gitattributes; git commit -qm LFS`. Press Push 1, and the copy button. | "Lokkit can't push this project", why, and `git push` with a copy button. No push button. The command is on the clipboard. | Not run. |
+| CP14 | `git config remote.origin.receivepack "sleep 600; git-receive-pack"`, and make a commit. Push it, close the panel with Escape, open it again, and press Cancel. Run `pgrep -fl "sleep 600"` before and after Cancel. | "Pushing…" in the panel, then in the pane. One or more lines from `pgrep`, then none. "The push didn't go through. Nothing was sent.", and the remote's log is as before. | Not run. |
+| CP15 | A quit: as CP14, but quit Lokkit with ⌘Q while it pushes. Run `pgrep -fl "sleep 600"`. Then `git config --unset remote.origin.receivepack`, and start Lokkit. | Lokkit ends within a few seconds, and `pgrep` finds nothing. The remote's log is as before, and the pane still offers the push. | Not run. |
+
+For CP10, in `/tmp/gp44`:
+
+```sh
+printf '#!/bin/sh\necho "No pushes on Fridays."\nexit 1\n' > remote.git/hooks/pre-receive
+chmod +x remote.git/hooks/pre-receive
+```
+
+```sh
+rm remote.git/hooks/pre-receive
+```
+
+### 44.5 Pull
+
+Start each step clean, and in `/tmp/gp44/other` with `git pull -q`. After its push from there, press Check now in Lokkit.
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| CP16 | Only new commits there: in `other`, `echo u > u.txt; git add u.txt; git commit -qm U; git push -q`. In `project`, `echo mine > d.txt; echo s > s.txt; git add s.txt`. Pull. | "Pull into main" with "New on origin" and "U". After it `git log -1 --format=%s` says "U", `d.txt` holds "mine", and `s.txt` is still staged. | Not run. |
+| CP17 | Both sides: in `other` commit and push a change to `u.txt`. In `project` commit a change to `b.txt`, then `echo s > s.txt; git add s.txt`. Pull. | "You also have 1 commit that origin doesn't. Lokkit merges the two. …". `git log -1 --format='%s %p'` says "Merge main from origin" with two parents. `s.txt` is still staged. | Not run. |
+| CP18 | Files in the way: in `other` commit and push a change to `a.txt`. In `project`, `echo mine > a.txt`. Pull. In the dialog press Cancel. Pull again, and press Commit and pull with a message. | "Commit before you pull" with `a.txt`. After Cancel `a.txt` holds "mine". Then your commit is made, and the panel or the pane says that both sides changed `a.txt` and nothing else was changed. `git log -1 --stat` is your commit. | Not run. |
+| CP19 | A wait: in `other` commit and push a new file. Ask a conversation as in CP5, and pull while it sleeps. Write nothing. | "Pulling 1 commit when ‹conversation› stops editing." with Cancel. It pulls by itself at the turn's end. | Not run. |
+| CP20 | An ignored file: `echo secret > .env`. In `other`, `echo theirs > .env; git add -f .env; git commit -qm Env; git push -q`. Pull. Afterwards, in `other`: `git rm -q .env; git commit -qm "No env"; git push -q`. | The dialog names `.env`, shows nothing of what it holds, and has only Close. `.env` holds "secret". | Not run. |
+| CP21 | A clash: in `other` commit and push a change to `b.txt`. In `project` commit another change to the same line. Pull. | "Pull stopped. Nothing was changed.", "You and origin both changed b.txt.", `git pull` in Terminal as the way on, and only Close. `git status` is clean, with no merge in progress. | Not run. |
+| CP22 | The remote is gone: with something to pull, `mv /tmp/gp44/remote.git /tmp/gp44/away`, and pull. Then `mv /tmp/gp44/away /tmp/gp44/remote.git`, and Try again. | "Lokkit couldn't reach origin. Nothing was changed." with git's words, and no folder's path in them. Try again pulls. | Not run. |
+
+### 44.6 How it looks and reads
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| CP23 | At 900×600 and 1440×900, in light and in dark, then with Reduce transparency and Reduce motion: look at the panels of CP2, CP9, CP10, CP13, CP17 and CP21, the wait of CP6, and the dialog of CP18. | As in [GitPanels](../design/components/GitPanels.md), [GitPane](../design/components/GitPane.md) and [SwitchDialog](../design/components/SwitchDialog.md). The buttons are always in sight, the rows scroll, and the page doesn't. | Not run. |
+| CP24 | With the keyboard only, then with VoiceOver: commit two of three files, push, and pull. Then the refusal of CP10, the clash of CP21, the wait of CP6, and Show files of CP7. Close each panel once with Escape. | Every control can be reached and has a name. VoiceOver reads each panel's title, each file with whether it is ticked and who changed it, a refusal, a clash, the wait, and what was committed, pushed or pulled. After Escape the focus is on the button that opened the panel. | Not run. |
+
+### 44.7 Your own first push to GitHub
+
+Last, and only when the rest is good. A push can't be taken back.
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| CP25 | In the packaged app, started from the Dock, open a project of yours that is on GitHub, on a branch of your choice. Read what the panel lists, then press Push. Look at the branch on github.com. | The panel says "GitHub". The push works with the sign-in that git has on this Mac, with no password window, and github.com has exactly the commits that were listed. If it can't sign in, the panel says so in git's words, and nothing was sent. | Not run. |
