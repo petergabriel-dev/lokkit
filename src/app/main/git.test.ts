@@ -349,6 +349,71 @@ test("invariant 4: fast-forward, merge-commit and conflict cases; a conflict lea
 	}
 });
 
+test("invariants 3 and 4: a branch name is taken exactly when git's own check takes it, and never one that starts with -", async (t) => {
+	const fx = await ready(t);
+	const { git, project } = fx;
+	const accepts = (name: string) => fx.raw(project, "check-ref-format", `refs/heads/${name}`).then(() => true, () => false);
+	// branchTip answers null for a name nobody has, so it tells a name taken from one refused.
+	const takes = (name: string) => git.branchTip(project, name).then(() => true, (error: Error) => {
+		assert.match(error.message, /unsupported branch name/);
+		return false;
+	});
+	const good = ["main", "fix/#12", "größe/ünï", "日本語", "🌊", "#1", "+x", "_x", "=x", "!x", "%x", "a@b", "@x", "x@", "@/x", "a{b}", "a.b", "a./b", "a/-b", "a-", "x.locker", "lock", "a'b\"c", "a;b|c&d$e`f", "a\u00a0", "a\u0085b", "a,b", "<b>", "(x)", "HEAD", "refs/heads/x"];
+	const bad = ["", ".", "..", ".x", "a/.x", "a..b", "a...b", "main..other", "a.", "a/", "/a", "a//b", "/", "@{", "@{-1}", "main@{u}", "a@{b", "a b", " a", "a ", "a~1", "a^", "main^{tree}", "a:b", ":/x", "a?", "a*", "a[b", "a\\b", "a.lock", "a.lock/b", "a/b.lock", ".lock", "a\tb", "a\nb", "a\u0001", "a\u007fb"];
+	for (const name of good) assert.deepEqual([name, await accepts(name), await takes(name)], [name, true, true]);
+	for (const name of bad) assert.deepEqual([name, await accepts(name), await takes(name)], [name, false, false]);
+	for (const name of ["-x", "-", "--upload-pack=x", "-/x", "@"]) assert.deepEqual([name, await accepts(name), await takes(name)], [name, true, false], "git's check takes it, Lokkit never does: an option, or HEAD");
+	// Every character of the first 256, and each of git's special ones, in every place of a short name.
+	for (let code = 1; code < 256; code++) {
+		const c = String.fromCharCode(code);
+		const name = `a${c}b`;
+		assert.deepEqual([code, await takes(name)], [code, await accepts(name)]);
+	}
+	for (const a of ["a", ".", "/", "@", "{", ".lock"]) for (const b of ["a", ".", "/", "@", "{", ".lock"]) for (const c of ["", "a", ".", "/", "{", ".lock"]) {
+		const name = a + b + c;
+		assert.deepEqual([name, await takes(name)], [name, await accepts(name)]);
+	}
+
+	// No call that takes a name lets a bad one through, and none of them changes anything.
+	const before = await snapshot(fx, project);
+	const head = before.head;
+	for (const name of [...bad, "@", "-x", "--upload-pack=x"]) {
+		for (const [call, answer] of Object.entries({
+			branchTip: () => git.branchTip(project, name), contains: () => git.contains(project, name, head), containsCommit: () => git.contains(project, "main", name), broughtBy: () => git.broughtBy(project, name, head),
+			mergeBase: () => git.mergeCheck(project, name, "main"), mergeCheck: () => git.mergeCheck(project, "main", name), decisionsBase: () => git.duplicateDecisions(project, name, "main", "docs"), decisions: () => git.duplicateDecisions(project, "main", name, "docs"),
+			addWorktree: () => git.addWorktree(project, join(fx.root, "never"), name, head), nameTaken: () => git.nameTaken(project, name), remakeWorktree: () => git.remakeWorktree(project, { worktree: join(fx.root, "never"), gitDir: join(fx.root, "none"), branch: name }),
+			fastForward: () => git.fastForward(project, "main", name), merge: () => git.merge(project, "main", name, "x"), deleteBranch: () => git.deleteBranch(project, name), deleteForced: () => git.deleteBranch(project, name, true),
+		})) await assert.rejects(answer, /unsupported branch name/, `${call} ${JSON.stringify(name)}`);
+	}
+	assert.deepEqual(await snapshot(fx, project), before);
+	assert.equal(existsSync(join(fx.root, "never")), false);
+});
+
+test("invariant 4: branches named fix/#12 and größe/ünï read, merge and go as main does", async (t) => {
+	for (const name of ["fix/#12", "größe/ünï", "a\u00a0"]) {
+		const fx = await ready(t);
+		await fx.raw(fx.project, "switch", "-q", "-c", name);
+		assert.equal(await fx.git.branch(fx.project), name);
+		const state = await fx.git.repoState(fx.project);
+		assert.equal(state.ok && state.branch, name);
+		const tree = await fx.build();
+		fx.write(tree.worktree, "new.txt", "new\n");
+		const { commit } = await fx.git.commitAll(tree, "One\n");
+		assert.deepEqual(await fx.git.mergeCheck(fx.project, name, tree.branch), { kind: "ff" });
+		fx.write(fx.project, "base.txt", "moved\n");
+		await fx.raw(fx.project, "add", "-A");
+		await fx.raw(fx.project, "commit", "-q", "-m", "moved");
+		const merged = await fx.git.merge(fx.project, name, tree.branch, "Merge it\n");
+		assert.equal(merged.kind, "merge");
+		assert.equal(await fx.git.branchTip(fx.project, name), (merged as { commit: string }).commit);
+		assert.equal(await fx.git.contains(fx.project, name, commit), true);
+		assert.equal(await fx.git.broughtBy(fx.project, name, commit), (merged as { commit: string }).commit);
+		await fx.raw(fx.project, "switch", "-q", "main");
+		await fx.git.deleteBranch(fx.project, name, true);
+		assert.equal(await fx.git.branchTip(fx.project, name), null);
+	}
+});
+
 test("invariant 4: --allow-empty gives a commit for a task with no changes, on the Build's branch only", async (t) => {
 	const fx = await ready(t);
 	const tree = await fx.build();

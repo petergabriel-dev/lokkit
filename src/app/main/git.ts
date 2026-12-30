@@ -241,7 +241,8 @@ export class Git {
 	/** The branch HEAD is on, or null when it's detached. */
 	async branch(where: Where): Promise<string | null> {
 		const ref = await this.#run(where, ["symbolic-ref", "--quiet", "--short", "HEAD"], { ok: [0, 1] });
-		return ref.code === 0 ? ref.stdout.trim() : null;
+		// Only the line's end: a name can end in a space git allows, such as a no-break one.
+		return ref.code === 0 ? ref.stdout.replace(/\n$/, "") : null;
 	}
 
 	/** Uncommitted changes in a Build's worktree, untracked files included. */
@@ -310,7 +311,7 @@ export class Git {
 	}
 
 	/** The commit a branch of the project is at, whatever is checked out; null when there's no such branch. */
-	branchTip(project: string, branch: string): Promise<string | null> {
+	async branchTip(project: string, branch: string): Promise<string | null> {
 		return this.#revParse(project, `refs/heads/${plain(branch)}`);
 	}
 
@@ -737,9 +738,12 @@ function checkSha(sha: string): void {
 	if (typeof sha !== "string" || !SHA.test(sha)) throw new GitError("git: expected a full commit id", null, "");
 }
 
-/** A branch name passed as an argument: never one git could read as an option or a revision expression. */
+// What git's own rules (`git check-ref-format`) refuse in a branch name, and a leading "-", which only an option has.
+const NOT_A_BRANCH = /^$|^@$|^-|\.\.|@\{|[\x00-\x20\x7f~^:?*[\\]|^\/|\/\/|[/.]$|(^|\/)\.|\.lock(\/|$)/;
+
+/** A branch name passed as an argument: any that git accepts, never one it could read as an option or a revision expression. */
 function plain(name: string): string {
-	if (typeof name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(name) || name.includes("..")) throw new GitError(`git: unsupported branch name ${JSON.stringify(name)}`, null, "");
+	if (typeof name !== "string" || NOT_A_BRANCH.test(name)) throw new GitError(`git: unsupported branch name ${JSON.stringify(name)}`, null, "");
 	return name;
 }
 

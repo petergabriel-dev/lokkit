@@ -1010,6 +1010,34 @@ test("invariant 4: fast-forward and merge-commit results", async (t) => {
 	assert.deepEqual(await mc.branches(), []);
 });
 
+test("invariant 4: a Build starts from, commits beside and merges into a branch named fix/#12", async (t) => {
+	const fx = await fixture(t);
+	const { builds, project, raw, saved } = fx;
+	await raw(project, "switch", "-q", "-c", "fix/#12");
+	const main = await raw(project, "rev-parse", "main");
+	const started = await builds.start(project, saved.id);
+	assert.ok(started.ok, JSON.stringify(started));
+	const { build } = started;
+	assert.equal(build.baseBranch, "fix/#12");
+	for (const [i, { id }] of fx.store.tracker(project, build.id).tasks.entries()) {
+		writeFileSync(join(build.worktree, `${i}.txt`), `${i}\n`);
+		assert.ok((await builds.taskDone(project, build.id, id)).ok);
+	}
+	const head = await raw(build.worktree, "rev-parse", "HEAD");
+	// The base moves, so the merge is a commit of its own.
+	writeFileSync(join(project, "base.txt"), "moved\n");
+	await raw(project, "add", "base.txt");
+	await raw(project, "commit", "-q", "-m", "the base moves");
+	const seen = await builds.review(project, build.id);
+	assert.ok(seen.ok);
+	assert.deepEqual([seen.review.baseBranch, seen.review.merge], ["fix/#12", { kind: "merge", regenerate: false, duplicateAdrs: [] }]);
+	const merged = await builds.merge(project, build.id, head);
+	assert.ok(merged.ok, JSON.stringify(merged));
+	assert.equal(await raw(project, "rev-parse", "refs/heads/fix/#12"), merged.commit);
+	assert.equal(await raw(project, "rev-parse", "main"), main, "main didn't move");
+	assert.deepEqual([existsSync(join(project, "0.txt")), existsSync(build.worktree), await fx.branches()], [true, false, []]);
+});
+
 test("the post-merge docs commit touches only generated files", async (t) => {
 	const fx = await ready(t, { docs: true });
 	const { builds, project, build, raw } = fx;
