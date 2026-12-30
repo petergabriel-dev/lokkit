@@ -141,6 +141,8 @@ Each field is taken at `--ambient-base` and at each pool's centre, and a column'
 | `--danger` | 5.20 (a column on pool-cool) | 5.12 (a strong fill on a column on pool-cool) |
 | `--ink` on `--code-ground` | 16.62 (a column on pool-cool) | 11.84 (a strong fill on a column on pool-cool) |
 | `--ink-muted` on `--code-ground` | 6.73 (a column on pool-cool) | 7.12 (a strong fill on a column on pool-cool) |
+| `--build` on `--code-ground` | 7.29 (a column on pool-cool) | 8.62 (a strong fill on a column on pool-cool) |
+| `--danger` on `--code-ground` | 5.98 (a column on pool-cool) | 6.86 (a strong fill on a column on pool-cool) |
 | `--planner` on `--planner-tint` | 5.58 (a column on pool-cool) | 5.16 (a strong fill on a column on pool-cool) |
 | `--build` on `--build-tint` | 5.30 (a column on pool-cool) | 5.40 (a strong fill on a column on pool-cool) |
 | `--attention` on `--attention-tint` | 5.52 (a column on pool-cool) | 5.65 (a strong fill on a column on pool-cool) |

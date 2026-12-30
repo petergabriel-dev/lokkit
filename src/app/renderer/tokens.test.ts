@@ -94,6 +94,9 @@ const GLASS_PAIRS: [string, number, string | undefined][] = [
 	["--planner", 4.5, "--planner-tint"],
 	["--build", 4.5, "--build-tint"],
 	["--attention", 4.5, "--attention-tint"],
+	// A file's counts, also in the dialog of a switch.
+	["--build", 4.5, "--code-ground"],
+	["--danger", 4.5, "--code-ground"],
 	["--attention", 4.5, undefined],
 	["--focus", 3, undefined],
 	["--control-stroke", 3, undefined],
@@ -184,23 +187,26 @@ test("a selected and a hovered row on a float pane: every colour on them meets W
 	}
 });
 
-test("the order line: its words and the text beside them meet WCAG 2.2 AA on --order-fill, and on --attention-tint for waits and stopped, light and dark", (t) => {
+test("the order line, and a switch that waits in the Git pane: words, text and quiet buttons meet WCAG 2.2 AA on --order-fill and on --attention-tint, light and dark", (t) => {
 	// The line sits in the worker window (a modal pane and its sheen) and on a chat card (no fill, on a column on the
-	// field). Its own fill is composited over each; waits and stopped lay --attention-tint there instead. Under Reduce
-	// transparency it is --surface-solid, which the pairs above already cover.
+	// field). Its own fill is composited over each; waits and stopped lay --attention-tint there instead, and over
+	// --surface-solid under Reduce transparency. The Git pane is a column with its sheen.
 	const PAIRS: [string, string][] = [
 		["--ink", "--order-fill"],
 		["--ink-muted", "--order-fill"],
 		["--attention", "--order-fill"],
 		["--ink", "--attention-tint"],
+		["--ink-muted", "--attention-tint"],
 		["--attention", "--attention-tint"],
 	];
 	const under = (tokens: Record<string, string>) => {
 		const g = (name: string) => rgba(tokens, name);
 		const pane = over(g("--glass-fill-modal"), g("--ambient-base"));
-		const out: Record<string, Rgba> = { "the worker window": pane, "its sheen": over(g("--glass-sheen"), pane) };
+		const out: Record<string, Rgba> = { "the worker window": pane, "its sheen": over(g("--glass-sheen"), pane), "--surface-solid": g("--surface-solid") };
 		for (const field of ["--ambient-base", "--ambient-pool-cool", "--ambient-pool-glow"]) {
-			out[`a card on a column on ${field.replace("--ambient-", "")}`] = over(g("--glass-fill"), g(field));
+			const column = over(g("--glass-fill"), g(field));
+			out[`a card on a column on ${field.replace("--ambient-", "")}`] = column;
+			out[`the Git pane's sheen on ${field.replace("--ambient-", "")}`] = over(g("--glass-sheen"), column);
 		}
 		return out;
 	};

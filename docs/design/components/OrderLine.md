@@ -83,7 +83,7 @@ Main says which phase it is (`OrderView.phase`); the window never works one out.
 - Native buttons with visible labels "Cancel order" and "Open conversation"; the tab order is the buttons in reading order.
 - The icon is `aria-hidden`. Every phase is in words, never colour alone.
 - `said`, `reason` and conversation names are plain React text on one line: never markup, never a link (invariant 10).
-- AA contrast in both themes, composited over the worker window and over a card on a column: `--ink`, `--ink-muted` and `--attention` on `--order-fill`, and `--ink` and `--attention` on `--attention-tint` (`tokens.test.ts`, "the order line…").
+- AA contrast in both themes, composited over the worker window and over a card on a column: `--ink`, `--ink-muted` and `--attention` on `--order-fill`, and `--ink`, `--ink-muted` (its buttons) and `--attention` on `--attention-tint` (`tokens.test.ts`, "the order line…").
 
 ## Frontend Component Spec (task 13)
 

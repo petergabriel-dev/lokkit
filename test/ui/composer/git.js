@@ -271,6 +271,61 @@ async page => {
       await page.screenshot({ path: `shots/git-refusal-${at}.png`, clip: { x: 0, y: 0, width: 264, height: 420 } });
     }
   }
+  // Both dialogs of a switch at their worst, in every look: one row and 60, the longest names, a long message and an error.
+  const BRANCH = `feature/${"tide-alerts-for-every-station-".repeat(7)}`.slice(0, 200), DIFF = `@@ -1,40 +1,40 @@\n${Array.from({ length: 40 }, (_, i) => `-const old${i} = "${"a long line of code that has to wrap ".repeat(4)}";\n+const new${i} = ${i};`).join("\n")}`;
+  const wayFiles = (n) => Array.from({ length: Math.min(n, 50) }, (_, i) => i === 1 ? { path: "art/map.png", word: "binary" } : i === 2 ? { path: "data.sql", word: "long" } : i === 3 ? { path: "empty.txt", word: "empty" } : { path: i ? `src/alerts/copy-${i}.ts` : `src/${"stations-with-a-long-name/".repeat(12)}`.slice(0, 297) + ".ts", diff: DIFF });
+  const row = (i) => [{ kind: "build", title: `Quiet hours, ${"with a title that goes on and on ".repeat(3)}`.slice(0, 100), state: "needs you", done: 2, total: 5 }, { kind: "build", title: "<b>Station</b> search", state: "", done: 4, total: 6, ordered: true }, { kind: "ordered", title: "Harbor map", more: 2, planning: true }, { kind: "feature", title: "trip planner", merged: 1, total: 4 }, { kind: "planner", title: "Smoother map zoom" }][i % 5];
+  const WORST = {
+    "one file": [{ files: wayFiles(1), total: 1, others: 0, print: "a".repeat(64) }, 1],
+    "60 files": [{ files: wayFiles(60), total: 60, others: 5001, print: "a".repeat(64) }, 51],
+    "files that can't": [{ files: [{ path: `build/${"cache/".repeat(40)}.env`, kept: "ignored" }, { path: ".claude/settings.json", kept: "settings" }], total: 2, others: 1, ignored: { path: `build/${"cache/".repeat(40)}.env`, count: 1 }, settings: { path: ".claude/settings.json", count: 1 } }, 2],
+    "one row": [{ work: [row(0)], along: 1 }, 1],
+    "60 rows": [{ work: Array.from({ length: 60 }, (_, i) => row(i)), along: 5001, committed: 3 }, 60],
+  };
+  for (const [look, scheme, solid] of [["light", "light", false], ["dark", "dark", false], ["solid", "dark", true]]) {
+    for (const [width, height] of [[900, 600], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      await load("pane"); await media(scheme, solid);
+      const measured = {}, wanted = {};
+      for (const [name, [ask, count]] of Object.entries(WORST)) {
+        const long = name !== "one file" && name !== "one row", to = long ? BRANCH : "map-tiles";
+        await page.evaluate(([ask, to]) => { window.lk.answers.gitSwitch = { ok: false, ask: { to, how: "here", ...ask } }; }, [ask, to]);
+        await page.locator(".git-branch").click(); await page.locator(".branch-row", { hasText: "map-tiles" }).click(); await dialog.waitFor(); await wait(220);
+        const field = dialog.locator(".dialog-input"), message = await field.count() && long;
+        if (message) {
+          await field.fill("Fix the tide alert ".repeat(120).slice(0, 2000));
+          await page.evaluate(([ask, to, error]) => { window.lk.answers.gitSwitch = { ok: false, error, ask: { to, how: "here", ...ask } }; }, [ask, to, "Nothing was committed: files changed since you opened this. Check them, then press Commit and switch again."]);
+          await page.keyboard.press("Enter"); await dialog.getByRole("alert").waitFor(); await wait(80);
+          await dialog.locator(".preview-line").nth(4).click().catch(() => {}); await wait(80);
+        }
+        measured[name] = await dialog.evaluate((el) => {
+          const box = (e) => e.getBoundingClientRect(), own = box(el), list = el.querySelector(".switch-list"), foot = box(el.querySelector(".dialog-actions")), inside = [...el.querySelectorAll("*")].filter((e) => e.checkVisibility() && !e.closest(".switch-list"));
+          return {
+            rows: list.children.length, width: own.width, whole: own.top >= 0 && own.bottom <= innerHeight, buttons: foot.bottom <= own.bottom && foot.top >= box(list).bottom,
+            scrolls: list.scrollHeight > list.clientHeight, sight: list.clientHeight >= 24, still: el.scrollHeight <= el.clientHeight && document.documentElement.scrollHeight <= innerHeight, sideways: [el, list, ...el.querySelectorAll(".switch-words, .preview-line, .switch-row")].some((e) => e.scrollWidth > e.clientWidth),
+            out: inside.filter((e) => box(e).left < own.left || box(e).right > own.right + .5).length, targets: [...el.querySelectorAll("button, input")].every((e) => box(e).height >= 24), states: [...el.querySelectorAll(".switch-state")].every((e) => e.scrollWidth <= e.clientWidth)
+              // A file's word or counts, beside its path: whole, inside the row. (Its arrow reaches out of its own box as it turns.)
+              && [...el.querySelectorAll(".preview-meta")].every((e) => box(e).right <= box(e.parentElement).right && box(e).left >= box(e.parentElement.querySelector(".preview-text")).right),
+          };
+        });
+        wanted[name] = { rows: count, width: 520, whole: true, buttons: true, scrolls: count > 50 || name === "files that can't" && measured[name].scrolls, sight: true, still: true, sideways: false, out: 0, targets: true, states: true };
+        if (message) { measured[name].message = await field.inputValue().then((v) => v.length); wanted[name].message = 2000; }
+        await page.screenshot({ path: `shots/git-dialog-${look}-${width}-${name.replace(/\W+/g, "-")}.png` });
+        await page.keyboard.press("Escape"); await wait(60);
+      }
+      check(`${look}-${width}: both dialogs at their worst: the buttons in sight, the rows scroll, the page doesn't, nothing cut or outside`, measured, wanted);
+      // Each refused name, in the server's own words.
+      const refused = [];
+      await page.locator(".git-branch").click(); await wait(80);
+      for (const why of ["That isn't a name git accepts.", `There is already a branch named ${BRANCH}.`, `There is already a branch named ${BRANCH}/x, so git can't have ${BRANCH} too.`, "Lokkit keeps names that start with lokkit/ for itself."]) {
+        await page.evaluate((refused) => { const none = { rows: [], total: 0 }; window.lk.answers.gitBranches = { ok: true, base: "main", recent: none, remote: none, merged: none, create: { refused } }; }, why);
+        await page.locator(".branch-find input").fill(why.slice(0, 5 + refused.length)); await wait(90);
+        refused.push(await page.locator(".branch-refused").evaluate((el) => [el.textContent, el.scrollWidth <= el.clientWidth, el.getAttribute("role")]).then(([text, fits, role]) => text === why && fits && role === "alert"));
+        await page.screenshot({ path: `shots/git-refused-${look}-${width}-${refused.length}.png`, clip: { x: 0, y: 0, width: 360, height: 400 } });
+      }
+      check(`${look}-${width}: each refused name is said in full`, refused, [true, true, true, true]);
+    }
+  }
   await media("light", false);
 
   // The smallest window, with everything in the left column at its tallest.

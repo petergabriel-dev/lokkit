@@ -113,7 +113,7 @@ export function GitPane({ git, onRead, alert, ...list }: GitPaneProps) {
 	);
 }
 
-function Folder({ git, checkout, onSwitch, onCancelSwitch, ...list }: { git: GitState } & Omit<GitPaneProps, "git" | "onRead" | "alert">) {
+function Folder({ git, checkout, onSwitch, onCancelSwitch, ...list }: Omit<GitPaneProps, "onRead" | "alert"> & { git: GitState }) {
 	const id = useId();
 	const popover = useRef<HTMLDivElement>(null);
 	const [open, setOpen] = useState(false);
