@@ -1394,3 +1394,27 @@
 - **What goes wrong:** the last piece merges as a fast-forward, so the whole feature is at the very commit the conversation was asked about for that piece. Keyed by the commit alone, the question about the whole counted as already asked, and the feature waited for good (found and fixed on 2026-12-30).
 - **What to do:** put what is asked about into the key as well as the commit (`buildKey` and `wholeKey` in `src/app/main/orders.ts`).
 - **Source:** `src/app/main/line.test.ts` ("invariants 1 and 4: a whole feature is checked, tested by the conversation and merged into main once; its planners end, one notification is sent, and reverting it gives main back").
+
+### `git fetch --prune` with a mirror setting deletes local branches
+
+- **What goes wrong:** with `remote.<name>.fetch` set to `+refs/heads/*:refs/heads/*`, `--prune` deletes every local branch the remote doesn't have, unpushed work too. `git fetch <name>` also fetches a whole group if `remotes.<name>` is set, and each remote in it has settings of its own.
+- **What to do:** before git starts, refuse a remote with a setting that writes outside `refs/remotes/`, and a name that is also a group's, as `Git.fetch` in `src/app/main/git.ts` does. Tags need `--no-tags --no-prune-tags`, or `remote.<name>.pruneTags` deletes local ones.
+- **Source:** tried in scratch repositories on git 2.51.1, 2026-12-30; `src/app/main/git.test.ts` ("fetch: new, moved and deleted branches come in, and nothing else in the repository changes").
+
+### `git fetch` runs programs that the project's settings name
+
+- **What goes wrong:** `core.sshCommand` and `remote.<name>.uploadpack` in `.git/config` are commands, and git runs them at a fetch. An agent can write that file, so a fetch outside the data-folder rule would run an agent's program with a way into Lokkit's data ([invariant 2](invariants.md)). Turning hooks off doesn't help.
+- **What to do:** start every git call that reaches a remote through `wrap`, as `Git.fetch` does. Don't try to list the settings: there are many.
+- **Source:** `src/app/main/git.test.ts` ("fetch: SSH gets BatchMode=yes after the user's own arguments, or as plain ssh, and nothing can ask"); `src/app/main/sandbox.test.ts` ("invariant 2: a program the project's git config names can't write inside the protected folder when Lokkit checks a remote"), which is skipped inside a Lokkit session.
+
+### What `git fetch` started outlives it
+
+- **What goes wrong:** ending git alone leaves its helpers running, such as SSH or the other side of a local fetch. One can stay even after a fetch that worked.
+- **What to do:** start it with `detached: true` and end its whole group each time, also after success (`endGroup` in `src/app/main/codex.ts`). `execFile`'s own time limit ends only git, and it can't make a group.
+- **Source:** tried on git 2.51.1, 2026-12-30; `src/app/main/git.test.ts` ("fetch: Cancel, the time limit and a fetch that ends each leave no process behind").
+
+### `git status` and `git add` run a filter program outside the data-folder rule
+
+- **What goes wrong:** with `filter.<name>.clean` in `.git/config` and a matching line in `.gitattributes`, `git status` runs that program on a changed file, and so does `git add`. An agent can write both files, and Lokkit's own git runs outside the rule. **This is open:** it is older than the Git pane, which reads the status more often.
+- **What to do:** don't take a git call for harmless because it only reads. Closing this needs a decision of its own: turning filters off would break Git LFS, and running every git call under the rule hasn't been tried.
+- **Source:** tried in a scratch repository on git 2.51.1 with hooks and fsmonitor off, 2026-12-30.

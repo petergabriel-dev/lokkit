@@ -3728,3 +3728,86 @@ Start the server in a second Terminal window: `<node> <repo>/test/fakes/mcp-serv
 | LF13 | Look at the split card and at the group card, with four and with eight pieces, at 900×600 and 1440×900, each in light and in dark. | As in [ApprovalCards](../design/components/ApprovalCards.md) and [GroupCard](../design/components/GroupCard.md). The message box is always whole. | Not run. |
 | LF14 | Look at both cards at both sizes with Reduce transparency on, then with Reduce motion on. | Readable on solid surfaces. With Reduce motion the loader and the chevron stand still. | Not run. |
 | LF15 | Do LF2, LF4 and the question of LF7 with the keyboard only, then with VoiceOver. | Every row, option and button can be reached and has a name. VoiceOver reads what each piece waits for, and says once that the feature merged or needs you. The focus never moves by itself. | Not run. |
+
+## 42. The Git pane: your branch, your branches and the check of the remote
+
+- **Purpose:** check on a Mac, with the real app, what the Build of plan `p-aa0bff567d78` checked only in tests on real git and in a browser on fixtures ([ADR-0051](../engineering/decisions/ADR-0051-the-git-pane-reads-the-project-folder-and-checks-its-remote.md)).
+- **When:** before that Build merges, from its worktree. **Not run yet.**
+- **Written:** 2026-12-30.
+- **Rules:** §14's.
+- **Data:** never your own data folder. Except in GP15, never a real project: a throwaway folder with a local bare repository as its remote. Use the packaged app (`npm run package`), started from Terminal.app with `--user-data-dir="$HOME/Library/Application Support/Lokkit-live-42"` ([dev-workflow](../engineering/dev-workflow.md), "A separate test copy"). Quit it before you delete that folder.
+- **Cost:** none, except GP8: one short message to an agent.
+
+Make the throwaway folder in Terminal.app, then open `/tmp/gp42/project` in Lokkit:
+
+```sh
+mkdir /tmp/gp42 && cd /tmp/gp42
+git init -q --bare remote.git
+git init -q -b main project && cd project
+echo one > a.txt && git add a.txt && git commit -qm "First"
+git remote add origin /tmp/gp42/remote.git && git push -q -u origin main
+git clone -q -b main /tmp/gp42/remote.git /tmp/gp42/other
+```
+
+The remote isn't on github.com, so the pane and the list say "origin" where a GitHub project says "GitHub".
+
+### 42.1 The app's own checks
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| GP1 | In Terminal.app, outside any agent's session, in the worktree: `npm test`, then `npm run typecheck`. | 0 failures and nothing skipped. In the Build's own session five tests fail, because there is no process list there, and the five that write under the data-folder rule are skipped. One of those is this plan's: "a program the project's git config names can't write inside the protected folder when Lokkit checks a remote". | Not run. |
+
+### 42.2 What the pane shows
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| GP2 | Look at the pane. | "main" and "Nothing to commit". | Not run. |
+| GP3 | With Lokkit in front, in a Terminal window beside it: `sleep 3; echo two > b.txt; git switch -q -c 'fix/#12'`. Click Lokkit within the 3 seconds. | Within 15 seconds, with no click: "fix/#12", "1 uncommitted", "Not on origin". | Not run. |
+| GP4 | In Terminal, commit `b.txt`, `git push -q -u origin 'fix/#12'`, then make one more commit. Go back to Lokkit. | At once: "Nothing to commit" and "1 to push". | Not run. |
+| GP5 | `git switch -q --detach`, and look at Lokkit. Then run the lines below one at a time, and look at Lokkit before each `--abort`. | "No branch" with 7 characters of the commit. Then the branch and "Merge in progress", "Rebase in progress", "Cherry-pick in progress" and "Revert in progress", with no button. After each abort the branch button is back. | Not run. |
+| GP6 | Open a folder that isn't a repository, one below `project`, and one after `git init` alone, each in a tab. | No pane in the first two. In the third the branch and "No commits yet". | Not run. |
+| GP7 | In `project`: `cp .git/index /tmp/gp42/index; echo x > .git/index`. Go back to Lokkit. Then `cp /tmp/gp42/index .git/index`, and press Try again if it still shows. | "Couldn't read git here." with Try again, and no old branch. Then "main" again. | Not run. |
+| GP8 | Ask a conversation to add one line to `a.txt`. | "1 uncommitted" shows by the time its turn ends or within 15 seconds after. | Not run. |
+
+For GP5, in `project`:
+
+```sh
+git switch -q main && git switch -q -c clash && echo x > a.txt && git commit -qam x
+git switch -q main && echo y > a.txt && git commit -qam y
+git merge clash
+git merge --abort; git switch -q clash; git rebase main
+git rebase --abort; git switch -q main; git cherry-pick clash
+git cherry-pick --abort; echo z > a.txt; git commit -qam z; git revert --no-edit HEAD~1
+git revert --abort
+```
+
+### 42.3 The list and the check
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| GP9 | `git worktree add /tmp/gp42/elsewhere -b elsewhere`. In `/tmp/gp42/other`, commit on `main` and push it, and push a new branch `new-there`. Open the list in Lokkit. If the last check was under a minute ago, press Check now. | The list opens with the focus in its field. After the check: `new-there` under "On origin only", "Checked origin just now", `elsewhere` under "Already in main" once that is unfolded, with "Open in another folder" and its folder, and on `main` the pane says "1 to pull". `git log -1 main` in `project` is unchanged. | Not run. |
+| GP10 | `git config remote.origin.uploadpack "sleep 600; git-upload-pack"`. Press Check now, run `pgrep -fl "sleep 600"`, press Cancel, and run it again. Then press Check now and quit Lokkit while it runs. | "Checking origin…", and one or more lines from `pgrep`. After Cancel "Couldn't check origin" and no line. After quitting no line. | Not run. |
+| GP11 | `git config --unset remote.origin.uploadpack`. Set the remote's address to `https://example.invalid/x.git`, turn Wi-Fi off, and press Check now. Close the list and open it again. | "Couldn't check origin", and the pane keeps its counts. Opening the list starts no check. No password window, and no address in the window or in Terminal. | Not run. |
+| GP12 | Wi-Fi on. Run the four commands below, press Check now, then look for both files. | `/tmp/gp42/ran` is there: the program ran. `gp42.txt` isn't in Lokkit's folder: it couldn't write there. | Not run. |
+
+For GP12, in `project`:
+
+```sh
+git remote set-url origin git@example.invalid:x.git
+git config ssh.variant ssh
+git config core.sshCommand "f() { echo ran > /tmp/gp42/ran; echo x > '$HOME/Library/Application Support/Lokkit-live-42/gp42.txt'; exit 1; }; f"
+ls "$HOME/Library/Application Support/Lokkit-live-42"   # after Check now
+```
+
+### 42.4 How it looks and reads
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| GP13 | At 900×600 and 1440×900, in light and in dark, then with Reduce transparency and Reduce motion: look at the pane and the open list, with both Usage rows open. | As in [GitPane](../design/components/GitPane.md). At 900×600 New conversation and three conversations stay in sight. | Not run. |
+| GP14 | With the keyboard only, then with VoiceOver: go to the pane, open the list, search, unfold "Already in main", press Check now, and close it with Escape. | Every control can be reached and has a name. VoiceOver says "Branch: main", the group names, which branch is the current one, and what the check says. After Escape the focus is on the branch button. A count that changes in the pane isn't read out. | Not run. |
+
+### 42.5 Your own GitHub
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| GP15 | Last. Open one real project of yours that is on GitHub, and press Check now in the list. Send nothing. | "Checked GitHub just now": the Mac's own sign-in for git works from the app. `git status` in Terminal says the same about push and pull as the pane. If it says "Couldn't check GitHub", run `git fetch` there in Terminal and write down how you sign in: HTTPS or SSH, and with which helper or agent. | Not run. |
