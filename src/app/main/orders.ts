@@ -97,6 +97,7 @@ export const NOT_OWN = "That isn't this conversation's own plan, planner or Buil
 export const UNDECIDED = "The conversation ended its turn without deciding";
 export const CANCELED_NOTICE = "Order canceled.";
 export const GROUP_CANCELED_NOTICE = "Order canceled. Nothing more is merged. Builds that are running keep going.";
+const ANOTHER_MESSAGE = "The user sent another message meanwhile, so Lokkit recorded nothing. Read it first.";
 const ONE_PIECE = "That order is one piece of a larger one. Cancel the whole order instead.";
 const ASK_INSTEAD = "That is part of an order for several pieces, which goes on for the others. Call ask_about_piece with what is wrong and what the user can choose.";
 export const SPLIT_IS_NEW = "Every piece of a large feature is new work, so leave out planner and plan. Work that exists started from the project's own branch.";
@@ -292,11 +293,13 @@ export class Orders {
 	 * planners or Builds. Synchronous from the first check to the store write. Immediate: building a saved draft, and
 	 * merging a finished Build at the commit it's at. Given ahead: building (and merging) what a running planner will
 	 * save, building and merging a saved draft, and merging a Build when it's done. build_and_merge only before a Build.
+	 * `given`: actions.ts read the project's branch first, in message `turn` (ADR-0051), so the message is checked again here.
 	 */
-	take(sessionId: string, input: { what: OrderWhat; plan?: string; planner?: string }): OrderAnswer {
+	take(sessionId: string, input: { what: OrderWhat; plan?: string; planner?: string }, given?: { turn: number; branch?: string }): OrderAnswer {
 		const { store, sessions } = this.#o;
 		const message = sessions.orderMessage(sessionId);
 		if (typeof message === "string") return { ok: false, error: message };
+		if (given && message.userTurns !== given.turn) return { ok: false, error: ANOTHER_MESSAGE };
 		if (!ORDER_WHATS.includes(input.what)) return { ok: false, error: 'what must be "build", "merge" or "build_and_merge".' };
 		if ((input.plan === undefined) === (input.planner === undefined)) return { ok: false, error: "Name exactly one of plan and planner." };
 		const build = input.what !== "merge";
@@ -328,7 +331,7 @@ export class Orders {
 			order = store.takeOrder(message.project, {
 				conversation: sessionId, build, merge, said: message.said,
 				...(plan ? { plan: plan.id } : { planner: target.planner! }),
-				...(target.build ? { buildId: target.build.id } : {}), ...(head !== undefined ? { head } : {}),
+				...(target.build ? { buildId: target.build.id } : {}), ...(head !== undefined ? { head } : {}), ...(build && given?.branch !== undefined ? { branch: given.branch } : {}),
 			});
 		} catch (error) {
 			return { ok: false, error: describe(error) };
@@ -431,7 +434,7 @@ export class Orders {
 	#asked(sessionId: string, { what }: Pick<SeveralInput, "what">, turn: number): { message: OrderMessage; build: boolean; merge: boolean } | { error: string } {
 		const message = this.#o.sessions.orderMessage(sessionId);
 		if (typeof message === "string") return { error: message };
-		if (message.userTurns !== turn) return { error: "The user sent another message meanwhile, so Lokkit recorded nothing. Read it first." };
+		if (message.userTurns !== turn) return { error: ANOTHER_MESSAGE };
 		if (!SEVERAL_WHATS.includes(what)) return { error: `what must be "plan", "plan_and_build" or "plan_build_and_merge".` };
 		return { message, build: what !== "plan", merge: what === "plan_build_and_merge" };
 	}

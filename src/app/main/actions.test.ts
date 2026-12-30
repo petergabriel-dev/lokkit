@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -115,6 +115,8 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 		ended: [] as string[][],
 		/** The splits a conversation proposed, and the last one's card. */
 		splits: [] as SplitProposal[],
+		/** How often actions read the project's repository, and what happens during a read. */
+		reads: 0, reading: undefined as (() => unknown) | undefined,
 		split: "open" as "open" | "taken" | "approved" | "gone",
 		session: SESSION as SessionResult, answers: [] as (boolean | Error)[], during: undefined as (() => unknown) | undefined,
 		// The user's own MCP servers, as Sessions.userMcpServers reads them (row 43).
@@ -158,7 +160,14 @@ async function fixture(t: TestContext, testTimeoutMs = 60_000) {
 	// Docs setup's one commit is logged, like the other guarded calls.
 	const realGit = new Git(env);
 	const git = {
-		repoState: realGit.repoState.bind(realGit), untracked: realGit.untracked.bind(realGit),
+		repoState: async (dir: string) => {
+			state.reads += 1;
+			const repo = await realGit.repoState(dir);
+			// While the answer is on its way: what the user does then, or a read that fails.
+			await state.reading?.();
+			return repo;
+		},
+		untracked: realGit.untracked.bind(realGit),
 		commitPaths: (...args: Parameters<Git["commitPaths"]>) => (log.push("git.commitPaths"), realGit.commitPaths(...args)),
 	};
 	const actions = new BuildActions({
@@ -2271,4 +2280,82 @@ test("a piece of a large feature: the user's own Approve Build and Merge, and an
 	assert.equal((await actions.mergeOrdered(9, project, H, second, { checked: done, tests: "passed", note: "" })).ok, true);
 	await until(() => store.snapshot(project).builds.at(-1)!.status === "merged", "the ordered merge");
 	assert.deepEqual([count("sessions.waitForCheckout"), await raw(project, "rev-parse", "trip-planner"), await raw(project, "rev-parse", "main"), await raw(project, "symbolic-ref", "--short", "HEAD")], [0, done, main, "elsewhere"]);
+});
+
+// ── Single orders wait for their branch (ADR-0051) ──
+
+/** The fixture with a planner of H's own and its draft; `take` is take_order in a new message of the user's. */
+async function ordering(t: TestContext) {
+	const fx = await fixture(t);
+	const { project, store, actions, state } = fx;
+	const planner = "44444444-4444-4444-8444-444444444491";
+	store.upsertThread(project, { id: planner, cli: "codex", mode: "plan", startedBy: H, createdAt: "2026-12-11T00:00:00.000Z", lastActiveAt: "x" });
+	const draft = store.savePlan(project, planner, plan("Station search")).plan;
+	let turn = 0;
+	const say = () => void (state.order = { owner: 7, project, userTurns: ++turn, named: [], text: "do it", said: "Do it" });
+	const take = (what: "build" | "merge" | "build_and_merge", plan = draft.id) => (say(), actions.takeOrder(H, { what, plan }));
+	return { ...fx, draft, say, take, taken: () => store.snapshot(project).orders ?? [] };
+}
+
+test("rule 1: take_order records the branch the folder was on, by one read in the user's own message; an order to merge reads nothing", async (t) => {
+	const { state, raw, project, store, actions, draft, take, taken, start, finish } = await ordering(t);
+	await raw(project, "checkout", "-q", "-b", "map/tiles#2");
+	for (const [what, merge] of [["build", false], ["build_and_merge", true]] as const) {
+		const answer = await take(what);
+		assert.ok(answer.ok, JSON.stringify(answer));
+		assert.match(answer.text, /^Lokkit recorded the order to build “Station search”/);
+		const order = taken().at(-1)!;
+		assert.deepEqual([order.build, order.merge, order.branch, order.state], [true, merge, "map/tiles#2", "open"]);
+	}
+	assert.equal(state.reads, 2);
+	// A turn that gives no order is refused before git is read.
+	const before = JSON.stringify(taken());
+	state.order = "Lokkit started this turn, so it gives no order.";
+	assert.deepEqual(await actions.takeOrder(H, { what: "build", plan: draft.id }), { ok: false, error: state.order });
+	assert.deepEqual([state.reads, JSON.stringify(taken())], [2, before]);
+	// Its Build already says where it goes.
+	const build = await start(draft.id);
+	await finish(build.id);
+	assert.ok((await take("merge")).ok);
+	assert.deepEqual([state.reads, "branch" in taken().at(-1)!, taken().at(-1)!.buildId], [2, false, build.id]);
+	assert.equal(store.snapshot(project).builds[0]!.baseBranch, "map/tiles#2");
+});
+
+test("take_order without a branch to remember refuses nothing: a detached HEAD, a folder that isn't a repository's top, a failed read", async (t) => {
+	const { base, state, raw, project, take, taken } = await ordering(t);
+	const plain = async (why: string) => {
+		const answer = await take("build");
+		assert.ok(answer.ok, `${why}: ${JSON.stringify(answer)}`);
+		assert.deepEqual([taken().at(-1)!.state, "branch" in taken().at(-1)!], ["open", false], why);
+	};
+	await raw(project, "checkout", "-q", "--detach");
+	await plain("detached");
+	await raw(project, "checkout", "-q", "main");
+	state.reading = () => { throw new Error("git took too long"); };
+	await plain("a failed read");
+	state.reading = undefined;
+	renameSync(join(project, ".git"), join(base, "git"));
+	await plain("no repository");
+	assert.equal(state.reads, 3);
+});
+
+test("rule 1: what happens while take_order reads: a new message or a turn that ended records nothing, two calls record one order, a switch keeps the branch that was read", async (t) => {
+	const { state, raw, project, actions, draft, say, take, taken } = await ordering(t);
+	state.reading = say;
+	const late = await take("build");
+	assert.ok(!late.ok && /^The user sent another message meanwhile, so Lokkit recorded nothing\./.test(late.error), JSON.stringify(late));
+	state.reading = () => void (state.order = "Lokkit takes an order only in the turn of the user's message.");
+	assert.deepEqual(await take("build"), { ok: false, error: "Lokkit takes an order only in the turn of the user's message." });
+	assert.deepEqual(taken(), []);
+
+	state.reading = undefined;
+	say();
+	const both = await Promise.all([actions.takeOrder(H, { what: "build", plan: draft.id }), actions.takeOrder(H, { what: "build_and_merge", plan: draft.id })]);
+	assert.deepEqual(both.map((a) => a.ok).sort(), [false, true]);
+	assert.equal(taken().length, 1, "one message, one order");
+
+	state.reading = () => raw(project, "checkout", "-q", "-b", "map-tiles");
+	assert.ok((await take("build")).ok);
+	assert.equal(await raw(project, "branch", "--show-current"), "map-tiles");
+	assert.equal(taken().at(-1)!.branch, "main");
 });

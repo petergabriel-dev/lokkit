@@ -96,7 +96,7 @@ export interface SavedPlanSink {
  * its own order; none reaches a confirmed action (invariant 1).
  */
 export interface OrderSink {
-	take(sessionId: string, input: { what: OrderWhat; plan?: string; planner?: string }): OrderAnswer;
+	take(sessionId: string, input: { what: OrderWhat; plan?: string; planner?: string }): Promise<OrderAnswer>;
 	approvePlan(sessionId: string, plan: string): Promise<OrderAnswer>;
 	/** `group`: a whole large feature with every piece in (ADR-0050). */
 	mergeChecked(sessionId: string, target: { plan: string } | { group: string }, args: { checked: string; tests: "passed" | "none"; note: string }): Promise<OrderAnswer>;
@@ -497,13 +497,13 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		return answered(await connections.propose(id, asked.changes));
 	},
 
-	// ADR-0042: the user's order, from their message in this turn. Orders.take makes every check of §3.2.
-	take_order(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, orders) {
+	// ADR-0042: the user's order, from their message in this turn. actions.ts reads the branch (ADR-0051), and Orders.take makes every check of §3.2.
+	async take_order(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, orders) {
 		const args = parse(raw, ["what"], ["plan", "planner"]);
 		if (mode !== "home") throw new ArgumentError(`take_order is for conversations only. This is a ${mode} session.`);
 		if (args.what !== "build" && args.what !== "merge" && args.what !== "build_and_merge") throw new ArgumentError('what must be "build", "merge" or "build_and_merge".');
 		const target = orderTarget(args);
-		return answered(sink(orders).take(id, { what: args.what, ...target }));
+		return answered(await sink(orders).take(id, { what: args.what, ...target }));
 	},
 
 	// ADR-0049: one order for several pieces, from the user's message in this turn. actions.ts reads the branch, orders.ts checks and records. With `group` alone, a large feature goes on.

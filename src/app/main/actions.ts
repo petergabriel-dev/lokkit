@@ -21,7 +21,7 @@ import { conversationName } from "../renderer/labels.ts";
 import { onBranch, type BuildChoice, type Builds, type MadeFeature, type UpdateResult } from "./builds.ts";
 import type { Git } from "./git.ts";
 import { goesOn, isWhole, pieceBlock } from "./groups.ts";
-import { asideNotice, clashNotice, conflictNotice, correctionNotice, mergedNotice, nameOf, pieceMergedNotice, startedNotice, wholeLeftNotice, type Advanced, type LineStep, type GoOnInput, type Orders, type SeveralInput } from "./orders.ts";
+import { asideNotice, clashNotice, conflictNotice, correctionNotice, mergedNotice, nameOf, pieceMergedNotice, startedNotice, wholeLeftNotice, type Advanced, type LineStep, type GoOnInput, type Orders, type OrderWhat, type SeveralInput } from "./orders.ts";
 import {
 	approveConfirmation, CLI_NAMES, connectionChange, connectorError, discardConfirmation, docsInitConfirmation, CONNECTIONS_STALE, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, missingValues, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, seen as visible, serverViews, setupConfirmation, shownError, shownName, showsEmail, testConfirmation, unnamedChange,
 	type AddedServer, type Cli, type ConnectionCardResult, type ConnectionChange, type ConnectionRequest, type ConnectionResult, type ConnectionScope, type Connector, type ConnectorRow, type ListedConnector, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult, type SplitResult,
@@ -29,7 +29,7 @@ import {
 	type RevisionResult, type SessionResult, type SetupCommandResult, type TestCommandResult,
 } from "./policy.ts";
 import type { BuildTarget, Sessions } from "./sessions.ts";
-import { commandError, featureOn, intoBranch, isHeld, lastRecorded, MAX_SENT_BACK, openPieces, pieceOf, StoreError, titlesOf, workSince, type BuildRecord, type Connections, type FeatureGroup, type OrderRecord, type ProjectState, type Store } from "./store.ts";
+import { commandError, featureOn, intoBranch, isBranch, isHeld, lastRecorded, MAX_SENT_BACK, openPieces, pieceOf, StoreError, titlesOf, workSince, type BuildRecord, type Connections, type FeatureGroup, type OrderRecord, type ProjectState, type Store } from "./store.ts";
 
 export interface ActionsOptions {
 	store: Store;
@@ -37,7 +37,7 @@ export interface ActionsOptions {
 		| "folder" | "featureFolder" | "featurePreflight" | "makeFeature" | "unmakeFeature" | "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
 	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "endPlanners" | "ownerOf" | "openPlanner" | "userMcpServers" | "connectors" | "connector" | "connectionMessage" | "postConnections" | "postConnectionRefused" | "takeConnections" | "connectionsHeld" | "releaseConnections" | "endConnections" | "serverTrouble" | "serverChanged" | "waitForCheckout" | "postNotice" | "postAgentNote" | "postFailedTests" | "orderMessage" | "startPiece" | "takeSplit" | "splitHeld" | "releaseSplit" | "approvedSplit">;
 	/** ADR-0042: what's in flight, and stopping an order with its notice. */
-	orders: Pick<Orders, "several" | "goOn" | "split" | "startFeature" | "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "again" | "updating" | "fixing" | "later" | "look" | "flying" | "busy" | "atWork" | "holdWhole" | "wholeLater" | "wholeBack" | "wholeMerged">;
+	orders: Pick<Orders, "take" | "several" | "goOn" | "split" | "startFeature" | "fly" | "landed" | "acted" | "stop" | "testing" | "tested" | "turn" | "back" | "again" | "updating" | "fixing" | "later" | "look" | "flying" | "busy" | "atWork" | "holdWhole" | "wholeLater" | "wholeBack" | "wholeMerged">;
 	/** Docs setup's reads, and its one commit. */
 	git: Pick<Git, "repoState" | "untracked" | "commitPaths">;
 	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
@@ -566,6 +566,22 @@ export class BuildActions {
 	}
 
 	// ── Orders (ADR-0042): the conversation's approve_build and merge_build ──
+
+	/**
+	 * take_order (ADR-0051): an order to build keeps the branch the project folder is on, so that is read first, in the
+	 * user's current message. orders.ts then checks the message again and records it with nothing between. No branch, or
+	 * one that can't be read, refuses nothing.
+	 */
+	takeOrder(sessionId: string, input: { what: OrderWhat; plan?: string; planner?: string }): Promise<OrderedResult> {
+		return answer<OrderedResult>(async () => {
+			const { sessions, git, orders } = this.#o;
+			const message = sessions.orderMessage(sessionId);
+			if (typeof message === "string") return { ok: false, error: message };
+			const repo = input.what === "merge" ? undefined : await git.repoState(message.project).catch(() => undefined);
+			const branch = repo?.ok && repo.branch !== null && isBranch(repo.branch) ? repo.branch : undefined;
+			return orders.take(sessionId, input, { turn: message.userTurns, ...(branch !== undefined ? { branch } : {}) });
+		});
+	}
 
 	/**
 	 * order_several (ADR-0049): the branch every piece starts from is read first, so the message is asked for before the

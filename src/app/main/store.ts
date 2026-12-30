@@ -2825,7 +2825,7 @@ const isCli = (value: unknown) => value === "claude" || value === "codex";
 /** One line of 1 to `max` characters with no control characters. */
 const isLine = (value: unknown, max: number) => typeof value === "string" && value.length >= 1 && value.length <= max && !/[\u0000-\u001F\u007F]/.test(value);
 const isPath = (value: unknown) => typeof value === "string" && isAbsolute(value) && value.length <= 4096 && !/[\u0000-\u001F\u007F]/.test(value);
-const isBranch = (value: unknown) => isLine(value, 255);
+export const isBranch = (value: unknown) => isLine(value, 255);
 const isSetupCommand = (value: unknown) => isLine(value, MAX_SETUP_COMMAND);
 
 function isPlanChange(c: unknown): boolean {

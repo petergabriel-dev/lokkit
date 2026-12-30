@@ -437,7 +437,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				}, {
 					// The order tools' sink (ADR-0042), for the calling session only: each path checks its own order,
 					// and a Build it starts belongs to the conversation's own window.
-					take: (id, input) => ordering.take(id, input),
+					take: (id, input) => actions.takeOrder(id, input),
 					several: (id, input) => actions.orderSeveral(id, input),
 					approvePlan: async (id, plan) => {
 						const owner = sessions.ownerOf(id);

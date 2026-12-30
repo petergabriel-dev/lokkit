@@ -1597,3 +1597,20 @@ test("the card hears once of all that changes at once with nothing saved: a sess
 	assert.equal(await count(() => orders.moved(H)), 0);
 	orders.quit();
 });
+
+// ── Single orders wait for their branch (ADR-0051) ──
+
+test("rule 1: take checks that the message is still the one the branch was read in, and keeps a branch only for an order to build", (t) => {
+	const { orders, say, draft, read, refused, build } = fixture(t);
+	const one = draft(P1, "Add search");
+	say(H, { userTurns: 3 });
+	const before = read();
+	refused(orders.take(H, { what: "build", plan: one.id }, { turn: 2, branch: "main" }), "The user sent another message meanwhile, so Lokkit recorded nothing. Read it first.", before);
+	const answer = orders.take(H, { what: "build_and_merge", plan: one.id }, { turn: 3, branch: "main" });
+	assert.ok(answer.ok && answer.order.branch === "main");
+	const two = draft(P2, "Fix login");
+	build(two, "b-000000000002");
+	say(H, { userTurns: 4 });
+	const merge = orders.take(H, { what: "merge", plan: two.id }, { turn: 4, branch: "main" });
+	assert.ok(merge.ok && !("branch" in merge.order));
+});

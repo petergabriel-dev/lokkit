@@ -1145,7 +1145,7 @@ test("M10a T9: read_conversation reads a planner or a Build of its own conversat
 function orderSink(store: Store, project: string, answer: { ok: true; text: string } | { ok: false; error: string } = { ok: true, text: "done" }) {
 	const calls: unknown[][] = [];
 	const sink: OrderSink = {
-		take: (...args) => (calls.push(["take", ...args]), answer),
+		take: async (...args) => (calls.push(["take", ...args]), answer),
 		approvePlan: async (...args) => (calls.push(["approvePlan", ...args]), answer),
 		mergeChecked: async (...args) => (calls.push(["mergeChecked", ...args]), answer),
 		sendBack: async (...args) => (calls.push(["sendBack", ...args]), answer),
