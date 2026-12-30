@@ -3247,19 +3247,14 @@ test("M11b T4: a first message's project skills are asked before the agent start
 	// Changed between the yes and the send: nothing is sent and no thread is saved.
 	const saved = store.snapshot(PROJECT).threads.length;
 	const before = launches.length;
-	let swap = true;
-	const world2Answer = async () => {
-		if (swap) world.write(join(world.root, ".claude", "skills", "review"), "review", `after the yes ${randomUUID()}`);
-		swap = false;
-		return true;
-	};
-	const { sessions: s2, launches: l2 } = setup(t, {}, { confirm: async () => {
-		// The launch comes after the yes: change the file once the agent is starting.
-		setTimeout(() => void world2Answer(), 0);
-		return true;
+	const { sessions: s2, launches: l2 } = setup(t, {}, { confirm: async () => true, failStart: () => {
+		// The launch comes after the yes and the look that follows it: change the file as the agent starts, which doesn't fail.
+		world.write(join(world.root, ".claude", "skills", "review"), "review", `after the yes ${randomUUID()}`);
+		return false;
 	}, skillsFolder: world.root });
 	const changed = await s2.start(1, PROJECT, { cli: "claude", parts });
 	assert.deepEqual(changed, { ok: false, error: SKILL_CHANGED });
+	assert.equal(l2.length, 1, "it changed as the agent started, not before");
 	assert.equal(l2[0]?.sent.length ?? 0, 0, "the agent got nothing");
 	assert.equal(store.snapshot(PROJECT).threads.length, saved);
 	assert.equal(launches.length, before);

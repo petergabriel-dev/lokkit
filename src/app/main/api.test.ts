@@ -3397,6 +3397,8 @@ test("the line, end to end: three Builds ordered in three messages finish togeth
 // --- Orders for several pieces, end to end (ADR-0049) ---------------------------------------------------
 
 const REAL_GIT = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+/** The last part of a large feature's folder, for a `case` in sh. The project's own path can have such a folder in it: Lokkit tests a feature there. */
+const FEATURE_FOLDER = `g-${"[0-9a-f]".repeat(12)}`;
 /**
  * git, which writes down each update of a Build's worktree and each merge into the project folder, and waits once before or
  * after one when `hold-…` is in `gate`. A large feature's folder (`g-…`) has steps of its own: `branch` makes it, `bring` brings
@@ -3407,15 +3409,15 @@ const gatedGit = (gate: string) => `#!/bin/sh
 case " $* " in
 	*" --no-autostash "*) at=update ;;
 	*" --ff-only "*) at=merge ;;
-	*" worktree add -b "*/g-*) at=branch ;;
+	*" worktree add -b "*/${FEATURE_FOLDER}" "*) at=branch ;;
 	*" worktree add -b "*) at=build ;;
-	*" worktree remove "*/g-*) at=remove ;;
+	*" worktree remove "*/${FEATURE_FOLDER}" ") at=remove ;;
 	*" commit-tree "*) at=commit ;;
 	*) exec "${REAL_GIT}" "$@" ;;
 esac
 case "$at $PWD" in
-	"update "*/g-*) at=bring ;;
-	"merge "*/g-*) at=join ;;
+	"update "*/${FEATURE_FOLDER}) at=bring ;;
+	"merge "*/${FEATURE_FOLDER}) at=join ;;
 esac
 hold() {
 	mv "${gate}/hold-$at-$1" "${gate}/held-$$" 2>/dev/null || return 0
@@ -3465,12 +3467,12 @@ async function crew(t: TestContext, { tests = false, setup: prepares = false }: 
 	const { path, store, id, works, tool, status, build, git, userData } = l;
 	const waiting = (step: string) => `touch "${gate}/${step}"; while [ -e "${gate}/hold-${step}" ]; do sleep 0.02; done; rm "${gate}/${step}"`;
 	if (prepares) {
-		const command = `case $PWD in */g-*) ${waiting("setup")}; echo x > left.txt ;; esac`;
+		const command = `case $PWD in */${FEATURE_FOLDER}) ${waiting("setup")}; echo x > left.txt ;; esac`;
 		assert.deepEqual(await l.call("settings:setup-command", 1, { key: projectKey(path), command }), { ok: true, setupCommand: command });
 	}
 	if (tests) {
 		// strict.txt is a rule of main's that no piece knows.
-		const command = `case $PWD in */g-*) ${waiting("whole-tests")} ;; *) ${waiting("tests")} ;; esac; test ! -e broken.txt && { test ! -e strict.txt || grep -q UTC alpha.txt; }`;
+		const command = `case $PWD in */${FEATURE_FOLDER}) ${waiting("whole-tests")} ;; *) ${waiting("tests")} ;; esac; test ! -e broken.txt && { test ! -e strict.txt || grep -q UTC alpha.txt; }`;
 		assert.deepEqual(await l.call("settings:test-command", 1, { key: projectKey(path), command }), { ok: true, testCommand: command });
 	}
 	type Run = Pick<typeof l, "call" | "launches" | "events" | "sending"> & { over?: true };
