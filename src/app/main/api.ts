@@ -9,6 +9,7 @@ import { basename, join } from "node:path";
 import { buildState, conversationName } from "../renderer/labels.ts";
 import { BuildActions } from "./actions.ts";
 import { FILE_LIST_MS, LIST_FAILED, NOT_A_REPOSITORY, saveImage, searchFiles } from "./attachments.ts";
+import { GitActions, switchNotice } from "./gitActions.ts";
 import { Offers } from "./offers.ts";
 import { mergeOrdered, Orders } from "./orders.ts";
 import { Builds } from "./builds.ts";
@@ -17,12 +18,12 @@ import { Git, GitError, type BranchGroup, type Where, type Wrap } from "./git.ts
 import { notificationBody, plannerBody, type NotifyEvent, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
-	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseGitBranches, parseGitFetch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseCardId, parseEmailAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
+	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseGitBranches, parseGitFetch, parseGitSwitch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseCardId, parseEmailAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
 	KEY_NOT_SAVED, KEY_UNREADABLE, showsEmail, parseCancelWait, parseOfferCommit, parseOfferDecline, parseGroupAnswer, parseGroupRetry, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseSignIn, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, sandboxProfile, worktreesRoot, wrapCommand,
 	type AppSettingsResult, type AppSettingsView, type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type FileSearchResult, type BranchViews, type GitBranchesResult, type GitCheckResult, type GitDoneResult, type ConnectionCardResult, type ConnectionResult, type ConnectorsResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SplitResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
-	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type GroupResult, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SignInResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
+	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type GroupResult, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SignInResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type SwitchResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Repos } from "./repos.ts";
 import { Peer, type Port } from "./rpc.ts";
@@ -93,6 +94,8 @@ interface Ready {
 	git: Git;
 	/** ADR-0051: what the Git pane shows of each project folder, and the checks of its remote. The window's requests only (invariant 1). */
 	repos: Repos;
+	/** ADR-0053: the switch of a project folder to another branch. The window's request only (invariant 1). */
+	gitActions: GitActions;
 	/** Lokkit's own worktrees: the page never gets a folder in it. */
 	worktrees: string;
 	/** M11b: Lokkit's app data folder, real path: no skill is read from it. */
@@ -236,9 +239,10 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const orders = ready.orders.views(project, state);
 			const groups = ready.orders.groups(project, state, orders);
 			const folder = ready.repos.view(project);
+			const switching = ready.gitActions.view(project);
 			return {
 				checkout: ready.sessions.checkout(project), threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(defaults !== undefined ? { defaults } : {}), ...(docsMissing ? { docsMissing } : {}),
-				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}), ...(orders.length ? { orders } : {}), ...(groups.length ? { groups } : {}), ...(folder ? { git: folder } : {}),
+				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}), ...(orders.length ? { orders } : {}), ...(groups.length ? { groups } : {}), ...(folder ? { git: switching && !("unread" in folder) ? { ...folder, switching } : folder } : {}),
 			};
 		} catch (error) {
 			return { ...EMPTY_PROJECT_STATE, error: errorText(error) };
@@ -425,6 +429,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				if (folder && "branch" in folder) sessions.onBranch(project, folder.branch);
 				pushState(project);
 			}, orders, offers });
+			const gitActions = new GitActions({ store, git, sessions });
 			const offered = offers;
 			const ordering = orders;
 			const channel = new Channel<TokenSession>({
@@ -480,7 +485,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			});
 			// Before any window: a session started without the channel would have tools that can't save.
 			await channel.listen(SOCKET);
-			ready = { store, sessions, builds, actions, offers, orders, channel, git, repos, worktrees: worktrees.root, dataDir, snippets: new Snippets(join(dataDir, "snippets")), signIns };
+			ready = { store, sessions, builds, actions, offers, orders, channel, git, repos, gitActions, worktrees: worktrees.root, dataDir, snippets: new Snippets(join(dataDir, "snippets")), signIns };
 			// Main needs them before the first window: its theme.
 			return { ok: true, settings: store.appSettings() };
 		} catch (error) {
@@ -648,6 +653,20 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		if (project === undefined) return { ok: false, error: OPEN_FIRST };
 		repos.cancel(project);
 		return { ok: true };
+	}));
+
+	// ADR-0053: the user picked a branch, or typed a new one's name. What the folder and the orders do next follows from the read after it.
+	window("git:switch", ({ gitActions, sessions }, { owner, project, payload }) => guard<SwitchResult>((error) => ({ ok: false, error }), async () => {
+		const parsed = parseGitSwitch(payload);
+		if (!parsed) return refused("git:switch") as SwitchResult;
+		if (project === undefined) return { ok: false, error: OPEN_FIRST };
+		const { conversation, ...request } = parsed;
+		const result = await gitActions.switch(owner, project, request);
+		// A wait's end is sent as it ends, when the switch is still there to show.
+		if (!result.ok && "canceled" in result) pushState(project);
+		// Only a live conversation of this tab's: the line goes in its log too.
+		if (result.ok && result.switched && conversation !== undefined && sessions.ownerOf(conversation) === owner && sessions.liveSessions(project).some((s) => s.thread === conversation && s.mode === "home")) sessions.notice(conversation, switchNotice(request, result.switched));
+		return result;
 	}));
 
 	window("files:search", ({ sessions, store, git }, { owner, project, payload }) => guard<FileSearchResult>((error) => ({ ok: false, error }), async () => {

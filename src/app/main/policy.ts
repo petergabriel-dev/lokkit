@@ -12,7 +12,8 @@ import { basename, delimiter, isAbsolute, join, normalize, sep } from "node:path
 import type { BuildReview, MergePreflight, RevisionPreflight, StartPreflight, TaskNames } from "./builds.ts";
 import type { PlanTask, SectionDiff } from "./plans.ts";
 import type { CommandInfo } from "./commands.ts";
-import type { BranchList, BranchRow } from "./git.ts";
+import type { BranchList, BranchRow, BranchTarget, WayChange } from "./git.ts";
+import type { OpenWork, SwitchAsk, SwitchRequest, SwitchResult, Switching } from "./gitActions.ts";
 import type { GitState } from "./repos.ts";
 import type { SkillHit } from "./skills.ts";
 import type { SnippetList, SnippetRead, SnippetRemoved, SnippetSaved } from "./snippets.ts";
@@ -825,6 +826,13 @@ export interface BranchViews { rows: BranchView[]; total: number }
 export type GitBranchesResult = StoreResult<Pick<BranchList, "base" | "create"> & Record<"recent" | "remote" | "merged", BranchViews>>;
 /** What `git:view`, `git:fetch` and `git:cancel` answer: they were done. What they found is in the project's state. */
 export type GitDoneResult = StoreResult<object>;
+/**
+ * `git:switch` (ADR-0053): the branch and how to reach it, the one the page showed, at most the user's yes to the open work
+ * and the message of a commit with the print of what was seen, and the conversation in view, which gets a line about it.
+ * What it answers: done, what the user decides on first, or a refusal. Names, paths, changes and titles are untrusted text (rule 10).
+ */
+export type GitSwitchRequest = SwitchRequest & { conversation?: string };
+export type { BranchTarget, OpenWork, SwitchAsk, SwitchResult, Switching, WayChange };
 
 /** M10c: what offer:commit and offer:decline answer. `canceled`: the user canceled the commit's wait. */
 export type OfferResult = { ok: true } | { ok: false; error: string; canceled?: true };
@@ -942,6 +950,8 @@ export const WINDOW_METHODS = [
 	"git:check",
 	// ADR-0051: the Git pane reads the folder, lists its branches, and starts or ends a check of its remote. No tool reaches them.
 	"git:view", "git:branches", "git:fetch", "git:cancel",
+	// ADR-0053: the user switches the project folder to another branch, or makes one. No tool reaches it.
+	"git:switch",
 	// M11a: a pasted image saved to the attachments cache, and the project's files for the @ list.
 	"attachment:save-image", "files:search",
 	// M11b: the skills the agent can be asked to use, for the / list; a Lokkit object as it is now, for the @ list.
@@ -3088,6 +3098,32 @@ export function parseGitBranches(value: unknown): { query: string } | null {
 export function parseGitFetch(value: unknown): { asked: boolean } | null {
 	const r = record(value, ["asked"]);
 	return r && typeof r.asked === "boolean" ? { asked: r.asked } : null;
+}
+
+/** Longer than any branch that can be a file on a Mac. git.ts checks the name itself. */
+export const MAX_BRANCH_NAME = 1000;
+const isBranchText = (value: unknown): value is string => typeof value === "string" && value !== "" && value.length <= MAX_BRANCH_NAME && !/[\u0000-\u001F\u007F-\u009F]/.test(value) && value.isWellFormed();
+
+/** `git:switch`: `{ to, how, from }`, and at most `yes`, `commit` and `conversation`. Never a command, a folder, a remote or a file. store.ts checks the message. */
+export function parseGitSwitch(value: unknown): GitSwitchRequest | null {
+	const given = ["yes", "commit", "conversation"].filter((key) => typeof value === "object" && value !== null && Object.hasOwn(value, key));
+	const r = record(value, ["to", "how", "from", ...given]);
+	if (!r || !isBranchText(r.to) || (r.how !== "here" && r.how !== "remote" && r.how !== "new") || (r.from !== null && !isBranchText(r.from))) return null;
+	const request: GitSwitchRequest = { to: r.to, how: r.how, from: r.from };
+	if (given.includes("yes")) {
+		if (r.yes !== true) return null;
+		request.yes = true;
+	}
+	if (given.includes("commit")) {
+		const commit = record(r.commit, ["message", "print"]);
+		if (!commit || !isText(commit.message) || typeof commit.print !== "string" || !/^[0-9a-f]{64}$/.test(commit.print)) return null;
+		request.commit = { message: commit.message, print: commit.print };
+	}
+	if (given.includes("conversation")) {
+		if (!isSessionId(r.conversation)) return null;
+		request.conversation = r.conversation;
+	}
+	return request;
 }
 
 /**

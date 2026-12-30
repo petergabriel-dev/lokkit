@@ -16,7 +16,7 @@ import {
 	claudeAllowed, parseSignIn, refusedApp, signInAddress, signInReason, claudeConfigPath, codexAllowed, commandWords, isServerList, MCP_NAME, mcpServerViews, parseServerRemove, parseServerSave, removeServerConfirmation, serverAddress, serverConfirmation, serverInputError, serverViews, type AddedServer, type OpenServer, type ServerInput, parseClaudeServers, parseCodexEntries, OUTSIDE_LINKS, parseAppSetting, parseOutsideLink, parseConnection, parseSettingsDefaults, readClaudeServers,
 	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
-	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseGitBranches, parseGitFetch, MAX_BRANCH_QUERY, parseSaveImage, parseThumb,
+	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseGitBranches, parseGitFetch, parseGitSwitch, MAX_BRANCH_NAME, MAX_BRANCH_QUERY, parseSaveImage, parseThumb,
 	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, sessionPath, summaryLine, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, claudeUsageOptions, claudeConnectorOptions, claudeAccount, connectorList, connectionRequests, unnamedChange, connectionChange, codexUsageLaunch, usageLimit, usageLimits, isModelList, modelList, parseAnswer, parseCardId, CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, parseEmailAnswer, askRules, emailCard, emailTool, MAX_EMAIL, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput, type Connector,
 	commandConfirmation, parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation,
 } from "./policy.ts";
@@ -1609,9 +1609,9 @@ test("M8a: refused(method) is each window request's refusal from before the serv
 	// Settings (ADR-0043): five settings:* requests, in place of defaults:set, setup-command:set, mcp-servers:get and mcp-servers:set.
 	// settings.json: settings:get and settings:set. The test command: settings:test-command.
 	// A server's browser sign-in: five signin:* requests.
-	// ADR-0049: group:answer and group:retry. ADR-0050: split:approve. ADR-0051: git:view, git:branches, git:fetch and git:cancel.
-	assert.equal(WINDOW_METHODS.length, 74);
-	assert.equal(new Set(WINDOW_METHODS).size, 74);
+	// ADR-0049: group:answer and group:retry. ADR-0050: split:approve. ADR-0051: git:view, git:branches, git:fetch and git:cancel. ADR-0053: git:switch.
+	assert.equal(WINDOW_METHODS.length, 75);
+	assert.equal(new Set(WINDOW_METHODS).size, 75);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1878,8 +1878,8 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	assert.deepEqual(Object.keys(ALLOWED).sort(), ["build", "home", "plan"]);
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
 	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list and T3 object:snapshot, reads;
-	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; the Usage panel usage:get, a read; settings:*, by a project's key, and the whole app's settings:get and settings:set; the Git pane's git:view, git:branches, git:fetch and git:cancel; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 74);
+	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; the Usage panel usage:get, a read; settings:*, by a project's key, and the whole app's settings:get and settings:set; the Git pane's git:view, git:branches, git:fetch, git:cancel and git:switch; still no mode switch.
+	assert.equal(WINDOW_METHODS.length, 75);
 	assert.ok(!WINDOW_METHODS.some((m) => /(^|[:-])mode($|[:-])|switch-to/.test(m)), "no mode request (set-model is the model picker)");
 });
 
@@ -2149,6 +2149,26 @@ test("ADR-0051: git:branches and git:fetch take exact shapes, and never a remote
 	for (const bad of [{ query: "q".repeat(MAX_BRANCH_QUERY + 1) }, { query: "a\nb" }, { query: "\ud800" }, { query: 1 }, { query: "a", folder: "/a" }, {}, null, "a", ["a"], undefined]) assert.equal(parseGitBranches(bad), null, JSON.stringify(bad));
 	for (const asked of [true, false]) assert.deepEqual(parseGitFetch({ asked }), { asked });
 	for (const bad of [{ asked: "yes" }, { asked: 1 }, { asked: undefined }, { asked: true, remote: "origin" }, { remote: "origin" }, {}, null, true, undefined]) assert.equal(parseGitFetch(bad), null, JSON.stringify(bad));
+});
+
+test("ADR-0053: git:switch takes a branch, how, the one it leaves, and at most a yes, a commit and a conversation; never a command, a folder, a remote or a file", () => {
+	const print = "0123456789abcdef".repeat(4);
+	for (const how of ["here", "remote", "new"]) assert.deepEqual(parseGitSwitch({ to: "fix/#12", how, from: "main" }), { to: "fix/#12", how, from: "main" });
+	const whole = { to: "größe", how: "here", from: null, yes: true, commit: { message: "Two\nlines", print }, conversation: UUID };
+	assert.deepEqual(parseGitSwitch(whole), whole);
+	// What git makes of a name, and the store of a message, they say themselves.
+	for (const to of ["--force", "a..b", "a b", "b".repeat(MAX_BRANCH_NAME)]) assert.ok(parseGitSwitch({ to, how: "here", from: "main" }), to.slice(0, 9));
+	const good = { to: "other", how: "here", from: "main" };
+	const bad: unknown[] = [
+		undefined, null, "other", ["other"], {}, { to: "other" }, { to: "other", how: "here" }, { to: "other", from: "main" }, { ...good, how: "force" }, { ...good, how: undefined },
+		{ ...good, to: "" }, { ...good, to: 1 }, { ...good, to: "a\nb" }, { ...good, to: "a\0b" }, { ...good, to: "\ud800" }, { ...good, to: "b".repeat(MAX_BRANCH_NAME + 1) }, { ...good, from: undefined }, { ...good, from: "" }, { ...good, from: "a\nb" }, { ...good, from: 1 },
+		{ ...good, yes: false }, { ...good, yes: undefined }, { ...good, yes: "true" }, { ...good, conversation: "nope" }, { ...good, conversation: undefined },
+		{ ...good, commit: undefined }, { ...good, commit: "m" }, { ...good, commit: { message: "m" } }, { ...good, commit: { print } }, { ...good, commit: { message: 1, print } }, { ...good, commit: { message: "m", print: print.slice(1) } }, { ...good, commit: { message: "m", print: print.toUpperCase() } },
+		{ ...good, commit: { message: "m", print, files: ["a.txt"] } }, { ...good, commit: { message: "x".repeat(MAX_INPUT_BYTES + 1), print } },
+		{ ...good, project: "/work/app" }, { ...good, remote: "origin" }, { ...good, files: ["a.txt"] }, { ...good, force: true }, { ...good, args: ["--force"] }, Object.assign(Object.create({ yes: true }) as object, good),
+	];
+	for (const value of bad) assert.equal(parseGitSwitch(value), null, JSON.stringify(value)?.slice(0, 200));
+	assert.deepEqual(refused("git:switch"), { ok: false, error: REFUSED });
 });
 
 test("M11a T2: imageInfo reads the type and pixel size from the bytes' own header, and nothing from a name", () => {

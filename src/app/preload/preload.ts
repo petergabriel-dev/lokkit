@@ -6,7 +6,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "ele
 import type {
 	AppSetting, AppSettingsResult, AppSettingsView, ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	CommandListResult, CommandRunResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved,
-	FileSearchResult, GitBranchesResult, GitCheckResult, GitDoneResult, GroupResult, ConnectionCardResult, SplitResult, ConnectionResult, ConnectorsResult, McpServersResult, ServerInput, ServerRemoveResult, ServerSaveResult, SignInResult, OfferResult, OrderCancelResult, OutsideLink, ConnectionScope, ProjectSettingsResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, TestCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
+	FileSearchResult, GitBranchesResult, GitCheckResult, GitDoneResult, GitSwitchRequest, GroupResult, ConnectionCardResult, SplitResult, ConnectionResult, ConnectorsResult, McpServersResult, ServerInput, ServerRemoveResult, ServerSaveResult, SignInResult, OfferResult, OrderCancelResult, OutsideLink, ConnectionScope, ProjectSettingsResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, TestCommandResult, SkillListResult, SnapshotResult, SwitchResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { CommandName } from "../main/copy.ts";
 import type { RecentProjects } from "../main/opening.ts";
@@ -210,6 +210,10 @@ const api = {
 	gitFetch: (asked: boolean): Promise<GitDoneResult> => ipcRenderer.invoke("git:fetch", { asked }),
 	/** Ends that check. */
 	gitCancel: (): Promise<GitDoneResult> => ipcRenderer.invoke("git:cancel"),
+	/** ADR-0053: switches the tab's project folder to another branch, or makes one. Resolves when that is done or refused, also after a wait. */
+	gitSwitch: (request: GitSwitchRequest): Promise<SwitchResult> => ipcRenderer.invoke("git:switch", request),
+	/** Cancel on a switch that waits for the checkout. Nothing has changed yet; true if a wait was canceled. */
+	cancelSwitchWait: (): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { switch: true }),
 	/** M11b: the skills an agent can be asked to use: session `id`'s, or `cli`'s in the window's project. Labels and opaque ids only. */
 	listSkills: (target: { cli: Cli } | { id: string }): Promise<SkillListResult> => ipcRenderer.invoke("skills:list", target),
 	/** M11b: a plan, conversation or Build of the window's project as it is now, for a pill and its preview. */

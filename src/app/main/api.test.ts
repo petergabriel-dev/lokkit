@@ -12,7 +12,7 @@ import { applyInit, planInit } from "../../docs/docs.ts";
 import { confirmOver, secretsOver, serve } from "./api.ts";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
-import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, FEATURE_READY, FEATURE_READY_TESTED, FEATURE_STUCK, FIRST_MESSAGES, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PLANNER_FIRST_MESSAGES, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WORK_CHANGED, WORK_TURN, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type GitBranchesResult, type GitState, type GroupView, type ProjectStateView, type SecretStorage, type SignInInput, type WindowMethod } from "./policy.ts";
+import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, FEATURE_READY, FEATURE_READY_TESTED, FEATURE_STUCK, FIRST_MESSAGES, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PLANNER_FIRST_MESSAGES, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WORK_CHANGED, WORK_TURN, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type GitBranchesResult, type GitState, type GroupView, type ProjectStateView, type SecretStorage, type SignInInput, type SwitchResult, type WindowMethod } from "./policy.ts";
 import type { AgentSignIn } from "./signins.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
@@ -2478,6 +2478,177 @@ test("ADR-0053: a branch switched in Terminal reaches the conversation with its 
 	assert.equal(conversation.sent.length, sent, "nothing goes for it alone");
 	assert.equal(await say("Three"), `Lokkit: the project folder is now on map-tiles. It was on ${main}. Read files again before you rely on them.\n\nThree`);
 	assert.equal(await say("Four"), "Four");
+});
+
+/** `wandering`, whose window has read the folder, and `git:switch` as that window calls it. */
+async function switching(t: TestContext) {
+	const w = await wandering(t);
+	const { path, id, git } = w;
+	const pane = () => {
+		const state = w.now().events.findLast((e) => e.event === "state:changed" && e.payload.project === path)!.payload.state as ProjectStateView;
+		return state.git as GitState;
+	};
+	const view = async () => assert.deepEqual(await w.now().call("git:view", 1, undefined, path), { ok: true });
+	const goes = (to: string, extra: object = {}, owner = 1) => w.now().call("git:switch", owner, { to, how: "here", from: to === w.main ? "map-tiles" : w.main, conversation: id, ...extra }, path) as Promise<SwitchResult>;
+	const on = () => git(path, "branch", "--show-current");
+	/** What the agent got for the user's message. */
+	const says = async (text: string, launch = w.conversation(), session = id) => {
+		assert.equal(await w.now().call("session:send", 1, { id: session, text }, path), true);
+		return sentText(undefined, launch.sent.at(-1)!, launch.extras.at(-1));
+	};
+	/** Lokkit's own lines about a switch in the conversation's chat. */
+	const lines = () => w.now().events.flatMap((e) => e.event === "session:event" && e.payload.id === id ? [e.payload.event as { type: string; text?: string }] : []).filter((e) => e.type === "notice" && /^You (switched|created|committed)/.test(e.text!)).map((e) => e.text);
+	const told = (now: string, was: string, text: string) => `Lokkit: the project folder is now on ${now}. It was on ${was}. Read files again before you rely on them.\n\n${text}`;
+	await view();
+	return { ...w, pane, view, goes, on, says, lines, told };
+}
+
+test("ADR-0053: git:switch answers only after init, for the tab's own project, with its exact payload", async (t) => {
+	const { userData, electron, call, dir, path, git, view } = await gitPane(t);
+	await git("branch", "other");
+	const good = { to: "other", how: "here", from: "main" };
+	assert.deepEqual(await call("git:switch", 1, good, path), refused("git:switch"), "before init");
+	await electron.request("init", { userData });
+	assert.deepEqual(await call("git:switch", 1, good, null), { ok: false, error: "Open a project first." });
+	for (const bad of [undefined, {}, { ...good, how: "force" }, { ...good, folder: dir }, { ...good, project: dir }, { ...good, commit: { message: "m", print: "x" } }]) assert.deepEqual(await call("git:switch", 1, bad, path), refused("git:switch"), JSON.stringify(bad));
+	assert.equal(await git("branch", "--show-current"), "main");
+	const outside = await call("git:switch", 1, good, dir) as { ok: boolean; error: string };
+	assert.deepEqual(outside, { ok: false, error: "Nothing was switched: Lokkit couldn't read the project folder with git." });
+	await view();
+	assert.deepEqual(await call("git:switch", 1, good, path), { ok: true, switched: { along: 0 } });
+	assert.equal(await git("branch", "--show-current"), "other");
+});
+
+test("ADR-0053, invariant 1: a switch starts no turn, shows one line in the chat, and goes with the next message, whose order still works", async (t) => {
+	const s = await switching(t);
+	const { main, path, planner, launches } = s;
+	assert.equal(await s.says("One"), "One");
+	assert.equal(await s.says("Plan it", planner, planner.input.session), "Plan it");
+	for (const launch of launches) s.status(launch, "idle");
+	writeFileSync(join(path, "note.txt"), "mine\n");
+	const sent = () => launches.map((l) => l.sent.length);
+	const before = sent();
+	assert.deepEqual(await s.goes("map-tiles"), { ok: true, switched: { along: 1 } });
+	await s.until(() => s.pane().branch === "map-tiles", "the pane has it, with nobody asking");
+	await s.settle();
+	assert.deepEqual([s.pane().switching, sent(), s.lines()], [undefined, before, ["You switched to map-tiles. Your uncommitted change came along."]]);
+
+	// The same message gives an order, which keeps the user's own words.
+	const text = "Build it when it's planned";
+	assert.equal(await s.says(text), s.told("map-tiles", main, text));
+	s.status(s.conversation(), "working");
+	await s.works(s.conversation(), "take_order", { what: "build", planner: planner.input.session });
+	s.status(s.conversation(), "idle");
+	assert.deepEqual([s.order().said, s.order().branch], [text, "map-tiles"]);
+	assert.equal(await s.says("And then?"), "And then?", "said once");
+	assert.equal(await s.says("Go on", planner, planner.input.session), s.told("map-tiles", main, "Go on"), "the planner reads that folder too");
+
+	// Another tab's conversation, a planner and an unknown one get no line.
+	s.status(s.conversation(), "idle");
+	s.status(planner, "idle");
+	for (const conversation of [planner.input.session, randomUUID(), undefined]) {
+		const [to, from] = await s.on() === main ? ["map-tiles", main] : [main, "map-tiles"];
+		assert.equal((await s.now().call("git:switch", 1, { to, how: "here", from, yes: true, ...(conversation ? { conversation } : {}) }, path) as SwitchResult).ok, true);
+	}
+	assert.equal((await s.goes("map-tiles", { yes: true }, 2)).ok, true, "a second window switches, and the line is only for its own conversations");
+	assert.equal(s.lines().length, 1);
+	assert.equal((await s.goes("tide-chart", { how: "new", from: "map-tiles", yes: true })).ok, true);
+	assert.deepEqual(s.lines().slice(1), ["You created tide-chart and switched to it. Your uncommitted change came along."]);
+	assert.equal(launches[0]!.sent.length, before[0]! + 2, "six switches, and only the user's two messages");
+});
+
+test("ADR-0053, invariant 5: a switch waits while a conversation edits, says so in the state, ends on Cancel, and happens when the edit is done", async (t) => {
+	const s = await switching(t);
+	const { main, path } = s;
+	const holder = s.conversation();
+	assert.equal(await s.says("Edit it"), "Edit it");
+	s.status(holder, "working");
+	await s.works(holder, "claim_checkout", {});
+	const waits = { to: "map-tiles", isNew: false, commits: false, waits: true };
+	const first = s.goes("map-tiles");
+	await s.until(() => s.pane().switching !== undefined, "the wait");
+	assert.deepEqual(s.pane().switching, waits);
+	assert.equal(await s.now().call("checkout:cancel-wait", 1, { switch: true }, path), true);
+	assert.deepEqual(await first, { ok: false, error: "Canceled.", canceled: true });
+	assert.deepEqual([s.pane().switching, await s.on(), s.lines()], [undefined, main, []]);
+
+	const second = s.goes("map-tiles");
+	await s.until(() => s.pane().switching !== undefined, "the wait");
+	writeFileSync(join(path, "edited.txt"), "the conversation's\n");
+	assert.equal(await s.on(), main, "nothing happens during the edit");
+	const from = s.now().events.length;
+	s.status(holder, "idle");
+	assert.deepEqual(await second, { ok: true, switched: { along: 1 } });
+	const states = s.now().events.slice(from).flatMap((e) => e.event === "state:changed" && e.payload.project === path ? [((e.payload.state as ProjectStateView).git as GitState).switching?.waits] : []);
+	assert.ok(states.includes(false), "the state says that it runs");
+	await s.until(() => s.pane().branch === "map-tiles" && s.pane().switching === undefined, "the pane has it");
+	assert.equal(await s.says("Thanks"), s.told("map-tiles", main, "Thanks"));
+
+	// A file the wait put in the way: refused, and nothing changed.
+	s.status(holder, "working");
+	await s.works(holder, "claim_checkout", {});
+	const third = s.goes(main);
+	await s.until(() => s.pane().switching?.waits === true, "the wait");
+	writeFileSync(join(path, "tiles.txt"), "edited\n");
+	s.status(holder, "idle");
+	const late = await third;
+	assert.ok(!late.ok && late.waited && "ask" in late && "files" in late.ask && late.ask.files[0]!.path === "tiles.txt", JSON.stringify(late));
+	assert.deepEqual([await s.on(), readFileSync(join(path, "tiles.txt"), "utf8")], ["map-tiles", "edited\n"]);
+});
+
+test("ADR-0053: a switch before Lokkit is started again still goes with the next message", async (t) => {
+	const s = await switching(t);
+	assert.equal(await s.says("One"), "One");
+	s.status(s.conversation(), "idle");
+	assert.deepEqual(await s.goes("map-tiles"), { ok: true, switched: { along: 0 } });
+	await s.reopens();
+	await s.view();
+	assert.equal(await s.says("Two"), s.told("map-tiles", s.main, "Two"));
+	assert.equal(await s.says("Three"), "Three");
+});
+
+test("ADR-0053, invariant 4: Commit and switch commits the files in the way, retires the offer they were in, and the chat says so", async (t) => {
+	const s = await switching(t);
+	const { main, path, git } = s;
+	const agent = s.conversation();
+	s.status(agent, "working");
+	await s.works(agent, "claim_checkout", {});
+	writeFileSync(join(path, "tiles.txt"), "mine\n");
+	s.store.addOffer(path, s.id, ["tiles.txt"], "Tiles");
+	s.status(agent, "idle");
+	await s.until(() => s.pane().files === 1, "the pane counts it");
+	const offer = () => s.store.snapshot(path).offers!.at(-1)!;
+	assert.deepEqual([offer().state, offer().clean], ["offered", undefined]);
+	const [base, tiles] = await s.tips();
+	const ask = await s.goes("map-tiles");
+	assert.ok(!ask.ok && "ask" in ask && "files" in ask.ask && ask.ask.print, JSON.stringify(ask));
+	assert.deepEqual([await s.tips(), await s.on()], [[base, tiles, "?? tiles.txt"], main]);
+	assert.deepEqual(await s.goes("map-tiles", { commit: { message: "My tiles", print: ask.ask.print } }), { ok: true, switched: { along: 0, committed: 1 } });
+	assert.deepEqual([await git(path, "log", "-1", "--format=%B", main), await git(path, "show", `${main}:tiles.txt`), readFileSync(join(path, "tiles.txt"), "utf8")], ["My tiles", "mine", "tiles\n"]);
+	assert.deepEqual(s.lines(), [`You committed 1 file on ${main} and switched to map-tiles.`]);
+	await s.until(() => offer().clean?.includes("tiles.txt") === true || offer().state === "empty", "the offer is retired");
+});
+
+test("ADR-0053, invariants 1 and 4: a Build ordered on main waits after a switch away, which the user is asked about first, and merges after the switch back", async (t) => {
+	const s = await switching(t);
+	const { main } = s;
+	await s.orders("Build it when it's planned, and merge it when it's done", { what: "build_and_merge", planner: s.planner.input.session });
+	const plan = await s.saves("Quiet hours");
+	await s.until(() => s.asks().length === 1, "asked about the plan");
+	const { buildId, agent } = await s.approves(plan.id);
+	const [base, tiles] = await s.tips();
+	const ask = await s.goes("map-tiles");
+	assert.deepEqual(ask, { ok: false, ask: { to: "map-tiles", how: "here", along: 0, work: [{ kind: "build", title: "Quiet hours", state: "", done: 0, total: 1, ordered: true }] } });
+	assert.equal(await s.on(), main);
+	assert.equal((await s.goes("map-tiles", { yes: true })).ok, true);
+	await s.finishes(buildId, agent);
+	s.status(agent, "idle");
+	await s.shows(`away ${main}`);
+	assert.deepEqual([await s.tips(), s.asks().length], [[base, tiles, ""], 1]);
+	assert.deepEqual(await s.goes(main), { ok: true, switched: { along: 0 } }, "nothing merges into map-tiles, so nothing is asked");
+	await s.until(() => s.asks().length === 2, "asked about the Build, with nobody looking at the folder");
+	const head = await s.merges(plan.id, buildId);
+	assert.deepEqual(await s.tips(), [head, tiles, ""]);
 });
 
 for (const again of [false, true]) test(`invariants 1 and 4: "build it and merge it" given on main, end to end${again ? ", with Lokkit started again from disk at each wait" : ""}: nothing starts from or merges into another branch, and a focus alone makes it go on`, async (t) => {

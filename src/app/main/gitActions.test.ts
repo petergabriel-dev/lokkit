@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { Git } from "./git.ts";
-import { GitActions, openWork, type SwitchRequest, type SwitchResult } from "./gitActions.ts";
+import { GitActions, openWork, switchNotice, type SwitchRequest, type SwitchResult } from "./gitActions.ts";
 import type { AgentStatus, CheckoutView, CheckoutWait, Mode } from "./policy.ts";
 import { Store, type GroupInput, type ThreadRecord } from "./store.ts";
 
@@ -492,6 +492,17 @@ test("switch: an error that nobody expected lets go of the checkout, and never c
 	t.mock.method(fx.git, "inTheWay", async () => { throw new Error(`EACCES ${fx.root}`); });
 	assert.deepEqual(await fx.refused(), { ok: false, error: "Nothing was switched: Lokkit couldn't read the project folder with git." });
 	assert.deepEqual([fx.queue.log, fx.told, fx.actions.view(fx.project)], [["hold", "release"], [], undefined]);
+});
+
+test("switch: the line in the chat, for none, one, several and very many files, a new branch, and a commit first", () => {
+	const line = (along: number, committed?: number, how: SwitchRequest["how"] = "here") => switchNotice({ to: "map-tiles", how, from: "main" }, { along, ...(committed ? { committed } : {}) });
+	assert.equal(line(3), "You switched to map-tiles. Your 3 uncommitted changes came along.");
+	assert.equal(line(1), "You switched to map-tiles. Your uncommitted change came along.");
+	assert.equal(line(0), "You switched to map-tiles.");
+	assert.equal(line(5001), "You switched to map-tiles. Your 5000+ uncommitted changes came along.");
+	assert.equal(line(0, undefined, "new"), "You created map-tiles and switched to it.");
+	assert.equal(line(0, 2), "You committed 2 files on main and switched to map-tiles.");
+	assert.equal(line(1, 1), "You committed 1 file on main and switched to map-tiles. Your uncommitted change came along.");
 });
 
 // --- the open work on the branch being left ---

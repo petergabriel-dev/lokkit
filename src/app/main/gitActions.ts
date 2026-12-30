@@ -6,7 +6,7 @@
 // in the way, and only while they hold what the page showed. Invariant 10: the page names a branch and what it has
 // seen; the files, the work and the commits are found here. No tool reaches it (invariant 1).
 import { buildState, planThreadName, type BuildState } from "../renderer/labels.ts";
-import { GitError, gitSays, type BranchTarget, type Busy, type Git, type WayChange } from "./git.ts";
+import { GitError, gitSays, MAX_UNCOMMITTED, type BranchTarget, type Busy, type Git, type WayChange } from "./git.ts";
 import { currentDraft } from "./groups.ts";
 import type { CheckoutView, CheckoutWait } from "./policy.ts";
 import type { Sessions } from "./sessions.ts";
@@ -238,6 +238,12 @@ export class GitActions {
 		};
 		return { ...target(request), ...(committed ? { committed } : {}), files: await this.#o.git.changesOf(project, shown), total: files.length, others, ...kept("ignored"), ...kept("settings"), ...(print !== undefined ? { print } : {}) };
 	}
+}
+
+/** The line in the chat of the conversation in view: "You switched to map-tiles. Your 3 uncommitted changes came along." */
+export function switchNotice({ to, how, from }: Pick<SwitchRequest, "to" | "how" | "from">, { along, committed }: NonNullable<Extract<SwitchResult, { ok: true }>["switched"]>): string {
+	const did = committed ? `You committed ${counted(committed, "file")} on ${from} and switched to ${to}.` : how === "new" ? `You created ${to} and switched to it.` : `You switched to ${to}.`;
+	return along === 0 ? did : `${did} Your ${along === 1 ? "uncommitted change" : `${along > MAX_UNCOMMITTED ? `${MAX_UNCOMMITTED}+` : along} uncommitted changes`} came along.`;
 }
 
 const target = ({ to, how }: BranchTarget): BranchTarget => ({ to, how });
