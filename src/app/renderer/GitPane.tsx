@@ -1,12 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { BranchTarget, BranchView, BranchViews, CheckoutView, GitBranchesResult, GitState } from "../main/policy.ts";
+import type { BranchTarget, BranchView, BranchViews, CheckoutView, GitBranchesResult, GitState, GitWay } from "../main/policy.ts";
+import { FilesPanel, filesTitle, GitPopover, type GitWork } from "./GitPanels.tsx";
 import { Icon } from "./Icon.tsx";
-import { countOf, createFrom, dayOf, duration, switchWait } from "./labels.ts";
+import { countOf, createFrom, dayOf, duration, switchWait, syncTitle, syncWords, workWait, workWords } from "./labels.ts";
 import { useUsage } from "./UsagePanel.tsx";
 
 // The Git pane (GitPane.md): which branch the project folder is on, what is uncommitted there, and what there is to push
-// or pull. A pick in the list, or a new branch, only asks for the switch: the server checks everything (ADR-0053). Names
-// are untrusted: plain text (rule 10).
+// or pull, each a button that opens its panel (GitPanels.tsx). A pick in the list, or a new branch, only asks for the
+// switch: the server checks everything (ADR-0053). Names are untrusted: plain text (rule 10).
 
 /** The page asks for a read this long after the last one, while it is shown and has the focus. */
 export const READ_MS = 15_000;
@@ -76,13 +77,17 @@ export interface GitPaneProps {
 	onSwitch(target: BranchTarget): void;
 	/** Cancel on a switch that waits. */
 	onCancelSwitch(): void;
-	/** Who holds the checkout, for a switch that waits. */
+	/** Who holds the checkout, for what waits. */
 	checkout?: CheckoutView;
-	/** Why the last switch didn't happen. */
-	alert?: { text: string; onRetry?(): void; onClose(): void };
+	/** The commits, and the panels. */
+	work: Pick<GitWork, "open" | "said" | "onOpen" | "onCancel" | "files">;
+	/** Why the last switch, commit, push or pull didn't happen. `retry`: another word for Try again. */
+	alert?: { text: string; retry?: string; onRetry?(): void; onClose(): void };
 }
 
 export function GitPane({ git, onRead, alert, ...list }: GitPaneProps) {
+	const id = useId();
+	const { work } = list;
 	const pane = useRef<HTMLElement>(null);
 	const hadButton = useRef(false);
 	// What had the focus can be gone after this draw: Try again when it worked, the list when a merge began elsewhere, or
@@ -101,11 +106,21 @@ export function GitPane({ git, onRead, alert, ...list }: GitPaneProps) {
 					Couldn't read git here.
 					<button type="button" className="button button-quiet" onClick={onRead}>Try again</button>
 				</p>
-			) : <Folder git={git} {...list} />}
+			) : <Folder git={git} filesId={`${id}-files`} syncId={`${id}-sync`} {...list} />}
+			{!("unread" in git) && (
+				<>
+					<GitPopover id={`${id}-files`} label={filesTitle(git.branch ?? "")} size="files" open={work.open === "files"} onOpen={(open) => work.onOpen("files", open)}>
+						<FilesPanel {...work.files} />
+					</GitPopover>
+					<GitPopover id={`${id}-sync`} label={syncTitle(wayOf(git) ?? "push", git.branch ?? "", git.remote ?? "")} size="sync" open={work.open === "sync"} onOpen={(open) => work.onOpen("sync", open)}>
+						<h2 className="git-panel-title">{syncTitle(wayOf(git) ?? "push", git.branch ?? "", git.remote ?? "")}</h2>
+					</GitPopover>
+				</>
+			)}
 			{alert && (
 				<div className="git-alert" role="alert">
 					<p>{alert.text}</p>
-					{alert.onRetry && <button type="button" className="button button-quiet" onClick={alert.onRetry}>Try again</button>}
+					{alert.onRetry && <button type="button" className="button button-quiet" onClick={alert.onRetry}>{alert.retry ?? "Try again"}</button>}
 					<button type="button" className="button button-quiet" onClick={alert.onClose}>Close</button>
 				</div>
 			)}
@@ -113,13 +128,24 @@ export function GitPane({ git, onRead, alert, ...list }: GitPaneProps) {
 	);
 }
 
-function Folder({ git, checkout, onSwitch, onCancelSwitch, ...list }: Omit<GitPaneProps, "onRead" | "alert"> & { git: GitState }) {
+/** What there is to do with the remote: what runs, else the pull before the push. A branch that the remote doesn't have can be pushed. */
+function wayOf({ branch, remote, ahead, behind, working }: GitState): GitWay | undefined {
+	if (working && working.doing !== "commit") return working.doing;
+	return branch === null || remote === undefined ? undefined : behind ? "pull" : ahead !== 0 ? "push" : undefined;
+}
+
+function Folder({ git, checkout, work, filesId, syncId, onSwitch, onCancelSwitch, ...list }: Omit<GitPaneProps, "onRead" | "alert"> & { git: GitState; filesId: string; syncId: string }) {
 	const id = useId();
 	const popover = useRef<HTMLDivElement>(null);
 	const [open, setOpen] = useState(false);
 	const { now } = useUsage();
-	const { branch, head, files, remote, ahead, behind, switching } = git;
-	const waits = switching?.waits ? switchWait(switching, checkout?.holder) : undefined;
+	const { branch, head, files, remote, ahead, behind, switching, working } = git;
+	const waits = switching?.waits ? switchWait(switching, checkout?.holder) : working?.waits ? workWait(working, false, checkout?.holder) : undefined;
+	/** A push or a pull that runs has its button; a commit has the row. */
+	const syncs = working && working.doing !== "commit" && !waits;
+	const running = switching && !waits ? `Switching to ${switching.to}…` : working && !waits ? `${workWords(working)}…` : undefined;
+	const way = wayOf(git);
+	const sync = way && remote !== undefined && branch !== null ? syncWords(way, way === "pull" ? behind : ahead, branch, remote) : undefined;
 	const doing = git.busy ? BUSY[git.busy] : head === null ? "No commits yet" : undefined;
 	const name = (
 		<>
@@ -134,9 +160,10 @@ function Folder({ git, checkout, onSwitch, onCancelSwitch, ...list }: Omit<GitPa
 			{waits ? (
 				<div className="git-wait">
 					<p><strong>{waits.what}</strong> {waits.when}</p>
-					<button type="button" className="button button-quiet" onClick={onCancelSwitch}>Cancel</button>
+					<button type="button" className="button button-quiet" onClick={switching ? onCancelSwitch : work.onCancel}>Cancel</button>
 				</div>
-			) : switching && <p className="git-work"><span className="git-running">Switching to {switching.to}…</span></p>}
+			) : running !== undefined ? <p className={syncs ? "visually-hidden" : "git-work"}><span className="git-running">{running}</span></p>
+				: work.said !== undefined && <p className="visually-hidden">{work.said}</p>}
 		</div>
 	);
 	// There is no list of branches while something is under way, nor before the first commit.
@@ -149,13 +176,21 @@ function Folder({ git, checkout, onSwitch, onCancelSwitch, ...list }: Omit<GitPa
 				{name}
 				<Icon name="chevron-down" size="line" />
 			</button>
-			{!waits && (
-				<p className="git-work">
-					<span className="git-files">{files ? `${countOf(files)} uncommitted` : "Nothing to commit"}</span>
-					{behind ? <span className="git-sync"><Icon name="arrow-down" size="line" /><span>{behind} to pull</span></span>
-						: ahead ? <span className="git-sync"><Icon name="arrow-up" size="line" /><span>{ahead} to push</span></span>
-							: remote !== undefined && branch !== null && ahead === undefined && <span className="git-sync"><span>Not on {remote}</span></span>}
-				</p>
+			{!waits && (running === undefined || syncs) && (
+				<div className="git-counts" data-wide={files > 999 || undefined}>
+					{files && branch !== null ? (
+						<button type="button" className="button button-quiet" popoverTarget={filesId} aria-label={`${countOf(files)} uncommitted file${files === 1 ? "" : "s"}`} aria-haspopup="dialog" aria-expanded={work.open === "files"}>{countOf(files)} uncommitted</button>
+					) : <span>{files ? `${countOf(files)} uncommitted` : "Nothing to commit"}</span>}
+					{syncs ? (
+						<button type="button" className="button" popoverTarget={syncId} aria-label={`${workWords(working)} ${way === "pull" ? "from" : "to"} ${remote}`} aria-haspopup="dialog" aria-expanded={work.open === "sync"}>
+							<Icon name="loader-circle" size="line" />{running}
+						</button>
+					) : sync && (
+						<button type="button" className="button" popoverTarget={syncId} aria-label={sync.name} aria-haspopup="dialog" aria-expanded={work.open === "sync"}>
+							<Icon name={way === "pull" ? "arrow-down" : "arrow-up"} size="line" />{sync.text}
+						</button>
+					)}
+				</div>
 			)}
 			{change}
 			<div ref={popover} id={id} popover="auto" className="branch-list" role="dialog" aria-label="Branches"

@@ -1770,7 +1770,8 @@ test("usage: the left column holds the Git pane, Conversations and the Usage pan
 	const column = app.slice(app.indexOf("{threadsOpen && ("), app.indexOf('<div className="centre"'));
 	assert.match(column, /^\{threadsOpen && \(\s*<div className="left">\s*\{state\.git && <GitPane git=\{state\.git\} [^\n]*\/>\}\s*<ThreadList [\s\S]*?\/>\s*<UsagePanel using=\{using\} \/>\s*<\/div>\s*\)\}/);
 	// One hook for every switch of the page, so the pane's alert stays while the column is hidden.
-	assert.match(column, /onSwitch=\{\(target\) => void switches\.go\(target\)\} onCancelSwitch=\{\(\) => void window\.lokkit\.cancelSwitchWait\(\)\} \{\.\.\.\(state\.checkout \? \{ checkout: state\.checkout \} : \{\}\)\} \{\.\.\.\(switches\.alert \? \{ alert: switches\.alert \} : \{\}\)\}/);
+	assert.match(column, /onSwitch=\{\(target\) => void goTo\(target\)\} onCancelSwitch=\{\(\) => void window\.lokkit\.cancelSwitchWait\(\)\} \{\.\.\.\(state\.checkout \? \{ checkout: state\.checkout \} : \{\}\)\} work=\{gitWork\} \{\.\.\.\(gitWork\.alert \?\? switches\.alert \? \{ alert: gitWork\.alert \?\? switches\.alert \} : \{\}\)\}/);
+	assert.ok(app.includes("useGitWork(state.git, state.checkout, threadsOpen, () => switches.alert?.onClose())"), "one alert at a time, and no panel while the column is hidden");
 	// The reads are the window's: around all of it, so hiding the column doesn't stop them.
 	assert.match(app, /return \(\s*<UsageProvider connected=\{connected\} turns=\{turns\}>\s*\{settingUp && [\s\S]*\{threadsOpen && \([\s\S]*<WorkerModal [\s\S]*<\/UsageProvider>\s*\);\s*\}\s*$/);
 	assert.ok(app.includes("const { cli: usedCli, model: usedModel } = activeRow ?? choice;"), "the conversation in view, else the new one's choice");

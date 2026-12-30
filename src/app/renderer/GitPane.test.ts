@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { BranchView, CheckoutView, GitBranchesResult, GitState } from "../main/policy.ts";
+import type { GitPaneProps } from "./GitPane.tsx";
 import { iconWords, render } from "./render.ts";
 
 const { AWAY_MS, BranchGroups, BranchList, gitReads, GitPane, READ_MS } = await import("./GitPane.tsx");
@@ -9,17 +10,21 @@ const { AWAY_MS, BranchGroups, BranchList, gitReads, GitPane, READ_MS } = await 
 const HEAD = "9f1c2ab".padEnd(40, "0");
 const MAIN: GitState = { branch: "main", head: HEAD, files: 3, remote: "GitHub", ahead: 0, behind: 0, check: {} };
 const none = () => {};
-const draw = (git: GitState | { unread: true }, more: { checkout?: CheckoutView; alert?: { text: string; onRetry?(): void; onClose(): void } } = {}) => iconWords(render(GitPane, { git, onRead: none, onCheck: none, onCancelCheck: none, branches: async () => ({ ok: false as const, error: "" }), onSwitch: none, onCancelSwitch: none, ...more }));
+const WORK: GitPaneProps["work"] = { open: undefined, said: undefined, onOpen: none, onCancel: () => undefined, files: { branch: "main", files: undefined, ticked: new Set(), message: "", onTick: none, onMessage: none, onCommit: none, onRetry: none } };
+const draw = (git: GitState | { unread: true }, more: { checkout?: CheckoutView; alert?: GitPaneProps["alert"]; work?: Partial<GitPaneProps["work"]> } = {}) => iconWords(render(GitPane, { git, onRead: none, onCheck: none, onCancelCheck: none, branches: async () => ({ ok: false as const, error: "" }), onSwitch: none, onCancelSwitch: none, ...more, work: { ...WORK, ...more.work } }));
 /** The words of each row, icons in brackets, with the button's other words in its place. */
-const rows = (html: string) => [...html.matchAll(/<(?:p|button)[^>]*>(.*?)<\/(?:p|button)>/g)].map(([, row]) => row!.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim());
+const rows = (html: string) => [...html.matchAll(/<div class="git-counts"[^>]*>(.*?)<\/div>|<(?:p|button)[^>]*>(.*?)<\/(?:p|button)>/g)].map(([, counts, row]) => (counts ?? row)!.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim());
+/** The two panels, closed. */
+const CLOSED = /(?:<div id="[^"]+" popover="auto" class="git-panel" data-size="(?:files|sync)" role="dialog" aria-label="[^"]*" tabindex="-1"><\/div>){2}/;
 const second = (git: Partial<GitState>) => rows(draw({ ...MAIN, ...git }))[1];
 
 test("git pane: every variant's first row, and only one with a list is a button", () => {
 	const html = draw(MAIN);
 	assert.match(html, /^<section class="git-pane" aria-label="Git" tabindex="-1"><button type="button" class="button button-quiet git-branch" popoverTarget="([^"]+)" aria-label="Branch: main" aria-haspopup="dialog" aria-expanded="false">/);
 	assert.deepEqual(rows(html), ["[git-branch] main [chevron-down]", "3 uncommitted"]);
-	assert.match(html, /<div id="([^"]+)" popover="auto" class="branch-list" role="dialog" aria-label="Branches"><\/div><\/section>$/, "nothing is read until it opens");
-	assert.equal(html.match(/popoverTarget="([^"]+)"/)![1], html.match(/<div id="([^"]+)"/)![1]);
+	assert.match(html, /<div id="([^"]+)" popover="auto" class="branch-list" role="dialog" aria-label="Branches"><\/div>/, "nothing is read until it opens");
+	assert.match(html, new RegExp(`${CLOSED.source}</section>$`));
+	assert.equal(html.match(/popoverTarget="([^"]+)"/)![1], html.match(/<div id="([^"]+)" popover="auto" class="branch-list"/)![1]);
 	const detached = draw({ ...MAIN, branch: null });
 	assert.deepEqual(rows(detached), ["[git-branch] No branch 9f1c2ab [chevron-down]", "3 uncommitted"]);
 	assert.doesNotMatch(detached.match(/<button[^>]*>/)![0], /aria-label/, "it reads as its own words");
@@ -36,14 +41,20 @@ test("git pane: every variant's first row, and only one with a list is a button"
 
 test("git pane: every second row", () => {
 	assert.deepEqual([{ files: 0 }, { files: 1 }, { files: 3 }, { files: 5000 }, { files: 5001 }].map(second), ["Nothing to commit", "1 uncommitted", "3 uncommitted", "5000 uncommitted", "5000+ uncommitted"]);
-	assert.equal(second({ behind: 3 }), "3 uncommitted [arrow-down] 3 to pull");
-	assert.equal(second({ ahead: 2, behind: 3 }), "3 uncommitted [arrow-down] 3 to pull", "pull comes first");
-	assert.equal(second({ ahead: 2 }), "3 uncommitted [arrow-up] 2 to push");
+	assert.equal(second({ behind: 3 }), "3 uncommitted [arrow-down]Pull 3");
+	assert.equal(second({ ahead: 2, behind: 3 }), "3 uncommitted [arrow-down]Pull 3", "pull comes first");
+	assert.equal(second({ ahead: 2 }), "3 uncommitted [arrow-up]Push 2");
 	const { ahead: _, behind: __, ...local } = MAIN;
-	assert.deepEqual(rows(draw(local))[1], "3 uncommitted Not on GitHub");
-	assert.deepEqual(rows(draw({ ...local, remote: "upstream" }))[1], "3 uncommitted Not on upstream");
+	assert.deepEqual(rows(draw(local))[1], "3 uncommitted [arrow-up]Push", "the remote doesn't have it");
 	assert.deepEqual(rows(draw({ ...local, branch: null }))[1], "3 uncommitted", "no branch");
 	assert.deepEqual(rows(draw({ branch: "main", head: HEAD, files: 0 }))[1], "Nothing to commit", "no remote");
+	// Each is a button that opens its panel, named in full; on no branch both are text.
+	const named = (html: string) => [...html.match(/<div class="git-counts">(.*?)<\/div>/)![1]!.matchAll(/<button type="button" class="([^"]*)" popoverTarget="([^"]+)" aria-label="([^"]*)" aria-haspopup="dialog" aria-expanded="(\w+)">/g)].map(([, looks, target, name, open]) => [looks, html.match(new RegExp(`<div id="${target}" popover="auto" class="git-panel" data-size="(\\w+)"`))![1], name, open]);
+	assert.deepEqual(named(draw({ ...MAIN, ahead: 2 })), [["button button-quiet", "files", "3 uncommitted files", "false"], ["button", "sync", "Push 2 commits to GitHub", "false"]]);
+	assert.deepEqual(named(draw({ ...MAIN, files: 1, behind: 1 })).map(([, , name]) => name), ["1 uncommitted file", "Pull 1 commit from GitHub"]);
+	assert.deepEqual(named(draw({ ...local, branch: "tide-chart", remote: "upstream", files: 0 })).map(([, , name]) => name), ["Push tide-chart to upstream"]);
+	assert.deepEqual(named(draw({ ...local, branch: null })), []);
+	assert.deepEqual([named(draw(MAIN, { work: { open: "files" } }))[0]![3], named(draw({ ...MAIN, ahead: 2 }, { work: { open: "sync" } }))[1]![3]], ["true", "true"]);
 	const counts = draw({ ...MAIN, ahead: 2 });
 	assert.ok(counts.includes('<div role="status"></div>'), "a count that changes isn't announced; a switch is");
 	assert.doesNotMatch(counts, /aria-live/);
@@ -53,7 +64,7 @@ test("git pane: a switch that waits, one that runs, and one that didn't happen",
 	const wait = (switching: Partial<NonNullable<GitState["switching"]>>, holder?: CheckoutView["holder"]) => {
 		const html = draw({ ...MAIN, switching: { to: "map-tiles", isNew: false, commits: false, waits: true, ...switching } }, holder ? { checkout: { holder, waiting: [], merges: [] } } : {});
 		assert.match(html, /<button type="button" class="button button-quiet git-branch" popoverTarget=/, "the list still opens");
-		assert.doesNotMatch(html, /git-work/, "in place of the counts");
+		assert.doesNotMatch(html, /git-work|git-counts/, "in place of the counts");
 		return html.match(/<div role="status"><div class="git-wait"><p>(.*?)<\/p><button type="button" class="button button-quiet">Cancel<\/button><\/div><\/div>/)![1];
 	};
 	const launch = { thread: "t", name: "Launch 2.4" };
@@ -72,15 +83,40 @@ test("git pane: a switch that waits, one that runs, and one that didn't happen",
 
 	const text = "Nothing was switched: files on main are in the way of <b>.";
 	assert.match(draw(MAIN, { alert: { text, onRetry: none, onClose: none } }), /<div class="git-alert" role="alert"><p>Nothing was switched: files on main are in the way of &lt;b&gt;\.<\/p><button type="button" class="button button-quiet">Try again<\/button><button type="button" class="button button-quiet">Close<\/button><\/div><\/section>$/);
+	assert.match(draw(MAIN, { alert: { text, retry: "Show files", onRetry: none, onClose: none } }), />Show files<\/button><button [^>]*>Close</);
 	assert.doesNotMatch(draw(MAIN, { alert: { text, onClose: none } }), /Try again/);
 	assert.match(draw({ ...MAIN, busy: "merge" }, { alert: { text, onClose: none } }), /git-alert/, "also when there is no list");
+});
+
+test("git pane: a commit, a pull or a push that waits, one that runs, and what worked", () => {
+	const drawn = (working: NonNullable<GitState["working"]>, holder?: CheckoutView["holder"]) => draw({ ...MAIN, ahead: 2, working }, holder ? { checkout: { holder, waiting: [], merges: [] } } : {});
+	const wait = (working: { doing: "commit" | "pull"; count: number }, holder?: CheckoutView["holder"]) => {
+		const html = drawn({ ...working, waits: true }, holder);
+		assert.doesNotMatch(html, /git-work|git-counts/, "in place of the counts");
+		assert.match(html, /<button type="button" class="button button-quiet git-branch" popoverTarget=/, "the list still opens");
+		return html.match(/<div role="status"><div class="git-wait"><p>(.*?)<\/p><button type="button" class="button button-quiet">Cancel<\/button><\/div><\/div>/)![1];
+	};
+	assert.equal(wait({ doing: "commit", count: 3 }, { thread: "t", name: "<b>L" }), "<strong>Committing 3 files</strong> when &lt;b&gt;L stops editing.");
+	assert.equal(wait({ doing: "commit", count: 1 }, { lokkit: "pull" }), "<strong>Committing 1 file</strong> when Lokkit has pulled.");
+	assert.equal(wait({ doing: "pull", count: 3 }, { lokkit: "merge" }), "<strong>Pulling 3 commits</strong> when Lokkit has merged a Build.");
+
+	const commits = drawn({ doing: "commit", count: 3, waits: false });
+	assert.match(commits, /<div role="status"><p class="git-work"><span class="git-running">Committing 3 files…<\/span><\/p><\/div>/);
+	assert.doesNotMatch(commits, /git-counts/, "in the row's place");
+	for (const [doing, words, name] of [["push", "Pushing…", "Pushing to GitHub"], ["pull", "Pulling…", "Pulling from GitHub"]] as const) {
+		const html = drawn({ doing, count: 2, waits: false });
+		assert.equal(rows(html)[1], `3 uncommitted [loader-circle]${words}`);
+		assert.match(html, new RegExp(`<div role="status"><p class="visually-hidden"><span class="git-running">${words}</span></p></div>`));
+		assert.match(html, new RegExp(`aria-label="${name}" aria-haspopup="dialog" aria-expanded="false">\\[loader-circle\\]`), "a button that opens the panel again");
+	}
+	assert.match(draw(MAIN, { work: { said: "Committed 3 files" } }), /<div role="status"><p class="visually-hidden">Committed 3 files<\/p><\/div>/, "announced, not drawn");
 });
 
 test("git pane: a name with markup is text", () => {
 	const html = draw({ ...MAIN, branch: "<img/src=x>", remote: "<b>up</b>", ahead: undefined });
 	assert.match(html, /aria-label="Branch: &lt;img\/src=x&gt;"/);
 	assert.match(html, /<span class="git-name">&lt;img\/src=x&gt;<\/span>/);
-	assert.match(html, /Not on &lt;b&gt;up&lt;\/b&gt;/);
+	assert.match(html, /aria-label="Push &lt;img\/src=x&gt; to &lt;b&gt;up&lt;\/b&gt;"/);
 	assert.doesNotMatch(html, /<img|<b>/);
 });
 
@@ -212,17 +248,21 @@ test("git pane: its two rows, the ring, and the solid look (GitPane.md)", () => 
 	const rule = (selector: string) => css.split(`\n${selector} {`)[1]!.split("}")[0]!;
 	assert.match(rule(".git-pane"), /flex: none;[\s\S]*padding: var\(--space-2\);/);
 	assert.match(rule(".git-branch"), /min-height: var\(--size-option\);[\s\S]*font: var\(--type-title\);\s*color: var\(--ink\);/);
-	assert.match(rule(".git-name,\n.git-sync > span"), /overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;/);
+	assert.match(rule(".git-name"), /overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;/);
 	assert.match(rule(".git-work,\n.git-unread"), /min-height: var\(--size-button\);[\s\S]*font: var\(--type-caption\);\s*color: var\(--ink-muted\);/);
-	const list = rule(".branch-list");
+	const list = rule(".branch-list,\n.git-panel");
 	assert.match(list, /position-anchor: --git-pane;\s*position-area: block-end span-inline-end;[\s\S]*width: var\(--size-pane\);\s*max-height: calc\(100% - 2 \* var\(--space-1\)\);[\s\S]*var\(--glass-fill-modal\)[^;]*var\(--ambient-base\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-lg\);\s*box-shadow: var\(--shadow-modal\);/);
 	assert.match(rule(".branch-row[aria-current]"), /background: var\(--float-selected\);/);
-	assert.match(css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)")), /\.branch-list,\s*\.agent-pane,/);
+	assert.match(css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)")), /\.branch-list,\s*\.git-panel,\s*\.agent-pane,/);
 	const own = css.slice(css.indexOf("/* --- GitPane --- */"), css.indexOf("/* --- UsagePanel --- */"));
-	assert.deepEqual(own.match(/[^\n]*(transition|animation)[^\n]*/g), ["\ttransition: background-color var(--duration-fade) var(--ease-out);"], "only a row's hover fill moves");
+	assert.deepEqual(own.match(/[^\n]*(transition|animation)[^\n]*/g), ["\tanimation: order-spin var(--duration-spin) linear infinite;", "\ttransition: background-color var(--duration-fade) var(--ease-out);"], "only the loader and a row's hover fill move");
+	assert.match(css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)")), /\t\.git-counts \[data-icon="loader-circle"\],[\s\S]*?animation: none;/);
+	assert.match(own, /\.git-panel \{\s*width: var\(--size-sync\);[\s\S]*\.git-panel\[data-size="files"\] \{\s*width: var\(--size-files\);/);
+	assert.match(own, /\.git-counts > \.button\[aria-expanded="true"\] \{\s*color: var\(--ink\);\s*background: var\(--glass-fill-strong\);/);
+	assert.match(css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)")), /\.git-counts > \.button\[aria-expanded="true"\],[^{]*\{\s*background: var\(--surface-solid-raised\);/);
 	assert.match(own, /button\.branch-row:is\(:hover, :active, \[data-enter\]\) \{\s*background: var\(--float-hover\);/);
 	assert.match(css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)")), /\tbutton\.branch-row,[\s\S]*?transition: none;/);
 	assert.match(rule(".git-wait"), /padding: var\(--space-2\) var\(--space-3\);\s*background: var\(--attention-tint\);\s*border: 1px solid var\(--attention\);\s*border-radius: var\(--radius-md\);/);
 	assert.match(css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)")), /\.git-wait \{\s*background: linear-gradient\(var\(--attention-tint\), var\(--attention-tint\)\), var\(--surface-solid\);/);
-	assert.match(css, /@media \(prefers-reduced-transparency: reduce\) \{\s*\.git-pane,[\s\S]*\.git-branch\[aria-expanded="true"\],\s*\.agent-picker\[aria-expanded="true"\] \{\s*background: var\(--surface-solid-raised\);/);
+	assert.match(css, /@media \(prefers-reduced-transparency: reduce\) \{\s*\.git-pane,[\s\S]*\.git-branch\[aria-expanded="true"\],[\s\S]*\.agent-picker\[aria-expanded="true"\] \{\s*background: var\(--surface-solid-raised\);/);
 });

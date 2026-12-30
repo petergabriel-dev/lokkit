@@ -18,7 +18,7 @@ Below, *main* is the branch checked out, and *GitHub* is the [remote's word](Git
 
 ## The files panel
 
-`FilesPanel { files: GitFilesResult | undefined; remote?: string; ticked: ReadonlySet<string>; message: string; pending?: "commit" | "push"; error?: string; onTick(path: string): void; onMessage(text: string): void; onCommit(push: boolean): void; onRetry(): void }`, with `GitFilesResult` from `policy.ts`.
+`FilesPanel { branch: string; files: GitFilesResult | undefined; remote?: string; ticked: ReadonlySet<string>; message: string; pending?: "commit" | "push"; error?: string; onTick(path: string): void; onMessage(text: string): void; onCommit(push: boolean): void; onRetry(): void }`, with `GitFilesResult` from `policy.ts`.
 
 1. **Title:** "Uncommitted on main".
 2. **The files,** by path, at most 200. Then "and 48 more. Commit these first."
@@ -53,7 +53,7 @@ Below, *main* is the branch checked out, and *GitHub* is the [remote's word](Git
 
 ## The push and pull panel
 
-`SyncPanel { side: "push" | "pull"; remote: string; commits: GitCommitsResult | undefined; result?: PushResult | PullResult; committed?: number; pending: boolean; onGo(): void; onCancel(): void; onClose(): void }`, with the types from `policy.ts`.
+`SyncPanel { side: "push" | "pull"; branch: string; remote: string; commits: GitCommitsResult | undefined; result?: PushResult | PullResult; committed?: number; pending: boolean; onGo(): void; onCancel(): void; onClose(): void }`, with the types from `policy.ts`.
 
 After "Commit and push" every variant begins with "Committed 3 files on main."
 

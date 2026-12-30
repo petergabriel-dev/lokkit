@@ -1,4 +1,4 @@
-import type { CheckoutView, CheckoutWait, Cli, GitState, KeptFiles, Mode, OpenWork, OrderPhase, SwitchAsk, Switching } from "../main/policy.ts";
+import type { CheckoutView, CheckoutWait, Cli, GitState, GitWay, KeptFiles, Mode, OpenWork, OrderPhase, PushResult, SwitchAsk, Switching, Working } from "../main/policy.ts";
 
 export const CLI_LABELS: Record<Cli, string> = { claude: "Claude Code", codex: "Codex" };
 /** The agents, in the order they're listed. */
@@ -332,10 +332,14 @@ export function createFrom({ branch, head, files }: Pick<GitState, "branch" | "h
 
 /** The pane's words for a switch that waits: what it will do, and for whom. A conversation's name is plain text. */
 export function switchWait({ to, isNew, commits }: Pick<Switching, "to" | "isNew" | "commits">, holder: CheckoutView["holder"]): { what: string; when: string } {
-	const what = commits ? `Committing, then switching to ${to}` : `${isNew ? "Creating" : "Switching to"} ${to}`;
-	if (holder && "thread" in holder) return { what, when: `when ${plain(holder.name)} stops editing.` };
-	if (!holder) return { what, when: "when the checkout is free." };
-	return { what, when: `when Lokkit has ${{ merge: "merged a Build", docs: "set up the docs", commit: "committed", switch: "switched branches", pull: "pulled" }[holder.lokkit]}.` };
+	return { what: commits ? `Committing, then switching to ${to}` : `${isNew ? "Creating" : "Switching to"} ${to}`, when: whenFree(holder) };
+}
+
+/** What an action in the folder waits for. */
+function whenFree(holder: CheckoutView["holder"]): string {
+	if (holder && "thread" in holder) return `when ${plain(holder.name)} stops editing.`;
+	if (!holder) return "when the checkout is free.";
+	return `when Lokkit has ${{ merge: "merged a Build", docs: "set up the docs", commit: "committed", switch: "switched branches", pull: "pulled" }[holder.lokkit]}.`;
 }
 
 /** What the pane says when files or open work turned up while a switch waited: no dialog opens then. */
@@ -343,4 +347,44 @@ export function turnedUp(ask: SwitchAsk, from: string | null): string {
 	const before = ask.committed ? `Committed ${countOf(ask.committed)} file${ask.committed === 1 ? "" : "s"} on ${from}. ` : "";
 	if ("files" in ask) return `${before}Nothing was switched: files ${from === null ? "here" : `on ${from}`} are in the way of ${ask.to}.`;
 	return `${before}Nothing was switched: ${ask.work.every((row) => row.kind === "planner") ? "a planner is at work in the project folder" : `open work goes into ${from}`}.`;
+}
+
+// --- The commit, the push and the pull (GitPanels.md, GitPane.md) ---
+
+/** "3 files", "1 commit". */
+export const counted = (n: number, one: string): string => `${countOf(n)} ${one}${n === 1 ? "" : "s"}`;
+
+/** What the pane says of a commit, a pull or a push that runs. */
+export const workWords = ({ doing, count }: Pick<Working, "doing" | "count">): string => doing === "commit" ? `Committing ${counted(count ?? 0, "file")}` : doing === "pull" ? "Pulling" : "Pushing";
+
+/** The pane's words for a commit or a pull that waits. `commits`: the pull commits first. */
+export function workWait(working: Pick<Working, "doing" | "count">, commits: boolean, holder: CheckoutView["holder"]): { what: string; when: string } {
+	const { doing, count } = working;
+	return { what: doing === "pull" ? commits ? "Committing, then pulling" : `Pulling ${counted(count ?? 0, "commit")}` : workWords(working), when: whenFree(holder) };
+}
+
+export const committedFiles = (n: number): string => `Committed ${counted(n, "file")}`;
+
+/** The conversations that changed a file. Their names are plain text. */
+export function changedBy(names: readonly string[]): string {
+	const [first, second] = names.map(plain);
+	return `Changed by ${first}${names.length > 2 ? ` and ${names.length - 1} more` : second !== undefined ? ` and ${second}` : ""}`;
+}
+export const editedBy = (name: string): string => `${plain(name)} is editing this. You can commit it when it's done.`;
+
+/** Agent settings files stay uncommitted. */
+export const settingsLeft = ({ path, count }: KeptFiles): string => `Lokkit never commits agent settings files. Commit ${path}${count > 1 ? ` and ${countOf(count - 1)} more` : ""} with git.`;
+
+/** The button at the end of the pane's second row: what it says, and its name for a screen reader. No count: the branch isn't on the remote. */
+export function syncWords(way: GitWay, count: number | undefined, branch: string, remote: string): { text: string; name: string } {
+	const word = way === "pull" ? "Pull" : "Push";
+	return count === undefined ? { text: word, name: `${word} ${branch} to ${remote}` } : { text: `${word} ${count}`, name: `${word} ${counted(count, "commit")} ${way === "pull" ? "from" : "to"} ${remote}` };
+}
+
+/** The push and pull panel's title. */
+export const syncTitle = (way: GitWay, branch: string, remote: string): string => way === "push" ? `Push ${branch} to ${remote}` : `Pull into ${branch}`;
+
+/** Why a push sent nothing, in one line. */
+export function pushStopped(result: Exclude<PushResult, { ok: true }>, remote: string): string {
+	return "behind" in result ? `Nothing was sent: ${remote} has new commits.` : "cannot" in result ? "Lokkit can't push this project." : result.error;
 }

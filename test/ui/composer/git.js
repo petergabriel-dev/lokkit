@@ -51,11 +51,15 @@ async page => {
   await key("Enter");
   check("Cancel ends it", [await calls("gitFetch", "gitCancel"), await foot(), await focused()], [[["gitCancel"]], ["Couldn't check GitHub", "Check now"], "Check now"]);
   await change({ check: { at: new Date().toISOString() }, behind: 3 });
-  check("a check that worked: just now, and the list is read again", [await foot(), await calls("gitBranches"), await page.locator(".git-work").textContent()], [["Checked GitHub just now", "Check now"], [["gitBranches", ""]], "3 uncommitted3 to pull"]);
+  check("a check that worked: just now, and the list is read again", [await foot(), await calls("gitBranches"), await page.locator(".git-counts").textContent()], [["Checked GitHub just now", "Check now"], [["gitBranches", ""]], "3 uncommittedPull 3"]);
   await key("Escape");
   check("Escape closes only the list, and the focus is on the branch", [await list.count(), await focused(), await page.locator(".git-branch").getAttribute("aria-expanded"), await calls("stop")], [0, "Branch: main", "false", []]);
   await key("Tab");
-  check("Tab goes on to Conversations", await focused(), "New conversation");
+  check("Tab goes on to the files", await focused(), "3 uncommitted files");
+  await key("Tab");
+  check("then to the push or the pull", await focused(), "Pull 3 commits from GitHub");
+  await key("Tab");
+  check("then to Conversations", await focused(), "New conversation");
   await page.evaluate(() => window.lk.menu({ type: "focus-threads" })); await wait();
   check("F6 goes to the conversations", await page.evaluate(() => document.activeElement.classList.contains("thread")), true);
 
@@ -157,13 +161,13 @@ async page => {
   }, holder);
   const block = () => page.locator(".git-pane").evaluate((pane) => pane.querySelector(".git-wait, .git-alert")?.textContent ?? null);
   await opened(); await waits(); await type("map"); await key("Enter"); await wait(150);
-  check("a switch that waits: for whom, with Cancel, and the focus on the branch", [await block(), await focused(), await page.locator(".git-work").count()], ["Switching to map-tiles when Launch 2.4 stops editing.Cancel", "Branch: main", 0]);
+  check("a switch that waits: for whom, with Cancel, and the focus on the branch", [await block(), await focused(), await page.locator(".git-counts").count()], ["Switching to map-tiles when Launch 2.4 stops editing.Cancel", "Branch: main", 0]);
   await page.screenshot({ path: "shots/git-waits.png" });
   await key("Enter"); check("  the branch button still opens the list", await list.count(), 1); await key("Escape");
   await page.evaluate(() => { window.lk.answers.cancelSwitchWait = () => { window.ends({ ok: false, error: "Canceled.", canceled: true }); return true; }; });
   await key("Tab"); check("  Tab goes to Cancel", await focused(), "Cancel");
   await key("Enter"); await wait();
-  check("Cancel ends it: the counts are back, nothing is said, and the focus is on the branch", [await calls("cancelSwitchWait"), await block(), await page.locator(".git-files").textContent(), await focused()], [[["cancelSwitchWait"]], null, "3 uncommitted", "Branch: main"]);
+  check("Cancel ends it: the counts are back, nothing is said, and the focus is on the branch", [await calls("cancelSwitchWait"), await block(), await page.locator(".git-counts").textContent(), await focused()], [[["cancelSwitchWait"]], null, "3 uncommittedPush 2", "Branch: main"]);
   await calls(); await waits(); await key("Enter"); await type("tide-chart-x"); await key("Enter"); await wait(150);
   check("a new branch waits too", await block(), "Creating tide-chart-x when Launch 2.4 stops editing.Cancel");
   await page.evaluate(() => { window.lk.state.git.switching.waits = false; window.lk.push(); }); await wait();
@@ -180,14 +184,16 @@ async page => {
   check("files that turned up while it waited: an alert, no dialog, and the focus stays", [await block(), await dialog.count(), await focused()], ["Nothing was switched: files on main are in the way of map-tiles.Try againClose", 0, "Branch: main"]);
   await page.screenshot({ path: "shots/git-alert.png" });
   await calls(); await page.evaluate((files) => { window.lk.answers.gitSwitch = files; }, FILES);
-  await key("Tab"); await key("Enter"); await wait();
+  for (let i = 0; i < 3; i++) await key("Tab");
+  await key("Enter"); await wait();
   check("Try again: the same switch from the first check, which now asks in a dialog", [await asked(), await dialog.count(), await block(), await focused()], [[["map-tiles", "here", "main"]], 1, null, "INPUT"]);
   await key("Escape");
   check("Escape closes the dialog: the button is gone, so the focus is on the branch", [await dialog.count(), await focused(), await asked()], [0, "Branch: main", []]);
   await page.evaluate((error) => { window.lk.answers.gitSwitch = { ok: false, error }; }, "git couldn't switch: the disk is full.");
   await key("Enter"); await type("map"); await key("Enter"); await wait();
   check("a refusal is an alert", [await block(), await focused()], ["git couldn't switch: the disk is full.Try againClose", "Branch: main"]);
-  await key("Tab"); await key("Tab"); await key("Enter");
+  for (let i = 0; i < 4; i++) await key("Tab");
+  await key("Enter");
   check("Close closes it, and the focus is on the branch", [await block(), await focused()], [null, "Branch: main"]);
 
   // Both dialogs, by keyboard.
@@ -206,6 +212,94 @@ async page => {
   await key("Enter"); await type("harbor"); await key("Enter"); await wait();
   await waits({ lokkit: "merge" }); await key("Tab"); await key("Enter"); await wait(150);
   check("a dialog's button whose switch has to wait closes the dialog, and the pane says so", [await dialog.count(), await block(), await focused()], [0, "Switching to harbor-notes when Lokkit has merged a Build.Cancel", "Branch: map-tiles"]);
+
+  // The files panel, by keyboard alone.
+  const panel = page.locator(".git-panel:popover-open"), field = panel.locator(".dialog-input");
+  const ticks = () => panel.locator("input[type=checkbox]").evaluateAll((all) => all.map((el) => [el.ariaLabel.slice(7), el.checked, el.disabled]));
+  const says = () => page.locator(".git-pane > div[role=status], .git-pane [role=status]").first().textContent();
+  const sent = async () => (await calls("gitCommit")).map(([, { files, message, push, ...rest }]) => [files.map((file) => file.path), message, push === true, rest]);
+  const AT = { branch: "main", head: await page.evaluate(() => window.lk.gitCases.main.head) };
+  const toFiles = async (query = "pane") => { await load(query); await calls(); await key("Tab"); await key("Tab"); await key("Enter"); await wait(); };
+  const ALL = [["docs/alerts.md", true, false], ["src/alerts/copy.ts", true, false], ["src/map/tiles.ts", true, false]];
+  await toFiles();
+  check("3 uncommitted opens its panel: every file ticked, and the focus in the message", [await page.getByRole("dialog", { name: "Uncommitted on main" }).count(), await ticks(), await focused(), await page.locator(".git-counts button").first().getAttribute("aria-expanded"), await calls("gitFiles")], [1, ALL, "INPUT", "true", [["gitFiles"]]]);
+  await page.screenshot({ path: "shots/git-files.png" });
+  await key("Enter");
+  check("Enter without a message does nothing", [await sent(), await panel.count()], [[], 1]);
+  await type("Keep more map tiles");
+  await key("Shift+Tab"); await key("Shift+Tab");
+  check("back to the last file's row", await page.evaluate(() => document.activeElement.className), "preview-line");
+  await key("Enter");
+  check("Enter opens its changes", [await panel.locator(".diff-l").count(), await sent()], [3, []]);
+  await page.screenshot({ path: "shots/git-files-open.png" });
+  await key("Shift+Tab"); await key("Space");
+  check("Space unticks it, and the button counts", [(await ticks())[2], await focused(), await panel.locator("button[type=submit]").textContent()], [["src/map/tiles.ts", false, false], "Commit src/map/tiles.ts", "Commit 2 files"]);
+  await change({ files: 4 });
+  check("another file: the list is read again, a tick stays off, and the focus stays", [await calls("gitFiles"), (await ticks())[2], await focused()], [[["gitFiles"]], ["src/map/tiles.ts", false, false], "Commit src/map/tiles.ts"]);
+  await page.evaluate(() => { const { files } = window.lk.files; files[0].print = "b".repeat(64); files.push({ path: "zebra.txt", print: "a".repeat(64), word: "empty" }); window.lk.state.checkout = { holder: { thread: "t", name: "Launch 2.4" }, waiting: [], merges: [] }; files[1].editing = "Launch 2.4"; window.lk.push(); }); await wait(150);
+  check("a conversation that edits: read again; its file, a changed one and a new one aren't ticked", [await calls("gitFiles"), await ticks(), await panel.locator(".files-by").allTextContents()], [[["gitFiles"]], [["docs/alerts.md", false, false], ["src/alerts/copy.ts", false, true], ["src/map/tiles.ts", false, false], ["zebra.txt", false, false]], ["Launch 2.4 is editing this. You can commit it when it's done."]]);
+  await key("Space"); await field.focus();
+  await page.evaluate(() => { window.lk.answers.gitCommit = { ok: false, moved: true, error: "Nothing was committed: files changed since you opened this. Check them, then press Commit again." }; });
+  await key("Enter"); await wait();
+  const [press, reads] = await page.evaluate(() => { const all = window.lk.calls.splice(0); return [all.filter((c) => c.name === "gitCommit").map((c) => { const { files, message, push, ...rest } = c.args[0]; return [files.map((file) => file.path), message, push === true, rest]; }), all.filter((c) => c.name === "gitFiles").map((c) => [c.name])]; });
+  check("a refusal: said above the buttons, the message kept, the list read again, and the focus stays", [press, await panel.getByRole("alert").textContent(), await field.inputValue(), reads, await focused()], [[[["src/map/tiles.ts"], "Keep more map tiles", false, AT]], "Nothing was committed: files changed since you opened this. Check them, then press Commit again.", "Keep more map tiles", [["gitFiles"]], "INPUT"]);
+  await page.screenshot({ path: "shots/git-files-refused.png" });
+  await key("Escape");
+  check("Escape closes it, and the focus is on its button", [await panel.count(), await focused(), await block()], [0, "4 uncommitted files", null]);
+  await key("Enter"); await wait();
+  check("opened again: the message is still there, the refusal isn't", [await field.inputValue(), await panel.getByRole("alert").count()], ["Keep more map tiles", 0]);
+
+  /** The next commit waits for Launch 2.4: window.ends(result) ends it as the server does. */
+  const commitWaits = () => page.evaluate(() => {
+    window.lk.answers.gitCommit = ({ files }) => new Promise((done) => {
+      const { state } = window.lk;
+      state.git.working = { doing: "commit", count: files.length, waits: true };
+      state.checkout = { holder: { thread: "t", name: "Launch 2.4" }, waiting: [], merges: [] };
+      window.ends = (result, git = {}) => { delete state.git.working; delete state.checkout; Object.assign(state.git, git); window.lk.push(); done(result); };
+      window.lk.push();
+    });
+  });
+  await toFiles(); await commitWaits(); await type("Fix the alert"); await key("Enter"); await wait(150);
+  check("a commit that waits: the panel closes, and the pane says for whom, with Cancel", [await panel.count(), await block(), (await sent())[0].slice(0, 3), await page.evaluate(() => document.activeElement.closest(".git-pane") !== null)], [0, "Committing 3 files when Launch 2.4 stops editing.Cancel", [["docs/alerts.md", "src/alerts/copy.ts", "src/map/tiles.ts"], "Fix the alert", false], true]);
+  await page.screenshot({ path: "shots/git-commit-waits.png" });
+  await page.evaluate(() => { window.lk.answers.cancelGitWait = () => { window.ends({ ok: false, error: "Canceled.", canceled: true }); return true; }; });
+  await key("Tab"); check("  Tab goes to Cancel", await focused(), "Cancel");
+  await key("Enter"); await wait();
+  check("Cancel ends it: the counts are back, and nothing is said", [await calls("cancelGitWait"), await block(), await page.locator(".git-counts").textContent(), await focused()], [[["cancelGitWait", "commit"]], null, "3 uncommittedPush 2", "Branch: main"]);
+  await commitWaits(); await key("Tab"); await key("Enter"); await wait(); await key("Enter"); await wait(150);
+  await page.evaluate(() => { const { working } = window.lk.state.git; working.waits = false; window.lk.push(); }); await wait();
+  check("it runs: the row says so", await page.locator(".git-pane .git-work").textContent(), "Committing 3 files…");
+  await page.evaluate(() => window.ends({ ok: false, waited: true, moved: true, error: "Nothing was committed: files changed since you opened this. Check them, then press Commit again." })); await wait();
+  check("refused after a wait: an alert, and nothing opens", [await panel.count(), await block()], [0, "Nothing was committed: files changed since you opened this. Check them, then press Commit again.Show filesClose"]);
+  await page.screenshot({ path: "shots/git-commit-alert.png" });
+  await page.getByRole("button", { name: "Show files" }).focus(); await key("Enter"); await wait();
+  check("Show files opens the panel with the message, and the alert goes", [await panel.count(), await field.inputValue(), await block(), await focused()], [1, "Fix the alert", null, "INPUT"]);
+  await key("Escape"); check("  Escape: the focus is on the pane's button", await focused(), "3 uncommitted files");
+  await page.evaluate(() => { delete window.lk.answers.gitCommit; });
+  await key("Enter"); await wait(); await calls(); await key("Tab"); await key("Enter"); await wait(150);
+  check("Commit and push: the panel closes, what worked is announced, and the focus stays in the pane", [(await sent())[0].slice(0, 3), await panel.count(), await page.locator(".git-counts").textContent(), await says(), await focused(), await block()], [[["docs/alerts.md", "src/alerts/copy.ts", "src/map/tiles.ts"], "Fix the alert", true], 0, "Nothing to commit", "Committed 3 files. Pushed 1 commit to GitHub", "Branch: main", null]);
+  await toFiles("pane=alone"); check("without a remote there is no Commit and push", await panel.locator(".git-panel-actions button").allTextContents(), ["Commit 3 files"]);
+  await change({ busy: "merge" }); check("a merge that begins elsewhere closes the panel, and the focus stays in the pane", [await panel.count(), await focused()], [0, "Git"]);
+  await load("pane"); await page.evaluate(() => { window.lk.answers.gitFiles = { ok: false, error: "Couldn't read the files." }; });
+  await key("Tab"); await key("Tab"); await key("Enter"); await wait(150);
+  check("not read: Try again has the focus", [await panel.locator(".git-panel-body").textContent(), await focused()], ["Couldn't read the files.Try again", "Try again"]);
+  await page.screenshot({ path: "shots/git-files-failed.png" });
+  await page.evaluate(() => { delete window.lk.answers.gitFiles; }); await key("Enter"); await wait(150);
+  check("  it reads them, and the focus is in the message", [(await ticks()).length, await focused()], [3, "INPUT"]);
+  await page.evaluate(() => window.lk.menu({ type: "toggle-threads" })); await wait(); await page.evaluate(() => window.lk.menu({ type: "toggle-threads" })); await wait();
+  check("hidden with the left column, it doesn't come back by itself", [await page.locator(".git-pane").count(), await panel.count()], [1, 0]);
+  await page.locator(".git-counts button").first().click(); await wait(); await page.locator(".git-counts button").first().click(); await wait();
+  check("a click on its button closes it", await panel.count(), 0);
+  await page.locator(".git-counts button").first().click(); await wait(); await page.locator(".git-branch").click(); await wait();
+  check("the branches take its place", [await panel.count(), await list.count()], [0, 1]);
+  await page.mouse.click(1000, 400); await wait();
+  for (const [width, height] of [[900, 600], [1280, 800], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    await load("pane"); await page.locator(".git-counts button").first().click(); await wait(150);
+    const [pane, box] = [await page.locator(".git-pane").boundingBox(), await panel.boundingBox()];
+    check(`${width}×${height}: the files panel is 520 px wide, under the pane, whole, with no sideways scroll`, [box.x === pane.x, box.y - pane.y - pane.height, box.width, box.y + box.height <= height, await page.locator(".git-panel-body").first().evaluate((el) => el.scrollWidth <= el.clientWidth), await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)], [true, 4, 520, true, true, true]);
+    await page.screenshot({ path: `shots/git-files-${width}.png` });
+  }
 
   // Where the list is: under the pane, on its left edge, whole.
   for (const [width, height] of [[900, 600], [1280, 800], [1440, 900]]) {

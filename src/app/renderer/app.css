@@ -839,8 +839,7 @@ body {
 	margin-inline-start: auto;
 }
 
-.git-name,
-.git-sync > span {
+.git-name {
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -870,8 +869,7 @@ body {
 	padding-inline-end: 0;
 }
 
-.git-unread > .button,
-.git-files {
+.git-unread > .button {
 	flex: none;
 }
 
@@ -879,19 +877,49 @@ body {
 	padding: 0 var(--space-2);
 }
 
-.git-sync {
+/* What there is to commit, and to push or pull: buttons at both ends, the first one's words under the branch's icon.
+   "5000+ uncommitted" and "Pull 1200" both fit in full. */
+.git-counts {
 	display: flex;
 	align-items: center;
-	gap: var(--space-1);
-	min-width: 0;
+	justify-content: space-between;
+	min-height: var(--size-button);
+	font: var(--type-caption);
+	color: var(--ink-muted);
 }
 
-/* An arrow's box is mostly empty at its start: "5000+ uncommitted" and "1200 to pull" both fit in full. */
-.git-sync > .icon {
-	margin-inline-start: calc(-1 * var(--space-1));
+.git-counts > span {
+	padding: 0 var(--space-3);
 }
 
-/* A switch that waits, in place of the counts; and why one didn't happen. Both wrap, and the pane grows. */
+.git-counts > .button {
+	flex: none;
+	font: var(--type-caption);
+}
+
+.git-counts > .button:not(.button-quiet) {
+	padding: 0 var(--space-2);
+}
+
+/* "5000+ uncommitted" and "Pushing…" are the widest pair: less padding, and both still fit in full. */
+.git-counts[data-wide] > .button-quiet {
+	padding-inline-end: var(--space-1);
+}
+
+.git-counts[data-wide] > .button:has([data-icon="loader-circle"]) {
+	padding: 0 var(--space-1);
+}
+
+.git-counts > .button[aria-expanded="true"] {
+	color: var(--ink);
+	background: var(--glass-fill-strong);
+}
+
+.git-counts [data-icon="loader-circle"] {
+	animation: order-spin var(--duration-spin) linear infinite;
+}
+
+/* What waits for the folder, in place of the counts; and why one didn't happen. Both wrap, and the pane grows. */
 .git-wait {
 	display: flex;
 	align-items: center;
@@ -951,7 +979,8 @@ body {
 }
 
 /* The branches: a float pane under the Git pane, over the chat. The groups scroll between the field and the foot. */
-.branch-list {
+.branch-list,
+.git-panel {
 	position-anchor: --git-pane;
 	position-area: block-end span-inline-end;
 	inset: auto;
@@ -969,8 +998,19 @@ body {
 	box-shadow: var(--shadow-modal);
 }
 
+.git-panel {
+	width: var(--size-sync);
+	outline: none;
+}
+
+.git-panel[data-size="files"] {
+	width: var(--size-files);
+}
+
 .branch-list:popover-open,
-.branch-content {
+.branch-content,
+.git-panel:popover-open,
+.git-panel-form {
 	display: flex;
 	flex-direction: column;
 	min-height: 0;
@@ -1137,6 +1177,123 @@ button.branch-row:is(:hover, :active, [data-enter]) {
 .branch-foot > .button {
 	flex: none;
 	font: var(--type-caption);
+}
+
+/* The panels under the pane (GitPanels.md): what they list scrolls between the title and the buttons. */
+.git-panel-title {
+	flex: none;
+	margin: 0;
+	padding: var(--space-3) var(--space-4) var(--space-2);
+	font: var(--type-title);
+	overflow-wrap: anywhere;
+}
+
+.git-panel-body {
+	/* The words for screen readers stay inside it as it scrolls. */
+	position: relative;
+	flex: 0 1 auto;
+	min-height: 0;
+	padding: 0 var(--space-4) var(--space-3);
+	overflow: hidden auto;
+	overscroll-behavior: contain;
+}
+
+.git-panel p {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.git-panel-failed {
+	display: grid;
+	justify-items: start;
+	gap: var(--space-2);
+}
+
+.git-panel-failed > p {
+	color: var(--danger);
+}
+
+.git-panel-foot {
+	flex: none;
+	padding: var(--space-3) var(--space-4);
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.git-panel-foot > .dialog-input {
+	min-height: var(--size-button-large);
+	margin-top: var(--space-1);
+	font: var(--type-body);
+}
+
+.git-panel-foot > .git-panel-error {
+	margin-top: var(--space-2);
+}
+
+.git-panel-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--space-2);
+	margin-top: var(--space-2);
+}
+
+.files-list {
+	display: grid;
+	gap: var(--space-2);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.files-row {
+	display: flex;
+	gap: var(--space-3);
+	min-width: 0;
+}
+
+/* A target of 24 px round a checkbox of 16, in the middle of the row's first line. */
+.files-tick {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: var(--size-control);
+	height: calc(var(--size-button) + 2 * var(--space-half));
+	margin-inline: calc((var(--size-icon) - var(--size-control)) / 2);
+}
+
+.files-tick > input {
+	width: var(--size-icon);
+	height: var(--size-icon);
+	margin: 0;
+	accent-color: var(--action);
+}
+
+.files-tick > input:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.files-file {
+	flex: 1;
+	min-width: 0;
+}
+
+/* An open row shows its whole path. */
+.files-file > .preview[data-open="true"] > .preview-head .preview-text {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+/* Under the path. */
+.git-panel .files-by {
+	padding: var(--space-half) 0 var(--space-1) calc(2 * var(--space-2) + var(--space-half) + var(--size-icon-line));
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.git-panel .files-note {
+	margin-top: var(--space-2);
+	font: var(--type-caption);
+	color: var(--ink-muted);
 }
 
 /* --- UsagePanel --- */
@@ -6664,6 +6821,7 @@ button.group-row:is(:hover, :active):not([aria-disabled="true"]) {
 	}
 
 	.git-branch[aria-expanded="true"],
+	.git-counts > .button[aria-expanded="true"],
 	.agent-picker[aria-expanded="true"] {
 		background: var(--surface-solid-raised);
 	}
@@ -6672,6 +6830,7 @@ button.group-row:is(:hover, :active):not([aria-disabled="true"]) {
 	.worker-bubble,
 	.mention-list,
 	.branch-list,
+	.git-panel,
 	.agent-pane,
 	.worker-more,
 	.pane[data-overlay] {
@@ -6753,6 +6912,7 @@ button.group-row:is(:hover, :active):not([aria-disabled="true"]) {
 	   the rule that turns it). */
 	.group-mark > [data-icon="loader-circle"],
 	.group-card .order-line > [data-icon="loader-circle"],
+	.git-counts [data-icon="loader-circle"],
 	.worker-task-list > li[data-s="doing"] .icon,
 	.order-line[data-phase="update"] > .icon,
 	.order-line[data-phase="conflict"] > .icon,

@@ -22,6 +22,7 @@ import { checkoutWait, CLI_LABELS, CLIS, conversationName, MODE_LIMITS, threadLa
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
 import { GitPane, useGitReads } from "./GitPane.tsx";
+import { useGitWork } from "./GitPanels.tsx";
 import { SwitchDialog, useSwitch } from "./SwitchDialog.tsx";
 import {
 	gatherWork, mergesInto, needsCount, needsYou, NO_WORK, othersNeedingYou, placeWork, plansNeedingYou, pruneAnswered, returnAction, savedLabel, tabReport, withCards, workAnnouncement, workByConversation, workerOf, workItems,
@@ -1295,8 +1296,14 @@ export function App() {
 	const pastConversation = host ? undefined : state.threads.find((t) => t.id === activeKey && t.mode === "home")?.id;
 	const conversation = host?.id ?? pastConversation;
 	const switches = useSwitch(state.git, host?.id ?? undefined);
+	// The pane says one thing at a time: what the last action came to goes when another begins.
+	const gitWork = useGitWork(state.git, state.checkout, threadsOpen, () => switches.alert?.onClose());
+	const goTo: typeof switches.go = (target, focusAfter) => {
+		gitWork.clear();
+		return switches.go(target, focusAfter);
+	};
 	/** Switch to ‹branch› on an order that waits for it: the same switch as the branch list's. */
-	const switchBack = (branch: string, focusAfter: () => void) => switches.go({ to: branch, how: "here" }, focusAfter);
+	const switchBack = (branch: string, focusAfter: () => void) => goTo({ to: branch, how: "here" }, focusAfter);
 	const pastLog = pastConversation === undefined ? undefined : logs[pastConversation];
 	const pastChat = useMemo(() => (pastLog ? savedChat(pastLog) : undefined), [pastLog]);
 	useEffect(() => {
@@ -1781,7 +1788,7 @@ export function App() {
 		<div className="app" hidden={settingUp || settings !== undefined} data-threads={threadsOpen || undefined} data-plans={(plansOpen && !plansOverlay) || undefined}>
 			{threadsOpen && (
 				<div className="left">
-					{state.git && <GitPane git={state.git} onRead={() => void window.lokkit.gitView()} onCheck={(asked) => void window.lokkit.gitFetch(asked)} onCancelCheck={() => void window.lokkit.gitCancel()} branches={window.lokkit.gitBranches} onSwitch={(target) => void switches.go(target)} onCancelSwitch={() => void window.lokkit.cancelSwitchWait()} {...(state.checkout ? { checkout: state.checkout } : {})} {...(switches.alert ? { alert: switches.alert } : {})} />}
+					{state.git && <GitPane git={state.git} onRead={() => void window.lokkit.gitView()} onCheck={(asked) => void window.lokkit.gitFetch(asked)} onCancelCheck={() => void window.lokkit.gitCancel()} branches={window.lokkit.gitBranches} onSwitch={(target) => void goTo(target)} onCancelSwitch={() => void window.lokkit.cancelSwitchWait()} {...(state.checkout ? { checkout: state.checkout } : {})} work={gitWork} {...(gitWork.alert ?? switches.alert ? { alert: gitWork.alert ?? switches.alert } : {})} />}
 					<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey} onNew={newConversation}
 						onClose={(key) => void closeSession(key)} onRename={(id, title) => void renameThread(id, title)} />
 					<UsagePanel using={using} />

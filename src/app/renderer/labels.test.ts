@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
+import * as labels from "./labels.ts";
 import { dayOf, ago, buildState, buildWords, BUILD_STATE_WORDS, duration, CHECKOUT_LABELS, checkoutWait, conversationName, dateFormat, MODE_LABELS, MODE_LIMITS, noteWhen, offerWait, planChangeLine, planStatus, planThreadName, reviewSummary, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
 
 const MORNING = "2026-12-10T09:05:00Z";
@@ -226,4 +227,17 @@ test("switch: how many files come along, for none, one, several and more than Lo
 	assert.deepEqual([1, 5000, 5001].map(countOf), ["1", "5000", "5000+"]);
 	assert.match(wayWords({ to: "map-tiles", total: 6000 }, "main")[0]!, /^map-tiles has its own version of 5000\+ files you/);
 	assert.match(wayWords({ to: "map-tiles", total: 6000, ignored: { path: "a.log", count: 6000 } }, "main")[0]!, /^map-tiles has its own a\.log and 5000\+ more, which/);
+});
+
+test("the commit, the push and the pull: the words for 0, 1, several and more than Lokkit counts", () => {
+	assert.deepEqual([0, 1, 2, 5001].map((n) => labels.counted(n, "file")), ["0 files", "1 file", "2 files", "5000+ files"]);
+	assert.deepEqual([1, 200].map(labels.committedFiles), ["Committed 1 file", "Committed 200 files"]);
+	assert.deepEqual([undefined, 1, 1200].map((n) => labels.syncWords("push", n, "tide", "GitHub")), [{ text: "Push", name: "Push tide to GitHub" }, { text: "Push 1", name: "Push 1 commit to GitHub" }, { text: "Push 1200", name: "Push 1200 commits to GitHub" }]);
+	assert.deepEqual(labels.syncWords("pull", 3, "tide", "upstream"), { text: "Pull 3", name: "Pull 3 commits from upstream" });
+	assert.deepEqual([labels.syncTitle("push", "main", "GitHub"), labels.syncTitle("pull", "main", "GitHub")], ["Push main to GitHub", "Pull into main"]);
+	const holder = { thread: "t", name: "Launch\n2.4" };
+	assert.deepEqual(labels.workWait({ doing: "commit", count: 1 }, false, holder), { what: "Committing 1 file", when: "when Launch 2.4 stops editing." });
+	assert.deepEqual(labels.workWait({ doing: "pull", count: 3 }, false, { lokkit: "switch" }), { what: "Pulling 3 commits", when: "when Lokkit has switched branches." });
+	assert.deepEqual(labels.workWait({ doing: "pull", count: 3 }, true, undefined), { what: "Committing, then pulling", when: "when the checkout is free." });
+	assert.deepEqual([{ ok: false as const, behind: true as const }, { ok: false as const, cannot: "lfs" as const }, { ok: false as const, error: "Nothing was sent." }].map((result) => labels.pushStopped(result, "upstream")), ["Nothing was sent: upstream has new commits.", "Lokkit can't push this project.", "Nothing was sent."]);
 });

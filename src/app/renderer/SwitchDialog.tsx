@@ -8,7 +8,7 @@ import { comeAlong, openWorkWords, othersComeAlong, turnedUp, wayWords, workIntr
 import { ToolPreview } from "./Preview.tsx";
 
 /** store.ts's MAX_OFFER_MESSAGE. */
-const MOST_MESSAGE = 2000;
+export const MOST_MESSAGE = 2000;
 const UNANSWERED = "Lokkit didn't answer. Check which branch the project is on, then try again.";
 
 export interface SwitchDialogProps {
@@ -97,7 +97,7 @@ export function SwitchDialog({ ask, from, pending, error, onSwitch, onCommit, on
 const WORDS = { binary: "Binary", empty: "Empty", long: "Too long to show" } as const;
 
 /** A file with its changes is the chat's preview row. Without them it is its path, and why. */
-function FileRow({ file: { path, diff, word } }: { file: WayChange }) {
+export function FileRow({ file: { path, diff, word } }: { file: WayChange }) {
 	if (diff !== undefined) return <ToolPreview row={{ kind: "tool", id: path, name: "Edit", summary: path, state: "ok", diff }} ran={false} />;
 	return (
 		<div className="preview">

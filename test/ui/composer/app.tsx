@@ -12,13 +12,13 @@
 // `usage` is what each agent's limits are, Claude Code's then Codex's, of "ok", "near", "weekly", "low", "reached", "none", "failed" and "long"
 // ("ok,ok" without it); window.lk.usage is what the next read finds.
 // `pane` gives the project the Git pane's folder and branches (GitPane.md), "main" by default, or one of GIT_CASES by its
-// name; window.lk.branches is what the list finds, and a script steers the rest with lk.state.git and lk.answers.
+// name; window.lk.branches is what the list finds, window.lk.files what there is to commit, and a script steers the rest with lk.state.git and lk.answers.
 // Orders: window.lk.orders(phase, extra) gives the header conversation a finished Build, a Build request and its closed
 // planner, each with an order in that phase (OrderLine.md's table), and sends them; extra changes each order.
 // Groups: window.lk.groups(views, builds) sends the header conversation's open orders for several (GroupCard.md), with a
 // saved planner or a Build behind each piece that names one; builds changes a Build by its id.
 import { snippetsApi } from "./store.ts";
-import type { BranchView, GitBranchesResult, GitState, GitSwitchRequest, SwitchResult, AppSetting, AppSettingsView, ConnectorsResult, McpServerRow, McpServerView, ServerInput, AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
+import type { BranchView, CommitRequest, CommitResult, GitBranchesResult, GitFile, GitFilesResult, GitState, GitSwitchRequest, SwitchResult, AppSetting, AppSettingsView, ConnectorsResult, McpServerRow, McpServerView, ServerInput, AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
 import type { RecentProjects } from "../../../src/app/main/opening.ts";
 import type { ChatEvent, GroupView, OpenProjectResult, OrderPhase, OrderView, PieceView, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
 import type { SectionDiff } from "../../../src/app/main/plans.ts";
@@ -229,10 +229,23 @@ export const GIT_CASES: Record<string, GitState | { unread: true }> = {
 	waits: { ...MAIN, switching: { to: "map-tiles", isNew: false, commits: false, waits: true } },
 	runs: { ...MAIN, switching: { to: "map-tiles", isNew: false, commits: false, waits: false } },
 	waitslong: { ...MAIN, switching: { to: LONG, isNew: false, commits: true, waits: true } },
+	commits: { ...MAIN, working: { doing: "commit", count: 3, waits: true } },
+	committing: { ...MAIN, working: { doing: "commit", count: 3, waits: false } },
+	pushes: { ...MAIN, files: 5001, working: { doing: "push", waits: false } },
+	pulls: { ...MAIN, files: 5001, working: { doing: "pull", waits: false } },
+	pullwaits: { ...MAIN, working: { doing: "pull", count: 3, waits: true } },
 	runslong: { ...MAIN, switching: { to: LONG, isNew: false, commits: false, waits: false } },
 	empty: { branch: "main", head: null, files: 0, remote: "GitHub", check: {} },
 	unread: { unread: true },
 };
+
+const file = (path: string, more: Partial<GitFile>): GitFile => ({ path, print: "a".repeat(64), ...more });
+/** What there is to commit: a file for each kind of row. */
+const FILES: GitFile[] = [
+	file("docs/alerts.md", { diff: "@@ -3,0 +4 @@\n+Alerts are quiet at night." }),
+	file("src/alerts/copy.ts", { diff: '@@ -1,3 +1,3 @@\n export const TITLE = "Tides";\n-export const HIGH = "Tide is hihg";\n+export const HIGH = "Tide is high";\n export const LOW = "Tide is low";', by: ["Tide alerts"] }),
+	file("src/map/tiles.ts", { diff: "@@ -12,2 +12,2 @@\n export const TILE = 256;\n-const KEEP = 40;\n+const KEEP = 120;" }),
+];
 
 function fixture() {
 	const params = new URLSearchParams(location.search);
@@ -308,6 +321,7 @@ function fixture() {
 			remote: [{ name: "tide-chart-ios", at: minutesAgo(8 * 24 * 60), ahead: 2 }, { name: "offline-maps", at: minutesAgo(11 * 24 * 60) }],
 			merged: ["old-header", "fix-login", "tide-icons", "new-footer", "first-map"].map((name, i) => ({ name, at: minutesAgo((20 + i) * 24 * 60) })),
 		} as { base?: string } & Record<"recent" | "remote" | "merged", BranchView[]>,
+		files: { files: FILES } as Partial<Extract<GitFilesResult, { ok: true }>> & { files: GitFile[] },
 		settings: { ["1".padStart(32, "0")]: { defaults: { home: { cli: "claude", model: "opus", effort: "high" } }, setupCommand: "npm ci", allowed: ["playwright", "tide-gauges"] } } as Record<string, { defaults?: object; setupCommand?: string; testCommand?: string; allowed?: string[] }>,
 		app: { appearance: "system", keepAwake: false, quiet: [] } as AppSettingsView,
 		servers: [
@@ -514,6 +528,22 @@ function fixture() {
 			return { ok: true, switched: { along: git.files } };
 		},
 		cancelSwitchWait: () => true,
+		gitFiles: (): GitFilesResult => {
+			const { branch, head } = state.git as GitState;
+			return { ok: true, branch, head, total: lk.files.files.length, ...structuredClone(lk.files) };
+		},
+		// It works at once, and the files are gone. A script gives a wait with lk.state.git.working and lk.answers.
+		gitCommit: ({ files, push }: CommitRequest): CommitResult => {
+			const git = state.git as GitState;
+			lk.files.files = lk.files.files.filter((file) => !files.some(({ path }) => path === file.path));
+			git.files = lk.files.files.length;
+			git.head = "c".repeat(40);
+			git.ahead = push ? 0 : (git.ahead ?? 0) + 1;
+			delete git.working;
+			lk.push();
+			return { ok: true, committed: files.length, ...(push ? { push: { ok: true, pushed: 1 } } : {}) };
+		},
+		cancelGitWait: () => true,
 		openTopFolder: (): OpenProjectResult => ({ status: "elsewhere" }),
 		threadLog: (id: string) => structuredClone(logs[id] ?? null),
 		history: (id: string) => structuredClone(logs[id] ?? null),
