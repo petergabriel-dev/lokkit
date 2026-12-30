@@ -29,7 +29,7 @@ Main says which phase it is (`OrderView.phase`); the window never works one out.
 | `conflict`, Build (2026-12-29) | `loader-circle`, turning | Fixing a conflict before it merges | With ‹title›, in ‹file›. Then ‹conversation› checks it. | Cancel order |
 | `tests`, Build (2026-12-28) | `loader-circle`, turning | Lokkit is running the tests before it merges | “‹said›” (window only) | Cancel order |
 | `open`, Build at work, the folder on another branch (2026-12-30) | `git-merge` | Merges when it's done and you're back on ‹branch› | “‹said›” (window only) | Cancel order |
-| `away`, Build or plan (2026-12-30) | `clock` | Waits until you're back on ‹branch› | “‹said›” (window only) | Cancel order |
+| `away`, Build or plan (2026-12-30) | `clock` | Waits until you're back on ‹branch› | “‹said›” (window only) | Switch to ‹branch›, Cancel order |
 | `dirty`, Build (2026-12-30) | `clock` | Waits until the files on ‹branch› are committed | “‹said›” (window only) | Cancel order |
 | `waits`, Build | `clock` | Waits until you open ‹conversation› | It checks the Build there, then merges it. | Open conversation, Cancel order |
 | `waits`, plan | `clock` | Waits until you open ‹conversation› | It checks the plan there, then builds it. | Open conversation, Cancel order |
@@ -192,7 +192,7 @@ Frozen in the Part 4 plan (`p-68f5f6ae6495`), task 2 (2026-12-30). For the task 
 
 ## A single order waits for its branch (2026-12-30)
 
-Frozen in the plan "Git pane, piece 2" (`p-4000c2c089f0`), task 2 (2026-12-30), from section 4 of the Git handoff ([`05`](../reference/git/images/05-orders-wait.png), [`19`](../reference/git/images/19-light-orders-wait.png), [`23`](../reference/git/images/23-small-orders-wait.png) and [`26`](../reference/git/images/26-back-with-files.png)). For the task "Show on the order line what the order waits for". The pictures' Git pane, their "You switched to …" notices and the buttons "Switch to ‹branch›" and "Show files" are from other pieces: piece 3 adds the two buttons, before Cancel order. Everything not named here stays as above.
+Frozen in the plan "Git pane, piece 2" (`p-4000c2c089f0`), task 2 (2026-12-30), from section 4 of the Git handoff ([`05`](../reference/git/images/05-orders-wait.png), [`19`](../reference/git/images/19-light-orders-wait.png), [`23`](../reference/git/images/23-small-orders-wait.png) and [`26`](../reference/git/images/26-back-with-files.png)). For the task "Show on the order line what the order waits for". The pictures' Git pane, their "You switched to …" notices and the buttons "Switch to ‹branch›" and "Show files" are from other pieces: [piece 3](#switch-to-branch-2026-12-30) adds "Switch to ‹branch›", and piece 4 "Show files", each before Cancel order. Everything not named here stays as above.
 
 - **File path:** `src/app/renderer/OrderLine.tsx` (`orderWords`), with `labels.ts` (`buildWords`) and `work.ts` (`orderCovers`, `orderAsks`, `workAnnouncement`).
 - **Base component:** reuse OrderLine. No new CSS rule, token or icon.
@@ -230,3 +230,29 @@ Frozen in the plan "Git pane, piece 2" (`p-4000c2c089f0`), task 2 (2026-12-30), 
 - **Contrast:** at least 4.5:1, by the order line's pairs in `tokens.test.ts`.
 - **Tokens (by name):** `--attention`, `--attention-tint`, `--order-fill`, `--glass-stroke`, `--ink`, `--ink-muted`, `--surface-solid`, `--space-1`, `--space-2`, `--space-3`, `--radius-md`, `--size-button-large`, `--size-icon-line`, `--type-body-strong`, `--type-body`. No new token.
 - **Verification viewports:** 900 × 600 and 1440 × 900 (a desktop window, no phone layout), each in light and dark, with Reduce transparency and Reduce motion.
+
+## Switch to ‹branch› (2026-12-30)
+
+Frozen in the plan "Git pane, piece 3" (`p-4e3da30c771f`), task 2 (2026-12-30), for the task "Offer “Switch to ‹branch›” on an order that waits for its branch". From the handoff's section 4 and the same pictures as above. Everything not named here stays as above.
+
+- **File path:** `src/app/renderer/OrderLine.tsx`, given its new prop by `Work.tsx`, `WorkerModal.tsx` and `App.tsx`.
+- **Base component:** reuse OrderLine and the quiet Button.
+- **Design delta (redesign):** phase `away`: one button → two, "Switch to ‹branch›" before Cancel order. Everything else unchanged, because piece 2 drew the line from the same pictures.
+- **Props/types:** `OrderLineProps` gains `onSwitch(branch: string): Promise<string | undefined>`, which resolves to a refusal in words, or to nothing once the switch worked, waits or asks. The branch is the one main sent in `OrderView.branch`.
+- **Variants:** only phase `away` has the button, on the chat's row and in the worker window. `dirty` keeps Cancel order alone: "Show files" opens the files panel, which comes with piece 4. A piece of an order for several or of a large feature keeps its card's own words.
+- **What it does:** starts the same switch as the [branch list](GitPane.md#switch-and-create-2026-12-30), with the same checks and the same [dialogs](SwitchDialog.md).
+
+### States
+
+- **Default, hover, focus-visible, active:** the quiet Button's.
+- **Disabled and loading:** `aria-disabled` and `aria-busy` while the request runs, so it keeps the focus; a second press does nothing.
+- **Empty:** no order, no line.
+- **Error:** a refusal under the line, `role="alert"`, as for Cancel order.
+
+### Layout, motion, accessibility
+
+- **Layout per breakpoint:** at 900 × 600 the words wrap, and the two buttons go to a line of their own when they don't fit beside them. A long branch name breaks inside its button, and Cancel order is never cut.
+- **Motion:** none, so nothing changes under `prefers-reduced-motion`.
+- **Accessibility:** a native button that says the branch. After the switch the line changes, and the focus goes to the row's Open button or the selected tab, as after Cancel order. A dialog opens over the worker window, and Escape closes only that dialog.
+- **Tokens (by name):** those of the line and the quiet Button: `--attention`, `--attention-tint`, `--glass-stroke`, `--ink`, `--ink-muted`, `--danger`, `--space-1`, `--space-2`, `--space-3`, `--radius-md`, `--size-button-large`, `--type-body`, `--type-body-strong`. No new token.
+- **Verification viewports:** 900 × 600 and 1440 × 900.

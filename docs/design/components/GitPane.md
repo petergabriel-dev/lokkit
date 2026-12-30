@@ -2,7 +2,7 @@
 
 Which branch the project folder is on, what is uncommitted there, and what there is to push or pull: a small glass pane above Conversations in the window's left column, with a list of the branches. Frozen in the Git pane plan (`p-aa0bff567d78`), task 2 (2026-12-30), for tasks 8 and 9. From the approved handoff in [`reference/git/`](../reference/git/README.md), sections 3 and 10. No new token.
 
-This is piece 1 of 5, and it only shows. Nothing here switches, commits, pulls or pushes.
+Piece 1 of 5 only showed. Since piece 3 (2026-12-30, `p-4e3da30c771f`) the user picks and creates branches here: [Switch and create](#switch-and-create-2026-12-30) says how, and wins over what stands above it. Committing, pulling and pushing come with piece 4.
 
 - **File path:** `src/app/renderer/GitPane.tsx` (`GitPane`, `BranchList`), with its rules in `src/app/renderer/app.css` and two icons in [Icon](Icon.md); mounted by `App.tsx` before [ThreadList](ThreadList.md).
 - **Base component:** `GitPane` is new, on Clear Glass's column pane; its branch button restyles `.button-quiet`. `BranchList` is new, on the [AgentPicker](AgentPicker.md)'s native `popover="auto"` float pane, with `.dialog-input` for the field and `.pane-fold` for the fold.
@@ -44,7 +44,7 @@ Two rows: the branch, then what is uncommitted and what there is to push or pull
 | Under way | only "Merge in progress", "Rebase in progress", "Cherry-pick in progress" or "Revert in progress" | nothing |
 | No commits yet | only "No commits yet" | nothing |
 
-All of it is plain text in this piece.
+All of it is plain text. Piece 4 turns "3 uncommitted", "3 to pull", "2 to push" and "Not on GitHub" into buttons, and adds the files panel. While a switch waits or runs, [its own words](#the-second-row-while-a-switch-waits-or-runs) take this row's place.
 
 ### States
 
@@ -67,7 +67,7 @@ All of it is plain text in this piece.
 
 A float pane under the Git pane, over the chat, opened by the branch button: a field, the groups, and a foot. The field and the foot stay put, and the groups scroll between them.
 
-- **Field:** placeholder "Find a branch", focused on open. It searches; it doesn't create.
+- **Field:** placeholder "Find or create a branch", focused on open ("Find a branch" until piece 3).
 - **Groups,** each with at most 50 rows. A group with no row isn't drawn. One that is cut ends with "and 12 more. Search to find them."
   1. **"Recent":** the current branch, the default branch, then the rest by last commit.
   2. **"On GitHub only":** the remote's branches with no local one.
@@ -85,7 +85,7 @@ The name, and under it one line:
 | Open in another worktree | Only "Open in another folder: ~/Projects/tidepool-pricing", and the name is muted |
 | Open in one of Lokkit's own worktrees | Only "Lokkit is working on it", and the name is muted |
 
-The current branch has `check` at its end and `--float-selected`. Rows can't be picked in this piece.
+The current branch has `check` at its end and `--float-selected`. Since piece 3 a row can be picked, except the muted ones.
 
 ### The foot
 
@@ -100,11 +100,11 @@ The current branch has `check` at its end and `--float-selected`. Rows can't be 
 ### States
 
 - **Default:** as above.
-- **Hover and active:** none on rows. The fold turns `--ink`; the foot's button is a quiet Button.
-- **Focus-visible:** the 2 px `--focus` ring, on the field, the fold and the foot's button.
+- **Hover and active:** `--float-hover` on a row that can be picked, but not on the current one, which keeps `--float-selected`. The fold turns `--ink`; the foot's button is a quiet Button.
+- **Focus-visible:** the 2 px `--focus` ring, on the field, a row, the fold and the foot's button.
 - **Disabled:** the muted rows.
 - **Loading:** the field and the foot at once, the groups when they arrive. A later read keeps the old rows until its answer.
-- **Empty:** "No branch matches “tide”."
+- **Empty:** "No branch matches “tide”.", only when nothing can be created either.
 - **Error:** "Couldn't list the branches." and a Try again button. The field and the foot stay.
 - **No longer applies:** the list closes, such as when a merge begins elsewhere or the folder can't be read.
 
@@ -137,7 +137,7 @@ The current branch has `check` at its end and `--float-selected`. Rows can't be 
 ## Accessibility
 
 - The pane is a `section` named "Git". The branch button reads "Branch: main", with `aria-haspopup="dialog"` and `aria-expanded`; with no branch it reads as its own words.
-- The arrows and icons are hidden: the words carry the meaning. No live region in the pane, so a count that changes isn't announced.
+- The arrows and icons are hidden: the words carry the meaning. A count that changes isn't announced; a switch that waits or runs is, and so is a refusal.
 - Tab goes from the pane to Conversations. F6 still goes to the conversations.
 - The list is a `role="dialog"` named "Branches". Each group is a list with its name; the current row has `aria-current="true"`; the fold is a button with `aria-expanded`; the foot's words are `role="status"`. The minutes that pass aren't announced: only a check that starts, ends or fails is.
 - Escape or a click outside closes the list, and the focus goes back to the branch button. Tab goes field, fold, foot.
@@ -147,9 +147,85 @@ The current branch has `check` at its end and `--float-selected`. Rows can't be 
 ## Where this differs from the drawing
 
 - **Plain text, not buttons:** "3 uncommitted", "2 to push" and "3 to pull" (the drawing's "Push 2" and "Pull 3"), and "Not on GitHub" (the drawing's "Push"). Piece 4 turns them into buttons.
-- **Rows can't be picked,** and the field reads "Find a branch". Piece 3 makes the rows buttons and the field "Find or create a branch".
 - **"On GitHub only" rows** also say how many commits they have that the default branch doesn't.
 - **The project, branches and numbers** in the pictures are samples.
+
+## Switch and create (2026-12-30)
+
+Frozen in the plan "Git pane, piece 3" (`p-4e3da30c771f`), task 2 (2026-12-30), for the task "Pick and create branches in the list, and show a switch that waits". From section 5 of the handoff and its pictures [`03`](../reference/git/images/03-new-branch.png) and [`07`](../reference/git/images/07-switch-waits.png). No new token and no new icon.
+
+- **File path:** `src/app/renderer/GitPane.tsx` (`Folder`, `BranchList`, `BranchGroups`, `Row`), with rules in `app.css` and words in `labels.ts`.
+- **Base component:** restyle the rows and the second row of this pane; the rest is reused.
+- **Design delta (redesign):**
+  - rows: plain text → buttons with a hover fill;
+  - field: "Find a branch" → "Find or create a branch";
+  - new: a create row above the groups;
+  - second row: the counts → the waiting block, or "Switching to map-tiles…", while a switch waits or runs;
+  - new: an alert under the second row.
+  - The pane, groups, foot, sizes and type are unchanged, because the drawing leaves them as they are.
+- **Props/types:** `GitPane` and `BranchList` gain `onSwitch(target: { to: string; how: "here" | "remote" | "new" }): void`. `GitPane` also gains `onCancelSwitch(): void`, `checkout?: CheckoutView` and `alert?: { text: string; onRetry?(): void; onClose(): void }`. `GitState.switching` and the list's `create` come from `policy.ts`.
+
+### Picking a branch
+
+- A row is a button. Picking one closes the list, puts the focus on the branch button, and starts the switch with its checks. What stands in the way opens the [SwitchDialog](SwitchDialog.md).
+- The current branch's row only closes the list.
+- A branch open elsewhere stays muted plain text.
+
+### The create row
+
+Above the groups, whenever the text in the field is no branch's exact name:
+
+| Case | Shows |
+|---|---|
+| It can be created | "Create “tide-chart”" with `plus` at its end, and under it "From main. Your uncommitted files come along." |
+| The same, one file or none uncommitted | "From main. Your uncommitted file comes along." or "From main." |
+| The same, on no branch | "From 1a2b3c4." in place of "From main." |
+| git doesn't accept the name | That isn't a name git accepts. |
+| The name is taken, also in other letters | There is already a branch named Tide-Chart. |
+| A branch below or above it | There is already a branch named tide/chart, so git can't have tide too. |
+| Lokkit's own names | Lokkit keeps names that start with lokkit/ for itself. |
+
+Spaces become dashes. A reason is plain text in the row's place. A branch whose name is the text exactly is the first row of its group, and nothing can be created.
+
+### The second row while a switch waits or runs
+
+- **Waits:** a block in place of the counts: "**Switching to map-tiles** when Launch 2.4 stops editing." and Cancel at its end. The branch button still opens the list, and another pick takes the waiting one's place.
+  - **A new branch:** "**Creating tide-chart** when …".
+  - **After Commit and switch:** "**Committing, then switching to harbor-notes** when …".
+  - **Lokkit is what it waits for:** "… when Lokkit has merged a Build.", "… when Lokkit has set up the docs." or "… when Lokkit has committed."
+- **Runs:** "Switching to map-tiles…", and the branch button is plain text.
+
+### The alert
+
+Under the second row, when a switch was refused or stopped, or when files or open work turned up while it waited: the reason, Try again when it can be tried again, and Close. Try again starts at the first check. It goes when a new switch starts.
+
+- **Files turned up:** "Nothing was switched: files on main are in the way of map-tiles."
+- **Work turned up:** "Nothing was switched: open work goes into main."
+
+### States
+
+- **Default:** as above.
+- **Hover:** `--float-hover` on a row. **Active:** as hover. **Focus-visible:** the 2 px `--focus` ring.
+- **The row that Enter would take** has `--float-hover` while there is text in the field.
+- **Disabled:** the muted rows, which are text.
+- **Loading:** as before. Enter does nothing until the answer to the text in the field is there.
+- **Empty and error:** as before, and the alert.
+
+### Look
+
+- **Waiting block:** `--attention-tint`, 1 px `--attention`, `--radius-md`, padded `--space-2` and `--space-3`. The words are `--type-caption` at weight 400, `--ink`, and their strong part `--attention` at the type's own weight. Cancel is the quiet Button in `--type-caption`.
+- **Alert:** the words are `--type-caption` at weight 400, `--danger`, over quiet Buttons.
+- **Create row:** a row, with `plus` at line size, `--ink-muted`.
+- **Tokens (by name):** `--float-hover`, `--float-selected`, `--attention`, `--attention-tint`, `--danger`, `--ink`, `--ink-muted`, `--focus`, `--radius-sm`, `--radius-md`, `--type-body`, `--type-body-strong`, `--type-caption`, `--space-1`, `--space-2`, `--space-3`, `--size-control`, `--size-button`, `--size-icon-line`, `--surface-solid`, `--duration-fade` and `--ease-out`.
+- **Reduce transparency:** the waiting block has `--attention-tint` laid over `--surface-solid`.
+
+### Layout, motion, accessibility
+
+- **Layout per breakpoint:** the pane stays `--size-sidebar` wide and the list `--size-pane` at every window size. The block and the alert wrap, and the pane grows by what they need while Conversations shrinks. Cancel, Try again and Close are never cut. A branch or conversation name breaks. At 900×600 with both Usage rows open and a switch that waits, New conversation and three conversations stay in sight.
+- **Motion:** the rows' hover fill over `--duration-fade` with `--ease-out`; none under `prefers-reduced-motion`.
+- **Keyboard:** the rows are native buttons outside the Tab order. Down goes from the field to the first row and on, and Up goes back to the field. Tab goes field, fold, foot, as before. Enter in the field picks the first match that can be picked, or creates; never with an empty field or during text composition.
+- **Screen readers:** the waiting block and "Switching to …" are `role="status"`; the alert and a refused name are `role="alert"`.
+- **While Conversations is hidden** a dialog still opens, and a refusal is shown by the button that asked.
 
 ## Verification viewports
 
