@@ -204,3 +204,12 @@ test("a merge, a docs setup and a commit that wait say that Lokkit is switching 
 	assert.deepEqual(checkoutWait(checkout, { docs: true }), { name: "Lokkit", line: "Lokkit is switching branches. This setup starts when it ends; nothing has changed yet." });
 	assert.deepEqual(offerWait(checkout, offer), { line: "Lokkit is switching branches. The commit goes in when it ends; nothing has changed yet." });
 });
+
+test("switch: how many files come along, for none, one, several and more than Lokkit counts", async () => {
+	const { comeAlong, countOf, othersComeAlong, wayWords } = await import("./labels.ts");
+	assert.deepEqual([0, 1, 2, 5000, 5001].map(comeAlong), [undefined, "Your uncommitted file comes along.", "Your 2 uncommitted files come along.", "Your 5000 uncommitted files come along.", "Your 5000+ uncommitted files come along."]);
+	assert.deepEqual([0, 1, 2, 5001].map(othersComeAlong), [undefined, "Your other uncommitted file doesn't clash and comes along.", "Your other 2 uncommitted files don't clash and come along.", "Your other 5000+ uncommitted files don't clash and come along."]);
+	assert.deepEqual([1, 5000, 5001].map(countOf), ["1", "5000", "5000+"]);
+	assert.match(wayWords({ to: "map-tiles", total: 6000 }, "main")[0]!, /^map-tiles has its own version of 5000\+ files you/);
+	assert.match(wayWords({ to: "map-tiles", total: 6000, ignored: { path: "a.log", count: 6000 } }, "main")[0]!, /^map-tiles has its own a\.log and 5000\+ more, which/);
+});

@@ -22,6 +22,7 @@ import { checkoutWait, CLI_LABELS, CLIS, conversationName, MODE_LIMITS, threadLa
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
 import { GitPane, useGitReads } from "./GitPane.tsx";
+import { SwitchDialog, useSwitch } from "./SwitchDialog.tsx";
 import {
 	gatherWork, mergesInto, needsCount, needsYou, NO_WORK, othersNeedingYou, placeWork, plansNeedingYou, pruneAnswered, returnAction, savedLabel, tabReport, withCards, workAnnouncement, workByConversation, workerOf, workItems,
 	isAnswered as isAnsweredIn, type Answered, type WorkerItem, type WorkerTab, type WorkItem, type WorkPlacement,
@@ -1293,6 +1294,7 @@ export function App() {
 	const host = sessions.find((s) => s.key === activeKey && s.mode === "home" && s.id !== null);
 	const pastConversation = host ? undefined : state.threads.find((t) => t.id === activeKey && t.mode === "home")?.id;
 	const conversation = host?.id ?? pastConversation;
+	const switches = useSwitch(state.git, host?.id ?? undefined);
 	const pastLog = pastConversation === undefined ? undefined : logs[pastConversation];
 	const pastChat = useMemo(() => (pastLog ? savedChat(pastLog) : undefined), [pastLog]);
 	useEffect(() => {
@@ -1829,6 +1831,8 @@ export function App() {
 					docsWaiting={checkoutWait(state.checkout, { docs: true })} onCancelSetup={() => void window.lokkit.cancelDocsWait()} />
 			)}
 		</div>
+		{/* The files a switch of branch left for the commit, then the work it would leave: two dialogs, each with its own focus. */}
+		{switches.ask && <SwitchDialog key={"files" in switches.ask.ask ? "files" : "work"} {...switches.ask} />}
 		</UsageProvider>
 	);
 }

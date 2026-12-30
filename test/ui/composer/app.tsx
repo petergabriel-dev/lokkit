@@ -18,7 +18,7 @@
 // Groups: window.lk.groups(views, builds) sends the header conversation's open orders for several (GroupCard.md), with a
 // saved planner or a Build behind each piece that names one; builds changes a Build by its id.
 import { snippetsApi } from "./store.ts";
-import type { BranchView, GitBranchesResult, GitState, AppSetting, AppSettingsView, ConnectorsResult, McpServerRow, McpServerView, ServerInput, AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
+import type { BranchView, GitBranchesResult, GitState, GitSwitchRequest, SwitchResult, AppSetting, AppSettingsView, ConnectorsResult, McpServerRow, McpServerView, ServerInput, AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
 import type { RecentProjects } from "../../../src/app/main/opening.ts";
 import type { ChatEvent, GroupView, OpenProjectResult, OrderPhase, OrderView, PieceView, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
 import type { SectionDiff } from "../../../src/app/main/plans.ts";
@@ -496,6 +496,16 @@ function fixture() {
 			lk.push();
 			return { ok: true };
 		},
+		// It works at once. A script gives a wait with lk.state.git.switching and lk.answers, and files, work or a refusal with lk.answers.
+		gitSwitch: ({ to }: GitSwitchRequest): SwitchResult => {
+			const git = state.git;
+			if (!git || "unread" in git) return { ok: false, error: "The fixture has no branch." };
+			git.branch = to;
+			delete git.switching;
+			lk.push();
+			return { ok: true, switched: { along: git.files } };
+		},
+		cancelSwitchWait: () => true,
 		openTopFolder: (): OpenProjectResult => ({ status: "elsewhere" }),
 		threadLog: (id: string) => structuredClone(logs[id] ?? null),
 		history: (id: string) => structuredClone(logs[id] ?? null),

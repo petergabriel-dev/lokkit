@@ -13,7 +13,7 @@ import type { BuildReview, MergePreflight, RevisionPreflight, StartPreflight, Ta
 import type { PlanTask, SectionDiff } from "./plans.ts";
 import type { CommandInfo } from "./commands.ts";
 import type { BranchList, BranchRow, BranchTarget, WayChange } from "./git.ts";
-import type { OpenWork, SwitchAsk, SwitchRequest, SwitchResult, Switching } from "./gitActions.ts";
+import type { KeptFiles, OpenWork, SwitchAsk, SwitchRequest, SwitchResult, Switching } from "./gitActions.ts";
 import type { GitState } from "./repos.ts";
 import type { SkillHit } from "./skills.ts";
 import type { SnippetList, SnippetRead, SnippetRemoved, SnippetSaved } from "./snippets.ts";
@@ -832,7 +832,7 @@ export type GitDoneResult = StoreResult<object>;
  * What it answers: done, what the user decides on first, or a refusal. Names, paths, changes and titles are untrusted text (rule 10).
  */
 export type GitSwitchRequest = SwitchRequest & { conversation?: string };
-export type { BranchTarget, OpenWork, SwitchAsk, SwitchResult, Switching, WayChange };
+export type { BranchTarget, KeptFiles, OpenWork, SwitchAsk, SwitchResult, Switching, WayChange };
 
 /** M10c: what offer:commit and offer:decline answer. `canceled`: the user canceled the commit's wait. */
 export type OfferResult = { ok: true } | { ok: false; error: string; canceled?: true };

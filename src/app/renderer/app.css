@@ -3834,6 +3834,135 @@ fieldset.settings-part {
 	margin-top: var(--space-2);
 }
 
+/* --- SwitchDialog (SwitchDialog.md, 2026-12-30): what is in the way, or the open work, scrolls between the words above
+   and the field and buttons below. --- */
+.switch-dialog[open] {
+	display: flex;
+	max-height: calc(100dvh - 2 * var(--space-6));
+	overflow: auto;
+}
+
+.switch-dialog .dialog-form {
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+}
+
+.switch-dialog .dialog-form > * {
+	flex: none;
+}
+
+.switch-dialog .dialog-title,
+.switch-words > p,
+.switch-along,
+.switch-error {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.switch-words {
+	display: grid;
+	gap: var(--space-2);
+}
+
+.switch-along {
+	color: var(--ink-muted);
+}
+
+.switch-dialog .switch-list {
+	/* The words for screen readers stay inside it as it scrolls. */
+	position: relative;
+	flex: 0 1 auto;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+	list-style: none;
+}
+
+/* However long the words are, two rows stay in sight: the whole dialog scrolls then. */
+.switch-dialog .switch-list:has(> :nth-child(3)) {
+	min-height: calc(2 * var(--size-row));
+}
+
+.switch-files {
+	display: grid;
+	align-content: start;
+	gap: var(--space-1);
+}
+
+/* Not below the last row, where they'd add a pixel to scroll. */
+.switch-files .visually-hidden {
+	top: 0;
+}
+
+/* A path wraps in place of being cut, and its icon and counts stay on its first line. */
+.switch-files .preview-line {
+	align-items: flex-start;
+	padding-block: calc((var(--size-button) - 1lh) / 2);
+}
+
+.switch-files .preview-text {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.switch-files .preview-line > .icon,
+.switch-files .preview-meta {
+	min-height: 1lh;
+}
+
+.switch-more {
+	font: var(--type-caption);
+	font-weight: 400;
+	color: var(--ink-muted);
+}
+
+.switch-work > li {
+	padding: var(--space-2) 0;
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.switch-work > li:last-child {
+	border-bottom: 1px solid var(--glass-stroke);
+}
+
+.switch-row {
+	display: flex;
+	align-items: baseline;
+	gap: var(--space-3);
+	margin: 0;
+}
+
+.switch-title {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--type-body-strong);
+}
+
+.switch-state {
+	flex: none;
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.switch-line {
+	margin: 0;
+	font: var(--type-caption);
+	font-weight: 400;
+	color: var(--ink-muted);
+	overflow-wrap: anywhere;
+}
+
+.switch-dialog .dialog-input {
+	min-height: var(--size-button-large);
+	font: var(--type-body);
+}
+
 /* --- WhatNowHeading (M9c): the heading over a conversation's gathered open work.
    Inset as a transcript row (.chat-row); the next row's own top padding is the --space-2 below it. --- */
 .work-heading {

@@ -1,4 +1,4 @@
-import type { CheckoutView, CheckoutWait, Cli, Mode, OrderPhase } from "../main/policy.ts";
+import type { CheckoutView, CheckoutWait, Cli, KeptFiles, Mode, OpenWork, OrderPhase, SwitchAsk } from "../main/policy.ts";
 
 export const CLI_LABELS: Record<Cli, string> = { claude: "Claude Code", codex: "Codex" };
 /** The agents, in the order they're listed. */
@@ -278,4 +278,55 @@ export function threadLabel(thread: ThreadNaming): string {
 export function planThreadName(thread: Pick<ThreadNaming, "cli" | "mode" | "title"> | undefined): string {
 	if (!thread) return "an unsaved thread";
 	return thread.title ?? `${CLI_LABELS[thread.cli]} · ${storedLabels[thread.mode]}`;
+}
+
+// --- The switch to another branch (SwitchDialog.md, GitPane.md) ---
+
+/** git.ts counts the uncommitted files up to here. */
+export const MOST_FILES = 5000;
+/** "3", or "5000+" for more than Lokkit counts. */
+export const countOf = (n: number): string => n > MOST_FILES ? `${MOST_FILES}+` : `${n}`;
+
+/** "Your 3 uncommitted files come along.", or nothing without one. */
+export const comeAlong = (n: number): string | undefined => n === 0 ? undefined : n === 1 ? "Your uncommitted file comes along." : `Your ${countOf(n)} uncommitted files come along.`;
+
+/** The other files, beside those in the way. */
+export const othersComeAlong = (n: number): string | undefined => n === 0 ? undefined : n === 1 ? "Your other uncommitted file doesn't clash and comes along." : `Your other ${countOf(n)} uncommitted files don't clash and come along.`;
+
+type FilesAsk = Extract<SwitchAsk, { files: unknown }>;
+
+/** Why files in the way stop a switch: one paragraph for each reason that applies. */
+export function wayWords({ to, total, ignored, settings }: Pick<FilesAsk, "to" | "total" | "ignored" | "settings">, from: string | null): string[] {
+	const kept = (files: KeptFiles | undefined, why: string, then: (them: string) => string) =>
+		files ? [`${to} has its own ${files.path}${files.count > 1 ? ` and ${countOf(files.count - 1)} more` : ""}, which ${why}, so switching would overwrite yours. ${then(files.count > 1 ? "them" : "it")}`] : [];
+	const rest = total - (ignored?.count ?? 0) - (settings?.count ?? 0);
+	const words = [...kept(ignored, "git ignores here", (them) => `Move or rename ${them} first.`), ...kept(settings, "Lokkit never commits", (them) => `Commit or move ${them} with git first.`)];
+	if (rest > 0 && (from === null || !words.length)) words.unshift(`${to} has its own version of ${rest === 1 ? "a file" : `${countOf(rest)} files`} you haven't committed, so switching would overwrite your changes. Nothing has changed yet.`);
+	return rest > 0 && from === null ? [...words, "You're on no branch, so Lokkit can't commit here. Create a branch first."] : words;
+}
+
+/** What the warning says above its rows: work that merges into the branch being left, or planners alone. */
+export function workIntro(work: readonly OpenWork[], from: string | null, committed: boolean): string {
+	const words = from === null || work.every((row) => row.kind === "planner") ? "These work in the project folder, and its files change when you switch."
+		: `These go into ${from}, so they can't merge until you're back on it. Builds that are running keep going.`;
+	return committed ? `Committed on ${from}. ${words}` : words;
+}
+
+/** One row of the warning. Titles are agent text (rule 10). */
+export function openWorkWords(row: OpenWork, to: string, from: string | null): { title: string; state: string; line: string } {
+	const reads = `It reads the project folder, so it sees ${to} from now on.`;
+	const title = plain(row.title);
+	switch (row.kind) {
+		case "build": return { title, state: `${buildWords(row.state, row.ordered ? "open" : undefined)} · ${row.done}/${row.total}`, line: row.ordered ? "You asked to merge it when it's done. That waits until you're back." : "You can review it from any branch." };
+		case "ordered": return { title: `${title}${row.more ? ` and ${row.more} more` : ""}`, state: row.planning ? "Planning…" : "Not built yet", line: `You asked to build it. That waits until you're back.${row.planning ? ` ${reads}` : ""}` };
+		case "feature": return { title: featureTitle(title), state: `${row.merged} of ${row.total} merged`, line: `It goes into ${from} once, when you're back.` };
+		case "planner": return { title, state: "Planning…", line: reads };
+	}
+}
+
+/** What the pane says when files or open work turned up while a switch waited: no dialog opens then. */
+export function turnedUp(ask: SwitchAsk, from: string | null): string {
+	const before = ask.committed ? `Committed ${countOf(ask.committed)} file${ask.committed === 1 ? "" : "s"} on ${from}. ` : "";
+	if ("files" in ask) return `${before}Nothing was switched: files ${from === null ? "here" : `on ${from}`} are in the way of ${ask.to}.`;
+	return `${before}Nothing was switched: ${ask.work.every((row) => row.kind === "planner") ? "a planner is at work in the project folder" : `open work goes into ${from}`}.`;
 }
