@@ -94,13 +94,18 @@ export class Repos {
 	/**
 	 * Checks the project's remote. Two at once are one. One that nobody asked for is skipped after a failure, which can be
 	 * a sign-in the user would be asked for again, and within a minute of the last one: then, and without a remote, the
-	 * answer is undefined.
+	 * answer is undefined. `fresh`: one that began before now doesn't do.
 	 */
-	async check(project: string, asked: boolean): Promise<Checked | undefined> {
+	async check(project: string, asked: boolean, fresh = false): Promise<Checked | undefined> {
 		const repo = this.#repo(project);
 		// The read that runs is enough to know the remote.
 		if (!repo.last) await (repo.reading ?? this.read(project));
-		if (repo.checking) return repo.checking.done;
+		while (repo.checking) {
+			const { done } = repo.checking;
+			if (!fresh) return done;
+			await done;
+			fresh = false;
+		}
 		const remote = repo.last?.summary?.remote?.name;
 		if (this.#closed || remote === undefined) return undefined;
 		const before = repo.check?.remote === remote ? repo.check : undefined;

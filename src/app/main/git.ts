@@ -872,7 +872,10 @@ export class Git {
 			return { kind: "refused", said: this.#said(project, err, summary.match(/\((.*)\)$/)?.[1]) };
 		}
 		// A new branch follows its own from now on. The commit is there whether or not this works.
-		if (!(await this.#settings(project, `branch.${branch}.merge`)).length) await this.#run(project, ["branch", `--set-upstream-to=refs/remotes/${remote}/${branch}`, "--", branch]).catch(() => {});
+		const follow = async () => {
+			if (!(await this.#settings(project, `branch.${branch}.merge`)).length) await this.#run(project, ["branch", `--set-upstream-to=refs/remotes/${remote}/${branch}`, "--", branch]);
+		};
+		await follow().catch(() => {});
 		return { kind: "sent" };
 	}
 
@@ -947,6 +950,16 @@ export class Git {
 		const elsewhere = mirror.stdout.trim() === "true" || addresses.stdout.trim().split("\n").length > 1
 			|| (pushRemote ?? pushDefault ?? remote) !== remote || (follows !== undefined && follows !== remote) || (merge !== undefined && merge !== `refs/heads/${branch}`);
 		return { ...(lfs.code === 0 ? { cannot: "lfs" as const } : elsewhere ? { cannot: "elsewhere" as const } : {}), ...(hook ? { hook: true as const } : {}) };
+	}
+
+	/** Right after a check of the remote: whether its `branch` holds `commit`. Undefined where a check can't tell: it doesn't bring that branch, or a push goes to an address of its own. */
+	async arrived(project: string, remote: string, branch: string, commit: string): Promise<boolean | undefined> {
+		checkSha(commit);
+		const tip = await this.#revParse(project, `refs/remotes/${remote}/${plain(branch)}`);
+		if (tip !== null && await this.contains(project, tip, commit)) return true;
+		const [specs, own] = await Promise.all([this.#settings(project, `remote.${remote}.fetch`), this.#settings(project, `remote.${remote}.pushurl`)]);
+		const brings = [`refs/heads/*:refs/remotes/${remote}/*`, `refs/heads/${branch}:refs/remotes/${remote}/${branch}`];
+		return !own.length && !specs.some((spec) => spec.startsWith("^")) && specs.some((spec) => brings.includes(spec.replace(/^\+/, ""))) ? false : undefined;
 	}
 
 	/** Whether git would run a pre-push hook of the project's own, were hooks on. */

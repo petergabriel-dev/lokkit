@@ -237,6 +237,13 @@ test("a check answers whether it worked, git's words when it failed, or that it 
 	repos.cancel(P);
 	assert.deepEqual(await both, [{ ok: false, canceled: true }, { ok: false, canceled: true }]);
 	assert.equal(calls.fetched.length, 4);
+	// One that began before now can't say what the remote has now.
+	const old = repos.check(P, true), fresh = repos.check(P, true, true);
+	await settled();
+	assert.equal(calls.fetched.length, 5);
+	world.fetch = "ok";
+	repos.cancel(P);
+	assert.deepEqual([await old, await fresh, calls.fetched.length], [{ ok: false, canceled: true }, { ok: true }, 6]);
 	const { remote: _, ...none } = MAIN;
 	world.summary = none;
 	await repos.read(P);

@@ -500,7 +500,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const { sessions, builds, channel } = ready;
 			// What closes now asks no other conversation and starts nothing.
 			ready.orders.quit();
-			const checks = ready.repos.close();
+			const checks = Promise.all([ready.gitActions.close(), ready.repos.close()]);
 			// No orphan agents or test commands: end every session and test run, then close the socket.
 			await Promise.all([sessions.closeAll(), builds.closeTests(), ready.signIns.closeAll(), checks]).finally(() => channel.close());
 		})();

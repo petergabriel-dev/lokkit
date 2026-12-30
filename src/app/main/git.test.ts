@@ -2505,6 +2505,23 @@ test("pushable: not with Git LFS, nor where git would send the branch elsewhere 
 	assert.deepEqual(await ask(), { cannot: "lfs", hook: true });
 });
 
+test("arrived: after a check, whether the remote's branch holds a commit, and undefined where a check can't tell", async (t) => {
+	const fx = await pushing(t);
+	const { project, raw, git } = fx;
+	const old = await fx.tip("main");
+	await fx.commit();
+	const head = await fx.tip("main");
+	const ask = (branch = "main", commit = head) => git.arrived(project, "origin", branch, commit);
+	assert.deepEqual([await ask(), await ask("main", old), await ask("new")], [false, true, false]);
+	await raw(project, "config", "remote.origin.pushurl", fx.other);
+	assert.deepEqual([await ask(), await ask("main", old)], [undefined, true]);
+	await raw(project, "config", "--unset", "remote.origin.pushurl");
+	await raw(project, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main");
+	assert.deepEqual([await ask(), await ask("new")], [false, undefined], "a clone of one branch");
+	await raw(project, "config", "--add", "remote.origin.fetch", "^refs/heads/main");
+	assert.equal(await ask(), undefined);
+});
+
 test("the commits to push and to pull: the newest 20 and how many; for a branch the remote doesn't have, those no branch of it has", async (t) => {
 	const fx = await pushing(t);
 	const { project, raw, git } = fx;

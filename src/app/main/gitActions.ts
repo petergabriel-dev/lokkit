@@ -1,8 +1,8 @@
 // The user's actions on the project folder's git, from the Git pane: the switch to another branch (ADR-0053), the
-// commit of the files the user ticked and the pull (ADR-0054). Every way to do one goes through its one sequence of checks, and one
+// commit of the files the user ticked, the pull and the push (ADR-0054). Every way to do one goes through its one sequence of checks, and one
 // runs at a time for each project. Runs no git itself: git.ts does.
 //
-// Invariant 5: it acts only while it holds the checkout, and looks at everything again once it does, since the
+// Invariant 5: it changes the folder only while it holds the checkout, and looks at everything again once it does, since the
 // folder can change while it waits. Invariant 4: it commits only on the user's press, only the files that the
 // page showed, and only while they hold what it showed. Invariant 10: the page names a branch and what it has
 // seen; the files, the work and the commits are found here. No tool reaches it (invariant 1).
@@ -75,6 +75,8 @@ export interface CommitRequest {
 	head: string;
 	files: { path: string; print: string }[];
 	message: string;
+	/** Commit and push. */
+	push?: true;
 }
 
 /** Why nothing happened, in words that say so. `moved`: the branch or the files are others than the page showed. `waited`: as in SwitchResult. */
@@ -86,8 +88,21 @@ export interface Stopped {
 	waited?: true;
 }
 
-/** `committed`: how many files. */
-export type CommitResult = { ok: true; committed: number; waited?: true } | Stopped;
+/** `committed`: how many files. `push`: how the push after it went. */
+export type CommitResult = { ok: true; committed: number; push?: PushResult; waited?: true } | Stopped;
+
+/** The branch and the commit the panel showed. */
+export interface PushRequest {
+	branch: string;
+	head: string;
+}
+
+/** `pushed`: how many commits. `behind`: the remote has new ones, so nothing was sent. `cannot`: as in Pushable. `said`: git's own words. */
+export type PushResult =
+	| { ok: true; pushed: number }
+	| { ok: false; behind: true }
+	| { ok: false; cannot: "lfs" | "elsewhere" }
+	| (Stopped & { said?: Said });
 
 export interface PullRequest {
 	/** The branch the page showed. The folder must still be on it. */
@@ -104,16 +119,16 @@ export type PullResult =
 	/** `said`: git's own words, when the remote couldn't be checked. */
 	| (Stopped & { said?: Said });
 
-/** A commit or a pull, for the pane: it waits for the checkout, or runs. `count`: its files or commits, once that is known. */
+/** A commit, a pull or a push, for the pane: it waits for the checkout, or runs. `count`: its files or commits, once that is known. */
 export interface Working {
-	doing: "commit" | "pull";
+	doing: "commit" | "pull" | "push";
 	count?: number;
 	waits: boolean;
 }
 
 export interface GitActionsOptions {
 	store: Pick<Store, "snapshot">;
-	git: Pick<Git, "summary" | "branches" | "branchTip" | "switchTip" | "cantSwitch" | "inTheWay" | "changesOf" | "printOf" | "fingerprint" | "commitOffer" | "switchTo" | "pull" | "pullTo">;
+	git: Pick<Git, "summary" | "branches" | "branchTip" | "switchTip" | "cantSwitch" | "inTheWay" | "changesOf" | "printOf" | "fingerprint" | "commitOffer" | "switchTo" | "pull" | "pullTo" | "pushable" | "commitList" | "push" | "arrived">;
 	offers: Pick<Offers, "whose">;
 	repos: Pick<Repos, "check" | "cancel" | "read">;
 	/** `view` answers something else now. */
@@ -128,9 +143,10 @@ export interface GitActionsOptions {
 export const MAX_WAY_FILES = 50;
 const WAIT = { switch: { switch: true }, commit: { commit: true }, pull: { pull: true } } as const;
 const filesChanged = (button: string) => `Nothing was committed: files changed since you opened this. Check them, then press ${button} again.`;
-const DOING = { switch: "switching", commit: "committing", pull: "pulling" } as const;
+const DOING = { switch: "switching", commit: "committing", pull: "pulling", push: "pushing" } as const;
 const CANCELED = { ok: false, error: "Canceled.", canceled: true } as const;
 const UNSURE = "Lokkit couldn't tell whether the commit was made. Check the project folder with git log.";
+const noRemote = (did: "changed" | "sent") => `Nothing was ${did}: this project has no remote to ${did === "sent" ? "push to" : "pull from"}.`;
 const unread = (did: string) => `Nothing was ${did}: Lokkit couldn't read the project folder with git.`;
 const BUSY: Record<Busy, string> = { merge: "a merge", rebase: "a rebase", "cherry-pick": "a cherry-pick", revert: "a revert" };
 
@@ -144,12 +160,15 @@ type Way = Awaited<ReturnType<Git["inTheWay"]>> & { print?: string };
 type Kind = keyof typeof WAIT;
 type PullPlan = Extract<Pull, { kind: "forward" }>;
 /** What runs or waits, from its first check to its end. `asked`: the pane shows it. `waits`: it has asked for the checkout and doesn't have it yet. */
-type Running = { asked?: true; waits?: boolean } & ({ kind: "switch"; request: SwitchRequest } | { kind: "commit"; count: number } | { kind: "pull"; count?: number; cancel: AbortController });
+type Running = { asked?: true; waits?: boolean } & ({ kind: "switch"; request: SwitchRequest } | { kind: "commit"; count: number } | { kind: "pull"; count?: number; cancel: AbortController } | { kind: "push"; count?: number; cancel: AbortController });
 
 export class GitActions {
 	readonly #o: GitActionsOptions;
 	/** One for each project. */
 	readonly #running = new Map<string, Running>();
+	/** Every push from its start to its end, for close. */
+	readonly #pushes = new Set<Promise<PushResult>>();
+	#closed = false;
 
 	constructor(options: GitActionsOptions) {
 		this.#o = options;
@@ -176,7 +195,7 @@ export class GitActions {
 	}
 
 	/** Waits for the checkout and answers how to let go of it, or undefined when that was canceled. */
-	async #hold(owner: number, project: string, mine: Running): Promise<(() => void) | undefined> {
+	async #hold(owner: number, project: string, mine: Running & { kind: Kind }): Promise<(() => void) | undefined> {
 		mine.waits = this.#o.sessions.checkout(project).holder !== undefined;
 		mine.asked = true;
 		const release = await this.#o.sessions.waitForCheckout(project, WAIT[mine.kind], owner);
@@ -184,8 +203,16 @@ export class GitActions {
 		return release;
 	}
 
-	/** Commits the files the user ticked, while they hold what the panel showed on that very commit. */
+	/** Commits the files the user ticked, then lets go of the checkout and pushes that commit if that was asked. */
 	async commit(owner: number, project: string, request: CommitRequest): Promise<CommitResult> {
+		const done = await this.#commitTicked(owner, project, request);
+		if (!done.ok) return done;
+		const { sha, ...answer } = done;
+		return request.push ? { ...answer, push: await this.push(project, { branch: request.branch, head: sha }) } : answer;
+	}
+
+	/** While they hold what the panel showed on that very commit. */
+	async #commitTicked(owner: number, project: string, request: CommitRequest): Promise<{ ok: true; committed: number; sha: string; waited?: true } | Stopped> {
 		const taken = this.#taken(project);
 		if (taken) return taken;
 		const mine: Running = { kind: "commit", count: request.files.length };
@@ -206,7 +233,7 @@ export class GitActions {
 			if (done === null) return { ...refuse(filesChanged("Commit")), moved: true, ...waited };
 			// git can fail, or be ended for taking too long, after it made the commit.
 			if ("refused" in done) return { ...refuse((await this.#o.git.summary(project))?.head === request.head ? `Nothing was committed. ${done.refused}` : UNSURE), ...waited };
-			return { ok: true, committed: done.files.length, ...waited };
+			return { ok: true, committed: done.files.length, sha: done.sha, ...waited };
 		} catch (error) {
 			if (error instanceof StoreError) return refuse(error.message);
 			console.error(`lokkit: couldn't commit in the project folder: ${describe(error)}`);
@@ -243,13 +270,81 @@ export class GitActions {
 		}
 	}
 
-	/** Ends a pull while it checks the remote or waits. Once the branch is being moved, nothing does. */
+	/** Ends a push, or a pull while it checks the remote or waits. Once the branch is being moved, nothing does. */
 	cancel(project: string): void {
 		const now = this.#running.get(project);
-		if (now?.kind !== "pull") return;
+		if (now?.kind !== "pull" && now?.kind !== "push") return;
 		now.cancel.abort();
 		this.#o.repos.cancel(project);
-		this.#o.sessions.cancelWait(project, WAIT.pull);
+		if (now.kind === "pull") this.#o.sessions.cancelWait(project, WAIT.pull);
+	}
+
+	/** Lokkit quits: every push ends with all it started. */
+	async close(): Promise<void> {
+		this.#closed = true;
+		for (const now of this.#running.values()) if (now.kind === "push") now.cancel.abort();
+		await Promise.all(this.#pushes);
+	}
+
+	/** Checks the remote, then sends it the branch's commits as the page showed them, or says why not. It changes no file, so it waits for nobody. */
+	async push(project: string, request: PushRequest): Promise<PushResult> {
+		const taken = this.#taken(project);
+		if (taken) return taken;
+		const mine = { kind: "push" as const, asked: true as const, cancel: new AbortController() };
+		this.#running.set(project, mine);
+		this.#o.changed(project);
+		const push = this.#push(project, request, mine).catch((error): PushResult => {
+			console.error(`lokkit: couldn't push: ${describe(error)}`);
+			return refuse(unread("sent"));
+		});
+		this.#pushes.add(push);
+		try {
+			return await push;
+		} finally {
+			this.#pushes.delete(push);
+			this.#running.delete(project);
+			this.#o.changed(project);
+			void this.#o.repos.read(project);
+		}
+	}
+
+	async #push(project: string, { branch, head }: PushRequest, mine: { count?: number; cancel: AbortController }): Promise<PushResult> {
+		const { git, repos } = this.#o;
+		const before = await git.summary(project);
+		const stop = stopped(before, branch, "sent");
+		if (stop) return stop;
+		if (before!.head !== head) return { ...refuse(`Nothing was sent: ${branch} has moved since you opened this. Check the commits, then press Push again.`), moved: true };
+		const { remote } = before!;
+		if (!remote) return refuse(noRemote("sent"));
+		const { cannot } = await git.pushable(project, remote.name, branch, head);
+		if (cannot) return { ok: false, cannot };
+		const unreached = await this.#reach(project, remote, "sent");
+		if (unreached) return unreached;
+		if ((await git.commitList(project, branch, "pull"))?.total) return { ok: false, behind: true };
+		const count = (await git.commitList(project, branch, "push"))?.total ?? 0;
+		mine.count = count;
+		let done: Awaited<ReturnType<Git["push"]>>;
+		try {
+			done = await git.push(project, remote.name, branch, head, mine.cancel.signal);
+		} catch (error) {
+			// It throws only when git never started.
+			if (mine.cancel.signal.aborted) return CANCELED;
+			console.error(`lokkit: couldn't push: ${describe(error)}`);
+			return refuse("Nothing was sent: Lokkit couldn't start git.");
+		}
+		if (done.kind === "sent") return { ok: true, pushed: count };
+		if (done.kind === "behind") {
+			// So that the page has something to show for it.
+			await repos.check(project, true, true);
+			return { ok: false, behind: true };
+		}
+		const said = done.said.text ? { said: done.said } : {};
+		if (done.kind === "refused") return { ...refuse(`${remote.word} refused the push. Nothing was sent.`), ...said };
+		// git never said how it ended, so the remote is asked what it has now.
+		const again = this.#closed ? undefined : await repos.check(project, true, true);
+		const arrived = again?.ok ? await git.arrived(project, remote.name, branch, head).catch(() => undefined) : undefined;
+		if (arrived) return { ok: true, pushed: count };
+		return { ...refuse(arrived === false ? "The push didn't go through. Nothing was sent." : "Lokkit can't tell whether the push arrived. Try again: sending the same commits twice changes nothing."), ...said };
 	}
 
 	/** Checks the remote, then brings what is new into the branch, or says what stands in the way. */
@@ -290,7 +385,7 @@ export class GitActions {
 
 	/** Checks the branch's remote, or answers why that didn't work. */
 	async #reach(project: string, remote: RepoSummary["remote"], did: "changed" | "sent"): Promise<(Stopped & { said?: Said }) | undefined> {
-		if (!remote) return refuse(`Nothing was ${did}: this project has no remote to ${did === "sent" ? "push to" : "pull from"}.`);
+		if (!remote) return refuse(noRemote(did));
 		// The check goes by the last read, and the folder may be on a branch with another remote since.
 		await this.#o.repos.read(project);
 		const checked = await this.#o.repos.check(project, true);
@@ -491,7 +586,7 @@ export function switchNotice({ to, how, from }: Pick<SwitchRequest, "to" | "how"
 }
 
 /** What stands in the way of anything Lokkit could do here, whatever it is: `did` says what it hasn't done. */
-function stopped(now: RepoSummary | undefined, from: string | null, did: "switched" | "committed" | "changed"): Stopped | undefined {
+function stopped(now: RepoSummary | undefined, from: string | null, did: "switched" | "committed" | "changed" | "sent"): Stopped | undefined {
 	if (!now) return refuse(unread(did));
 	const nothing = `Nothing was ${did}: `;
 	if (now.busy) return refuse(`${nothing}${BUSY[now.busy]} is in progress in the project folder. Finish or abort it with git first.`);

@@ -1,4 +1,4 @@
-// The one sequence of checks of a switch (ADR-0053), of a commit and of a pull (ADR-0054), on real repositories and a real store, with Sessions faked: its
+// The one sequence of checks of a switch (ADR-0053), of a commit, of a pull and of a push (ADR-0054), on real repositories and a real store, with Sessions faked: its
 // queue for the checkout, its live sessions and the branch it is told.
 import { strict as assert } from "node:assert";
 import { execFile } from "node:child_process";
@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
-import { Git } from "./git.ts";
-import { GitActions, openWork, switchNotice, type CommitRequest, type CommitResult, type PullRequest, type PullResult, type SwitchRequest, type SwitchResult } from "./gitActions.ts";
+import { Git, GitError } from "./git.ts";
+import { GitActions, openWork, switchNotice, type CommitRequest, type CommitResult, type PullRequest, type PushRequest, type PullResult, type PushResult, type SwitchRequest, type SwitchResult } from "./gitActions.ts";
 import type { AgentStatus, CheckoutView, CheckoutWait, Mode } from "./policy.ts";
 import { Repos } from "./repos.ts";
 import { Store, type GroupInput, type ThreadRecord } from "./store.ts";
@@ -757,7 +757,23 @@ async function remoted(t: TestContext) {
 		assert.deepEqual(await same(), before);
 		return answer;
 	};
-	return { ...fx, bare, other, at, theirs, mine, pull, same, stays };
+	const push = async (request: Partial<PushRequest> = {}) => fx.actions.push(fx.project, { branch: "main", head: await fx.raw("rev-parse", "HEAD"), ...request });
+	const heads = () => at(bare, "for-each-ref", "--format=%(refname:lstrip=1) %(objectname)");
+	/** Checks that nothing was sent, and that nothing in the folder changed. */
+	const unsent = async (request: Partial<PushRequest> = {}): Promise<Extract<PushResult, { ok: false }>> => {
+		const before = [await heads(), await same()];
+		const answer = await push(request);
+		assert.ok(!answer.ok, "it was sent");
+		assert.deepEqual([await heads(), await same()], before);
+		return answer;
+	};
+	/** What the remote runs at a push. */
+	const hook = (name: string, script: string) => {
+		mkdirSync(join(bare, "hooks"), { recursive: true });
+		writeFileSync(join(bare, "hooks", name), `#!/bin/sh\n${script}\n`);
+		chmodSync(join(bare, "hooks", name), 0o755);
+	};
+	return { ...fx, bare, other, at, theirs, mine, pull, same, stays, push, heads, unsent, hook };
 }
 function inWay(answer: PullResult) {
 	assert.ok(!answer.ok && "ask" in answer, JSON.stringify(answer));
@@ -965,6 +981,198 @@ test("pull: an error that nobody expected lets go of the checkout, and never cla
 	t.mock.method(fx.git, "pull", async () => { throw new Error(`EACCES ${fx.root}`); });
 	assert.deepEqual(await fx.stays(), { ok: false, error: "Nothing was changed: Lokkit couldn't read the project folder with git." });
 	assert.deepEqual([fx.queue.log, fx.actions.view(fx.project)], [["hold pull", "release"], undefined]);
+});
+
+// --- the push (ADR-0054) ---
+
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** The remote runs this at `at`, and keeps running until it is ended: `up` resolves once it does. */
+function hangs(fx: Awaited<ReturnType<typeof remoted>>, at: "pre-receive" | "post-receive") {
+	const file = join(fx.root, `pid-${at}`);
+	fx.hook(at, `echo $$ > '${file}.new' && mv '${file}.new' '${file}'\nwhile :; do sleep 0.1; done`);
+	const pid = () => { try { return Number(readFileSync(file, "utf8")); } catch { return 0; } };
+	return { up: () => until(() => pid() > 0), gone: () => !alive(pid()) };
+}
+
+test("push, invariant 4: two commits, then a new branch; the commit the page showed and nothing else, while a conversation holds the checkout", async (t) => {
+	const fx = await remoted(t);
+	const main = await fx.raw("rev-parse", "main");
+	await fx.mine("a.txt", "one\n");
+	await fx.mine("a.txt", "two\n");
+	fx.write("c.txt", "edited\n");
+	fx.queue.edits(H);
+	const head = await fx.raw("rev-parse", "HEAD");
+	assert.deepEqual(await fx.push(), { ok: true, pushed: 2 });
+	assert.equal(await fx.heads(), `heads/main ${head}`);
+	assert.deepEqual(fx.queue.log, [], "it asked nobody for the checkout");
+	assert.deepEqual([fx.heard[0], fx.heard.at(-1), fx.actions.view(fx.project)], [{ doing: "push", waits: false }, undefined, undefined]);
+	await fx.raw("switch", "-q", "-c", "tide");
+	assert.deepEqual(await fx.push({ branch: "tide" }), { ok: true, pushed: 0 }, "one with no commits of its own");
+	await fx.mine("a.txt", "three\n");
+	assert.deepEqual(await fx.push({ branch: "tide" }), { ok: true, pushed: 1 });
+	assert.equal(await fx.heads(), `heads/main ${head}\nheads/tide ${await fx.raw("rev-parse", "tide")}`);
+	assert.notEqual(main, head);
+	const state = fx.repos.view(fx.project) as { ahead?: number };
+	await fx.repos.read(fx.project);
+	assert.equal((fx.repos.view(fx.project) as typeof state).ahead, 0, "the folder was read again");
+});
+
+test("push: what is new on the remote is said and nothing is sent, found by the check or only by the push itself", async (t) => {
+	const fx = await remoted(t);
+	await fx.mine("c.txt", "mine\n");
+	await fx.theirs({ "a.txt": "theirs\n" });
+	assert.deepEqual(await fx.unsent(), { ok: false, behind: true });
+	assert.equal((await fx.git.commitList(fx.project, "main", "pull"))!.total, 1, "the page has it to show");
+	assert.deepEqual(await fx.pull(), { ok: true, pulled: 1 });
+	// Someone pushes between the check and the push.
+	const send = fx.git.push.bind(fx.git);
+	let theirs = "";
+	const race = t.mock.method(fx.git, "push", async (...args: Parameters<typeof send>) => {
+		await fx.at(fx.other, "pull", "-q", "origin", "main");
+		theirs = await fx.theirs({ "b.txt": "theirs\n" });
+		return send(...args);
+	});
+	assert.deepEqual(await fx.push(), { ok: false, behind: true });
+	race.mock.restore();
+	assert.equal(await fx.heads(), `heads/main ${theirs}`);
+	assert.equal((await fx.git.commitList(fx.project, "main", "pull"))!.total, 1);
+});
+
+test("push: what can't work is refused before anything is sent: a HEAD that moved, another branch, no remote, one that is gone, a merge under way", async (t) => {
+	const fx = await remoted(t);
+	const old = await fx.raw("rev-parse", "HEAD");
+	await fx.mine("c.txt", "mine\n");
+	assert.deepEqual(await fx.unsent({ head: old }), { ok: false, error: "Nothing was sent: main has moved since you opened this. Check the commits, then press Push again.", moved: true });
+	assert.deepEqual(await fx.unsent({ branch: "other" }), { ok: false, error: "Nothing was sent: the project folder is no longer on other.", moved: true });
+	await fx.raw("switch", "-q", "--detach");
+	assert.match((await fx.unsent() as { error: string }).error, /^Nothing was sent: no branch is checked out/);
+	await fx.raw("switch", "-q", "main");
+	await fx.branch("clash", { "a.txt": "clash\n" });
+	await fx.raw("switch", "-q", "other");
+	await assert.rejects(fx.raw("merge", "clash"));
+	assert.match((await fx.unsent({ branch: "other" }) as { error: string }).error, /^Nothing was sent: a merge is in progress/);
+	await fx.raw("merge", "--abort");
+	await fx.raw("switch", "-q", "main");
+	await fx.raw("config", "remote.origin.url", join(fx.root, "gone.git"));
+	assert.deepEqual(await fx.unsent(), { ok: false, error: "Lokkit couldn't reach origin. Nothing was sent.", said: { text: "… does not appear to be a git repository" } });
+	await fx.raw("remote", "remove", "origin");
+	assert.equal((await fx.unsent() as { error: string }).error, "Nothing was sent: this project has no remote to push to.");
+});
+
+test("push: Git LFS and a place that isn't the one shown send nothing, and no check is made", async (t) => {
+	const fx = await remoted(t);
+	const check = t.mock.method(fx.repos, "check");
+	await fx.raw("config", "remote.pushDefault", "fork");
+	assert.deepEqual(await fx.unsent(), { ok: false, cannot: "elsewhere" });
+	await fx.raw("config", "--unset", "remote.pushDefault");
+	await fx.mine(".gitattributes", "*.psd filter=lfs diff=lfs merge=lfs -text\n");
+	assert.deepEqual(await fx.unsent(), { ok: false, cannot: "lfs" });
+	assert.equal(check.mock.callCount(), 0);
+});
+
+test("push: one the remote refuses says so in its words, and marks a sign-in", async (t) => {
+	const fx = await remoted(t);
+	await fx.mine("c.txt", "mine\n");
+	fx.hook("pre-receive", "echo 'main is protected' >&2; exit 1");
+	assert.deepEqual(await fx.unsent(), { ok: false, error: "origin refused the push. Nothing was sent.", said: { text: "main is protected\npre-receive hook declined" } });
+	t.mock.method(fx.git, "fetch", async () => { throw new GitError("git fetch failed: exit 128", 128, "", { text: "Permission denied (publickey).", signIn: true }); });
+	assert.deepEqual(await fx.unsent(), { ok: false, error: "Lokkit couldn't reach origin. Nothing was sent.", said: { text: "Permission denied (publickey).", signIn: true } });
+});
+
+test("push: one that is cut off is settled by asking the remote: it had arrived, it hadn't, or nobody can tell", async (t) => {
+	const fx = await remoted(t);
+	await fx.mine("c.txt", "one\n");
+	const before = hangs(fx, "pre-receive");
+	const first = fx.push();
+	await before.up();
+	assert.deepEqual(fx.actions.view(fx.project), { doing: "push", count: 1, waits: false });
+	assert.deepEqual(await fx.push(), { ok: false, error: "Lokkit is pushing already." });
+	const old = await fx.heads();
+	fx.actions.cancel(fx.project);
+	assert.deepEqual(await first, { ok: false, error: "The push didn't go through. Nothing was sent." });
+	assert.deepEqual([await fx.heads(), before.gone()], [old, true]);
+
+	rmSync(join(fx.bare, "hooks", "pre-receive"));
+	const after = hangs(fx, "post-receive");
+	const second = fx.push();
+	await after.up();
+	fx.actions.cancel(fx.project);
+	assert.deepEqual(await second, { ok: true, pushed: 1 }, "it had arrived");
+	assert.deepEqual([await fx.heads(), after.gone()], [`heads/main ${await fx.raw("rev-parse", "HEAD")}`, true]);
+
+	// And with a remote that can't be asked again.
+	rmSync(join(fx.root, "pid-post-receive"));
+	await fx.mine("c.txt", "two\n");
+	const third = fx.push();
+	await after.up();
+	t.mock.method(fx.git, "fetch", async () => { throw new Error("gone"); });
+	fx.actions.cancel(fx.project);
+	assert.deepEqual(await third, { ok: false, error: "Lokkit can't tell whether the push arrived. Try again: sending the same commits twice changes nothing." });
+	assert.equal(await fx.heads(), `heads/main ${await fx.raw("rev-parse", "HEAD")}`);
+	// Nor is anything claimed when git can't be asked what the check found.
+	t.mock.method(fx.git, "fetch", async () => {});
+	rmSync(join(fx.root, "pid-post-receive"));
+	await fx.mine("c.txt", "three\n");
+	t.mock.method(fx.git, "arrived", async () => { throw new Error("EMFILE"); });
+	const fourth = fx.push();
+	await after.up();
+	fx.actions.cancel(fx.project);
+	assert.match((await fourth as { error: string }).error, /^Lokkit can't tell whether the push arrived\./);
+});
+
+test("push, invariant 2: Lokkit's end, and Cancel before git starts, leave no process and send nothing more", async (t) => {
+	const fx = await remoted(t);
+	await fx.mine("c.txt", "mine\n");
+	const old = await fx.heads();
+	const list = fx.git.commitList.bind(fx.git);
+	const early = t.mock.method(fx.git, "commitList", async (...args: Parameters<typeof list>) => {
+		fx.actions.cancel(fx.project);
+		return list(...args);
+	});
+	assert.deepEqual(await fx.unsent(), { ok: false, error: "Canceled.", canceled: true });
+	early.mock.restore();
+	const remote = hangs(fx, "pre-receive");
+	const push = fx.push();
+	await remote.up();
+	const fetches = t.mock.method(fx.git, "fetch");
+	await fx.actions.close();
+	assert.equal(remote.gone(), true);
+	assert.deepEqual([(await push).ok, fetches.mock.callCount(), await fx.heads()], [false, 0, old]);
+});
+
+test("commit and push: the hold is let go before the push, and the answer has both, whatever becomes of the push", async (t) => {
+	const fx = await remoted(t);
+	const both = async (text: string) => {
+		fx.write("c.txt", text);
+		const answer = await fx.commit({ ...await fx.panel("c.txt"), push: true });
+		assert.ok(answer.ok && answer.committed === 1, JSON.stringify(answer));
+		assert.equal(await fx.raw("show", "HEAD:c.txt"), text.trim());
+		return answer.push;
+	};
+	const send = fx.git.push.bind(fx.git);
+	const log = t.mock.method(fx.git, "push", async (...args: Parameters<typeof send>) => {
+		fx.queue.log.push("push");
+		return send(...args);
+	});
+	assert.deepEqual(await both("one\n"), { ok: true, pushed: 1 });
+	assert.deepEqual(fx.queue.log, ["hold commit", "release", "push"]);
+	assert.equal(await fx.heads(), `heads/main ${await fx.raw("rev-parse", "HEAD")}`);
+	log.mock.restore();
+	fx.hook("pre-receive", "exit 1");
+	assert.deepEqual(await both("two\n"), { ok: false, error: "origin refused the push. Nothing was sent.", said: { text: "pre-receive hook declined" } });
+	rmSync(join(fx.bare, "hooks", "pre-receive"));
+	await fx.at(fx.other, "pull", "-q", "origin", "main");
+	await fx.theirs({ "a.txt": "theirs\n" });
+	assert.deepEqual(await both("three\n"), { ok: false, behind: true });
+	await fx.mine(".gitattributes", "*.psd filter=lfs\n");
+	assert.deepEqual(await both("four\n"), { ok: false, cannot: "lfs" });
+	// Refused, it pushes nothing.
+	const heads = await fx.heads();
+	fx.write("c.txt", "five\n");
+	const stale = await fx.panel("c.txt");
+	fx.write("c.txt", "six\n");
+	assert.equal((await fx.commit({ ...stale, push: true })).ok, false);
+	assert.equal(await fx.heads(), heads);
 });
 
 // --- the open work on the branch being left ---
