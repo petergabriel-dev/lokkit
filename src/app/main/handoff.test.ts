@@ -178,6 +178,17 @@ test("a split's row holds its pieces and how the card ended, and only Lokkit's o
 	]);
 });
 
+test("a switch card's row holds the branches, the open work and how the card ended; the same card with other rows is one row", () => {
+	const card = (id: string, title = "Launch 2.4"): LoggedEvent => ({ type: "switchAsk", id, from: "main", to: "map-tiles", isNew: false, work: [{ kind: "build", title, state: "", done: 4, total: 9 }, { kind: "planner", title: "Share links" }], along: 3 });
+	const work = "\nWould wait: Launch 2.4\nWould wait: Share links";
+	assert.deepEqual(conversationRows([card("a"), card("b", "Before"), card("b"), { type: "switchEnded", id: "b", state: "switched" }, card("c"), { type: "switchEnded", id: "c", state: "notSwitched" }, { type: "switchEnded", id: "z", state: "switched" }, { type: "switchAsk", id: "d", from: null, to: "tide-chart", isNew: true, work: [{ kind: "ordered", title: "Quiet hours" }], along: 0 }]).map((r) => [r.kind, r.text]), [
+		["switch", `Switch to map-tiles from main (not made: the user hadn't answered)${work}`],
+		["switch", `Switch to map-tiles from main (approved by the user, and made)${work}`],
+		["switch", `Switch to map-tiles from main (not made)${work}`],
+		["switch", "Create tide-chart and switch to it (not made: the user hadn't answered)\nWould wait: Quiet hours"],
+	]);
+});
+
 test("what still needs the user's sign-in is said until they have signed in", () => {
 	const card: LoggedEvent = { type: "connections", id: "c", changes: [{ what: "Turn on notes", where: "tidepool", note: "All its tools." }] };
 	const end = (signIn?: string[]): LoggedEvent => ({ type: "connectionsEnded", id: "c", state: "approved", needs: ["KEY"], ...(signIn ? { signIn } : {}) });

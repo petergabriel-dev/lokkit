@@ -18,11 +18,11 @@ import { Git, GitError, type BranchGroup, type Where, type Wrap } from "./git.ts
 import { notificationBody, plannerBody, type NotifyEvent, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
-	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseGitBranches, parseGitFetch, parseGitCommit, parseGitCommits, parseGitPull, parseGitPush, parseGitSwitch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseCardId, parseEmailAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
+	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseGitAnswer, parseGitBranches, parseGitFetch, parseGitCommit, parseGitCommits, parseGitPull, parseGitPush, parseGitSwitch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseCardId, parseEmailAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
 	KEY_NOT_SAVED, KEY_UNREADABLE, showsEmail, parseCancelWait, parseOfferCommit, parseOfferDecline, parseGroupAnswer, parseGroupRetry, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseSignIn, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, sandboxProfile, worktreesRoot, wrapCommand,
 	type AppSettingsResult, type AppSettingsView, type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
-	type FileSearchResult, type BranchViews, type GitBranchesResult, type GitCheckResult, type CommitResult, type GitCommitsResult, type GitFilesResult, type PullResult, type PushResult, type GitDoneResult, type ConnectionCardResult, type ConnectionResult, type ConnectorsResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SplitResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
+	type FileSearchResult, type BranchViews, type GitAnswerResult, type GitBranchesResult, type GitCheckResult, type CommitResult, type GitCommitsResult, type GitFilesResult, type PullResult, type PushResult, type GitDoneResult, type ConnectionCardResult, type ConnectionResult, type ConnectorsResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SplitResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
 	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type GroupResult, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SignInResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type SwitchResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Repos } from "./repos.ts";
@@ -343,7 +343,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 						orders?.exited(id);
 						peer.emit("session:exit", { owner, id, exitCode });
 					},
-					halted: (id) => ready?.gitActions.halt(id),
+					halted: (id, what) => ready?.gitActions.halt(id, what),
 					// The same for one the user closed, or whose window was closed or reloaded.
 					closed: (id) => orders?.exited(id),
 					thread: (_owner, project, thread) => {
@@ -727,6 +727,12 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		// Only a live conversation of this tab's: the line goes in its log too.
 		if (result.ok && result.switched && conversation !== undefined && sessions.ownerOf(conversation) === owner && sessions.liveSessions(project).some((s) => s.thread === conversation && s.mode === "home")) sessions.notice(conversation, switchNotice(request, result.switched));
 		return result;
+	}));
+
+	// The one click on a card about git (rules 1 and 10): the card's id and yes or no, for exactly what this process holds.
+	window("git:answer", ({ gitActions }, { owner, payload }) => guard<GitAnswerResult>((error) => ({ ok: false, error }), () => {
+		const request = parseGitAnswer(payload);
+		return request ? gitActions.answer(owner, request.id, request.yes) : refused("git:answer") as GitAnswerResult;
 	}));
 
 	window("files:search", ({ sessions, store, git }, { owner, project, payload }) => guard<FileSearchResult>((error) => ({ ok: false, error }), async () => {

@@ -14,7 +14,7 @@ import {
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, relinkConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, parseSignIn, refusedApp, signInAddress, signInReason, claudeConfigPath, codexAllowed, commandWords, isServerList, MCP_NAME, mcpServerViews, parseServerRemove, parseServerSave, removeServerConfirmation, serverAddress, serverConfirmation, serverInputError, serverViews, type AddedServer, type OpenServer, type ServerInput, parseClaudeServers, parseCodexEntries, OUTSIDE_LINKS, parseAppSetting, parseOutsideLink, parseConnection, parseSettingsDefaults, readClaudeServers,
-	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
+	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, parseGitAnswer, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseGitBranches, parseGitFetch, parseGitCommit, parseGitCommits, parseGitPull, parseGitPush, MAX_COMMIT_FILES, parseGitSwitch, MAX_BRANCH_NAME, MAX_BRANCH_QUERY, parseSaveImage, parseThumb,
 	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, sessionPath, summaryLine, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, claudeUsageOptions, claudeConnectorOptions, claudeAccount, connectorList, connectionRequests, unnamedChange, connectionChange, codexUsageLaunch, usageLimit, usageLimits, isModelList, modelList, parseAnswer, parseCardId, CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, parseEmailAnswer, askRules, emailCard, emailTool, MAX_EMAIL, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput, type Connector,
@@ -1009,6 +1009,20 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		for (const name of ["startFeature", "takeSplit", "makeFeature"]) assert.equal(read("main/actions.ts").split(`.${name}(`).length, 2, name);
 		assert.ok(read("preload/preload.ts").includes('approveSplit: (id: string): Promise<SplitResult> => ipcRenderer.invoke("split:approve", { id }),'));
 	}
+	// The two buttons of a card about git (ADR-0055): the card's id and yes or no, for the switch the server process holds.
+	{
+		const at = api.indexOf('window("git:answer"');
+		assert.ok(at > 0 && api.indexOf('window("git:answer"', at + 1) === -1, "handled once");
+		const body = api.slice(at, api.indexOf("\n\t}));", at));
+		assert.ok(body.includes("parseGitAnswer(payload)") && body.includes("gitActions.answer(owner, request.id, request.yes)"), body);
+		assert.equal(api.split("gitActions.answer(").length, 2, "from the window's request only");
+		for (const file of ["main/main.ts", "main/tools.ts", "main/orders.ts", "main/sessions.ts", "main/store.ts", "main/builds.ts", "main/actions.ts"]) assert.doesNotMatch(read(file), /gitActions\.answer|"git:answer"|\.takeSwitch\(/, file);
+		assert.equal(read("main/gitActions.ts").split(".takeSwitch(").length, 2);
+		assert.ok(read("preload/preload.ts").includes('answerGit: (id: string, yes: boolean): Promise<GitAnswerResult> => ipcRenderer.invoke("git:answer", { id, yes }),'));
+		assert.deepEqual(parseGitAnswer({ id: "switch-1", yes: true }), { id: "switch-1", yes: true });
+		assert.deepEqual(parseGitAnswer({ id: "switch-1", yes: false }), { id: "switch-1", yes: false });
+		for (const payload of [undefined, null, "switch-1", [], {}, { id: "switch-1" }, { yes: true }, { id: "a b", yes: true }, { id: 7, yes: true }, { id: ["switch-1"], yes: true }, { id: "switch-1", yes: 1 }, { id: "switch-1", yes: "true" }, ...["branch", "to", "project", "commit", "work", "conversation"].map((key) => ({ id: "switch-1", yes: true, [key]: "x" }))]) assert.equal(parseGitAnswer(payload), null, JSON.stringify(payload));
+	}
 	// ADR-0042: order:cancel checks its payload, and cancels only an order of the window's own project; main names it only through WINDOW_METHODS.
 	{
 		const at = api.indexOf('window("order:cancel"');
@@ -1610,9 +1624,9 @@ test("M8a: refused(method) is each window request's refusal from before the serv
 	// Settings (ADR-0043): five settings:* requests, in place of defaults:set, setup-command:set, mcp-servers:get and mcp-servers:set.
 	// settings.json: settings:get and settings:set. The test command: settings:test-command.
 	// A server's browser sign-in: five signin:* requests.
-	// ADR-0049: group:answer and group:retry. ADR-0050: split:approve. ADR-0051: git:view, git:branches, git:fetch and git:cancel. ADR-0053: git:switch. ADR-0054: git:files, git:commits, git:commit, git:pull and git:push.
-	assert.equal(WINDOW_METHODS.length, 80);
-	assert.equal(new Set(WINDOW_METHODS).size, 80);
+	// ADR-0049: group:answer and group:retry. ADR-0050: split:approve. ADR-0051: git:view, git:branches, git:fetch and git:cancel. ADR-0053: git:switch. ADR-0054: git:files, git:commits, git:commit, git:pull and git:push. ADR-0055: git:answer.
+	assert.equal(WINDOW_METHODS.length, 81);
+	assert.equal(new Set(WINDOW_METHODS).size, 81);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1879,8 +1893,8 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	assert.deepEqual(Object.keys(ALLOWED).sort(), ["build", "home", "plan"]);
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
 	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list and T3 object:snapshot, reads;
-	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; the Usage panel usage:get, a read; settings:*, by a project's key, and the whole app's settings:get and settings:set; the Git pane's git:view, git:branches, git:fetch, git:cancel, git:switch, git:files, git:commits, git:commit, git:pull and git:push; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 80);
+	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; the Usage panel usage:get, a read; settings:*, by a project's key, and the whole app's settings:get and settings:set; the Git pane's git:view, git:branches, git:fetch, git:cancel, git:switch, git:files, git:commits, git:commit, git:pull and git:push, and git:answer; still no mode switch.
+	assert.equal(WINDOW_METHODS.length, 81);
 	assert.ok(!WINDOW_METHODS.some((m) => /(^|[:-])mode($|[:-])|switch-to/.test(m)), "no mode request (set-model is the model picker)");
 });
 
@@ -2885,6 +2899,24 @@ test("a split's event is logged, and refused rather than cut or cleaned: the use
 	for (const more of [{ state: "waiting" }, { state: "approving" }, { state: undefined }, { id: "a b" }]) assert.equal(chatEvent({ type: "splitEnded", id: "split-1", state: "approved", ...more }), null);
 	assert.ok(LOGGED_EVENTS.includes("split") && LOGGED_EVENTS.includes("splitEnded"));
 	for (const payload of [{ id: "split-1", title: "x" }, { id: "split-1", pieces: [] }, { id: "split-1", project: "/x" }, { id: ["split-1"] }]) assert.equal(parseCardId(payload), null, "the card's id alone");
+});
+
+test("ADR-0055, invariant 10: a switch card's events are logged, and refused rather than cut or cleaned when a field is wrong", () => {
+	const build = { kind: "build", title: "Launch 2.4", state: "", done: 4, total: 9 };
+	const rows = [build, { ...build, state: "ready to review", ordered: true }, { kind: "ordered", title: "Quiet hours" }, { kind: "ordered", title: "A", more: 2, planning: true }, { kind: "feature", title: "Trips", merged: 1, total: 4 }, { kind: "planner", title: "Share links" }];
+	const card = { type: "switchAsk", id: "switch-1", from: "main", to: "map-tiles", isNew: false, work: rows, along: 3 };
+	assert.deepEqual(chatEvent({ ...card, said: "x", yes: true }), card);
+	assert.deepEqual(chatEvent({ ...card, from: null, isNew: true, along: 0 }), { ...card, from: null, isNew: true, along: 0 });
+	const bad: Record<string, unknown[]> = {
+		id: [undefined, 7, "a b"], from: [undefined, 7, "", "a\nb", "a\u202Eb"], to: [undefined, null, "", "a\tb", "a\u202Eb"], isNew: [undefined, 1], along: [undefined, -1, 1.5, "3"],
+		work: [undefined, "x", {}, [], Array(201).fill(build), ...[null, "x", {}, { ...build, kind: "note" }, { ...build, title: "" }, { ...build, title: "a\u202Eb" }, { ...build, title: "a\nb" }, { ...build, title: 7 }, { ...build, title: "x".repeat(CHAT_LIMITS.detail + 1) },
+			{ ...build, state: "done" }, { ...build, done: -1 }, { ...build, total: "9" }, { ...build, ordered: false }, { ...build, id: "b-1" }, { kind: "build", title: "x" },
+			{ kind: "ordered", title: "x", more: 0 }, { kind: "ordered", title: "x", planning: "yes" }, { kind: "ordered", title: "x", merged: 1 }, { kind: "feature", title: "x", merged: 1 }, { kind: "planner", title: "x", done: 1 }].map((row) => [build, row])],
+	};
+	for (const [key, values] of Object.entries(bad)) for (const value of values) assert.equal(chatEvent({ ...card, [key]: value }), null, `${key} ${JSON.stringify(value)?.slice(0, 200)}`);
+	for (const state of ["switched", "notSwitched"]) assert.deepEqual(chatEvent({ type: "switchEnded", id: "switch-1", state, by: "x" }), { type: "switchEnded", id: "switch-1", state });
+	for (const more of [{ state: "waiting" }, { state: "approved" }, { state: undefined }, { id: "a b" }]) assert.equal(chatEvent({ type: "switchEnded", id: "switch-1", state: "switched", ...more }), null);
+	assert.ok(LOGGED_EVENTS.includes("switchAsk") && LOGGED_EVENTS.includes("switchEnded"));
 });
 
 test("a connection card's end: its state, the names of what it needs, and requests that carry the card's id alone", () => {

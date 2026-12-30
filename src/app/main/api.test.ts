@@ -2841,6 +2841,89 @@ test("ADR-0053, invariant 5: a switch waits while a conversation edits, says so 
 	assert.deepEqual([await s.on(), readFileSync(join(path, "tiles.txt"), "utf8")], ["map-tiles", "edited\n"]);
 });
 
+test("ADR-0055, invariants 1, 5 and 10: a switch the user asked for shows its open work; one click of that window makes it, waiting for the checkout, and no agent gets a message", async (t) => {
+	const s = await switching(t);
+	const { main, path, id, planner, launches } = s;
+	const agent = s.conversation();
+	const chat = () => s.now().events.flatMap((e) => e.event === "session:event" && e.payload.id === id ? [e.payload.event as ChatEvent] : []);
+	const cards = () => chat().filter((e) => e.type === "switchAsk" || e.type === "switchEnded");
+	const click = (card: string, yes = true, owner = 1) => s.now().call("git:answer", owner, { id: card, yes }, path) as Promise<{ ok: boolean; error?: string }>;
+	const asks = async (text: string) => {
+		assert.equal(await s.says(text), text);
+		s.status(agent, "working");
+		assert.equal(await s.works(agent, "git", { action: "switch", branch: "map-tiles" }), "The user sees a card. End your turn.");
+		assert.match((await s.tool(agent, "git", { action: "switch", branch: "map-tiles" })).text, /^This message already gave a switch/);
+		s.status(agent, "idle");
+		return cards().at(-1)!.id;
+	};
+	/** The conversation's own turn that says what changed is over. */
+	const told = async () => {
+		await s.settle();
+		s.status(agent, "working");
+		s.status(agent, "idle");
+		await s.settle();
+	};
+	// A Build ordered ahead, one that runs, and an order that waits for its plan.
+	await s.orders("Build it when it's planned, and merge it when it's done", { what: "build_and_merge", planner: planner.input.session });
+	const quietHours = await s.saves("Quiet hours");
+	await s.until(() => s.asks().length === 1, "asked about the plan");
+	await s.approves(quietHours.id);
+	const plan = await s.saves("Launch 2.4"), count = launches.length;
+	assert.equal((await s.call("build:approve", 1, { planId: plan.id, cli: "claude" }, path) as { ok: boolean }).ok, true);
+	await s.until(() => launches.length === count + 1, "the Build's agent");
+	await told();
+	assert.equal(await s.call("session:send", 1, { id, text: "Plan sharing, and build it" }, path), true);
+	s.status(agent, "working");
+	const { planner: sharing } = JSON.parse(await s.works(agent, "start_plan", {})) as { planner: string };
+	await s.works(agent, "take_order", { what: "build", planner: sharing });
+	s.status(agent, "idle");
+	await s.until(() => launches.length === count + 2, "its planner");
+	await told();
+	writeFileSync(join(path, "note.txt"), "mine\n");
+	const work = s.store.snapshot(path);
+	const before = [await s.on(), ...await s.tips()];
+	const first = await asks("Switch to map-tiles");
+	const shown = cards()[0]!;
+	assert.ok(shown.type === "switchAsk");
+	assert.deepEqual([shown.from, shown.to, shown.isNew, shown.along], [main, "map-tiles", false, 1]);
+	assert.deepEqual(shown.work.map((row) => [row.kind, row.title, "ordered" in row]), [["build", "Quiet hours", true], ["build", "Launch 2.4", false], ["ordered", shown.work[2]!.title, false]]);
+	assert.deepEqual([[await s.on(), ...await s.tips()], s.lines()], [before, []], "nothing has changed");
+	const sent = () => launches.map((launch) => launch.sent.length);
+	const quiet = sent();
+	// Nobody else's click, and no payload but the two fields.
+	const closed = { ok: false, error: "This card takes no answer any more, so nothing was changed." };
+	assert.deepEqual(await click(first, true, 2), closed);
+	assert.deepEqual(await s.now().call("git:answer", 1, { id: first, yes: true, branch: "other" }, path), refused("git:answer"));
+	assert.deepEqual(await click(first, false), { ok: true });
+	assert.deepEqual([await click(first), cards().at(-1)], [closed, { type: "switchEnded", id: first, state: "notSwitched" }]);
+
+	// The click waits while the conversation edits; the pane shows that, and Cancel ends it.
+	const second = await asks("Then do switch to map-tiles");
+	quiet[0]! += 1;
+	assert.equal((await s.call("session:start", 1, { cli: "claude", message: "Edit" }, path) as { ok: boolean }).ok, true);
+	const editor = launches.at(-1)!;
+	s.status(editor, "working");
+	await s.works(editor, "claim_checkout", {});
+	quiet.push(editor.sent.length);
+	const waits = click(second);
+	await s.until(() => s.pane().switching?.waits === true, "the wait");
+	assert.deepEqual(await click(second), closed, "a second click does nothing");
+	assert.equal(await s.now().call("checkout:cancel-wait", 1, { switch: true }, path), true);
+	assert.deepEqual(await waits, { ok: false, error: "Canceled. Nothing was switched." });
+	assert.equal(await s.on(), main);
+	const again = click(second);
+	await s.until(() => s.pane().switching?.waits === true, "the wait");
+	s.status(editor, "idle");
+	assert.deepEqual(await again, { ok: true });
+	assert.deepEqual([await s.on(), cards().at(-1)], ["map-tiles", { type: "switchEnded", id: second, state: "switched" }]);
+	assert.deepEqual(chat().filter((e) => e.type === "notice" && e.text.startsWith("Switched")).map((e) => e.type === "notice" && e.text), ["Switched to map-tiles. Your uncommitted change came along. From your message: “Then do switch to map-tiles”"]);
+	await s.settle();
+	assert.deepEqual(sent(), quiet, "neither the conversation, a planner nor a Build got a message");
+	assert.deepEqual(s.store.snapshot(path).builds, work.builds, "nothing merged and nothing stopped");
+	assert.deepEqual(s.store.readConversation(path, id).flatMap((e) => e.type === "switchAsk" || e.type === "switchEnded" ? [e.type] : []), ["switchAsk", "switchEnded", "switchAsk", "switchEnded"]);
+	assert.equal(await s.says("Thanks"), s.told("map-tiles", main, "Thanks"));
+});
+
 /** `switching`, with the files panel and Commit as its window uses them. */
 async function committing(t: TestContext) {
 	const s = await switching(t);

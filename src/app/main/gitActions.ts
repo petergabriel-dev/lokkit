@@ -12,7 +12,7 @@ import { buildState, conversationName, planThreadName, pushCommand, signInWords,
 import { GitError, gitSays, isAgentSettings, MAX_BRANCH_ROWS, MAX_LISTED, MAX_UNCOMMITTED, type BranchGroup, type BranchTarget, type Busy, type Git, type Pull, type RepoSummary, type Said, type WayChange } from "./git.ts";
 import { currentDraft } from "./groups.ts";
 import type { Offers } from "./offers.ts";
-import type { CheckoutView, CheckoutWait } from "./policy.ts";
+import { CARD_CLOSED, type CheckoutView, type CheckoutWait } from "./policy.ts";
 import type { Repos } from "./repos.ts";
 import type { Sessions } from "./sessions.ts";
 import { buildViews, featureFor, featureOn, homeBranch, notInMain, offerMessage, StoreError, type OrderRecord, type PieceRecord, type ProjectState, type Store } from "./store.ts";
@@ -24,6 +24,8 @@ export interface SwitchRequest extends BranchTarget {
 	yes?: true;
 	/** Commit and switch: the message, and the print of the files the user saw. */
 	commit?: { message: string; print: string };
+	/** The open work that a card in the chat showed, in place of `yes`: more than that needs another click. Only Lokkit sets it. */
+	seen?: OpenWork[];
 }
 
 /** Open work that goes into the branch being left, or that reads the project folder. The page puts it in words. */
@@ -148,7 +150,7 @@ export interface GitActionsOptions {
 	repos: Pick<Repos, "check" | "cancel" | "read">;
 	/** `view` answers something else now. */
 	changed(project: string): void;
-	sessions: Pick<Sessions, "liveSessions" | "onBranch" | "holdFor" | "takeGit" | "postNotice"> & {
+	sessions: Pick<Sessions, "liveSessions" | "onBranch" | "holdFor" | "takeGit" | "postNotice" | "postSwitch" | "takeSwitch" | "releaseSwitch" | "endSwitch"> & {
 		waitForCheckout(project: string, what: CheckoutWait, owner: number): Promise<(() => void) | undefined>;
 		cancelWait(project: string, what: CheckoutWait): boolean;
 		checkout(project: string): Pick<CheckoutView, "holder">;
@@ -178,12 +180,15 @@ type PullPlan = Extract<Pull, { kind: "forward" }>;
 /** What runs or waits, from its first check to its end. `asked`: the pane shows it. `waits`: it has asked for the checkout and doesn't have it yet. */
 type Running = { asked?: true; waits?: boolean; /** The conversation it is for. */ by?: string } & ({ kind: "switch"; request: SwitchRequest } | { kind: "commit"; count: number } | { kind: "pull"; count?: number; cancel: AbortController } | { kind: "push"; count?: number; cancel: AbortController });
 
+/** `card`: the user's own click, which Stop doesn't end. */
+interface Asked { id: string; project: string; card?: true; halted?: true }
+
 export class GitActions {
 	readonly #o: GitActionsOptions;
 	/** One for each project. */
 	readonly #running = new Map<string, Running>();
-	/** What conversations asked for, from the call to its end. */
-	readonly #asked = new Set<{ id: string; project: string; halted?: true }>();
+	/** What conversations asked for, from the call to its end, and the clicks on their cards. */
+	readonly #asked = new Set<Asked>();
 	/** Every push from its start to its end, for close. */
 	readonly #pushes = new Set<Promise<PushResult>>();
 	#closed = false;
@@ -274,10 +279,47 @@ export class GitActions {
 		const from = this.#o.sessions.takeGit(id, act.action);
 		if (typeof from === "string") return refuse(from);
 		const answer = await this.ask(id, project, act);
+		// Only the user can say yes to this one: the card asks, and the message has given its switch.
+		if (!answer.ok && answer.held && this.#o.sessions.postSwitch(id, answer.held, from)) return { ok: true, text: "The user sees a card. End your turn." };
 		const did = answer.ok && answer.did === true;
 		if (!did) from.giveBack();
-		if (did || late()) this.#o.sessions.postNotice(id, `${answer.ok ? answer.text : answer.error}${from.said ? ` From your message: “${from.said}”` : ""}`);
+		if (did || late()) this.#line(id, answer.ok ? answer.text : answer.error, from.said);
 		return answer.ok ? { ok: true, text: answer.text } : refuse(answer.error);
+	}
+
+	/** What Lokkit did, in the chat of the conversation whose message asked for it, with that message's words. */
+	#line(id: string, text: string, said: string): void {
+		this.#o.sessions.postNotice(id, `${text}${said ? ` From your message: “${said}”` : ""}`);
+	}
+
+	/**
+	 * ADR-0055: the user's one click on a card that a conversation's switch waits on (rules 1 and 10): the window's own switch, exactly the
+	 * one the card shows. It may wait for the checkout. When nothing was switched the card says why, and takes a click again.
+	 */
+	async answer(owner: number, card: string, yes: boolean): Promise<{ ok: true } | { ok: false; error: string }> {
+		const { sessions } = this.#o;
+		const taken = sessions.takeSwitch(owner, card);
+		if (!taken) return refuse(CARD_CLOSED);
+		const { session, project, said, request, work } = taken;
+		if (!yes) {
+			sessions.endSwitch(session, card, "notSwitched");
+			return { ok: true };
+		}
+		const asked: Asked = { id: session, project, card: true };
+		this.#asked.add(asked);
+		const done = await this.switch(owner, project, { ...request, seen: work }, asked);
+		this.#asked.delete(asked);
+		if (done.ok) {
+			sessions.endSwitch(session, card, "switched");
+			if (done.switched) this.#line(session, switchedLine(request, done.switched.along), said);
+			return { ok: true };
+		}
+		const ask = "ask" in done ? done.ask : undefined;
+		sessions.releaseSwitch(session, card, ask && "work" in ask ? ask : undefined);
+		// The end of a wait, when the switch was still there to show.
+		this.#o.changed(project);
+		if (!("ask" in done)) return refuse(done.canceled ? "Canceled. Nothing was switched." : done.error);
+		return refuse("work" in done.ask ? "Nothing was switched: the open work has changed. Look at it again." : `Nothing was switched: files ${request.from === null ? "here" : `on ${request.from}`} are in the way of ${request.to}.`);
 	}
 
 	/**
@@ -287,7 +329,7 @@ export class GitActions {
 	async ask(id: string, project: string, act: GitAct): Promise<ActAnswer> {
 		const did = DID[act.action];
 		let held: (() => void) | undefined;
-		const asked: { id: string; project: string; halted?: true } = { id, project };
+		const asked: Asked = { id, project };
 		this.#asked.add(asked);
 		try {
 			if (act.action === "fixed") return refuse("There is no merge to finish. Nothing was changed.");
@@ -447,12 +489,15 @@ export class GitActions {
 		if (now.kind === "pull") this.#o.sessions.cancelWait(project, WAIT.pull);
 	}
 
-	/** The user pressed Stop in this conversation, or closed it: what it asked for ends as Cancel ends it, and what hasn't begun doesn't. */
-	halt(id: string): void {
+	/** The user pressed Stop in this conversation, or closed it: what it asked for ends as Cancel ends it, and what hasn't begun doesn't. "card" is for the click on its card alone, which stops waiting. */
+	halt(id: string, what: "turn" | "card"): void {
 		for (const asked of this.#asked) {
-			if (asked.id !== id) continue;
+			if (asked.id !== id || (asked.card ? "card" : "turn") !== what) continue;
 			asked.halted = true;
-			if (this.#running.get(asked.project)?.by === id) this.cancel(asked.project);
+			const now = this.#running.get(asked.project);
+			if (now?.by !== id) continue;
+			if (now.kind === "switch") this.#o.sessions.cancelWait(asked.project, WAIT.switch);
+			else this.cancel(asked.project);
 		}
 	}
 
@@ -621,13 +666,13 @@ export class GitActions {
 	}
 
 	/** Switches the project folder, or says what stands in the way. A pick takes the place of one that waits. */
-	async switch(by: By, project: string, request: SwitchRequest): Promise<SwitchResult> {
+	async switch(by: By, project: string, request: SwitchRequest, asked?: Asked): Promise<SwitchResult> {
 		// Only a switch that waits can be ended: one in its first checks, or under way, goes on, and so does anything else.
 		if (typeof by === "object" || !(this.#running.get(project)?.kind === "switch" && this.#o.sessions.cancelWait(project, WAIT.switch))) {
 			const taken = this.#taken(project);
 			if (taken) return taken;
 		}
-		const mine: Running = { kind: "switch", request };
+		const mine: Running = { kind: "switch", request, ...(asked ? { by: asked.id } : {}) };
 		this.#running.set(project, mine);
 		let release: (() => void) | Stopped | undefined;
 		let waited = false;
@@ -636,6 +681,7 @@ export class GitActions {
 			// The files of a commit are looked at under the hold alone: the user has just seen them.
 			const first = request.commit ? await this.#refusal(project, request) : await this.#check(project, request);
 			if (first && "ok" in first) return first;
+			if (asked?.halted) return CANCELED;
 			const hold = this.#hold(by, project, mine);
 			waited = mine.waits === true;
 			release = await hold;
@@ -731,7 +777,8 @@ export class GitActions {
 		const way = await this.#way(project, request);
 		if (way.files.length) return { ok: false, ask: { ...target(request), ...(committed ? { committed } : {}), ...await this.#wayFiles(project, way) } };
 		const work = request.yes ? [] : openWork(this.#o.store.snapshot(project), this.#o.sessions.liveSessions(project), request.from);
-		return work.length ? { ok: false, ask: { ...target(request), ...(committed ? { committed } : {}), work, along: way.others } } : { along: way.others };
+		const waits = request.seen ? moreWork(work, request.seen) : work.length > 0;
+		return waits ? { ok: false, ask: { ...target(request), ...(committed ? { committed } : {}), work, along: way.others } } : { along: way.others };
 	}
 
 	/** A new branch starts at the current commit, so no file is in its way. */
@@ -814,6 +861,17 @@ function stopped(now: RepoSummary | undefined, from: string | null, did: "switch
 
 const target = ({ to, how }: BranchTarget): BranchTarget => ({ to, how });
 const describe = (error: unknown): string => error instanceof Error ? error.message : String(error);
+
+/** Whether there is open work that a card didn't show. What it showed may have gone on since, or ended. */
+function moreWork(now: readonly OpenWork[], shown: readonly OpenWork[]): boolean {
+	const key = (row: OpenWork) => JSON.stringify([row.kind, row.title, "ordered" in row, "more" in row ? row.more : 0]);
+	const left = shown.map(key);
+	return now.some((row) => {
+		const at = left.indexOf(key(row));
+		if (at !== -1) left.splice(at, 1);
+		return at === -1;
+	});
+}
 
 /** Not a planner that is done, or whose agent failed. */
 const AT_WORK: ReadonlySet<string> = new Set(["starting", "working", "waiting"]);

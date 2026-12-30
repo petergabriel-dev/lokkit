@@ -11,7 +11,7 @@ import { sentText, type SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import type { CommandSpec } from "./commands.ts";
 import { CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, WORK_CHANGED, WORK_TURN, type AddedServer, type AgentInput, type ChatEvent, type Cli, type Connector, type ProjectStateView, type SessionInfo, type SignInResult, type UsageInput, type UsageResult } from "./policy.ts";
-import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, sweeps, type BuildTarget, type SplitProposal, type SessionFeature, type SessionOptions, type ReadConnectors, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
+import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, type HeldSwitch, SKILL_CHANGED, SKILLS_CANCELED, sweeps, type BuildTarget, type SplitProposal, type SessionFeature, type SessionOptions, type ReadConnectors, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { readCodexUsage } from "./codex.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
 import { buildHandoff, conversationRows, HANDOFF_END } from "./handoff.ts";
@@ -100,7 +100,7 @@ interface Launch {
 	retried: string[][];
 }
 
-function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, addedServers, decrypt, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage, connectors, connectorsOn, signInTimes, signInStatus, heard, feature }: { /** The feature a saved planner plans a piece of. */ feature?: SessionOptions["feature"]; signInTimes?: (name: string, cli: Cli) => number; signInStatus?: (name: string, cli: Cli) => Promise<SignInResult>; /** Each server a session said it reached, or needs a sign-in for. */ heard?: string[]; connectors?: ReadConnectors; connectorsOn?: Connector[]; usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; addedServers?: AddedServer[]; decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>; failStart?: boolean | (() => boolean); confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, addedServers, decrypt, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage, connectors, connectorsOn, signInTimes, signInStatus, heard, feature, halted }: { /** Each word of `halted`, as it came. */ halted?: string[]; /** The feature a saved planner plans a piece of. */ feature?: SessionOptions["feature"]; signInTimes?: (name: string, cli: Cli) => number; signInStatus?: (name: string, cli: Cli) => Promise<SignInResult>; /** Each server a session said it reached, or needs a sign-in for. */ heard?: string[]; connectors?: ReadConnectors; connectorsOn?: Connector[]; usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; addedServers?: AddedServer[]; decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>; failStart?: boolean | (() => boolean); confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-sessions-")));
 	writeFileSync(join(dir, "claude"), FAKE_AGENT("9.9.9 (Claude Code)"));
 	writeFileSync(join(dir, "codex"), FAKE_AGENT("codex-cli 0.175.0"));
@@ -260,6 +260,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			approval: (owner, project) => approvals.push(`${owner} ${project}`),
 			idle: (owner, _project, id, mode) => idles.push(`${owner} ${id} ${mode}`),
 			free: (project) => frees.push(project),
+			halted: (_id, what) => void halted?.push(what),
 		},
 		log: store,
 		saveModels: (cli, models) => store.setModels(cli, models),
@@ -4277,6 +4278,102 @@ test("an open split card ends as Not started: on a new message, a new card, a sw
 		assert.deepEqual([under.ends(), under.sessions.splitHeld(under.id, under.card)], [[], true]);
 		under.sessions[works ? "approvedSplit" : "releaseSplit"](under.id, under.card);
 		assert.deepEqual(under.ends(), [works ? "approved" : "notStarted"]);
+	}
+});
+
+const SWITCH: HeldSwitch = { request: { to: "map-tiles", how: "here", from: "main" }, work: [{ kind: "build", title: "Launch 2.4", state: "", done: 4, total: 9 }], along: 3 };
+
+/** A conversation whose message asked for a switch that needs a click, with its agent still in that turn. */
+async function askedSwitch(t: { after(fn: () => unknown): void }) {
+	const halted: string[] = [];
+	const s = setup(t, {}, { halted });
+	const home = await s.sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	s.sessions.send(1, id, "Switch to map-tiles");
+	s.last(id).emit({ type: "status", status: "working" });
+	const message = s.sessions.takeGit(id, "switch");
+	assert.ok(typeof message !== "string");
+	assert.ok(s.sessions.postSwitch(id, SWITCH, message));
+	const chat = () => (s.events.get(id) ?? []).filter((e) => e.type === "switchAsk" || e.type === "switchEnded");
+	return { ...s, id, halted, message, chat, card: chat()[0]!.id, ends: () => chat().flatMap((e) => (e.type === "switchEnded" ? [e.state] : [])) };
+}
+
+test("ADR-0055, invariant 10: a switch card is held by its session, given to one click of its own window, shows new rows in place, and ends once", async (t) => {
+	const { sessions, id, card, chat, ends, last, message } = await askedSwitch(t);
+	const shown = { type: "switchAsk", id: card, from: "main", to: "map-tiles", isNew: false, work: SWITCH.work, along: 3 };
+	assert.deepEqual(chat(), [shown]);
+	assert.equal(sessions.postSwitch(id, { ...SWITCH, work: [] }, message), false, "one that can't be shown");
+	assert.deepEqual(ends(), [], "leaves the open card alone");
+	assert.equal(sessions.takeSwitch(2, card), undefined, "another window's click");
+	assert.equal(sessions.takeSwitch(1, "switch-other"), undefined);
+	assert.deepEqual(sessions.takeSwitch(1, card), { ...SWITCH, said: "Switch to map-tiles", session: id, project: PROJECT });
+	assert.equal(sessions.takeSwitch(1, card), undefined, "a second click");
+	assert.equal(sessions.postSwitch(id, SWITCH, message), false, "nor another card meanwhile");
+	const work: HeldSwitch["work"] = [...SWITCH.work, { kind: "planner", title: "Share\nlinks\u202E" }];
+	sessions.releaseSwitch(id, card, { work, along: 0 });
+	assert.deepEqual(chat(), [shown, { ...shown, work: [...SWITCH.work, { kind: "planner", title: "Share links[U+202E]" }], along: 0 }], "an agent's title can hide nothing");
+	assert.deepEqual(sessions.takeSwitch(1, card)?.work, work);
+	sessions.releaseSwitch(id, card);
+	assert.ok(sessions.takeSwitch(1, card));
+	const sent = last(id).sent.length;
+	sessions.endSwitch(id, card, "switched");
+	sessions.endSwitch(id, card, "notSwitched");
+	sessions.releaseSwitch(id, card);
+	assert.deepEqual([ends(), sessions.takeSwitch(1, card)], [["switched"], undefined]);
+	last(id).emit({ type: "status", status: "idle" });
+	assert.equal(last(id).sent.length, sent, "no turn starts for it");
+});
+
+test("ADR-0055: an open switch card ends as Not switched on a new message, a new card, a switch of agent, a close, an agent that ended and a quit", async (t) => {
+	const message = await askedSwitch(t);
+	message.sessions.send(1, message.id, "No, stay");
+	assert.deepEqual([message.ends(), message.sessions.takeSwitch(1, message.card)], [["notSwitched"], undefined]);
+	const types = message.events.get(message.id)!.map((e) => e.type);
+	assert.ok(types.indexOf("switchEnded") < types.lastIndexOf("user"), "before the message");
+	assert.equal(message.sessions.postSwitch(message.id, SWITCH, message.message), false, "a late answer to the message before shows no card");
+
+	const again = await askedSwitch(t);
+	assert.ok(again.sessions.postSwitch(again.id, SWITCH, again.message));
+	assert.deepEqual(again.chat().map((e) => e.type), ["switchAsk", "switchEnded", "switchAsk"]);
+	assert.equal(again.sessions.takeSwitch(1, again.card), undefined);
+	assert.ok(again.sessions.takeSwitch(1, again.chat().at(-1)!.id));
+	again.sessions.releaseSwitch(again.id, again.chat().at(-1)!.id);
+
+	const switched = await askedSwitch(t);
+	switched.last(switched.id).emit({ type: "status", status: "idle" });
+	assert.ok((await switched.sessions.switchSession(1, switched.id, { cli: "codex" })).ok);
+	const closed = await askedSwitch(t);
+	await closed.sessions.close(1, closed.id);
+	const ended = await askedSwitch(t);
+	ended.last(ended.id).end();
+	await until(() => ended.ends().length > 0);
+	const quit = await askedSwitch(t);
+	await quit.sessions.closeAll();
+	for (const s of [switched, closed, ended, quit]) assert.deepEqual([s.ends(), s.sessions.takeSwitch(1, s.card)], [["notSwitched"], undefined]);
+});
+
+test("ADR-0055: a click that is being carried out is finished before a message, a switch of agent, a close or a quit ends the card", async (t) => {
+	for (const done of [true, false]) {
+		const finish = (s: Awaited<ReturnType<typeof askedSwitch>>) => done ? s.sessions.endSwitch(s.id, s.card, "switched") : s.sessions.releaseSwitch(s.id, s.card);
+		const message = await askedSwitch(t);
+		assert.ok(message.sessions.takeSwitch(1, message.card));
+		message.sessions.send(1, message.id, "And hurry");
+		assert.deepEqual(message.ends(), []);
+		finish(message);
+		assert.deepEqual(message.ends(), [done ? "switched" : "notSwitched"]);
+		for (const end of ["agent", "close", "quit"] as const) {
+			const s = await askedSwitch(t);
+			s.last(s.id).emit({ type: "status", status: "idle" });
+			assert.ok(s.sessions.takeSwitch(1, s.card));
+			let over = false;
+			const ending = (end === "agent" ? s.sessions.switchSession(1, s.id, { cli: "codex" }) : end === "close" ? s.sessions.close(1, s.id) : s.sessions.closeAll()).then(() => { over = true; });
+			await until(() => s.halted.includes("card"));
+			assert.deepEqual([over, s.ends()], [false, []], end);
+			finish(s);
+			await ending;
+			assert.deepEqual(s.ends(), [done ? "switched" : "notSwitched"], end);
+		}
 	}
 });
 

@@ -11,6 +11,7 @@ import { Git, GitError } from "./git.ts";
 import { GitActions, openWork, switchNotice, type ActAnswer, type CommitRequest, type CommitResult, type GitAct, type PullRequest, type PushRequest, type PullResult, type PushResult, type SwitchRequest, type SwitchResult } from "./gitActions.ts";
 import type { AgentStatus, CheckoutView, CheckoutWait, Mode } from "./policy.ts";
 import { Repos } from "./repos.ts";
+import type { HeldSwitch } from "./sessions.ts";
 import { Store, type GroupInput, type ThreadRecord } from "./store.ts";
 
 const run = promisify(execFile);
@@ -127,13 +128,17 @@ async function fixture(t: TestContext) {
 	/** What a conversation edits, as Offers finds it. */
 	const editing: { now?: { conversation: string; files: Set<string> } } = {};
 	/** The gate of a conversation's action, as Sessions keeps it: `says` refuses. The chat's lines. */
-	const gate: { says?: string; said: string; taken: string[]; lines: string[] } = { said: "Push it", taken: [], lines: [] };
+	const gate: { says?: string; said: string; taken: string[]; lines: string[]; card?: HeldSwitch; shows: string[] } = { said: "Push it", taken: [], lines: [], shows: [] };
 	const actions = new GitActions({ store, git, repos, changed: () => { heard.push(actions.view(project)); }, offers: { whose: async () => ({ changed: new Map(), ...(editing.now ? { editing: editing.now } : {}) }), moved: async (_project, id, move) => {
 		queue.log.push(`moves for ${id === H ? "H" : id}`);
 		return move();
 	} }, sessions: {
 		...queue.sessions, liveSessions: () => live.map((s) => ({ cli: "claude" as const, ...s })),
 		takeGit: (_id, action) => gate.says ?? (gate.taken.push(action), { owner: 1, project, userTurns: 1, said: gate.said, giveBack: () => void gate.taken.pop() }),
+		postSwitch: (_id, held) => (gate.shows.push("asked"), gate.card = held, true),
+		takeSwitch: (owner, card) => owner === 1 && card === "card" && gate.card ? { ...gate.card, session: H, project, said: gate.said } : undefined,
+		releaseSwitch: (_id, _card, now) => void (gate.shows.push(now ? `again: ${now.work.map((row) => row.title).join(", ")}, ${now.along}` : "again"), now && Object.assign(gate.card!, now)),
+		endSwitch: (_id, _card, state) => void (gate.shows.push(state), delete gate.card),
 		postNotice: (id, text) => void gate.lines.push(`${id === H ? "" : id}${text}`),
 		onBranch: (_project, branch) => { queue.log.push(`told ${branch}`); told.push(branch); },
 	} });
@@ -1405,6 +1410,59 @@ test("the tool's act: the message must give it, what was done is one line with t
 	assert.deepEqual([fx.gate.taken, fx.gate.lines], [["push"], ["Busy: Launch 2.4 is editing.", "Nothing to push: origin has every commit of main."]]);
 });
 
+test("invariant 1: a switch that leaves open work waiting shows a card and changes nothing; the click makes that switch alone, and asks again only for work the card didn't show", async (t) => {
+	const fx = await asked(t);
+	const from = { owner: 1, project: fx.project };
+	const act = (value: GitAct) => fx.actions.act(H, fx.project, value, () => false);
+	const click = (yes = true, owner = from.owner, card = "card") => fx.actions.answer(owner, card, yes);
+	const shows = () => fx.gate.shows.splice(0);
+	fx.gate.said = "Switch to other";
+	const first = fx.build(fx.savePlan(P, "One").id, 1);
+	const before = await fx.look();
+	assert.deepEqual(await act({ action: "switch", branch: "other" }), { ok: true, text: "The user sees a card. End your turn." });
+	assert.deepEqual([fx.gate.taken, fx.gate.lines, shows(), await fx.look()], [["switch"], [], ["asked"], before], "the message has given its switch");
+	assert.deepEqual([fx.gate.card!.request.to, fx.gate.card!.work.map((row) => row.title)], ["other", ["One"]]);
+	// Another window's, another card's, and No.
+	for (const [owner, card] of [[2, "card"], [1, "other"]] as const) assert.deepEqual(await click(true, owner, card), { ok: false, error: "This card takes no answer any more, so nothing was changed." });
+	const held = { ...fx.gate.card! };
+	assert.deepEqual([await click(false), shows(), await fx.on()], [{ ok: true }, ["notSwitched"], "main"]);
+	// More open work than it showed, by one that has gone on since: the new rows, and a click again.
+	fx.gate.card = held;
+	const second = fx.build(fx.savePlan(Q, "Two").id, 2);
+	fx.write("c.txt", "mine\n");
+	assert.deepEqual(await click(), { ok: false, error: "Nothing was switched: the open work has changed. Look at it again." });
+	assert.deepEqual([shows(), await fx.on()], [["again: One, Two, 1"], "main"]);
+	// Files in the way: the card keeps its rows.
+	fx.write("a.txt", "mine\n");
+	assert.deepEqual(await click(), { ok: false, error: "Nothing was switched: files on main are in the way of other." });
+	assert.deepEqual([shows(), fx.read("a.txt")], [["again"], "mine\n"]);
+	fx.write("a.txt", "a.txt\n");
+	// What it showed went on, or is over: no reason to ask again. The wait can be ended.
+	fx.store.tick(fx.project, first.id, fx.store.tracker(fx.project, first.id).tasks[0]!.id, sha("1"));
+	fx.finish(second.id);
+	fx.queue.edits(P);
+	const waits = click();
+	const waiting = () => (fx.actions.view(fx.project) as { waits?: boolean } | undefined)?.waits;
+	await until(() => waiting() === true);
+	fx.actions.halt(H, "turn");
+	assert.equal(waiting(), true, "Stop is for what the agent asked, not for the user's click");
+	fx.actions.halt(H, "card");
+	assert.deepEqual(await waits, { ok: false, error: "Canceled. Nothing was switched." });
+	assert.deepEqual([shows(), await fx.on()], [["again"], "main"]);
+	fx.queue.free();
+	assert.deepEqual(await click(), { ok: true });
+	assert.deepEqual([shows(), await fx.on(), fx.gate.lines], [["switched"], "other", ["Switched to other. Your uncommitted change came along. From your message: “Switch to other”"]]);
+	// The folder is on another branch than the card's.
+	fx.gate.card = held;
+	const moved = await fx.look();
+	assert.equal((await fx.actions.answer(1, "card", true)).ok, true, "it is there already");
+	assert.deepEqual([shows(), fx.gate.lines.length, await fx.look()], [["switched"], 1, moved]);
+	fx.gate.card = { ...held, request: { ...held.request, to: "third" } };
+	const answer = await click();
+	assert.ok(!answer.ok && /main/.test(answer.error), JSON.stringify(answer));
+	assert.deepEqual([shows(), await fx.on()], [["again"], "other"]);
+});
+
 test("the tool's act: Stop ends this conversation's push and check, what hasn't begun, and nothing of anyone else's", async (t) => {
 	const fx = await asked(t);
 	await fx.mine("c.txt", "mine\n");
@@ -1412,15 +1470,15 @@ test("the tool's act: Stop ends this conversation's push and check, what hasn't 
 	const heads = await fx.heads();
 	const push = fx.ask({ action: "push" });
 	await remote.up();
-	fx.actions.halt(P);
+	fx.actions.halt(P, "turn");
 	assert.equal(remote.gone(), false);
-	fx.actions.halt(H);
+	fx.actions.halt(H, "turn");
 	assert.deepEqual(await push, { ok: false, error: "The push didn't go through. Nothing was sent." });
 	assert.deepEqual([remote.gone(), await fx.heads()], [true, heads]);
 	rmSync(join(fx.root, "pid-pre-receive"));
 	const window = fx.push();
 	await remote.up();
-	fx.actions.halt(H);
+	fx.actions.halt(H, "turn");
 	assert.equal(remote.gone(), false, "the window's own push goes on");
 	fx.actions.cancel(fx.project);
 	await window;
@@ -1428,7 +1486,7 @@ test("the tool's act: Stop ends this conversation's push and check, what hasn't 
 	for (const [act, did] of [[{ action: "push" }, "sent"], [{ action: "pull" }, "changed"], [{ action: "create", branch: "x" }, "switched"]] as const) {
 		const summary = fx.git.summary.bind(fx.git);
 		const early = t.mock.method(fx.git, "summary", async (project: string) => {
-			fx.actions.halt(H);
+			fx.actions.halt(H, "turn");
 			return summary(project);
 		});
 		assert.equal((await fx.no(act)).error, `Canceled. Nothing was ${did}.`);
@@ -1442,7 +1500,7 @@ test("the tool's act: Stop ends this conversation's push and check, what hasn't 
 	}));
 	const pull = fx.ask({ action: "pull" });
 	await fetch.promise;
-	fx.actions.halt(H);
+	fx.actions.halt(H, "turn");
 	assert.deepEqual(await pull, { ok: false, error: "Canceled." });
 	slow.mock.restore();
 });

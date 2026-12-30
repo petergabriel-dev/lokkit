@@ -23,7 +23,7 @@ import type { Git } from "./git.ts";
 import { goesOn, isWhole, pieceBlock } from "./groups.ts";
 import { asideNotice, clashNotice, conflictNotice, correctionNotice, mergedNotice, nameOf, pieceMergedNotice, startedNotice, wholeLeftNotice, type Advanced, type LineStep, type GoOnInput, type Orders, type OrderWhat, type SeveralInput } from "./orders.ts";
 import {
-	approveConfirmation, CLI_NAMES, connectionChange, connectorError, discardConfirmation, docsInitConfirmation, CONNECTIONS_STALE, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, missingValues, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, seen as visible, serverViews, setupConfirmation, shownError, shownName, showsEmail, testConfirmation, unnamedChange,
+	approveConfirmation, CARD_CLOSED, CLI_NAMES, connectionChange, connectorError, discardConfirmation, docsInitConfirmation, CONNECTIONS_STALE, isConnectorName, MAX_ADDED_SERVERS, MAX_CONNECTORS, MAX_MCP_ALLOWLIST, mergeConfirmation, missingValues, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, seen as visible, serverViews, setupConfirmation, shownError, shownName, showsEmail, testConfirmation, unnamedChange,
 	type AddedServer, type Cli, type ConnectionCardResult, type ConnectionChange, type ConnectionRequest, type ConnectionResult, type ConnectionScope, type Connector, type ConnectorRow, type ListedConnector, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult, type SplitResult,
 	type ActionResult, type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DocsInitResult, type DiscardResult, type DismissResult, type MergeResult, type ReviewResult,
 	type RevisionResult, type SessionResult, type SetupCommandResult, type TestCommandResult,
@@ -214,7 +214,6 @@ function planned(project: string, changes: readonly ConnectionRequest[], now: No
 const ON = { off: "off", one: "this_project", all: "all_projects" } as const;
 const SERVER_PROBLEM = { start: "It didn't start. Lokkit tries again with the user's next message.", key: "Lokkit can't read its key. The user can enter it again in Settings." } as const;
 const SIGN_IN_PROBLEM = "It needs sign-in. Only the user can do that, in Settings.";
-const CARD_CLOSED = "This card takes no answer any more, so nothing was changed.";
 const ONE_CARD = "This message already gave a card. One message gives one: wait for the user's next message.";
 
 export class BuildActions {

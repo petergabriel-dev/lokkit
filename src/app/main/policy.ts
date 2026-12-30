@@ -14,6 +14,7 @@ import type { PlanTask, SectionDiff } from "./plans.ts";
 import type { CommandInfo } from "./commands.ts";
 import type { BranchList, BranchRow, BranchTarget, CommitList, Pushable, Said, Uncommitted, WayChange } from "./git.ts";
 import type { CommitRequest, CommitResult, KeptFiles, OpenWork, PullRequest, PullResult, PushRequest, PushResult, SwitchAsk, SwitchRequest, SwitchResult, Switching, WayFiles, Working } from "./gitActions.ts";
+import type { BuildState } from "../renderer/labels.ts";
 import type { GitState } from "./repos.ts";
 import type { SkillHit } from "./skills.ts";
 import type { SnippetList, SnippetRead, SnippetRemoved, SnippetSaved } from "./snippets.ts";
@@ -937,7 +938,7 @@ export const REFUSED = "Lokkit refused that request.";
  * channels. The Electron process checks the sender; the server checks the payload (`api.ts`).
  */
 export const WINDOW_METHODS = [
-	"session:start", "session:close", "session:send", "session:stop", "session:answer", "email:answer", "connections:approve", "connections:decline", "split:approve", "session:history", "session:set-model", "session:switch", "session:plan-handoff", "session:what-now",
+	"session:start", "session:close", "session:send", "session:stop", "session:answer", "email:answer", "connections:approve", "connections:decline", "split:approve", "git:answer", "session:history", "session:set-model", "session:switch", "session:plan-handoff", "session:what-now",
 	"auth:status", "auth:login", "auth:cancel", "state:get",
 	// How much of an agent's plan limits is left. A read, and no tool reaches it.
 	"usage:get",
@@ -1024,6 +1025,10 @@ export type DiscardResult = ActionResult<object>;
 export type ConnectionCardResult = ActionResult<object>;
 /** `split:approve`. */
 export type SplitResult = ActionResult<object>;
+/** `git:answer`: the click on a card about the project folder's git was carried out, or why nothing changed. */
+export type GitAnswerResult = ActionResult<object>;
+/** A card that ended, or that never was this window's. */
+export const CARD_CLOSED = "This card takes no answer any more, so nothing was changed.";
 export type SetupCommandResult = ActionResult<{ setupCommand?: string }>;
 export type TestCommandResult = ActionResult<{ testCommand?: string }>;
 /** `settings:project`: what Defaults and Builds show for one saved project. */
@@ -2554,6 +2559,10 @@ export type ChatEvent =
 	| ({ type: "split"; id: string } & Split)
 	/** How the card `id` ended: with the user's click, or without one. */
 	| { type: "splitEnded"; id: string; state: "approved" | "notStarted" }
+	/** A switch the user asked for that would leave open work waiting (ADR-0055), and the click it waits for: nothing has changed. The same id again: other work than before. */
+	| ({ type: "switchAsk"; id: string } & AskedSwitch)
+	/** How the card `id` ended: only "switched" says that the folder is on the other branch. */
+	| { type: "switchEnded"; id: string; state: "switched" | "notSwitched" }
 	/** Lokkit's word that the server `name`, on here, needs the user's sign-in for this agent, or has it now: one row, by id. */
 	| { type: "signIn"; id: string; name: string; state: "needed" | "signedIn" }
 	/** `turnEnded` (L20): waiting for an answer to a question whose turn is over, so no turn runs. */
@@ -2562,6 +2571,11 @@ export type ChatEvent =
 	| { type: "conversation"; id: string }
 	/** The models the agent offers, and the conversation's choice (none: the agent's default). Never logged. */
 	| { type: "models"; models: ModelOption[]; model?: string; effort?: string };
+
+/** What a switch's card shows: the two branches, `from` null for none, the open work that would wait, and how many uncommitted files come along. */
+export interface AskedSwitch { from: string | null; to: string; isNew: boolean; work: OpenWork[]; along: number }
+/** The most rows of a switch's card. */
+export const MAX_OPEN_WORK = 200;
 
 export type ChatRow =
 	| { kind: "user"; id: string; text: string; attachments?: Attachment[] }
@@ -2579,6 +2593,8 @@ export type ChatRow =
 	| { kind: "connectionsRefused"; id: string; action: ConnectionAction; name: string }
 	/** A large feature's split (ADR-0050), and how its card ended; it takes the user's click only while it waits. */
 	| { kind: "split"; id: string; split: Split; state: "waiting" | "approved" | "notStarted" }
+	/** A switch that needs the user's click, and how its card ended (ADR-0055). */
+	| ({ kind: "switch"; id: string; state: "waiting" | "switched" | "notSwitched" } & AskedSwitch)
 	| { kind: "signIn"; id: string; name: string; state: "needed" | "signedIn"; replayed?: true }
 	| { kind: "notice"; id: string; level: "info" | "error"; text: string; plan?: string }
 	/** M11c: an agent command Lokkit ran: Lokkit's row, never the user's message. */
@@ -2803,7 +2819,6 @@ export function chatEvent(value: unknown): ChatEvent | null {
 				? { type: "connectionsRefused", id, action: e.action as ConnectionAction, name: e.name } : null;
 		case "split": {
 			// Refused, never cut or cleaned: the user approves exactly what the card shows.
-			const line = (text: unknown, max: number) => str(text) && text.trim() !== "" && text.length <= max && seen(text) === text && !/[\n\t]/.test(text);
 			if (!id || !line(e.title, MAX_FEATURE_TITLE) || !str(e.branch) || !FEATURE_BRANCH.test(e.branch) || !line(e.base, CHAT_LIMITS.detail) || typeof e.build !== "boolean" || typeof e.merge !== "boolean" || (e.merge && !e.build)) return null;
 			if (!Array.isArray(e.pieces) || e.pieces.length < MIN_PIECES || e.pieces.length > MAX_PIECES) return null;
 			const pieces = e.pieces.map((p) => record(p, ["title", "line", "after"]));
@@ -2812,6 +2827,13 @@ export function chatEvent(value: unknown): ChatEvent | null {
 		}
 		case "splitEnded":
 			return id && (e.state === "approved" || e.state === "notStarted") ? { type: "splitEnded", id, state: e.state } : null;
+		case "switchAsk":
+			// The same.
+			return id && (e.from === null || line(e.from, MAX_BRANCH_NAME)) && line(e.to, MAX_BRANCH_NAME) && typeof e.isNew === "boolean" && isCount(e.along)
+				&& Array.isArray(e.work) && e.work.length >= 1 && e.work.length <= MAX_OPEN_WORK && e.work.every(isOpenWork)
+				? { type: "switchAsk", id, from: e.from as string | null, to: e.to as string, isNew: e.isNew, work: e.work, along: e.along } : null;
+		case "switchEnded":
+			return id && (e.state === "switched" || e.state === "notSwitched") ? { type: "switchEnded", id, state: e.state } : null;
 		case "signIn":
 			return id && (e.state === "needed" || e.state === "signedIn") && shownServer(e.name) ? { type: "signIn", id, name: e.name, state: e.state } : null;
 		case "status":
@@ -2829,8 +2851,35 @@ export function chatEvent(value: unknown): ChatEvent | null {
 	}
 }
 
+/** One line of a card, shown as it is. */
+const line = (text: unknown, max: number): text is string => typeof text === "string" && text.trim() !== "" && text.length <= max && seen(text) === text && !/[\n\t]/.test(text);
+const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+const BUILD_STATES: readonly BuildState[] = ["", "merged", "discarded", "plan change", "needs you", "ready to review", "paused"];
+
+/** One row of the open work on a switch's card, with exactly its kind's fields. */
+function isOpenWork(value: unknown): value is OpenWork {
+	const given = (...may: string[]) => may.filter((key) => typeof value === "object" && value !== null && Object.hasOwn(value, key));
+	const has = (keys: readonly string[], ...may: string[]) => {
+		const r = record(value, ["kind", "title", ...keys, ...given(...may)]);
+		return r && line(r.title, CHAT_LIMITS.detail) && given(...may).every((key) => key === "more" ? isCount(r[key]) && r[key] > 0 : r[key] === true) ? r : null;
+	};
+	switch ((value as { kind?: unknown } | null)?.kind) {
+		case "build": {
+			const r = has(["state", "done", "total"], "ordered");
+			return r !== null && BUILD_STATES.includes(r.state as BuildState) && isCount(r.done) && isCount(r.total);
+		}
+		case "ordered": return has([], "more", "planning") !== null;
+		case "feature": {
+			const r = has(["merged", "total"]);
+			return r !== null && isCount(r.merged) && isCount(r.total);
+		}
+		case "planner": return has([]) !== null;
+		default: return false;
+	}
+}
+
 /** The kinds of chat event a conversation's log keeps: deltas, status and conversation ids are never logged. */
-export const LOGGED_EVENTS = ["user", "text", "tool", "question", "settled", "email", "emailed", "notice", "proposal", "connections", "connectionsEnded", "connectionsRefused", "split", "splitEnded", "signIn", "command"] as const satisfies readonly ChatEvent["type"][];
+export const LOGGED_EVENTS = ["user", "text", "tool", "question", "settled", "email", "emailed", "notice", "proposal", "connections", "connectionsEnded", "connectionsRefused", "split", "splitEnded", "switchAsk", "switchEnded", "signIn", "command"] as const satisfies readonly ChatEvent["type"][];
 /** An event a conversation's log keeps. */
 export type LoggedEvent = Extract<ChatEvent, { type: (typeof LOGGED_EVENTS)[number] }>;
 export const isLogged = (event: ChatEvent): event is LoggedEvent => (LOGGED_EVENTS as readonly string[]).includes(event.type);
@@ -3350,6 +3399,12 @@ export function parseEmailAnswer(value: unknown): { id: string; emailId: string;
 export function parseCardId(value: unknown): string | null {
 	const r = record(value, ["id"]);
 	return r && str(r.id) && CHAT_ID.test(r.id) ? r.id : null;
+}
+
+/** `git:answer`: `{ id, yes }` exactly: the card's id and yes or no. Never a branch, a commit, a folder or a command. */
+export function parseGitAnswer(value: unknown): { id: string; yes: boolean } | null {
+	const r = record(value, ["id", "yes"]);
+	return r && str(r.id) && CHAT_ID.test(r.id) && typeof r.yes === "boolean" ? { id: r.id, yes: r.yes } : null;
 }
 
 /** `auth:status`: `{ cli }`, or `{ cli, again: true }` for Check again, which may read the login shell's PATH again. */
