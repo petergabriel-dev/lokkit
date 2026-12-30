@@ -148,7 +148,7 @@ export interface WayChange extends InTheWay {
 }
 
 /** A branch to switch the project folder to: one that is here, one that only the remote has, or a new one at the current commit. */
-export interface SwitchTarget {
+export interface BranchTarget {
 	to: string;
 	how: "here" | "remote" | "new";
 }
@@ -525,7 +525,7 @@ export class Git {
 	}
 
 	/** The commit the project folder would be at after a switch; null when that branch isn't there. */
-	async switchTip(project: string, { to, how }: SwitchTarget): Promise<string | null> {
+	async switchTip(project: string, { to, how }: BranchTarget): Promise<string | null> {
 		if (how === "new") return this.head(project);
 		return this.#revParse(project, how === "here" ? `refs/heads/${plain(to)}` : await this.#remoteRef(project, to) ?? "");
 	}
@@ -989,7 +989,7 @@ export class Git {
 	 * here, and can be put back when git stops part-way, as it does when a filter fails. A refusal comes in words, and says
 	 * that nothing changed only where that is so.
 	 */
-	async switchTo(project: string, target: SwitchTarget): Promise<{ ok: true } | { ok: false; error: string }> {
+	async switchTo(project: string, target: BranchTarget): Promise<{ ok: true } | { ok: false; error: string }> {
 		const { to, how } = target;
 		const refuse = (error: string) => ({ ok: false as const, error });
 		const name = plain(to);

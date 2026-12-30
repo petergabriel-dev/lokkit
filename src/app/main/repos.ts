@@ -31,6 +31,8 @@ interface Repo {
 	last?: { summary: RepoSummary | undefined };
 	unread: boolean;
 	reading?: Promise<void>;
+	/** Lokkit has changed the folder since that read began, so what it finds isn't used. */
+	stale?: boolean;
 	/** One more read, for everyone who asked while one ran. */
 	next?: Promise<void>;
 	/** How the last check ended, and of which remote. `at` is when one last worked. */
@@ -74,6 +76,8 @@ export class Repos {
 	/** Reads the folder, or once more after the read that runs now. Resolves when that read is done. */
 	read(project: string): Promise<void> {
 		const repo = this.#repo(project);
+		// The server asks as Lokkit's hold begins, too.
+		if (repo.reading && this.#o.held(project)) repo.stale = true;
 		if (!repo.reading) return repo.reading = this.#read(project, repo).finally(() => { repo.reading = undefined; });
 		return repo.next ??= repo.reading.then(() => {
 			repo.next = undefined;
@@ -128,6 +132,7 @@ export class Repos {
 
 	async #read(project: string, repo: Repo): Promise<void> {
 		if (this.#closed || this.#o.held(project)) return;
+		repo.stale = false;
 		let last: Repo["last"];
 		try {
 			last = { summary: await this.#o.git.summary(project) };
@@ -135,7 +140,7 @@ export class Repos {
 			// Not even the reason: git's words can hold what no page or log may.
 		}
 		// Read while Lokkit was changing the folder, so it may be of neither side.
-		if (this.#closed || this.#o.held(project)) return;
+		if (this.#closed || repo.stale || this.#o.held(project)) return;
 		repo.unread = last === undefined;
 		const before = repo.last;
 		if (last) repo.last = last;

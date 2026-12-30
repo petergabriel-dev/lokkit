@@ -14,7 +14,7 @@ import { readCodexUsage, startCodex, type UsageDeps } from "./codex.ts";
 import { checkArgs, COMMAND_REFUSALS, commandInfo, COMMANDS, type CommandSpec } from "./commands.ts";
 import { buildHandoff } from "./handoff.ts";
 import {
-	CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_SWITCH, CHECKOUT_MERGE, CHECKOUT_DOCS, CHECKOUT_COMMIT, OFFER_ID, type CheckoutWait, type CheckoutView,
+	branchLine, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_SWITCH, CHECKOUT_MERGE, CHECKOUT_DOCS, CHECKOUT_COMMIT, OFFER_ID, type CheckoutWait, type CheckoutView,
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, summaryLine, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, WORK_CHANGED, WORK_TURN, type WhatNowResult,
 	skillsConfirmation, commandConfirmation, type CommandListResult, type CommandRunResult, type Confirmation, type MessagePart, type SendResult, type StartParts,
@@ -53,6 +53,8 @@ export interface ThreadInfo {
 	/** The conversation's chosen model and effort (M8b). */
 	model?: string;
 	effort?: string;
+	/** The branch the project folder was on at its last message; null for none. Absent while that isn't known, and for a Build. */
+	branch?: string | null;
 }
 
 /**
@@ -328,6 +330,8 @@ interface Session {
 	ended: boolean;
 	/** M8c: the notice naming the conversation this one started from, logged once with its first save. */
 	startedFrom: string | undefined;
+	/** The branch the project folder was on at its last message, saved with the thread: null for none, undefined while it isn't known. */
+	branch: string | null | undefined;
 	/** M9a: how many messages the user has sent this conversation through the window. */
 	userTurns: number;
 	/** M9a: the user message (by userTurns) a Plan handoff last started from; -1 for none. */
@@ -443,6 +447,8 @@ export class Sessions {
 	#listed: readonly ListedConnector[] | undefined;
 	#quitting = false;
 	readonly #locks = new Map<string, Checkout>();
+	/** The branch each project folder is on, as last told (onBranch); null for none. */
+	readonly #branches = new Map<string, string | null>();
 
 	constructor(options: SessionOptions) {
 		this.#options = options;
@@ -536,6 +542,7 @@ export class Sessions {
 		session.startedBy = thread.startedBy;
 		session.title = thread.title;
 		session.activeAt = thread.lastActiveAt;
+		session.branch = thread.branch;
 		session.claudeSessionId = cli === "claude" ? (known ? saved : randomUUID()) : undefined;
 		session.codexThreadId = cli === "codex" && known ? saved : undefined;
 		session.model = thread.model;
@@ -676,6 +683,7 @@ export class Sessions {
 		session.startedBy = thread.startedBy;
 		session.title = thread.title;
 		session.activeAt = thread.lastActiveAt;
+		session.branch = thread.branch;
 		session.claudeSessionId = cli === "claude" ? (resume ? saved : randomUUID()) : undefined;
 		session.codexThreadId = cli === "codex" && resume ? saved : undefined;
 		session.messaged = resume;
@@ -895,6 +903,7 @@ export class Sessions {
 		next.connectionTurn = session.connectionTurn;
 		next.said = session.said;
 		next.handedTo = session.handedTo;
+		next.branch = session.branch;
 		if (target.model !== undefined) {
 			next.model = target.model;
 			next.effort = target.effort;
@@ -2124,7 +2133,21 @@ export class Sessions {
 		}
 	}
 
+	/**
+	 * The project folder is on this branch now, or on none: from a read of the folder, and from a switch before it lets go of
+	 * the checkout. No message goes for it: each agent there hears of it with its next one (#message).
+	 */
+	onBranch(project: string, branch: string | null): void {
+		this.#branches.set(project, branch);
+	}
+
 	#message(session: Session, text: string, instructions?: string, checked?: SendExtras, prompt?: string): void {
+		const branch = session.build || session.feature ? undefined : this.#branches.get(session.project);
+		if (branch !== undefined) {
+			if (session.branch !== undefined && session.branch !== branch) prompt = `${branchLine(session.branch, branch)}\n\n${prompt ?? text}`;
+			// ponytail: with Lokkit's own message it is saved at that turn's end, so a crash before it says the line once more.
+			session.branch = branch;
+		}
 		// A message with nothing attached calls the driver exactly as before M11a. M11b: `text` is the
 		// user's row and the record; `prompt`, when given, is what the agent gets in its place.
 		if (prompt !== undefined) session.driver!.send(text, instructions, { ...(checked ?? { attachments: [], images: [], note: "" }), prompt });
@@ -2604,7 +2627,7 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, feature: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, severalTurn: -1, named: [], messageText: "", connectionTurn: -1, connectionRefused: "", split: undefined, proposed: undefined, telling: undefined, signIns: new Map(), signInsTold: new Set(), signInsLater: new Set(), signInCard: undefined, signInsOnCard: new Set(), said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: new Set(), summary: undefined };
+	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, feature: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, branch: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, severalTurn: -1, named: [], messageText: "", connectionTurn: -1, connectionRefused: "", split: undefined, proposed: undefined, telling: undefined, signIns: new Map(), signInsTold: new Set(), signInsLater: new Set(), signInCard: undefined, signInsOnCard: new Set(), said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: new Set(), summary: undefined };
 }
 
 /**
@@ -2646,6 +2669,7 @@ function threadOf(session: Session): ThreadInfo {
 		...(session.codexThreadId && session.handoff === undefined ? { codexThreadId: session.codexThreadId } : {}),
 		...(session.model !== undefined ? { model: session.model } : {}),
 		...(session.effort !== undefined ? { effort: session.effort } : {}),
+		...(session.branch !== undefined ? { branch: session.branch } : {}),
 	};
 }
 

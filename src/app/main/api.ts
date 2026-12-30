@@ -419,7 +419,12 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			// ADR-0042: the ordered approve and merge mark what's in flight and stop orders through orders.ts.
 			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secrets.encrypt, signOut: (name) => leaving.leave(name), signInNeeded: (name, cli) => leaving.needed(name, cli) });
 			offers = new Offers({ store, git, sessions });
-			repos = new Repos({ git, held: (project) => "lokkit" in (sessions.checkout(project).holder ?? {}), changed: pushState, orders, offers });
+			repos = new Repos({ git, held: (project) => "lokkit" in (sessions.checkout(project).holder ?? {}), changed: (project) => {
+				// Each agent hears of another branch with its next message; Orders, which may send one, looks at the read after this.
+				const folder = repos!.view(project);
+				if (folder && "branch" in folder) sessions.onBranch(project, folder.branch);
+				pushState(project);
+			}, orders, offers });
 			const offered = offers;
 			const ordering = orders;
 			const channel = new Channel<TokenSession>({

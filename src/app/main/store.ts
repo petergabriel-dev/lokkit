@@ -31,9 +31,10 @@ import { chatEvent, EFFORT, FEATURE_BRANCH, GROUP_ID, isAfter, isAppSetting, isS
  * adds a Build's updates and what the conversation sent back; an older file is read as 10 with none. Version 11
  * (ADR-0049) adds the groups, orders for several pieces of work; an older file is read as 11 with none. Version 12
  * (ADR-0050) adds large features: a group with a branch of its own; an older file is read as 12 with none. Version 13
- * (ADR-0052) adds the branch a single order was given on; an older file is read as 13 with none.
+ * (ADR-0052) adds the branch a single order was given on; an older file is read as 13 with none. Version 14
+ * (ADR-0053) adds the branch the project folder was on at a thread's last message; an older file is read as 14 with none.
  */
-export const STATE_VERSION = 13;
+export const STATE_VERSION = 14;
 /** models.json's version. */
 const MODELS_VERSION = 1;
 /** settings.json's version. */
@@ -140,6 +141,8 @@ export interface ThreadRecord {
 	/** The model and effort the user chose for this conversation, from its agent's reported list (M8b). */
 	model?: string;
 	effort?: string;
+	/** The branch the project folder was on at its last message, null for none (ADR-0053). Absent while that isn't known, and for a Build. */
+	branch?: string | null;
 }
 
 export interface NoteRecord {
@@ -1264,6 +1267,8 @@ export class Store {
 		// The agent's own fields come whole from the record, which Sessions always sends complete: a switch
 		// to the other agent (M8b) leaves none of the old agent's session id, model or effort behind.
 		const merged = index === -1 ? record : { ...withoutAgentFields(state.threads[index]!), ...record };
+		// git's own words, so checked before they are kept: one that this file can't hold isn't known.
+		if (!isLastBranch(merged)) delete merged.branch;
 		if (before?.title) merged.title = before.title;
 		if (before?.startedBy) merged.startedBy = before.startedBy;
 		// L24: activity never goes back: a save for another reason (an exit, a model, a Build's reopened session) doesn't move it.
@@ -2259,6 +2264,8 @@ function parseState(text: string): ProjectState {
 	if (version < 12 && ((Array.isArray(data.groups) && data.groups.some(hasFeature)) || (Array.isArray(data.builds) && data.builds.some(hasReopened)))) throw new Error("unknown state.json");
 	// The branch an order was given on came with version 13.
 	if (version < 13 && Array.isArray(data.orders) && data.orders.some((o) => isObject(o) && o.branch !== undefined)) throw new Error("unknown state.json");
+	// The branch of a thread's last message came with version 14.
+	if (version < 14 && data.threads.some((t) => isObject(t) && t.branch !== undefined)) throw new Error("unknown state.json");
 	const builds = old ? [] : data.builds;
 	if (!Array.isArray(builds) || !data.threads.every(isThread) || !data.plans.every(isPlan) || !data.notes.every(isNote) || !builds.every(isBuild)
 		|| !optional(data.setupCommand, isSetupCommand) || !optional(data.testCommand, isSetupCommand) || !optional(data.connectors, isConnectorList) || !optional(data.mcpAllowlist, isMcpAllowlist) || !optional(data.defaults, isDefaults)) throw new Error("bad record in state.json");
@@ -2599,8 +2606,11 @@ function isThread(t: unknown): boolean {
 	return isObject(t) && matches(UUID)(t.id) && isCli(t.cli)
 		&& (t.mode === "build" ? matches(BUILD_ID)(t.build) : (t.mode === "discuss" || t.mode === "plan" || t.mode === "code" || t.mode === "home") && t.build === undefined)
 		&& optional(t.title, isText) && isText(t.createdAt) && isText(t.lastActiveAt)
-		&& optional(t.claudeSessionId, matches(UUID)) && optional(t.codexThreadId, matches(UUID)) && isChoice(t);
+		&& optional(t.claudeSessionId, matches(UUID)) && optional(t.codexThreadId, matches(UUID)) && isChoice(t)
+		&& isLastBranch(t);
 }
+
+const isLastBranch = ({ mode, branch }: Fields | ThreadRecord): boolean => branch === undefined || (mode !== "build" && (branch === null || isBranch(branch)));
 
 function isPlan(p: unknown): boolean {
 	return isObject(p) && matches(PLAN_ID)(p.id) && isText(p.thread) && isText(p.title) && PLAN_STATUSES.includes(p.status as string)

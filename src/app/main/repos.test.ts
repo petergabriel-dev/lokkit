@@ -198,3 +198,24 @@ test("close ends every check, and nothing is read, checked or sent after it", as
 	assert.deepEqual(calls, before);
 	await repos.close();
 });
+
+test("reads: one that Lokkit's own change began and ended under isn't used, and the next one is", async () => {
+	const { repos, calls, world, finish } = fixture({ auto: false });
+	const first = repos.read(P);
+	finish();
+	await first;
+	const pushed = calls.pushed;
+	// It looks while main is out. Then Lokkit takes the folder, switches it and lets go before that look ends.
+	void repos.read(P);
+	world.held = true;
+	void repos.read(P);
+	world.summary = { ...MAIN, branch: "map-tiles" };
+	world.held = false;
+	const after = repos.read(P);
+	finish();
+	await settled();
+	assert.deepEqual([calls.pushed, calls.recheck, (repos.view(P) as { branch: string }).branch], [pushed, 0, "main"], "nothing is sent of the old look");
+	finish();
+	await after;
+	assert.deepEqual([calls.pushed, calls.recheck, (repos.view(P) as { branch: string }).branch], [pushed + 1, 1, "map-tiles"]);
+});

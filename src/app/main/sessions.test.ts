@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { SendExtras } from "./attachments.ts";
+import { sentText, type SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import type { CommandSpec } from "./commands.ts";
 import { CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, WORK_CHANGED, WORK_TURN, type AddedServer, type AgentInput, type ChatEvent, type Cli, type Connector, type ProjectStateView, type SessionInfo, type SignInResult, type UsageInput, type UsageResult } from "./policy.ts";
@@ -4696,4 +4696,187 @@ test("told: a conversation says it is free once it is opened with its history in
 	assert.deepEqual(store.readConversation(PROJECT, thread.id).map((e) => (e as { text?: string }).text), ["an earlier message", TOLD]);
 	assert.ok((await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }))).ok);
 	assert.deepEqual(frees, [PROJECT]);
+});
+
+// ── The branch of the project folder (ADR-0053) ──
+
+/** What the agent of this launch got as its last message, whole, but for a handoff. */
+const got = (launch: Launch) => sentText(undefined, launch.sent.at(-1)!, launch.extras.at(-1));
+const moved = (was: string, now: string) => `Lokkit: the project folder is now on ${now}. It was on ${was}. Read files again before you rely on them.`;
+
+for (const cli of ["claude", "codex"] as const) test(`branch, ${cli}: one line in front of the next message, whatever that is; the row, the record and an order's words stay the user's`, async (t) => {
+	const { dir, sessions, last, events, store, idles } = setup(t, {}, { saves: true });
+	const started = await sessions.start(1, PROJECT, { cli, message: "First" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	const saved = () => store.snapshot(PROJECT).threads.find((x) => x.id === id)!;
+	const say = (text: string) => assert.equal(sessions.send(1, id, text), true);
+	const agent = () => last(id);
+
+	// No branch known: nothing said, nothing kept. Then the first one known is only kept.
+	say("Two");
+	assert.deepEqual([got(agent()), agent().extras.at(-1), "branch" in saved()], ["Two", undefined, false]);
+	sessions.onBranch(PROJECT, "main");
+	say("Three");
+	assert.deepEqual([got(agent()), agent().extras.at(-1), saved().branch], ["Three", undefined, "main"]);
+
+	// A switch alone sends nothing and starts nothing.
+	const before = [agent().sent.length, events.get(id)!.length, idles.length];
+	sessions.onBranch(PROJECT, "map-tiles");
+	await pause(20);
+	assert.deepEqual([agent().sent.length, events.get(id)!.length, idles.length], before);
+
+	// The user's order: the agent gets the line in front; everything else is the user's own text.
+	agent().emit({ type: "status", status: "working" });
+	say("  Merge it\nplease");
+	assert.equal(got(agent()), `${moved("main", "map-tiles")}\n\n  Merge it\nplease`);
+	assert.deepEqual(sessions.orderMessage(id), { owner: 1, project: PROJECT, userTurns: 4, named: [], text: "  Merge it\nplease", said: "Merge it please" });
+	for (const rows of [events.get(id)!, store.readConversation(PROJECT, id)]) {
+		assert.equal(rows.filter((e) => e.type === "user").at(-1)!.text, "  Merge it\nplease");
+		assert.ok(!JSON.stringify(rows).includes("the project folder is now"));
+	}
+	assert.equal(saved().branch, "map-tiles");
+	agent().emit({ type: "status", status: "idle" });
+	say("Again");
+	assert.equal(got(agent()), "Again", "once");
+
+	// Several are one, from the last message's branch to now; away and back is none.
+	for (const branch of ["a", "b", null]) sessions.onBranch(PROJECT, branch);
+	say("/compact");
+	assert.equal(got(agent()), `${moved("map-tiles", "no branch")}\n\n/compact`);
+	assert.equal(saved().branch, null);
+	sessions.onBranch(PROJECT, "main");
+	sessions.onBranch(PROJECT, null);
+	say("Back");
+	assert.equal(got(agent()), "Back");
+
+	// With an attachment, whose note stays behind the text, and with parts.
+	sessions.onBranch(PROJECT, "main");
+	const file = join(dir, "notes.txt");
+	writeFileSync(file, "x");
+	assert.equal(await sessions.send(1, id, "Look", [file]), true);
+	assert.equal(got(agent()), `${moved("no branch", "main")}\n\nLook\n\nAttached by the user in Lokkit:\n- file: ${file}`);
+	const row = events.get(id)!.filter((e) => e.type === "user").at(-1)!;
+	assert.deepEqual([row.text, row.attachments], ["Look", [{ kind: "file", path: file }]]);
+	sessions.onBranch(PROJECT, "fix/#12");
+	assert.deepEqual(await sessions.sendParts(1, id, [{ type: "text", text: "Parts" }]), { ok: true });
+	assert.equal(got(agent()), `${moved("main", "fix/#12")}\n\nParts`);
+
+	// Lokkit's own fixed message: the line, then the message. No user row and no message counted.
+	sessions.onBranch(PROJECT, "main");
+	const turns = events.get(id)!.filter((e) => e.type === "user").length;
+	assert.deepEqual(await sessions.whatNow(1, id), { ok: true, asked: true });
+	assert.equal(got(agent()), `${moved("fix/#12", "main")}\n\n${HOME_WHAT_NOW}`);
+	assert.equal(events.get(id)!.filter((e) => e.type === "user").length, turns);
+	assert.equal(saved().branch, "fix/#12", "saved at that turn's end");
+	agent().emit({ type: "status", status: "working" });
+	agent().emit({ type: "status", status: "idle" });
+	assert.equal(saved().branch, "main");
+});
+
+test("branch: a skill's prompt keeps its form behind the line", async (t) => {
+	const world = skillsWorld(t);
+	const { sessions, last, events } = setup(t, {}, { confirm: world.confirm, skillsFolder: world.root });
+	const started = await sessions.start(1, PROJECT, { cli: "claude", message: "hi" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	sessions.onBranch(PROJECT, "main");
+	sessions.send(1, id, "Hello");
+	sessions.onBranch(PROJECT, "map-tiles");
+	assert.deepEqual(await sessions.sendParts(1, id, [{ type: "skill", id: world.ids.review }, { type: "text", text: " this" }]), { ok: true });
+	assert.equal(got(last(id)), `${moved("main", "map-tiles")}\n\n[use the project skill review: read ${world.review} and follow it] this`);
+	assert.equal((events.get(id)!.filter((e) => e.type === "user").at(-1) as { text: string }).text, "/review this");
+});
+
+test("branch: right after a switch, CHECKOUT_FREE wakes the conversation with the line in front", async (t) => {
+	const { sessions, a, status, last } = await checkoutFixture(t, 1);
+	sessions.onBranch(PROJECT, "main");
+	sessions.send(1, a, "Edit it");
+	const release = await sessions.waitForCheckout(PROJECT, { switch: true }, 1);
+	assert.equal(sessions.claim(a).ok, false);
+	status(a, "idle");
+	sessions.onBranch(PROJECT, "map-tiles");
+	const before = last(a).sent.length;
+	release!();
+	assert.deepEqual([last(a).sent.length, got(last(a))], [before + 1, `${moved("main", "map-tiles")}\n\n${CHECKOUT_FREE}`]);
+});
+
+test("branch: a close and resume, an agent switch, and a restart of Lokkit keep what the agent last heard", async (t) => {
+	const { sessions, last, store } = setup(t, {}, { saves: true });
+	const started = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	const saved = () => store.snapshot(PROJECT).threads.find((x) => x.id === id)!;
+	sessions.onBranch(PROJECT, "main");
+	sessions.send(1, id, "One");
+	await sessions.close(1, id);
+	assert.equal(saved().branch, "main");
+	sessions.onBranch(PROJECT, "map-tiles");
+	assert.ok((await sessions.resume(1, PROJECT, saved())).ok);
+	assert.equal(saved().branch, "main", "a resume tells it nothing yet");
+	assert.equal(last(id).sent.length, 0);
+	sessions.send(1, id, "Two");
+	assert.equal(got(last(id)), `${moved("main", "map-tiles")}\n\nTwo`);
+
+	// The other agent: its first message is the record, then the line, then the text.
+	last(id).emit({ type: "status", status: "idle" });
+	sessions.onBranch(PROJECT, "main");
+	assert.ok((await sessions.switchSession(1, id, { cli: "codex" })).ok);
+	const { handoff } = last(id).input;
+	assert.ok(handoff);
+	sessions.send(1, id, "Three");
+	assert.equal(sentText(handoff, "Three", last(id).extras.at(-1)), `${handoff}\n\n${moved("map-tiles", "main")}\n\nThree`);
+
+	// Another Sessions over the same saved thread, as after a restart, before and after it learns the branch.
+	last(id).emit({ type: "status", status: "idle" });
+	await sessions.close(1, id);
+	const again = setup(t);
+	assert.ok((await again.sessions.resume(1, PROJECT, saved())).ok);
+	again.sessions.send(1, id, "Four");
+	assert.equal(got(again.last(id)), "Four", "nothing is known yet");
+	again.sessions.onBranch(PROJECT, "map-tiles");
+	again.sessions.send(1, id, "Five");
+	assert.equal(got(again.last(id)), `${moved("main", "map-tiles")}\n\nFive`);
+});
+
+test("branch: a planner in the project hears it, also with a plan change; a Build and a planner in a feature's folder never do", async (t) => {
+	const group = "g-000000000001";
+	const own: { feature?: SessionFeature } = {};
+	const { dir, sessions, last, threads } = setup(t, {}, { saves: true, feature: async () => own.feature });
+	const home = await sessions.start(1, PROJECT, { cli: "claude", message: "Plan it" });
+	assert.ok(home.ok);
+	sessions.onBranch(PROJECT, "main");
+	const plan = await sessions.planHandoff(1, home.session.id, {});
+	assert.ok(plan.ok && plan.session);
+	const planner = plan.session.id;
+	assert.equal(last(planner).extras.at(-1), undefined, "its first message only keeps the branch");
+	const thread = () => threads.filter((x) => x.thread.id === planner).at(-1)!.thread;
+	assert.equal(thread().branch, "main");
+	sessions.onBranch(PROJECT, "map-tiles");
+	assert.ok((await sessions.openPlanner(1, PROJECT, thread())).ok);
+	assert.equal(got(last(planner)), `${moved("main", "map-tiles")}\n\n${PLANNER_FIRST_MESSAGES.planChange}`);
+	assert.equal(last(planner).extras.at(-1)!.fixed, true, "still Lokkit's own: it answers no open question");
+	last(planner).emit({ type: "status", status: "working" });
+	last(planner).emit({ type: "status", status: "idle" });
+	await sessions.close(1, planner);
+	sessions.onBranch(PROJECT, "main");
+	assert.ok((await sessions.openPlanner(1, PROJECT, thread())).ok);
+	assert.equal(got(last(planner)), `${moved("map-tiles", "main")}\n\n${PLANNER_FIRST_MESSAGES.planChange}`);
+
+	const build = target(dir);
+	assert.ok((await sessions.startBuild(1, PROJECT, build, "start")).ok);
+	const worktree = join(dir, "worktrees", projectKey(PROJECT), group);
+	mkdirSync(worktree, { recursive: true });
+	own.feature = { id: group, worktree };
+	last(home.session.id).emit({ type: "status", status: "idle" });
+	const piece = await sessions.startPiece(home.session.id, { choice: {}, block: "One piece", feature: own.feature }, () => {});
+	assert.ok(piece.ok);
+	for (const branch of ["a", "b"]) {
+		sessions.onBranch(PROJECT, branch);
+		for (const id of [build.thread, piece.session.id]) {
+			assert.equal(sessions.send(1, id, `On ${branch}`), true);
+			assert.equal(got(last(id)), `On ${branch}`);
+			assert.equal("branch" in threads.filter((x) => x.thread.id === id).at(-1)!.thread, false);
+		}
+	}
 });

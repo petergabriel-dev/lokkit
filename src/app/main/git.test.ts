@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { DIFF_CAP, Git, GitError, isAgentSettings, MAX_BRANCH_ROWS, MAX_FILES, MAX_FINGERPRINT, MAX_UNCOMMITTED, SWITCH_TIMEOUT_MS, type BranchList, type BuildTree, type SwitchTarget } from "./git.ts";
+import { DIFF_CAP, Git, GitError, isAgentSettings, MAX_BRANCH_ROWS, MAX_FILES, MAX_FINGERPRINT, MAX_UNCOMMITTED, SWITCH_TIMEOUT_MS, type BranchList, type BuildTree, type BranchTarget } from "./git.ts";
 import { ATTACHMENT_LIMITS } from "./policy.ts";
 
 const run = promisify(execFile);
@@ -1735,7 +1735,7 @@ test("in the way: 10,000 paths that differ and 5,000 uncommitted files take unde
 });
 
 /** Switches, and checks that a refusal left every ref, the index's entries and every file as they were. */
-async function refused(fx: Awaited<ReturnType<typeof ready>>, target: SwitchTarget, git = fx.git): Promise<string> {
+async function refused(fx: Awaited<ReturnType<typeof ready>>, target: BranchTarget, git = fx.git): Promise<string> {
 	const look = async () => {
 		const { files, refs, packed, head } = untouched(fx.project);
 		// The time of a file that was put back is a new one, and so are the index's own bytes.

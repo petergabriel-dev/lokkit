@@ -16,7 +16,7 @@ import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret
 import type { AgentSignIn } from "./signins.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
-import { ATTACH_REFUSED, NOT_A_REPOSITORY } from "./attachments.ts";
+import { ATTACH_REFUSED, NOT_A_REPOSITORY, sentText } from "./attachments.ts";
 import { OFFER_CHANGED } from "./offers.ts";
 import { mergeOrdered, Orders } from "./orders.ts";
 import { lastRecorded, projectKey, STATE_VERSION, Store, workEvents } from "./store.ts";
@@ -2460,6 +2460,25 @@ async function wandering(t: TestContext) {
 	};
 	return { ...l, main, tips, focus, goes, order, shows, asks, orders, reopens, approves, merges, now: () => now, conversation: () => conversation };
 }
+
+test("ADR-0053: a branch switched in Terminal reaches the conversation with its next message, once Lokkit has read the folder", async (t) => {
+	const w = await telling(t, { alone: true });
+	const { call, path, id, conversation, git } = w;
+	const main = await git(path, "branch", "--show-current");
+	const say = async (text: string) => {
+		assert.equal(await call("session:send", 1, { id, text }, path), true);
+		return sentText(undefined, conversation.sent.at(-1)!, conversation.extras.at(-1));
+	};
+	await call("git:view", 1, undefined, path);
+	assert.equal(await say("One"), "One");
+	await git(path, "checkout", "-q", "-b", "map-tiles");
+	assert.equal(await say("Two"), "Two", "not read yet");
+	const sent = conversation.sent.length;
+	await call("git:view", 1, undefined, path);
+	assert.equal(conversation.sent.length, sent, "nothing goes for it alone");
+	assert.equal(await say("Three"), `Lokkit: the project folder is now on map-tiles. It was on ${main}. Read files again before you rely on them.\n\nThree`);
+	assert.equal(await say("Four"), "Four");
+});
 
 for (const again of [false, true]) test(`invariants 1 and 4: "build it and merge it" given on main, end to end${again ? ", with Lokkit started again from disk at each wait" : ""}: nothing starts from or merges into another branch, and a focus alone makes it go on`, async (t) => {
 	const w = await wandering(t);

@@ -2828,7 +2828,7 @@ test("version 11: files of version 1 to 10 read as 11 with no groups and nothing
 	const { store, project, path, group, saved } = grouping(t);
 	const taken = group();
 	const full = saved();
-	assert.equal(full.version, 13);
+	assert.equal(full.version, STATE_VERSION);
 	const plain = { ...full, orders: full.orders!.map(({ group: _, ...o }) => o) } as ProjectState;
 	delete plain.groups;
 	for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
@@ -3228,7 +3228,7 @@ test("version 12: files of version 1 to 11 read as 13 with no features and nothi
 		const read = store.snapshot(project);
 		// Version 5 gave the open Build's planner its conversation, as before.
 		const adopted = (state: unknown) => version === 4 ? JSON.parse(JSON.stringify(state), (key, value) => key === "startedBy" ? undefined : value) : state;
-		assert.deepEqual(adopted(bare(read)), adopted(bare({ builds: [], ...old, version: 13 })), `version ${version}`);
+		assert.deepEqual(adopted(bare(read)), adopted(bare({ builds: [], ...old, version: STATE_VERSION })), `version ${version}`);
 		assert.equal(readFileSync(path, "utf8"), text, "a read writes nothing");
 		if (version === 1) continue;
 		const mine = (old.builds as BuildRecord[]).find((b) => b.id === running.id)!;
@@ -3694,7 +3694,7 @@ test("version 13: an order to build keeps the branch it was given on, across a r
 	refused(() => take({ ...merge, branch: "main" }), /can't record this order/);
 	const kept = take({ branch: "main" });
 	const again = new Store(root).snapshot(project);
-	assert.equal(again.version, 13);
+	assert.equal(again.version, STATE_VERSION);
 	assert.deepEqual(again.orders!.find((o) => o.id === kept.id), { id: kept.id, conversation: H, build: true, merge: false, plan: draft.id, said: "Build it", state: "open", at: NOW, branch: "main" });
 });
 
@@ -3708,7 +3708,7 @@ test("version 13: files of version 7 to 12 read as 13 with nothing added or lost
 		const text = JSON.stringify(old);
 		writeFileSync(path, text);
 		const read = store.snapshot(project);
-		assert.deepEqual({ ...read, plans: old.plans }, { ...old, version: 13 }, `version ${version}`);
+		assert.deepEqual({ ...read, plans: old.plans }, { ...old, version: STATE_VERSION }, `version ${version}`);
 		assert.equal(homeBranch(read, read.orders![0]!), undefined);
 		assert.equal(readFileSync(path, "utf8"), text, "a read writes nothing");
 		const held = JSON.stringify({ ...old, orders: [order] });
@@ -3776,4 +3776,55 @@ test("version 13: relink carries an order's branch", (t) => {
 	const merged = store.relink(projectKey(project), moved);
 	assert.deepEqual(merged.orders!.map((o) => [o.id, o.state, o.branch]), [[order.id, "stopped", "map-tiles"]]);
 	assert.deepEqual(store.snapshot(moved).orders, merged.orders);
+});
+
+// ── The branch at a thread's last message (ADR-0053): version 14 ──
+
+test("version 14: a thread keeps the branch of its last message; files of version 7 to 13 read as 14 without it and refuse it; a wrong one refuses the file", (t) => {
+	const { root, project, store, path } = ordering(t);
+	const full = JSON.parse(readFileSync(path, "utf8")) as ProjectState;
+	const home = full.threads.find((x) => x.id === H)!;
+	const at = () => new Store(root).snapshot(project).threads.find((x) => x.id === H)!;
+	for (const branch of ["map-tiles", "fix/#12", null]) {
+		store.upsertThread(project, { ...home, branch });
+		assert.equal(at().branch, branch);
+	}
+	store.upsertThread(project, { ...home });
+	assert.equal(at().branch, null, "a save that doesn't know it leaves it");
+	// git's names can be longer than the file takes: that one isn't kept, and the file stays readable.
+	store.upsertThread(project, { ...home, branch: "x".repeat(256) });
+	assert.equal("branch" in at(), false);
+	store.upsertThread(project, { ...home, branch: "main" });
+	const now = JSON.parse(readFileSync(path, "utf8")) as ProjectState;
+	assert.equal(now.version, 14);
+
+	for (const version of [7, 8, 9, 10, 11, 12, 13]) {
+		const old = JSON.parse(JSON.stringify({ ...full, version }), (key, value) => key === "told" && version < 9 ? undefined : value);
+		const text = JSON.stringify(old);
+		writeFileSync(path, text);
+		const read = store.snapshot(project);
+		assert.deepEqual({ ...read, plans: old.plans }, { ...old, version: 14 }, `version ${version}`);
+		assert.equal(readFileSync(path, "utf8"), text, "a read writes nothing");
+		const held = JSON.stringify({ ...old, threads: old.threads.map((x: ThreadRecord) => x.id === H ? { ...x, branch: "main" } : x) });
+		writeFileSync(path, held);
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, `version ${version}`);
+		assert.throws(() => store.upsertThread(project, home), StoreError);
+		assert.equal(readFileSync(path, "utf8"), held);
+	}
+	for (const branch of ["", "a\nb", "x".repeat(256), 3, true, {}]) {
+		const text = JSON.stringify({ ...now, threads: now.threads.map((x) => x.id === H ? { ...x, branch } : x) });
+		writeFileSync(path, text);
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, JSON.stringify(branch));
+		assert.equal(readFileSync(path, "utf8"), text);
+	}
+	// A Build's thread has its own branch: it never keeps one here.
+	writeFileSync(path, JSON.stringify(now));
+	const build = ordering(t);
+	const made = build.buildOf(1);
+	const thread = build.store.snapshot(build.project).threads.find((x) => x.id === made.thread)!;
+	build.store.upsertThread(build.project, { ...thread, branch: "main" });
+	assert.equal("branch" in build.store.snapshot(build.project).threads.find((x) => x.id === made.thread)!, false);
+	const file = JSON.parse(readFileSync(build.path, "utf8"));
+	writeFileSync(build.path, JSON.stringify({ ...file, threads: file.threads.map((x: ThreadRecord) => x.id === made.thread ? { ...x, branch: "main" } : x) }));
+	assert.throws(() => build.store.snapshot(build.project), /isn't in a form Lokkit knows/);
 });
