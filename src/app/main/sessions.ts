@@ -103,7 +103,7 @@ export interface SessionEvents {
 	/** The user sent a message to a Build session: an answer, if the Build was waiting for one. */
 	buildInput?(owner: number, project: string, build: string): void;
 	/**
-	 * M9a: Lokkit opened a session the window didn't ask for by itself: a planner from Home's handoff.
+	 * M9a: Lokkit opened a session the window didn't ask for by itself: a planner from Home's handoff, or a Build on the user's order.
 	 * The window adds it to its list without taking focus.
 	 */
 	opened?(owner: number, session: SessionInfo): void;
@@ -563,10 +563,11 @@ export class Sessions {
 	/**
 	 * Starts an approved Build's session in its worktree, in a new conversation. `project` must be the
 	 * owner window's checked project and `build` one of its Builds, from the store. The kick picks the
-	 * first message, sent as the first chat message, so the Build starts without typing.
+	 * first message, sent as the first chat message, so the Build starts without typing. `ordered`: Lokkit
+	 * starts it on the user's order, so the window hears of it through `opened`.
 	 */
-	startBuild(owner: number, project: string, build: BuildTarget, kick: Kick): Promise<SessionResult> {
-		return this.#openBuild(owner, project, { ...build, claudeSessionId: undefined, codexThreadId: undefined }, kick);
+	startBuild(owner: number, project: string, build: BuildTarget, kick: Kick, ordered = false): Promise<SessionResult> {
+		return this.#openBuild(owner, project, { ...build, claudeSessionId: undefined, codexThreadId: undefined }, kick, undefined, ordered);
 	}
 
 	/**
@@ -579,7 +580,8 @@ export class Sessions {
 		return this.#openBuild(owner, project, build, kick, message);
 	}
 
-	async #openBuild(owner: number, project: string, build: BuildTarget, kick: Kick, message?: string): Promise<SessionResult> {
+	/** `own`: Lokkit opens it by itself. The window adds one it asked for from the answer, and must not add it twice. */
+	async #openBuild(owner: number, project: string, build: BuildTarget, kick: Kick, message?: string, own = false): Promise<SessionResult> {
 		const { id: buildId, thread: id, cli } = build;
 		if (typeof buildId !== "string" || !BUILD_ID.test(buildId) || typeof id !== "string" || !UUID.test(id) || (cli !== "claude" && cli !== "codex")
 			|| typeof build.worktree !== "string" || !Array.isArray(build.otherWorktrees) || !Object.hasOwn(FIRST_MESSAGES, kick)) {
@@ -610,6 +612,13 @@ export class Sessions {
 			await this.#launch(session, "build", resume ? "resume" : "start", generation);
 			// Before the first message, so the imported history comes first in the log.
 			await this.#importHistory(session);
+			if (own) {
+				try {
+					this.#options.events.opened?.(owner, info(session));
+				} catch {
+					// As for a planner: it runs either way.
+				}
+			}
 			if (message !== undefined) this.#userMessage(session, message);
 			else this.#message(session, FIRST_MESSAGES[kick]);
 			return { ok: true, session: info(session) };
@@ -627,7 +636,8 @@ export class Sessions {
 	async requestChanges(owner: number, project: string, build: BuildTarget, kick: "changes" | "update" | "correction" = "changes"): Promise<SessionResult> {
 		if (typeof build.thread === "string") await this.#dropEnded(build.thread);
 		const session = typeof build.thread === "string" ? this.#sessions.get(build.thread) : undefined;
-		if (!session) return this.resumeBuild(owner, project, build, kick);
+		// The window asks for the user's changes itself; a conflict or a correction comes from Lokkit.
+		if (!session) return this.#openBuild(owner, project, build, kick, undefined, kick !== "changes");
 		const refuse = (error: string): SessionResult => ({ ok: false, error, running: session.driver !== undefined });
 		if (session.build?.id !== build.id || session.project !== project) return refuse("That session isn't this Build's.");
 		if (session.owner !== owner) return refuse("That Build's session is open in another window. Close it there first.");
