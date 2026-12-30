@@ -499,7 +499,8 @@ test("ADR-0051: the Git pane's four requests answer only after init, for a proje
 	assert.deepEqual([list.ok, list.base, list.recent.rows.map((r) => r.name), list.remote, list.merged.total], [true, "main", ["main"], { rows: [], total: 0 }, 2]);
 	assert.deepEqual([row("fix/#12").worktree, row("fix/#12").lokkit, row("pieces").worktree, row("pieces").lokkit], [join(dir, "elsewhere"), undefined, undefined, true]);
 	assert.ok(!JSON.stringify(list).includes("g-1"));
-	assert.deepEqual((await call("git:branches", 1, { query: "#12" }, path) as typeof list).merged.rows.map((r) => r.name), ["fix/#12"]);
+	const typed = await call("git:branches", 1, { query: "#12" }, path) as typeof list;
+	assert.deepEqual([typed.merged.rows.map((r) => r.name), typed.create, list.create], [["fix/#12"], { name: "#12" }, undefined]);
 
 	// Without a remote there is nothing to check or to end. Outside a repository there is no pane and no list.
 	assert.deepEqual([await call("git:fetch", 1, { asked: true }, path), await call("git:cancel", 1, undefined, path)], [{ ok: true }, { ok: true }]);

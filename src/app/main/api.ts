@@ -627,7 +627,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		const shown = ({ rows, total }: BranchGroup): BranchViews => ({
 			total, rows: rows.map(({ worktree, ...row }) => worktree === undefined ? row : worktree.startsWith(own) ? { ...row, lokkit: true } : { ...row, worktree: shownPath(worktree, homedir()) }),
 		});
-		return { ok: true, ...(list.base === undefined ? {} : { base: list.base }), recent: shown(list.recent), remote: shown(list.remote), merged: shown(list.merged) };
+		return { ok: true, ...(list.base === undefined ? {} : { base: list.base }), recent: shown(list.recent), remote: shown(list.remote), merged: shown(list.merged), ...(list.create ? { create: list.create } : {}) };
 	}));
 
 	window("git:fetch", ({ repos }, { project, payload }) => guard<GitDoneResult>((error) => ({ ok: false, error }), async () => {

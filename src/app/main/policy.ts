@@ -818,8 +818,8 @@ export type { GitState };
 /** A branch in the Git pane's list. `worktree`: the folder of another worktree that has it open, written with `~`; `lokkit` when that folder is Lokkit's own. */
 export type BranchView = BranchRow & { lokkit?: true };
 export interface BranchViews { rows: BranchView[]; total: number }
-/** What `git:branches` answers: the default branch's name and the three groups. The names and folders are untrusted text (rule 10). */
-export type GitBranchesResult = StoreResult<Pick<BranchList, "base"> & Record<"recent" | "remote" | "merged", BranchViews>>;
+/** What `git:branches` answers: the default branch's name, the three groups, and whether the typed name can be created. The names and folders are untrusted text (rule 10). */
+export type GitBranchesResult = StoreResult<Pick<BranchList, "base" | "create"> & Record<"recent" | "remote" | "merged", BranchViews>>;
 /** What `git:view`, `git:fetch` and `git:cancel` answer: they were done. What they found is in the project's state. */
 export type GitDoneResult = StoreResult<object>;
 

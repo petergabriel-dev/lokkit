@@ -130,6 +130,8 @@ export interface BranchList {
 	remote: BranchGroup;
 	/** Local branches that the default one already holds. */
 	merged: BranchGroup;
+	/** Whether the searched text can be a new branch's name, spaces as dashes, or why not. Absent for no text and for a branch's exact name. */
+	create?: { name: string } | { refused: string };
 }
 
 /** A file that a switch would write, change or remove, and that isn't in a commit here. */
@@ -357,12 +359,14 @@ export class Git {
 		const base = main !== undefined && (local.has(main) || away.has(main)) ? main : ["main", "master"].find((name) => local.has(name));
 		const baseSha = base === undefined ? undefined : (local.get(base) ?? away.get(base))!.sha;
 		const held = new Set(baseSha === undefined ? [] : (await this.#run(project, ["for-each-ref", `--merged=${baseSha}`, "--format=%(refname)", "refs/heads"])).stdout.split("\n").map((ref) => ref.slice("refs/heads/".length)));
-		const wanted = query.trim().toLowerCase();
+		const typed = query.trim(), wanted = typed.toLowerCase();
 		const shown = (name: string) => !name.startsWith("lokkit/") && name.toLowerCase().includes(wanted);
 		const first = [...new Set([current, base])].filter((name): name is string => typeof name === "string" && local.has(name));
 		const rest = [...local.keys()].filter((name) => !first.includes(name));
 		const group = async (names: readonly string[], refs: ReadonlyMap<string, Ref>): Promise<BranchGroup> => {
 			const all = names.filter(shown);
+			// The branch of exactly that name comes first.
+			if (all.includes(typed)) all.unshift(...all.splice(all.indexOf(typed), 1));
 			const rows = await atMost(COUNTS_AT_ONCE, all.slice(0, MAX_BRANCH_ROWS), async (name): Promise<BranchRow> => {
 				const { sha, at, worktree } = refs.get(name)!;
 				const isCurrent = refs === local && name === current;
@@ -376,6 +380,7 @@ export class Git {
 			recent: await group([...first, ...rest.filter((name) => !held.has(name))], local),
 			remote: await group([...away.keys()].filter((name) => !local.has(name)), away),
 			merged: await group(rest.filter((name) => held.has(name)), local),
+			...creatable(typed, [...local.keys(), ...away.keys()]),
 		};
 	}
 
@@ -1265,6 +1270,22 @@ const NOT_A_BRANCH = /^$|^@$|^-|\.\.|@\{|[\x00-\x20\x7f~^:?*[\\]|^\/|\/\/|[/.]$|
 function plain(name: string): string {
 	if (typeof name !== "string" || NOT_A_BRANCH.test(name)) throw new GitError(`git: unsupported branch name ${JSON.stringify(name)}`, null, "");
 	return name;
+}
+
+/** What a list of branches says about creating the typed text as one, given every branch here and on the remote. */
+function creatable(typed: string, names: readonly string[]): Pick<BranchList, "create"> {
+	const name = typed.replace(/\s+/g, "-"), mine = fold(name);
+	const refused = (why: string) => ({ create: { refused: why } });
+	if (name === "") return {};
+	// Also "lokkit" itself: git could then make no Build's branch.
+	if (`${mine}/`.startsWith("lokkit/")) return refused("Lokkit keeps names that start with lokkit/ for itself.");
+	if (names.includes(typed)) return {};
+	if (NOT_A_BRANCH.test(name) || name === "HEAD") return refused("That isn't a name git accepts.");
+	// A Mac's files can't tell upper and lower case apart, and git keeps branches in files.
+	const same = names.find((other) => fold(other) === mine);
+	if (same !== undefined) return refused(`There is already a branch named ${same}.`);
+	const around = names.find((other) => fold(other).startsWith(`${mine}/`) || mine.startsWith(`${fold(other)}/`));
+	return around === undefined ? { create: { name } } : refused(`There is already a branch named ${around}, so git can't have ${name} too.`);
 }
 
 /** What a path in the checkout holds now: "f" and a file's SHA-1, "l" and a link's target, "d" for a folder (a nested repository), or "-". */

@@ -1278,6 +1278,46 @@ test("branches: 500 local and 500 remote ones answer in under a second, 50 rows 
 	assert.deepEqual([list!.recent.rows.length, list!.recent.total, list!.remote.rows.length, list!.remote.total], [MAX_BRANCH_ROWS, 501, MAX_BRANCH_ROWS, 500]);
 	assert.deepEqual(list!.recent.rows.slice(0, 2).map((row) => row.name), ["main", "local-499"]);
 	assert.ok(list!.recent.rows.slice(1).every((row) => row.ahead === 1));
+	// With its answer about a typed name, also for a name past the first 50.
+	const typing = performance.now();
+	const one = await fx.git.branches(project, "local-1");
+	assert.ok(performance.now() - typing < 1000);
+	assert.deepEqual([one!.recent.rows[0]!.name, one!.recent.rows[1]!.name, one!.recent.total, one!.create], ["local-1", "local-199", 111, undefined]);
+	assert.deepEqual((await fx.git.branches(project, "local"))!.create, { name: "local" });
+});
+
+for (const packed of [false, true]) test(`branches: whether the typed name can be created, and why not, with ${packed ? "packed" : "loose"} refs`, async (t) => {
+	const fx = await remoted(t);
+	const { project, raw } = fx;
+	for (const name of ["Tide-Chart", "harbor/notes", "a-main", "Größe", "lokkit/b-000000000001"]) await raw(project, "branch", name);
+	await raw(project, "push", "-q", "origin", "main:refs/heads/far/away", "main:refs/heads/Map", "main:refs/heads/lokkit/b-000000000002");
+	if (packed) await raw(project, "pack-refs", "--all");
+	const create = async (typed: string) => (await fx.branches(typed))!.create;
+	const can = (name: string) => ({ name }), not = (refused: string) => ({ refused });
+	const taken = (name: string) => not(`There is already a branch named ${name}.`);
+	const inside = (name: string, mine: string) => not(`There is already a branch named ${name}, so git can't have ${mine} too.`);
+
+	for (const [typed, answer] of [
+		["", undefined], ["   ", undefined], ["tide", can("tide")], ["  tide  chart 2 ", can("tide-chart-2")], ["fix/#12", can("fix/#12")], ["größer", can("größer")],
+		// A branch's exact name, here or on the remote.
+		["main", undefined], [" Tide-Chart ", undefined], ["far/away", undefined], ["harbor/notes", undefined],
+		// Only upper and lower case, or how an accent is written, differ.
+		["tide chart", taken("Tide-Chart")], ["TIDE-CHART", taken("Tide-Chart")], ["Main", taken("main")], ["map", taken("Map")], ["gro\u0308\u00dfe", taken("Größe")],
+		["harbor", inside("harbor/notes", "harbor")], ["Harbor", inside("harbor/notes", "Harbor")], ["main/new", inside("main", "main/new")], ["far", inside("far/away", "far")], ["map/a/b", inside("Map", "map/a/b")],
+		...["-x", "a..b", "a/", "/a", "a.lock", "a~1", "a^", "a:b", "a?", "*", "[a", "a\\b", "@", "a@{1}", ".a", "a//b", "HEAD"].map((bad) => [bad, not("That isn't a name git accepts.")] as const),
+		...["lokkit", "lokkit/", "lokkit/x", "Lokkit/x", "lokkit/b-000000000001", "lokkit/b-000000000002"].map((own) => [own, not("Lokkit keeps names that start with lokkit/ for itself.")] as const),
+		["lokkit-notes", can("lokkit-notes")],
+	] as const) assert.deepEqual(await create(typed), answer, JSON.stringify(typed));
+
+	// The branch of exactly that name is the first of its group; without one the order is as before.
+	await raw(project, "branch", "notes");
+	assert.deepEqual((await fx.branches("notes"))!.merged.rows.map((row) => row.name), ["notes", "harbor/notes"]);
+	await raw(project, "switch", "-q", "a-main");
+	assert.deepEqual((await fx.branches("main"))!.recent.rows.map((row) => row.name), ["main", "a-main"]);
+	assert.deepEqual((await fx.branches("mai"))!.recent.rows.map((row) => row.name), ["a-main", "main"]);
+
+	// git agrees with each name that can be created.
+	for (const name of ["tide", "tide-chart-2", "fix/#12", "größer", "lokkit-notes"]) await raw(project, "branch", name);
 });
 
 test("summary and branches never run Apple's git without its tools", async (t) => {
