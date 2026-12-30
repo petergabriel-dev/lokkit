@@ -1486,3 +1486,33 @@
 - **What goes wrong:** Git LFS uploads its files in its pre-push hook, and Lokkit runs git with hooks off. The push would work, and the remote would have pointers to files that nobody can download.
 - **What to do:** look for `filter=lfs` in every `.gitattributes` of the commit, and send the user to Terminal. For any other pre-push hook, say that Lokkit doesn't run it. Husky keeps a file for each hook in `.husky/_`, so there the project's own is `.husky/pre-push`, which needn't be executable.
 - **Source:** `Git.pushable` in `src/app/main/git.ts`; `src/app/main/git.test.ts` ("pushable: not with Git LFS, nor where git would send the branch elsewhere or to more places; and whether a hook of the project's own would run"), 2026-12-30.
+
+### A git action can outlast the relay
+
+- **What goes wrong:** the relay gives up on a tool call after 60 seconds (`REPLY_MS`) and tells the agent that nothing was saved. A push may take 10 minutes, so it could arrive after the agent was told it didn't, and the agent might ask again.
+- **What to do:** answer within `GIT_ANSWER_MS` (45 seconds) with `GIT_STILL`, let the action go on, and put its end in the chat as a line, also when it is a refusal. Don't raise one limit without the other. Codex's own limit for a tool's answer wasn't measured.
+- **Source:** `src/mcp/server.ts`; `git` in `src/app/main/tools.ts`; `src/app/main/tools.test.ts` ("git answers within 45 seconds: …"), 2026-12-30.
+
+### A claim's fingerprint after a move
+
+- **What goes wrong:** a claim keeps a print of the uncommitted files, and what differs at its end is offered as the conversation's edits. If Lokkit switches or pulls under that claim, the files the move left uncommitted differ too. Taking the whole print again after the move is no way out: it hides what the conversation edited before it.
+- **What to do:** run every move under a claim through `Offers.moved`. It takes a print right before and right after, and the claim learns only what the move touched. If a print can't be read, the claim makes no offer.
+- **Source:** `afterMove` in `src/app/main/offers.ts`; `src/app/main/offers.test.ts` ("git, rule 4: …"), 2026-12-30.
+
+### Some clashes have no markers
+
+- **What goes wrong:** a binary file that both sides changed, or one that a side deleted, is left whole by git, with no `<<<<<<<` in it. A check for markers passes, and one side wins without anyone choosing. git's own marker check also skips a file that `.gitattributes` marks as having no diff.
+- **What to do:** compare each file that clashed with how git left it. One that is unchanged counts as undecided until the agent edits it, deletes it, or names it in `files`. Search for the marker's text as well as running git's check.
+- **Source:** `Git.lookAtFix` in `src/app/main/git.ts`; `src/app/main/git.test.ts` ("fix, invariant 4: a clash of every kind …"), 2026-12-30.
+
+### Agent settings files in a merge
+
+- **What goes wrong:** Lokkit never commits an agent settings file, but a merge can't leave one out: without the other side's change, the merge commit would undo it. And an agent can edit one in the fix's folder, where Lokkit takes everything.
+- **What to do:** refuse a clash in one before anything is made, and send the user to Terminal. One that merges cleanly stays as git merged it: `lookAtFix` puts back whatever the agent wrote there.
+- **Source:** `Git.startFix` and `Git.lookAtFix` in `src/app/main/git.ts`; `src/app/main/git.test.ts` ("fix, invariant 4: agent settings files are as git merged them, …", "fix: refused in words before anything is made: …"), 2026-12-30.
+
+### A turn can end during a move
+
+- **What goes wrong:** the user presses Stop, or the agent finishes, while Lokkit switches or pulls under that conversation's claim. If the claim's end freed the checkout, a waiting merge would start in the middle of the move. If its edits were worked out then, half of the move would count as the conversation's.
+- **What to do:** Lokkit's hold (`holdFor`) lies beside the claim and outlives it. `Sessions` reports the claim's end (`released`) only once the hold is let go, so what changed is worked out after the move. A commit offer made meanwhile waits for `claim.moving`. Release the hold in `finally`, whatever git said.
+- **Source:** `src/app/main/sessions.ts`, `src/app/main/offers.ts`; `src/app/main/sessions.test.ts` ("git, rule 5: a turn that ends during the move ends the claim, not the hold; …"), 2026-12-30.
