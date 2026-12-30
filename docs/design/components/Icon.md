@@ -17,6 +17,7 @@ Icons for everyday controls, the button that holds one, and its tooltip. Frozen 
   - *Since the worker window (2026-12-27, [WorkerModal](WorkerModal.md#worker-window-2026-12-27)):* also `ellipsis` (Lucide, from [`reference/worker-window/icons/`](../reference/worker-window/icons/); Feather drew it as `more-horizontal`, so it joins that licence's list): one more. Review's diff ([DiffView](DiffView.md)) uses the same `copy`.
 
   - *Since the Settings page (2026-12-28, [Settings](Settings.md)):* also `settings` and `external-link` (Lucide, from [`reference/settings/icons/`](../reference/settings/icons/); Feather drew both, so they join that licence's list): two more. Only their shapes are copied.
+  - *Since the Git pane (2026-12-30, [GitPane](GitPane.md)):* also `git-branch` and `arrow-down` (Lucide; Feather drew both, so they join that licence's list): two more.
   - *Since 2026-12-28* `IconButton` also takes `shortcut?: string`, shown in the tooltip after the name and nowhere else, and `tip?: string`, the tooltip where the name says more than the row beside it needs ("More for ‹name›" shows "More").
 
 ## Icon
@@ -89,8 +90,9 @@ In place of words that aren't buttons:
 | A button that leaves Lokkit (2026-12-28, [Settings](Settings.md)) | `external-link`, line size, after the words | The words say where it goes: "Open claude.ai", "Open macOS settings". |
 | A refused change and a sign-in line (2026-12-28, [ApprovalCards](ApprovalCards.md)) | `circle-alert`; `check` once signed in, line size | The words say it. |
 | An order line (2026-12-27, [OrderLine](OrderLine.md)) | `git-merge` (open, next), `loader-circle` turning (checks), `clock` (waits), `circle-alert` (stopped), line size | The phase is in the line's words. The ring is still under Reduce motion. |
+| The Git pane (2026-12-30, [GitPane](GitPane.md)) | `git-branch` before the branch, `arrow-down` and `arrow-up` before what there is to pull or push, `check` on the current branch, line size | The words say it: "3 to pull", "2 to push". |
 
-`chevron-down` is the agent picker's, and also marks a preview row as open or closed (it turns 180° when open), `chevron-right` a fold's arrow, and `check` also a chosen option's.
+`chevron-down` is the agent picker's and the Git pane's branch button's, and also marks a preview row as open or closed (it turns 180° when open), `chevron-right` a fold's arrow, and `check` also a chosen option's.
 
 **Words stay on** Approve Build, Approve revision…, Merge, Request changes, Discard, Resume, End planner, Stop on a Build, Open review, Submit, Reply in your own words, Plan, Commit, Not now, Sign in…, Switch to ‹agent›, and every button inside a settings dialog (D8). *Since the worker window (2026-12-27): the words stay, now as Approve Build…, Merge…, Request changes…, Pause Build (was Stop on a Build), Discard Build…, Resume planner and Refresh changes. Those that moved behind "…" keep their words inside it, so ADR-0039's rule is met.*
 
