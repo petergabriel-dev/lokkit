@@ -1485,7 +1485,7 @@ test("Orders T8: an order given ahead merges nothing with tests \"none\", an unv
 	assert.notEqual(await fx.raw(project, "rev-parse", "main"), head);
 });
 
-test("Orders T8: an ahead order with a wrong commit only refuses; a conflict or uncommitted files stop it", async (t) => {
+test("Orders T8: an ahead order with a wrong commit only refuses; a conflict goes back to the line, and uncommitted files keep it waiting", async (t) => {
 	const fx = await fixture(t);
 	const { project, store, actions, saved } = fx;
 	const build = await fx.start();
@@ -1502,11 +1502,10 @@ test("Orders T8: an ahead order with a wrong commit only refuses; a conflict or 
 	assert.deepEqual(fx.notices.at(-1), { id: H, text: "main moved, so Lokkit is bringing “Build it” up to date again." });
 	assert.equal(fx.orders.flying(order.id), false);
 	writeFileSync(join(project, "tracked.txt"), "changed\n");
-	const refused = await actions.mergeOrdered(9, project, H, saved.id, { checked: head, tests: "passed", note: "" });
-	assert.equal(refused.ok, false);
-	const stopped = store.snapshot(project).orders!.find((o) => o.id === order.id)!;
-	assert.equal(stopped.state, "stopped");
-	assert.ok(stopped.reason!.length <= 200);
+	// ADR-0051: it waits until they are committed.
+	assert.deepEqual(await actions.mergeOrdered(9, project, H, saved.id, { checked: head, tests: "passed", note: "" }), { ok: true, text: "Nothing was merged: the project folder has changes on main that aren't committed. The order stays open, and Lokkit asks you about it again once the folder is ready. Leave the folder as it is, tell the user in a line, then end your turn." });
+	assert.equal(store.snapshot(project).orders!.find((o) => o.id === order.id)!.state, "open");
+	assert.equal(fx.orders.flying(order.id), false);
 	assert.equal(fx.count("builds.merge"), 0);
 });
 
@@ -2358,4 +2357,170 @@ test("rule 1: what happens while take_order reads: a new message or a turn that 
 	assert.ok((await take("build")).ok);
 	assert.equal(await raw(project, "branch", "--show-current"), "map-tiles");
 	assert.equal(taken().at(-1)!.branch, "main");
+});
+
+/** What a single order that waits answers. */
+const WAITS = "The order stays open, and Lokkit asks you about it again once the folder is ready. Leave the folder as it is, tell the user in a line, then end your turn.";
+const notOnMain = (what: "started" | "merged") => ({ ok: true, text: `Nothing was ${what}: the project folder isn't on main. ${WAITS}` });
+const DIRTY_MAIN = { ok: true, text: `Nothing was merged: the project folder has changes on main that aren't committed. ${WAITS}` };
+
+test("invariant 4: an order's Build starts only from the branch it was given on: elsewhere it waits, also when the user switches after the preflight, and uncommitted files don't matter", async (t) => {
+	const { state, raw, project, store, real, actions, orders, draft, take, taken, count } = await ordering(t);
+	state.live = true;
+	assert.ok((await take("build")).ok);
+	const order = () => taken()[0]!;
+	const base = await raw(project, "rev-parse", "main");
+	const approve = () => actions.approveOrdered(9, project, H, draft.id);
+	const nothing = async (what: string) => {
+		assert.deepEqual([order().state, order().buildId, store.snapshot(project).builds, orders.flying(order().id), (await raw(project, "worktree", "list")).split("\n").length], ["open", undefined, [], false, 1], what);
+	};
+	await raw(project, "checkout", "-q", "-b", "map-tiles");
+	await raw(project, "commit", "-q", "--allow-empty", "-m", "tiles");
+	assert.deepEqual(await approve(), notOnMain("started"));
+	await nothing("before the preflight");
+	await raw(project, "checkout", "-q", "--detach");
+	assert.deepEqual(await approve(), notOnMain("started"));
+	await nothing("a detached HEAD isn't its branch either");
+
+	await raw(project, "checkout", "-q", "main");
+	const preflight = real.preflight.bind(real);
+	real.preflight = async (...args) => {
+		const shown = await preflight(...args);
+		await raw(project, "checkout", "-q", "map-tiles");
+		return shown;
+	};
+	assert.deepEqual(await approve(), { ok: true, text: "Lokkit is starting it." });
+	await until(() => !orders.flying(order().id), "the start is over");
+	assert.equal(count("builds.start"), 1);
+	await nothing("between the preflight and the start");
+	real.preflight = preflight;
+
+	await raw(project, "checkout", "-q", "main");
+	writeFileSync(join(project, "tracked.txt"), "mine\n");
+	assert.deepEqual(await approve(), { ok: true, text: "Lokkit is starting it." });
+	await until(() => order().state === "done", "it starts");
+	const [build] = store.snapshot(project).builds;
+	assert.deepEqual([build!.baseBranch, build!.baseSha], ["main", base]);
+});
+
+test("a full cap still stops a single order, with today's words, on its branch or not", async (t) => {
+	const { state, raw, project, store, actions, draft, take, taken, start } = await ordering(t);
+	state.live = true;
+	for (let i = 0; i < 3; i++) await start(store.savePlan(project, B, plan(`Plan ${i}`)).plan.id);
+	for (const branch of ["main", "map-tiles"]) {
+		assert.ok((await take("build")).ok);
+		if (branch !== "main") await raw(project, "checkout", "-q", "-b", branch);
+		const refused = await actions.approveOrdered(9, project, H, draft.id);
+		assert.deepEqual(refused, { ok: false, error: "3 Builds of this project are open. Merge or discard one, then start this Build. Lokkit stopped the order; tell the user." });
+		assert.equal(taken().at(-1)!.state, "stopped");
+	}
+});
+
+test("invariants 1 and 4: an ordered merge waits for the folder, given ahead or bound to a commit, before, during the tests, in the wait for the checkout and after its own check; then it merges only its own commit into main", async (t) => {
+	for (const bound of [true, false]) {
+		const { state, raw, project, store, real, actions, orders, notices, draft, start, finish, take, taken, count, waiting, releaseClaim } = await ordering(t);
+		state.live = true;
+		const build = await start(draft.id);
+		if (!bound) assert.ok((await take("merge")).ok);
+		const head = await finish(build.id);
+		if (bound) assert.ok((await take("merge")).ok);
+		const order = () => taken()[0]!;
+		assert.equal(order().head, bound ? head : undefined);
+		await raw(project, "branch", "map-tiles");
+		const base = await raw(project, "rev-parse", "main");
+		const asked = count("confirm");
+		const merge = () => actions.mergeOrdered(9, project, H, draft.id, { checked: head, tests: "passed", note: "" });
+		const away = () => raw(project, "checkout", "-q", "map-tiles");
+		const dirty = () => writeFileSync(join(project, "tracked.txt"), "mine\n");
+		const back = async () => {
+			await raw(project, "checkout", "-q", "main");
+			await raw(project, "checkout", "-q", "--", "tracked.txt");
+		};
+		const nothing = async (what: string) => {
+			await until(() => !orders.flying(order().id), what);
+			assert.deepEqual([order().state, order().reason, store.snapshot(project).builds[0]!.status, await raw(project, "rev-parse", "main"), await raw(project, "rev-parse", "map-tiles")], ["open", undefined, "active", base, base], what);
+			await back();
+		};
+		for (const [name, leaves, answer] of [["away", away, notOnMain("merged")], ["dirty", dirty, DIRTY_MAIN]] as const) {
+			await leaves();
+			assert.deepEqual(await merge(), answer);
+			await nothing(`${name} before`);
+			state.claimed = true;
+			assert.deepEqual(await merge(), { ok: true, text: "Lokkit is merging it." });
+			await waiting();
+			await leaves();
+			releaseClaim();
+			await nothing(`${name} during the wait for the checkout`);
+			// Past the merge's own check, git itself refuses.
+			const real_merge = real.merge.bind(real);
+			real.merge = async () => {
+				await leaves();
+				return { ok: false, error: "git: the project is on map-tiles, not main" };
+			};
+			assert.equal((await merge()).ok, true);
+			await nothing(`${name} after its own check`);
+			real.merge = real_merge;
+		}
+		if (!bound) {
+			// Lokkit runs the tests itself, and the user switches while they run.
+			store.setTestCommand(project, 'git -C "$LOKKIT_PROJECT" checkout -q map-tiles');
+			assert.deepEqual(await merge(), { ok: true, text: "Lokkit is running the tests, then merging it." });
+			await nothing("away during the tests");
+			store.setTestCommand(project, "true");
+		} else {
+			// Main moves meanwhile: "merge it" may still make a merge commit, of exactly its own commit.
+			await raw(project, "commit", "-q", "--allow-empty", "-m", "meanwhile");
+		}
+		assert.ok(!notices.some((n) => /Order stopped/.test(n.text)), JSON.stringify(notices));
+		assert.equal((await merge()).ok, true);
+		await until(() => order().state === "done", "it merges");
+		assert.equal(await raw(project, "rev-parse", bound ? "main^2" : "main"), head);
+		assert.equal(await raw(project, "rev-parse", "map-tiles"), base);
+		assert.equal(count("confirm"), asked, "no dialog on the ordered path");
+	}
+});
+
+test("a waiting order that is canceled merges nothing once the folder is ready, and a conflict or a wrong commit answers as before", async (t) => {
+	const { state, raw, project, store, actions, orders, draft, start, finish, take, taken, count } = await ordering(t);
+	state.live = true;
+	const build = await start(draft.id);
+	const head = await finish(build.id);
+	const merge = (checked = head) => actions.mergeOrdered(9, project, H, draft.id, { checked, tests: "passed", note: "" });
+	assert.ok((await take("merge")).ok);
+	await raw(project, "checkout", "-q", "-b", "map-tiles");
+	assert.deepEqual(await merge("b".repeat(40)), { ok: false, error: `The user's order is to merge the Build at ${head}, so Lokkit merges only that commit.` });
+	assert.deepEqual(await merge(), notOnMain("merged"));
+	assert.ok(orders.cancel(project, taken()[0]!.id).ok);
+	await raw(project, "checkout", "-q", "main");
+	assert.deepEqual(await merge(), { ok: false, error: NO_ORDER });
+	// A conflict is the user's to settle: it stops the order, as ever.
+	assert.ok((await take("merge")).ok);
+	writeFileSync(join(project, "task-0.txt"), "on main\n");
+	await raw(project, "add", "-A");
+	await raw(project, "commit", "-q", "-m", "on main");
+	const refused = await merge();
+	assert.ok(!refused.ok && /Lokkit stopped the order; tell the user\.$/.test(refused.error), JSON.stringify(refused));
+	assert.deepEqual([taken().at(-1)!.state, count("builds.merge"), store.snapshot(project).builds[0]!.status], ["stopped", 0, "active"]);
+});
+
+test("the user's own Merge answers as before on another branch and with uncommitted files: what an order waits for isn't for the window", async (t) => {
+	const { state, raw, project, actions, draft, start, finish, waiting, releaseClaim } = await ordering(t);
+	const build = await start(draft.id);
+	const head = await finish(build.id);
+	const merge = () => actions.merge(7, project, { buildId: build.id, head });
+	const elsewhere = { ok: false, error: "The project is on map-tiles, not main. Check out main, then merge." };
+	const dirty = { ok: false, error: UNCOMMITTED_REFUSAL, files: ["tracked.txt"], uncommitted: true };
+	await raw(project, "checkout", "-q", "-b", "map-tiles");
+	assert.deepEqual(await merge(), elsewhere);
+	await raw(project, "checkout", "-q", "main");
+	writeFileSync(join(project, "tracked.txt"), "mine\n");
+	assert.deepEqual(await merge(), dirty);
+	await raw(project, "checkout", "-q", "--", "tracked.txt");
+	state.claimed = true;
+	state.answers.push(true);
+	const waits = merge();
+	await waiting();
+	await raw(project, "checkout", "-q", "map-tiles");
+	releaseClaim();
+	assert.deepEqual(await waits, elsewhere);
 });

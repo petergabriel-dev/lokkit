@@ -18,7 +18,7 @@ import { basename } from "node:path";
 import { applyInit, planInit, type InitPlan } from "../../docs/docs.ts";
 import { SPOKE_FILES } from "../../docs/format.ts";
 import { conversationName } from "../renderer/labels.ts";
-import { onBranch, type BuildChoice, type Builds, type MadeFeature, type UpdateResult } from "./builds.ts";
+import { onBranch, type BuildChoice, type Builds, type FolderTrouble, type MadeFeature, type UpdateResult } from "./builds.ts";
 import type { Git } from "./git.ts";
 import { goesOn, isWhole, pieceBlock } from "./groups.ts";
 import { asideNotice, clashNotice, conflictNotice, correctionNotice, mergedNotice, nameOf, pieceMergedNotice, startedNotice, wholeLeftNotice, type Advanced, type LineStep, type GoOnInput, type Orders, type OrderWhat, type SeveralInput } from "./orders.ts";
@@ -29,7 +29,7 @@ import {
 	type RevisionResult, type SessionResult, type SetupCommandResult, type TestCommandResult,
 } from "./policy.ts";
 import type { BuildTarget, Sessions } from "./sessions.ts";
-import { commandError, featureOn, intoBranch, isBranch, isHeld, lastRecorded, MAX_SENT_BACK, openPieces, pieceOf, StoreError, titlesOf, workSince, type BuildRecord, type Connections, type FeatureGroup, type OrderRecord, type ProjectState, type Store } from "./store.ts";
+import { commandError, featureOn, intoBranch, homeBranch, isBranch, isHeld, lastRecorded, MAX_SENT_BACK, openPieces, pieceOf, StoreError, titlesOf, workSince, type BuildRecord, type Connections, type FeatureGroup, type OrderRecord, type ProjectState, type Store } from "./store.ts";
 
 export interface ActionsOptions {
 	store: Store;
@@ -332,8 +332,8 @@ export class BuildActions {
 			const opened = await this.fix(owner, project, buildId, order.conversation);
 			return opened.ok || orders.stop(project, order.id, reasonLine(opened.error)).ok ? "again" : "wait";
 		}
-		// ADR-0049: a group waits for the project folder before anything is brought up to date or checked. A single order stops at its merge.
-		const folder = order.group !== undefined ? await builds.folder(project, this.#build(project, buildId).baseBranch) : undefined;
+		// ADR-0049 and 0051: an order waits for the project folder before anything is brought up to date or checked.
+		const folder = order.group !== undefined || homeBranch(store.snapshot(project), order) !== undefined ? await builds.folder(project, this.#build(project, buildId).baseBranch) : undefined;
 		if (folder) return { folder };
 		// A large feature takes main in piece by piece, as long as that needs no fixing (ADR-0050): what can't come in now is
 		// fixed once every piece is in.
@@ -544,7 +544,7 @@ export class BuildActions {
 		return answer<MergeResult>(async () => {
 			const { builds, sessions, confirm } = this.#o;
 			const shown = await builds.mergePreflight(project, buildId, head);
-			if (!shown.ok) return shown;
+			if (!shown.ok) return refusedMerge(shown);
 			if (!await confirm(owner, mergeConfirmation(shown.preflight))) return CANCELED;
 			// M10a: wait for the claim. The hold comes back already taken, so no conversation claims in between;
 			// nothing back means the user canceled the wait or closed the window.
@@ -557,7 +557,7 @@ export class BuildActions {
 				// Checked again inside: the Build must still be the one reviewed, and still mergeable.
 				const merged = await builds.merge(project, buildId, head);
 				this.#putAside(project, baseBranch, merged.putAside);
-				if (!merged.ok) return merged;
+				if (!merged.ok) return refusedMerge(merged);
 				return { ok: true, kind: merged.kind, commit: merged.commit, warnings: merged.warnings };
 			} finally {
 				release();
@@ -686,7 +686,7 @@ export class BuildActions {
 	/**
 	 * approve_build: starts the plan's Build on the user's order, with no dialog. Answers once the preflight
 	 * passes; the Build starts behind the answer, with the conversation's own window as its owner. A preflight
-	 * or start refusal stops the order with Lokkit's own reason.
+	 * or start refusal stops the order with Lokkit's own reason, but on another branch than its own it waits (ADR-0051).
 	 */
 	approveOrdered(owner: number, project: string, sessionId: string, planId: string): Promise<OrderedResult> {
 		return answer<OrderedResult>(async () => {
@@ -706,10 +706,15 @@ export class BuildActions {
 				// D4: the planner's request if it made one, else the planner's agent on its default model.
 				const request = plan.buildRequest;
 				const choice: BuildChoice = request ? { cli: request.cli, ...(request.model !== undefined ? { model: request.model } : {}), ...(request.effort !== undefined ? { effort: request.effort } : {}) } : {};
-				// Each piece of an order starts from the branch it was given on, and one of a large feature from the feature's.
-				if (group) choice.branch = intoBranch(state, group, { plan: planId });
+				// Each starts from the branch its order was given on, and a piece of a large feature from the feature's.
+				const branch = group ? intoBranch(state, group, { plan: planId }) : homeBranch(state, order);
+				if (branch !== undefined) choice.branch = branch;
 				const shown = await builds.preflight(project, planId, choice);
-				if (!shown.ok && (shown.full || shown.folder)) {
+				if (!shown.ok && !group && shown.folder) {
+					orders.later(project, order, shown.folder);
+					return { ok: true, text: waitsText("started", branch!, shown.folder) };
+				}
+				if (!shown.ok && group && (shown.full || shown.folder)) {
 					orders.later(project, order, shown.folder);
 					return { ok: true, text: shown.folder ? `Nothing was started. ${shown.folder.reason} The user sees that on the card, and Lokkit asks you about this piece again once the folder is ready.` : "Nothing was started: as many Builds as Lokkit allows are already open. Lokkit asks you about this piece again once there is a free place." };
 				}
@@ -731,7 +736,8 @@ export class BuildActions {
 			if (!this.#stillOpen(project, order.id)) return;
 			const started = await builds.start(project, planId, buildId, choice);
 			if (!started.ok) {
-				if (started.full || started.folder) orders.later(project, order, started.folder);
+				// Too many open Builds stop a single order, as ever; a piece waits for its place.
+				if (started.folder || (started.full && order.group !== undefined)) orders.later(project, order, started.folder);
 				else orders.stop(project, order.id, reasonLine(started.error));
 				return;
 			}
@@ -778,7 +784,7 @@ export class BuildActions {
 				const tracker = store.tracker(project, build.id);
 				if (!tracker.ready) return { ok: false, error: "The Build isn't finished yet, so there's nothing to merge." };
 				if (checked !== lastRecorded(tracker.build)) return { ok: false, error: "That isn't the Build's last commit. Read it again with get_work." };
-				// What the user must settle (a conflict, uncommitted files, the wrong branch) stops the order.
+				// What the user must settle, as a conflict, stops the order. It waits for the project folder.
 				const shown = await builds.mergePreflight(project, build.id, checked, order.head === undefined);
 				if (!shown.ok && shown.moved) {
 					orders.back(project, order);
@@ -787,6 +793,10 @@ export class BuildActions {
 				if (!shown.ok && order.group !== undefined && shown.folder) {
 					orders.later(project, order, shown.folder);
 					return { ok: true, text: `Nothing was merged. ${shown.folder.reason} The user sees that on the card, and Lokkit asks you to check this piece again once the folder is ready. End your turn.` };
+				}
+				if (!shown.ok && shown.folder && homeBranch(state, order) !== undefined) {
+					orders.later(project, order, shown.folder);
+					return { ok: true, text: waitsText("merged", build.baseBranch, shown.folder) };
 				}
 				if (!shown.ok) return this.#stopped(project, order, shown.error);
 				handed = true;
@@ -892,7 +902,10 @@ export class BuildActions {
 				if (merged.moved) return orders.back(project, order);
 				// What the user asked of this piece meanwhile is why it can't be merged.
 				if (!this.#stillOpen(project, order.id)) return;
-				if (order.group !== undefined && merged.folder) return orders.later(project, order, merged.folder);
+				// The user may switch away or edit a file after the merge's own check: a single order waits for that too (ADR-0051).
+				const single = homeBranch(store.snapshot(project), order) !== undefined;
+				const folder = merged.folder ?? (single ? await builds.folder(project, build.baseBranch) : undefined);
+				if (folder && (single || order.group !== undefined)) return orders.later(project, order, folder);
 				orders.stop(project, order.id, reasonLine(merged.error));
 				return;
 			}
@@ -1456,6 +1469,13 @@ function samePlan(a: InitPlan, b: InitPlan): boolean {
 
 /** What approve_build and merge_build answer: Lokkit's words for the agent, or why nothing happened. */
 export type OrderedResult = { ok: true; text: string } | { ok: false; error: string };
+
+/** A single order that waits for the project folder (ADR-0051): what didn't happen, and what happens next. */
+const waitsText = (what: "started" | "merged", branch: string, { branch: elsewhere }: FolderTrouble): string =>
+	`Nothing was ${what}: the project folder ${elsewhere ? `isn't on ${branch}` : `has changes on ${branch} that aren't committed`}. The order stays open, and Lokkit asks you about it again once the folder is ready. Leave the folder as it is, tell the user in a line, then end your turn.`;
+
+/** What the window gets of a refused Merge: which part of it an order would wait for is not for the window. */
+const refusedMerge = <R extends { folder?: FolderTrouble }>({ folder: _, ...refused }: R): Omit<R, "folder"> => refused;
 
 /** A refusal as one line of at most 200 characters: what a plan change or a stopped order records. */
 function oneLine(text: string, fallback = "Lokkit couldn't open the planner."): string {

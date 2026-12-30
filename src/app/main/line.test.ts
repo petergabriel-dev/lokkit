@@ -2338,3 +2338,34 @@ test("a feature ordered as plans, then as Builds, then to merge goes on with wha
 	}
 	await takenToMain(f, ["trips.txt", "map.txt"]);
 });
+
+// ── A single order waits for its branch (ADR-0051) ──
+
+test("a single order given ahead: nothing is brought up to date or asked while the project is on another branch, the next one for that branch goes ahead, and it goes on after the switch back", async (t) => {
+	const l = await harness(t);
+	const a = await l.begin("Alpha");
+	await l.advance({ "main.txt": "m\n" });
+	await l.raw(l.project, "checkout", "-q", "-b", "map-tiles");
+	const b = await l.begin("Beta");
+	l.lokkit.orders.recheck(l.project);
+	const main = await l.main();
+	const untouched = await l.raw(a.build.worktree, "rev-parse", "HEAD");
+	await l.finish(a, { "a.txt": "a\n" });
+	const finished = await l.raw(a.build.worktree, "rev-parse", "HEAD");
+	assert.notEqual(finished, untouched);
+	await l.finish(b, { "b.txt": "b\n" });
+	const head = await l.asked(b);
+	assert.deepEqual([l.record(b).baseBranch, l.wakes.length], ["map-tiles", 1]);
+	await l.approve(b);
+	await l.merged(b);
+	assert.deepEqual([await l.raw(l.project, "rev-parse", "map-tiles"), await l.main(), await l.raw(a.build.worktree, "rev-parse", "HEAD"), l.record(a).pendingUpdate, l.orderOf(a).state], [head, main, finished, undefined, "open"]);
+	assert.deepEqual([l.gits.includes("startUpdate"), l.wakes.length, l.notified], [false, 1, ["Alpha orderFolder", "Beta orderMerged"]]);
+	await l.raw(l.project, "checkout", "-q", "main");
+	l.lokkit.orders.recheck(l.project);
+	const updated = await l.asked(a);
+	assert.equal(readFileSync(join(a.build.worktree, "main.txt"), "utf8"), "m\n", "brought up to date first");
+	await l.approve(a);
+	assert.equal(await l.merged(a), updated);
+	assert.equal(await l.raw(l.project, "rev-parse", "map-tiles"), head);
+	assert.equal(l.wakes.length, 2, "one question for each");
+});
