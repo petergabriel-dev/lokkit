@@ -590,10 +590,10 @@ test("ADR-0054: files and commits listed, Commit and push, a push that finds new
 	await git("commit", "-q", "--allow-empty", "-m", "Second");
 	const second = await git("rev-parse", "HEAD");
 	const push = await commits("push");
-	assert.deepEqual({ ...push, commits: push.commits.map((commit) => commit.title) }, { ok: true, branch: "main", head: second, commits: ["Second"], total: 1 });
+	assert.deepEqual({ ...push, commits: push.commits.map((commit) => commit.title) }, { ok: true, branch: "main", head: second, remote: "origin", commits: ["Second"], total: 1 });
 	assert.deepEqual(await call("git:push", 1, { branch: "main", head: push.head }, path), { ok: false, behind: true });
 	const pull = await commits("pull");
-	assert.deepEqual({ ...pull, commits: pull.commits.map((commit) => commit.title) }, { ok: true, branch: "main", head: second, commits: ["their b.txt"], total: 1, ours: 1 });
+	assert.deepEqual({ ...pull, commits: pull.commits.map((commit) => commit.title) }, { ok: true, branch: "main", head: second, remote: "origin", commits: ["their b.txt"], total: 1, ours: 1 });
 	assert.deepEqual(await call("git:pull", 1, { branch: "main" }, path), { ok: true, pulled: 1 });
 	assert.deepEqual([await git("log", "-1", "--format=%s"), readFileSync(join(path, "b.txt"), "utf8")], ["Merge main from origin", "theirs\n"]);
 	const merged = await git("rev-parse", "HEAD");

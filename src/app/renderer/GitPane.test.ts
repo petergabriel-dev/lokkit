@@ -10,7 +10,7 @@ const { AWAY_MS, BranchGroups, BranchList, gitReads, GitPane, READ_MS } = await 
 const HEAD = "9f1c2ab".padEnd(40, "0");
 const MAIN: GitState = { branch: "main", head: HEAD, files: 3, remote: "GitHub", ahead: 0, behind: 0, check: {} };
 const none = () => {};
-const WORK: GitPaneProps["work"] = { open: undefined, said: undefined, onOpen: none, onCancel: () => undefined, files: { branch: "main", files: undefined, ticked: new Set(), message: "", onTick: none, onMessage: none, onCommit: none, onRetry: none } };
+const WORK: GitPaneProps["work"] = { open: undefined, said: undefined, onOpen: none, onCancel: () => undefined, commitsFirst: false, sync: { side: "push", branch: "main", remote: "GitHub", commits: undefined, pending: false, onGo: none, onCancel: none, onClose: none }, files: { branch: "main", files: undefined, ticked: new Set(), message: "", onTick: none, onMessage: none, onCommit: none, onRetry: none } };
 const draw = (git: GitState | { unread: true }, more: { checkout?: CheckoutView; alert?: GitPaneProps["alert"]; work?: Partial<GitPaneProps["work"]> } = {}) => iconWords(render(GitPane, { git, onRead: none, onCheck: none, onCancelCheck: none, branches: async () => ({ ok: false as const, error: "" }), onSwitch: none, onCancelSwitch: none, ...more, work: { ...WORK, ...more.work } }));
 /** The words of each row, icons in brackets, with the button's other words in its place. */
 const rows = (html: string) => [...html.matchAll(/<div class="git-counts"[^>]*>(.*?)<\/div>|<(?:p|button)[^>]*>(.*?)<\/(?:p|button)>/g)].map(([, counts, row]) => (counts ?? row)!.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim());
@@ -99,6 +99,8 @@ test("git pane: a commit, a pull or a push that waits, one that runs, and what w
 	assert.equal(wait({ doing: "commit", count: 3 }, { thread: "t", name: "<b>L" }), "<strong>Committing 3 files</strong> when &lt;b&gt;L stops editing.");
 	assert.equal(wait({ doing: "commit", count: 1 }, { lokkit: "pull" }), "<strong>Committing 1 file</strong> when Lokkit has pulled.");
 	assert.equal(wait({ doing: "pull", count: 3 }, { lokkit: "merge" }), "<strong>Pulling 3 commits</strong> when Lokkit has merged a Build.");
+
+	assert.match(draw({ ...MAIN, working: { doing: "pull", count: 3, waits: true } }, { work: { commitsFirst: true } }), /<strong>Committing, then pulling<\/strong> when the checkout is free\./);
 
 	const commits = drawn({ doing: "commit", count: 3, waits: false });
 	assert.match(commits, /<div role="status"><p class="git-work"><span class="git-running">Committing 3 files…<\/span><\/p><\/div>/);

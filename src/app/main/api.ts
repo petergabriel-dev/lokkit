@@ -685,7 +685,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const { branch, head, remote, ahead } = now;
 			const { commits, total } = await git.commitList(project, branch, request.way) ?? { commits: [], total: 0 };
 			const more = request.way === "push" ? await git.pushable(project, remote.name, branch, head) : { ours: ahead ?? 0 };
-			return { ok: true, branch, head, commits, total, ...(ahead === undefined ? { isNew: true as const } : {}), ...more };
+			return { ok: true, branch, head, remote: remote.name, commits, total, ...(ahead === undefined ? { isNew: true as const } : {}), ...more };
 		} catch {
 			// Not even the reason: git's words can hold what neither the page nor the log may.
 			return { ok: false, error: COMMITS_FAILED };

@@ -2,7 +2,7 @@
 // waits or is refused, and the dialog for files in the way or for open work. The server checks everything; the page only
 // names the branch and says what the user saw. Branch names, paths, titles and git's words are plain text (rule 10).
 import { useEffect, useId, useRef, useState } from "react";
-import type { BranchTarget, GitSwitchRequest, GitState, SwitchAsk, SwitchResult, WayChange } from "../main/policy.ts";
+import type { BranchTarget, GitSwitchRequest, GitState, SwitchAsk, SwitchResult, WayChange, WayFiles } from "../main/policy.ts";
 import { Icon } from "./Icon.tsx";
 import { comeAlong, openWorkWords, othersComeAlong, turnedUp, wayWords, workIntro } from "./labels.ts";
 import { ToolPreview } from "./Preview.tsx";
@@ -11,8 +11,11 @@ import { ToolPreview } from "./Preview.tsx";
 export const MOST_MESSAGE = 2000;
 const UNANSWERED = "Lokkit didn't answer. Check which branch the project is on, then try again.";
 
+/** The files in the way of a pull from `remote`, its word (GitPanels.tsx). */
+export type PullFiles = WayFiles & { remote: string; committed?: number };
+
 export interface SwitchDialogProps {
-	ask: SwitchAsk;
+	ask: SwitchAsk | PullFiles;
 	from: string | null;
 	/** The dialog's own request runs. */
 	pending: boolean;
@@ -34,11 +37,11 @@ export function SwitchDialog({ ask, from, pending, error, onSwitch, onCommit, on
 		if (element && !element.open) element.showModal?.();
 		(field.current ?? stay.current)?.focus();
 	}, []);
-	const { to } = ask;
+	const pulls = "remote" in ask, to = pulls ? ask.remote : ask.to;
 	const files = "files" in ask ? ask : undefined;
 	const commits = files?.print !== undefined;
 	const along = files ? commits ? othersComeAlong(files.others) : undefined : `New plans and Builds start from ${to} while you're on it. ${"work" in ask ? comeAlong(ask.along) ?? "" : ""}`.trim();
-	const words = "work" in ask ? [workIntro(ask.work, from, ask.committed !== undefined)] : wayWords(ask, from);
+	const words = "work" in ask ? [workIntro(ask.work, from, ask.committed !== undefined)] : pulls ? [...(ask.committed ? [`Committed on ${from}.`] : []), ...wayWords({ ...ask, to }, from, "pulling")] : wayWords(ask, from);
 	const ready = !commits || message.trim() !== "";
 	return (
 		<dialog ref={dialog} className="dialog switch-dialog" role={files ? undefined : "alertdialog"} aria-labelledby={`${id}-title`} aria-describedby={`${id}-words`} aria-busy={pending || undefined}
@@ -57,7 +60,7 @@ export function SwitchDialog({ ask, from, pending, error, onSwitch, onCommit, on
 				if (commits) onCommit(message);
 				else if (!files) onSwitch();
 			}}>
-				<h2 id={`${id}-title`} className="dialog-title">{files ? `Commit before you switch to ${to}` : `Switch to ${to}?`}</h2>
+				<h2 id={`${id}-title`} className="dialog-title">{pulls ? "Commit before you pull" : files ? `Commit before you switch to ${to}` : `Switch to ${to}?`}</h2>
 				<div id={`${id}-words`} className="switch-words">{words.map((text) => <p key={text}>{text}</p>)}</div>
 				{files ? (
 					<ul className="switch-list switch-files" aria-label="Files in the way">
@@ -87,7 +90,7 @@ export function SwitchDialog({ ask, from, pending, error, onSwitch, onCommit, on
 				{error !== undefined && <p className="error switch-error" role="alert">{error}</p>}
 				<div className="dialog-actions">
 					<button ref={stay} type="button" className="button" aria-disabled={pending || undefined} onClick={() => pending || onClose()}>{files ? commits ? "Cancel" : "Close" : from === null ? "Stay here" : `Stay on ${from}`}</button>
-					{(commits || !files) && <button type="submit" className="button button-primary" aria-disabled={pending || !ready || undefined} aria-busy={pending || undefined}>{commits ? "Commit and switch" : "Switch"}</button>}
+					{(commits || !files) && <button type="submit" className="button button-primary" aria-disabled={pending || !ready || undefined} aria-busy={pending || undefined}>{commits ? pulls ? "Commit and pull" : "Commit and switch" : "Switch"}</button>}
 				</div>
 			</form>
 		</dialog>

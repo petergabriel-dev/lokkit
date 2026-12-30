@@ -180,3 +180,21 @@ test("useSwitch: a refusal with no dialog is the pane's alert, or the caller's o
 	assert.equal(go(said).alert, undefined);
 	assert.equal(stepSwitch(said, { type: "close" }).alert, undefined);
 });
+
+test("the pull's version: its title, words and button; what can't be committed; after a commit; markup is text", () => {
+	const pull = (more: object = {}) => iconWords(render(SwitchDialog, { ask: { files: [{ path: "src/alerts/copy.ts", diff: DIFF }], total: 1, others: 2, print: PRINT, remote: "GitHub", ...more }, from: "main", pending: false, onSwitch: none, onCommit: none, onClose: none }));
+	const html = pull();
+	assert.deepEqual(words(html), [
+		"Commit before you pull", "GitHub has its own version of a file you haven't committed, so pulling would overwrite your changes. Nothing has changed yet.",
+		"[pencil]Edit", "src/alerts/copy.ts", "+1", "−1", "[chevron-down]", "[copy] Copy new code",
+		"Commit message, on main", "Your other 2 uncommitted files don't clash and come along.", "Cancel", "Commit and pull",
+	]);
+	assert.doesNotMatch(html, /role="alertdialog"|witch to/);
+	const said = (more: object) => words(pull({ print: undefined, ...more })).slice(1, -2);
+	assert.equal(said({ files: [{ path: ".env", kept: "ignored" }], ignored: { path: ".env", count: 1 } })[0], "GitHub has its own .env, which git ignores here, so pulling would overwrite yours. Move or rename it first.");
+	assert.equal(said({ files: [{ path: ".claude/settings.json", kept: "settings" }], settings: { path: ".claude/settings.json", count: 1 } })[0], "GitHub has its own .claude/settings.json, which Lokkit never commits, so pulling would overwrite yours. Commit or move it with git first.");
+	assert.equal(words(pull({ print: undefined })).at(-1), "Close");
+	assert.deepEqual(words(pull({ committed: 1 })).slice(1, 2), ["Committed on main."]);
+	assert.equal(words(pull({ total: 2 }))[1], "GitHub has its own version of 2 files you haven't committed, so pulling would overwrite your changes. Nothing has changed yet.");
+	assert.match(pull({ remote: "<b>r</b>" }), /&lt;b&gt;r&lt;\/b&gt; has its own/);
+});

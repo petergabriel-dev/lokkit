@@ -845,7 +845,7 @@ export type GitFilesResult = StoreResult<Omit<Uncommitted, "files"> & { files: G
 /** Whether the commits are those to push or to pull. */
 export type GitWay = "push" | "pull";
 /** `head`: the branch's own commit, which `git:push` names. `isNew`: the remote has no such branch. `ours`: for a pull, how many commits the remote lacks. */
-export type GitCommitsResult = StoreResult<Pick<CommitList, "commits" | "total"> & Pushable & { branch: string; head: string; isNew?: true; ours?: number }>;
+export type GitCommitsResult = StoreResult<Pick<CommitList, "commits" | "total"> & Pushable & { branch: string; head: string; isNew?: true; ours?: number; /** The remote's own name, "origin", for the command to copy. */ remote: string }>;
 
 /** M10c: what offer:commit and offer:decline answer. `canceled`: the user canceled the commit's wait. */
 export type OfferResult = { ok: true } | { ok: false; error: string; canceled?: true };

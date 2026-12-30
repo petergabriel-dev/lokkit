@@ -295,13 +295,13 @@ export const othersComeAlong = (n: number): string | undefined => n === 0 ? unde
 
 type FilesAsk = Extract<SwitchAsk, { files: unknown }>;
 
-/** Why files in the way stop a switch: one paragraph for each reason that applies. */
-export function wayWords({ to, total, ignored, settings }: Pick<FilesAsk, "to" | "total" | "ignored" | "settings">, from: string | null): string[] {
+/** Why files in the way stop a switch, or a pull from `to`: one paragraph for each reason that applies. */
+export function wayWords({ to, total, ignored, settings }: Pick<FilesAsk, "to" | "total" | "ignored" | "settings">, from: string | null, doing: "switching" | "pulling" = "switching"): string[] {
 	const kept = (files: KeptFiles | undefined, why: string, then: (them: string) => string) =>
-		files ? [`${to} has its own ${files.path}${files.count > 1 ? ` and ${countOf(files.count - 1)} more` : ""}, which ${why}, so switching would overwrite yours. ${then(files.count > 1 ? "them" : "it")}`] : [];
+		files ? [`${to} has its own ${files.path}${files.count > 1 ? ` and ${countOf(files.count - 1)} more` : ""}, which ${why}, so ${doing} would overwrite yours. ${then(files.count > 1 ? "them" : "it")}`] : [];
 	const rest = total - (ignored?.count ?? 0) - (settings?.count ?? 0);
 	const words = [...kept(ignored, "git ignores here", (them) => `Move or rename ${them} first.`), ...kept(settings, "Lokkit never commits", (them) => `Commit or move ${them} with git first.`)];
-	if (rest > 0 && (from === null || !words.length)) words.unshift(`${to} has its own version of ${rest === 1 ? "a file" : `${countOf(rest)} files`} you haven't committed, so switching would overwrite your changes. Nothing has changed yet.`);
+	if (rest > 0 && (from === null || !words.length)) words.unshift(`${to} has its own version of ${rest === 1 ? "a file" : `${countOf(rest)} files`} you haven't committed, so ${doing} would overwrite your changes. Nothing has changed yet.`);
 	return rest > 0 && from === null ? [...words, "You're on no branch, so Lokkit can't commit here. Create a branch first."] : words;
 }
 
@@ -388,3 +388,15 @@ export const syncTitle = (way: GitWay, branch: string, remote: string): string =
 export function pushStopped(result: Exclude<PushResult, { ok: true }>, remote: string): string {
 	return "behind" in result ? `Nothing was sent: ${remote} has new commits.` : "cannot" in result ? "Lokkit can't push this project." : result.error;
 }
+
+/** Files on the branch are in the way of a pull that nobody is looking at. `committed`: those it committed first. */
+export const inTheWay = (committed: number | undefined, branch: string): string => `${committed ? `${committedFiles(committed)} on ${branch}. ` : ""}Nothing was pulled: files on ${branch} are in the way.`;
+
+/** What both sides changed, in one line. */
+export const clashed = ({ files, total }: { files: readonly string[]; total: number }, remote: string): string => `You and ${remote} both changed ${files[0]}${total > 1 ? ` and ${counted(total - 1, "more file")}` : ""}.`;
+
+/** After a refusal that looks like a sign-in. */
+export const signInWords = (remote: string): string => `Lokkit uses the ${remote === "GitHub" ? "GitHub " : ""}sign-in that git has on this Mac.`;
+
+/** The command to copy. A branch's name is never in it, and a remote's only when a shell can't read anything into it. */
+export const pushCommand = (isNew: boolean, remote: string | undefined): string => isNew && remote !== undefined && /^[A-Za-z0-9_.][A-Za-z0-9_.-]*$/.test(remote) ? `git push -u ${remote} HEAD` : "git push";

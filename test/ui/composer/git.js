@@ -301,6 +301,115 @@ async page => {
     await page.screenshot({ path: `shots/git-files-${width}.png` });
   }
 
+  // The push and pull panel, by keyboard alone.
+  const title = () => panel.locator(".git-panel-title").textContent(), foot2 = () => panel.locator(".git-panel-actions button").allTextContents();
+  const toSync = async (query = "pane", more) => { await load(query); if (more) await page.evaluate((more) => Object.assign(window.lk.more, more), more); await page.locator(".git-counts button").last().focus(); await calls(); await key("Enter"); await wait(); };
+  /** The next push or pull runs until window.ends(result) ends it as the server does; or it waits for Launch 2.4. */
+  const runs = (doing, waits = false) => page.evaluate(([doing, waits]) => {
+    const { state, answers } = window.lk;
+    answers[doing === "push" ? "gitPush" : "gitPull"] = () => new Promise((done) => {
+      state.git.working = { doing, count: doing === "push" ? 2 : 3, waits };
+      if (waits) state.checkout = { holder: { thread: "t", name: "Launch 2.4" }, waiting: [], merges: [] };
+      window.ends = (result, git = {}) => { delete state.git.working; delete state.checkout; Object.assign(state.git, git); window.lk.push(); done(result); };
+      window.lk.push();
+    });
+  }, [doing, waits]);
+  const ends = async (result, git) => { await page.evaluate(([result, git]) => window.ends(result, git), [result, git]); await wait(150); };
+  const button2 = () => page.locator(".git-counts button").last().getAttribute("aria-label");
+  const NO = { ok: false, error: "GitHub refused the push. Nothing was sent.", said: { text: "git@github.com: Permission denied (publickey).", signIn: true } };
+  await toSync();
+  check("Push 2 opens its panel with the commits, and the focus on its button", [await page.getByRole("dialog", { name: "Push main to GitHub" }).count(), await panel.locator(".sync-commits li").allTextContents(), await focused(), await calls("gitCommits")], [1, ["a41c3f8Write the 2.4 changelog", "7be90d2Show the town next to each station"], "Push 2 commits", [["gitCommits", "push"]]]);
+  await page.screenshot({ path: "shots/git-push.png" });
+  await key("Shift+Tab"); await key("Enter");
+  check("Cancel closes it, and the focus is on its button", [await panel.count(), await focused(), await calls("gitPush", "gitCancel")], [0, "Push 2 commits to GitHub", []]);
+  await key("Enter"); await wait(); await key("Enter"); await wait(150);
+  check("Push: sent as it was shown; the panel closes, it is announced, and the focus stays in the pane", [await calls("gitPush"), await panel.count(), await says(), await page.locator(".git-counts").textContent(), await focused(), await block()], [[["gitPush", AT]], 0, "Pushed 2 commits to GitHub", "3 uncommitted", "Branch: main", null]);
+
+  await toSync(); await runs("push"); await key("Enter"); await wait();
+  check("while it runs: said on the button, which keeps the focus, and Cancel is there", [await foot2(), await focused(), await says(), await button2()], [["Cancel", "Pushing…"], "Pushing…", "Pushing…", "Pushing to GitHub"]);
+  await page.screenshot({ path: "shots/git-pushing.png" });
+  await key("Enter"); await key("Escape");
+  check("Escape closes the panel and ends nothing: the loader is in the pane, and has the focus", [await panel.count(), await focused(), await page.locator(".git-counts button").last().textContent(), await calls("gitPush", "gitCancel")], [0, "Pushing to GitHub", "Pushing…", [["gitPush", AT]]]);
+  await key("Enter"); await wait();
+  check("it opens the panel again, where Cancel is", [await title(), await foot2(), await focused()], ["Push main to GitHub", ["Cancel", "Pushing…"], "Pushing…"]);
+  await page.evaluate(() => { window.lk.answers.gitCancel = () => { window.ends({ ok: false, error: "Canceled.", canceled: true }); return { ok: true }; }; });
+  await key("Shift+Tab"); await key("Enter"); await wait();
+  check("Cancel ends it, and the commits are there again", [await calls("gitCancel"), await foot2(), await focused(), await panel.getByRole("alert").count()], [[["gitCancel"]], ["Cancel", "Push 2 commits"], "Cancel", 0]);
+  await runs("push"); await key("Tab"); await key("Enter"); await wait(); await key("Escape"); await ends(NO);
+  check("a refusal with the panel closed: an alert, and nothing opens", [await panel.count(), await block()], [0, "GitHub refused the push. Nothing was sent.Try againClose"]);
+  await page.locator(".git-alert button").first().focus(); await key("Enter"); await wait();
+  check("Try again opens the push, and the alert goes", [await title(), await block(), await focused(), await calls("gitPush")], ["Push main to GitHub", null, "Push 2 commits", [["gitPush", AT]]]);
+  await page.evaluate((no) => { window.lk.answers.gitPush = no; }, NO); await key("Enter"); await wait();
+  check("a refusal in the panel: what happened, the sign-in, git's words, and the focus on Try again", [await panel.getByRole("alert").locator("p").allTextContents(), await foot2(), await focused()], [["GitHub refused the push. Nothing was sent.", "Lokkit uses the GitHub sign-in that git has on this Mac. Git said:", "git@github.com: Permission denied (publickey)."], ["Close", "Try again"], "Try again"]);
+  await page.screenshot({ path: "shots/git-push-refused.png" });
+  await calls(); await page.evaluate(() => { window.lk.answers.gitPush = { ok: false, behind: true }; window.lk.state.git.behind = 3; });
+  await key("Enter"); await wait(200);
+  check("the remote has new commits: the same panel shows the pull, and the focus is on its button", [await calls("gitPush", "gitCommits"), await title(), await panel.locator(".git-panel-body p").allTextContents(), await panel.locator(".sync-commits li").count(), await focused()], [[["gitPush", AT], ["gitCommits", "pull"]], "Pull into main", ["New on GitHub", "You also have 2 commits that GitHub doesn't. Lokkit merges the two. If they clash, nothing changes and you see which files."], 3, "Pull 3 commits"]);
+  await page.screenshot({ path: "shots/git-pull.png" });
+  await key("Enter"); await wait(150);
+  check("Pull: the panel closes, and it is announced", [await calls("gitPull"), await panel.count(), await says(), await focused()], [[["gitPull", { branch: "main" }]], 0, "Pulled 3 commits from GitHub", "Push 2 commits to GitHub"]);
+
+  // A clash, what Lokkit can't push, a new branch, and what can't be read.
+  await toSync("pane=pull"); await page.evaluate(() => { window.lk.answers.gitPull = { ok: false, clash: { files: ["src/alerts/copy.ts"], total: 1 } }; }); await key("Enter"); await wait();
+  check("a clash: which file, git pull in Terminal, and only Close, which has the focus", [await panel.locator(".git-panel-body p").allTextContents(), await panel.getByRole("alert").count(), await foot2(), await focused()], [["Pull stopped. Nothing was changed.", "You and GitHub both changed src/alerts/copy.ts.", "To merge the two versions yourself, run git pull in Terminal."], 1, ["Close"], "Close"]);
+  await page.screenshot({ path: "shots/git-clash.png" });
+  await key("Enter"); check("  Close closes it", [await panel.count(), await focused(), await block()], [0, "Pull 3 commits from GitHub", null]);
+  await toSync("pane", { cannot: "lfs" });
+  check("Git LFS: why, the command, and Close with the focus", [await page.getByRole("dialog", { name: "Lokkit can't push this project" }).count(), await panel.locator(".preview-text").textContent(), await foot2(), await focused()], [1, "git push", ["Close"], "Close"]);
+  await page.evaluate(() => { window.copied = []; window.addEventListener("copy", (event) => window.copied.push(event.clipboardData.getData("text/plain"))); });
+  await key("Shift+Tab"); check("  Copy is before it", await focused(), "Copy code");
+  await key("Enter"); await page.screenshot({ path: "shots/git-lfs.png" });
+  check("  and copies it", [await page.evaluate(() => window.copied), await focused()], [["git push"], "Copied"]);
+  await toSync("pane=local", { cannot: "elsewhere" }); check("a new branch that goes elsewhere", await panel.locator(".preview-text").textContent(), "git push -u origin HEAD");
+  await toSync("pane=local", { commits: [], total: 0 });
+  check("a new branch with no commits of its own", [await title(), await panel.locator(".git-panel-body p").allTextContents(), await foot2()], ["Push fix/#12 to GitHub", ["fix/#12 isn't on GitHub yet. This puts it there."], ["Cancel", "Push"]]);
+  await key("Enter"); await wait(150); check("  and it is announced by its name", await says(), "Pushed fix/#12 to GitHub");
+  await load("pane"); await page.evaluate(() => { window.lk.answers.gitCommits = { ok: false, error: "Couldn't read the commits." }; }); await page.locator(".git-counts button").last().focus(); await key("Enter"); await wait();
+  check("not read: Try again has the focus", [await panel.locator(".git-panel-body").textContent(), await foot2(), await focused()], ["Couldn't read the commits.", ["Close", "Try again"], "Try again"]);
+  await page.evaluate(() => { delete window.lk.answers.gitCommits; }); await key("Enter"); await wait(150);
+  check("  it reads them", [await foot2(), await focused()], [["Cancel", "Push 2 commits"], "Push 2 commits"]);
+  await change({ ahead: 0 }); await page.evaluate(() => { Object.assign(window.lk.more, { commits: [], total: 0 }); }); await change({ head: "e".repeat(40) });
+  check("nothing left to push: Close has the focus", [await panel.locator(".git-panel-body").textContent(), await foot2(), await focused()], ["Nothing to push.", ["Close"], "Close"]);
+
+  // A pull that waits, and the dialog for files in its way.
+  const WAY = { ok: false, ask: { files: [{ path: "src/alerts/copy.ts", diff: "@@ -1 +1 @@\n-a\n+b" }], total: 1, others: 2, print: "a".repeat(64) } };
+  await toSync("pane=pull"); await runs("pull", true); await key("Enter"); await wait(150);
+  check("a pull that waits: the panel closes, and the pane says for whom", [await panel.count(), await block()], [0, "Pulling 3 commits when Launch 2.4 stops editing.Cancel"]);
+  await page.screenshot({ path: "shots/git-pull-waits.png" });
+  await page.evaluate(() => { window.lk.answers.cancelGitWait = () => { window.ends({ ok: false, error: "Canceled.", canceled: true }); return true; }; }); await calls();
+  await page.locator(".git-wait button").focus(); await key("Enter"); await wait();
+  check("  Cancel", [await calls("cancelGitWait"), await block(), await focused()], [[["cancelGitWait", "pull"]], null, "Branch: main"]);
+  await toSync("pane=pull"); await runs("pull", true); await key("Enter"); await wait(150); await ends({ ...WAY, waited: true });
+  check("files in the way after a wait: an alert, no dialog", [await block(), await dialog.count(), await panel.count()], ["Nothing was pulled: files on main are in the way.Try againClose", 0, 0]);
+  await calls(); await page.evaluate((way) => { window.lk.answers.gitPull = way; }, WAY);
+  await page.locator(".git-alert button").first().focus(); await key("Enter"); await wait();
+  check("Try again pulls again, and now asks in the dialog, with the focus in the message", [await calls("gitPull"), await dialog.locator(".dialog-title").textContent(), await dialog.locator(".switch-words").textContent(), await focused(), await block()], [[["gitPull", { branch: "main" }]], "Commit before you pull", "GitHub has its own version of a file you haven't committed, so pulling would overwrite your changes. Nothing has changed yet.", "INPUT", null]);
+  await page.screenshot({ path: "shots/git-pull-dialog.png" });
+  await key("Escape"); check("Escape closes it, and the focus is on the pane's button", [await dialog.count(), await focused()], [0, "Pull 3 commits from GitHub"]);
+  await page.evaluate((way) => { window.lk.answers.gitPull = way; }, WAY); await key("Enter"); await wait(); await key("Enter"); await wait();
+  check("answered at once, the panel gives way to the dialog", [await panel.count(), await dialog.count(), await focused()], [0, 1, "INPUT"]);
+  await calls(); await page.evaluate(() => { window.lk.answers.gitPull = { ok: false, error: "Nothing was changed. No room." }; }); await type("Fix the alert"); await key("Enter"); await wait();
+  check("Commit and pull: the message and the files' print; a refusal stays in the dialog", [await calls("gitPull"), await dialog.getByRole("alert").textContent(), await focused()], [[["gitPull", { branch: "main", commit: { message: "Fix the alert", print: "a".repeat(64) } }]], "Nothing was changed. No room.", "INPUT"]);
+  await runs("pull", true); await key("Enter"); await wait(150);
+  check("  it waits: the dialog closes, and the pane says that it commits first", [await dialog.count(), await block()], [0, "Committing, then pulling when Launch 2.4 stops editing.Cancel"]);
+  await ends({ ok: true, pulled: 3, committed: 1, waited: true }, { behind: 0, files: 0 });
+  check("  and it is done", [await says(), await block()], ["Committed 1 file. Pulled 3 commits from GitHub", null]);
+
+  // Commit and push that goes wrong: the push panel takes the files' place.
+  await toFiles(); await type("Fix the alert"); await page.evaluate((no) => { window.lk.answers.gitCommit = { ok: true, committed: 3, push: no }; }, NO);
+  await key("Tab"); await key("Enter"); await wait(200);
+  check("Commit and push, refused: the push panel, which begins with the commit", [await title(), (await panel.locator(".git-panel-body p").allTextContents()).slice(0, 2), await focused(), await panel.count()], ["Push main to GitHub", ["Committed 3 files on main.", "GitHub refused the push. Nothing was sent."], "Try again", 1]);
+  await page.screenshot({ path: "shots/git-commit-push-refused.png" });
+  for (const [width, height] of [[900, 600], [1280, 800], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    for (const [name, query] of [["push", "pane"], ["pull", "pane=pull"]]) {
+      await toSync(query);
+      const [pane, box] = [await page.locator(".git-pane").boundingBox(), await panel.boundingBox()];
+      check(`${width}×${height}: the ${name} panel is 400 px wide, under the pane, whole`, [box.x === pane.x, box.y - pane.y - pane.height, box.width, box.y + box.height <= height, await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)], [true, 4, 400, true, true]);
+      await page.screenshot({ path: `shots/git-${name}-${width}.png` });
+    }
+  }
+
   // Where the list is: under the pane, on its left edge, whole.
   for (const [width, height] of [[900, 600], [1280, 800], [1440, 900]]) {
     await page.setViewportSize({ width, height });

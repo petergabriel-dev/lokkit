@@ -1,8 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { BranchTarget, BranchView, BranchViews, CheckoutView, GitBranchesResult, GitState, GitWay } from "../main/policy.ts";
-import { FilesPanel, filesTitle, GitPopover, type GitWork } from "./GitPanels.tsx";
+import type { BranchTarget, BranchView, BranchViews, CheckoutView, GitBranchesResult, GitState } from "../main/policy.ts";
+import { FilesPanel, filesTitle, GitPopover, SyncPanel, syncName, wayOf, type GitWork } from "./GitPanels.tsx";
 import { Icon } from "./Icon.tsx";
-import { countOf, createFrom, dayOf, duration, switchWait, syncTitle, syncWords, workWait, workWords } from "./labels.ts";
+import { countOf, createFrom, dayOf, duration, switchWait, syncWords, workWait, workWords } from "./labels.ts";
 import { useUsage } from "./UsagePanel.tsx";
 
 // The Git pane (GitPane.md): which branch the project folder is on, what is uncommitted there, and what there is to push
@@ -79,8 +79,8 @@ export interface GitPaneProps {
 	onCancelSwitch(): void;
 	/** Who holds the checkout, for what waits. */
 	checkout?: CheckoutView;
-	/** The commits, and the panels. */
-	work: Pick<GitWork, "open" | "said" | "onOpen" | "onCancel" | "files">;
+	/** The commits, pulls and pushes, and their panels. */
+	work: Pick<GitWork, "open" | "said" | "onOpen" | "onCancel" | "commitsFirst" | "files" | "sync">;
 	/** Why the last switch, commit, push or pull didn't happen. `retry`: another word for Try again. */
 	alert?: { text: string; retry?: string; onRetry?(): void; onClose(): void };
 }
@@ -112,8 +112,8 @@ export function GitPane({ git, onRead, alert, ...list }: GitPaneProps) {
 					<GitPopover id={`${id}-files`} label={filesTitle(git.branch ?? "")} size="files" open={work.open === "files"} onOpen={(open) => work.onOpen("files", open)}>
 						<FilesPanel {...work.files} />
 					</GitPopover>
-					<GitPopover id={`${id}-sync`} label={syncTitle(wayOf(git) ?? "push", git.branch ?? "", git.remote ?? "")} size="sync" open={work.open === "sync"} onOpen={(open) => work.onOpen("sync", open)}>
-						<h2 className="git-panel-title">{syncTitle(wayOf(git) ?? "push", git.branch ?? "", git.remote ?? "")}</h2>
+					<GitPopover id={`${id}-sync`} label={syncName(work.sync)} size="sync" open={work.open === "sync"} onOpen={(open) => work.onOpen("sync", open)}>
+						<SyncPanel {...work.sync} />
 					</GitPopover>
 				</>
 			)}
@@ -128,19 +128,13 @@ export function GitPane({ git, onRead, alert, ...list }: GitPaneProps) {
 	);
 }
 
-/** What there is to do with the remote: what runs, else the pull before the push. A branch that the remote doesn't have can be pushed. */
-function wayOf({ branch, remote, ahead, behind, working }: GitState): GitWay | undefined {
-	if (working && working.doing !== "commit") return working.doing;
-	return branch === null || remote === undefined ? undefined : behind ? "pull" : ahead !== 0 ? "push" : undefined;
-}
-
 function Folder({ git, checkout, work, filesId, syncId, onSwitch, onCancelSwitch, ...list }: Omit<GitPaneProps, "onRead" | "alert"> & { git: GitState; filesId: string; syncId: string }) {
 	const id = useId();
 	const popover = useRef<HTMLDivElement>(null);
 	const [open, setOpen] = useState(false);
 	const { now } = useUsage();
 	const { branch, head, files, remote, ahead, behind, switching, working } = git;
-	const waits = switching?.waits ? switchWait(switching, checkout?.holder) : working?.waits ? workWait(working, false, checkout?.holder) : undefined;
+	const waits = switching?.waits ? switchWait(switching, checkout?.holder) : working?.waits ? workWait(working, work.commitsFirst, checkout?.holder) : undefined;
 	/** A push or a pull that runs has its button; a commit has the row. */
 	const syncs = working && working.doing !== "commit" && !waits;
 	const running = switching && !waits ? `Switching to ${switching.to}…` : working && !waits ? `${workWords(working)}…` : undefined;

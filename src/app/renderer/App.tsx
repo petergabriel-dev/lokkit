@@ -1842,6 +1842,7 @@ export function App() {
 		</div>
 		{/* The files a switch of branch left for the commit, then the work it would leave: two dialogs, each with its own focus. */}
 		{switches.ask && <SwitchDialog key={"files" in switches.ask.ask ? "files" : "work"} {...switches.ask} />}
+		{gitWork.ask && <SwitchDialog {...gitWork.ask} />}
 		</UsageProvider>
 	);
 }

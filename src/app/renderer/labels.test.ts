@@ -241,3 +241,11 @@ test("the commit, the push and the pull: the words for 0, 1, several and more th
 	assert.deepEqual(labels.workWait({ doing: "pull", count: 3 }, true, undefined), { what: "Committing, then pulling", when: "when the checkout is free." });
 	assert.deepEqual([{ ok: false as const, behind: true as const }, { ok: false as const, cannot: "lfs" as const }, { ok: false as const, error: "Nothing was sent." }].map((result) => labels.pushStopped(result, "upstream")), ["Nothing was sent: upstream has new commits.", "Lokkit can't push this project.", "Nothing was sent."]);
 });
+
+test("the pull's and the push's other words: files in the way, a clash, the sign-in, and a command with no name a shell could read", () => {
+	assert.deepEqual([undefined, 0, 1, 2].map((n) => labels.inTheWay(n, "main")), ["Nothing was pulled: files on main are in the way.", "Nothing was pulled: files on main are in the way.", "Committed 1 file on main. Nothing was pulled: files on main are in the way.", "Committed 2 files on main. Nothing was pulled: files on main are in the way."]);
+	assert.deepEqual([1, 2, 4].map((total) => labels.clashed({ files: ["a.ts", "b.ts"], total }, "GitHub")), ["You and GitHub both changed a.ts.", "You and GitHub both changed a.ts and 1 more file.", "You and GitHub both changed a.ts and 3 more files."]);
+	assert.deepEqual(["GitHub", "origin"].map(labels.signInWords), ["Lokkit uses the GitHub sign-in that git has on this Mac.", "Lokkit uses the sign-in that git has on this Mac."]);
+	assert.deepEqual([labels.pushCommand(false, "origin"), labels.pushCommand(true, "my_up.stream-2"), labels.pushCommand(true, undefined)], ["git push", "git push -u my_up.stream-2 HEAD", "git push"]);
+	for (const name of ["a b", "$(x)", "a;b", "a/b", "ü", "", "-x", "a\nb"]) assert.equal(labels.pushCommand(true, name), "git push", name);
+});
