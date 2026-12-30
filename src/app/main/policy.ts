@@ -143,6 +143,8 @@ const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A Build's id, which is also its worktree's folder name. */
 export const BUILD_ID = /^b-[0-9a-f]{12}$/;
+/** A clashing pull that a conversation merges (ADR-0055): also the last part of its folder, and of its branch after `lokkit/`. */
+export const FIX_ID = /^pull-[0-9a-f]{12}$/;
 // Control characters other than tab and newline, and DEL: TOML basic strings can't hold them raw.
 const UNSAFE_PROMPT_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F]/;
 

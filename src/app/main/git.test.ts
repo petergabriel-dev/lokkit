@@ -2558,3 +2558,229 @@ test("push: with 10,000 files, what can be pushed and the list of commits each t
 		assert.ok(Math.min(...times) < 500, `${name}: ${times.map(Math.round).join(", ")} ms`);
 	}
 });
+
+// ── A clashing pull, merged in a folder of its own (ADR-0055) ──
+
+/** `shared`, both sides changed, and a merge of the two started in a folder of its own. Nothing here may change the project folder. */
+async function fixing(t: TestContext, base: Record<string, string>, mine: Record<string, string | null>, theirs: Record<string, string | null>) {
+	const fx = await shared(t, base);
+	const sides = { theirs: await fx.theirs(theirs), ours: await fx.mine(mine) };
+	const before = untouched(fx.project);
+	const path = join(fx.root, "worktrees", "pull-00000000000a");
+	const refs = () => fx.raw(fx.project, "for-each-ref", "refs/heads");
+	const branches = await refs();
+	/** The project folder, and with `gone` its branches and worktrees too, are as before the merge began. */
+	const same = async (gone = false) => {
+		const { refs: were, ...folder } = before, { refs: are, ...now } = untouched(fx.project);
+		assert.deepEqual(now, folder);
+		assert.deepEqual(are.filter((ref) => !/^(pull-0{11}a|elsewhere) /.test(ref)), were);
+		const worktrees = join(fx.project, ".git/worktrees");
+		if (gone) assert.deepEqual([await refs(), existsSync(path), existsSync(worktrees) ? readdirSync(worktrees) : []], [branches, false, []]);
+	};
+	const start = () => fx.git.startFix(fx.project, path, sides);
+	return { ...fx, sides, path, same, start };
+}
+async function started(...args: Parameters<typeof fixing>) {
+	const fx = await fixing(...args);
+	const made = await fx.start();
+	assert.ok(made.ok, JSON.stringify(made));
+	const { tree } = made, fix = { ...fx.sides, start: made.start, files: made.files };
+	const look = async (kept: string[] = []) => {
+		const { markers, undecided } = await fx.git.lookAtFix(tree, fix, kept);
+		return { markers, undecided };
+	};
+	/** Looks, commits and lists what the card shows, by path. */
+	const commit = async (kept: string[] = []) => {
+		const seen = await fx.git.lookAtFix(tree, fix, kept);
+		assert.deepEqual([seen.markers, seen.undecided], [[], []]);
+		const sha = await fx.git.commitFix(tree, fix, seen, "Merge main from GitHub\n\nLokkit-Conversation: c-1\n");
+		return { sha, ...await fx.git.filesOfFix(fx.project, fix, sha) };
+	};
+	const shows = (sha: string, file: string) => fx.raw(fx.project, "show", `${sha}:${file}`);
+	const at = (name: string) => join(tree.worktree, name);
+	return { ...fx, tree, fix, look, commit, shows, at };
+}
+const twenty = (first: string) => `${first}\n${Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n")}\n`;
+
+test("fix, invariant 4: a clash of every kind is git's own half-finished merge in a folder of its own; nothing passes that has a marker or that nobody decided", async (t) => {
+	const fx = await started(t,
+		{ "a.txt": "base\n", "b b.txt": "base\n", bin: "x\0base", "ours-gone.txt": "base\n", "theirs-gone.txt": "base\n", "ren.txt": twenty("base"), "both.txt": twenty("two"), "clean.txt": "base\n" },
+		{ "a.txt": "mine\n", "b b.txt": "mine\n", bin: "x\0mine", "ours-gone.txt": null, "theirs-gone.txt": "mine\n", "ren.txt": null, "moved.txt": twenty("mine"), "both.txt": null, "both-mine.txt": twenty("two"), "mine.md": "mine\n" },
+		{ "a.txt": "theirs\n", "b b.txt": "theirs\n", bin: "x\0theirs", "ours-gone.txt": "theirs\n", "theirs-gone.txt": null, "ren.txt": twenty("theirs"), "both.txt": null, "both-theirs.txt": twenty("two"), "clean.txt": "theirs\n" });
+	const { tree, fix } = fx;
+	await fx.same();
+	assert.equal(tree.branch, "lokkit/pull-00000000000a");
+	assert.equal(await fx.raw(tree.worktree, "branch", "--show-current"), tree.branch);
+	assert.equal(await fx.git.mergeHead(tree), fx.sides.theirs, "half-finished");
+	assert.deepEqual([...fix.files].sort(), ["a.txt", "b b.txt", "bin", "both-mine.txt", "both-theirs.txt", "both.txt", "moved.txt", "ours-gone.txt", "theirs-gone.txt"]);
+	assert.match(await fx.raw(tree.worktree, "status", "--porcelain"), /^UU a\.txt$/m, "git still says which files clash");
+	assert.equal(readFileSync(fx.at("a.txt"), "utf8"), `<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> ${fx.sides.theirs}\n`);
+	const quiet = ["bin", "both-mine.txt", "both-theirs.txt", "ours-gone.txt", "theirs-gone.txt"];
+	assert.deepEqual(await fx.look(), { markers: ["a.txt", "b b.txt", "moved.txt"], undecided: quiet });
+	assert.deepEqual((await fx.look(["a.txt", "bin"])).markers, ["a.txt", "b b.txt", "moved.txt"], "keeping a file is no answer to its markers");
+	fx.write(tree.worktree, "a.txt", "both\n");
+	fx.write(tree.worktree, "b b.txt", "theirs\n>>>>>>> x\n");
+	fx.write(tree.worktree, "moved.txt", twenty("mine and theirs"));
+	writeFileSync(fx.at("bin"), "x\0theirs");
+	rmSync(fx.at("ours-gone.txt"));
+	rmSync(fx.at("both-theirs.txt"));
+	assert.deepEqual(await fx.look(["theirs-gone.txt"]), { markers: ["b b.txt"], undecided: ["both-mine.txt"] });
+	fx.write(tree.worktree, "b b.txt", "theirs\n");
+	fx.write(tree.worktree, "extra.txt", "the agent's\n");
+	const { sha, files, total } = await fx.commit(["theirs-gone.txt", "both-mine.txt"]);
+	await fx.same();
+	const by = new Map(files.map((file) => [file.path, file]));
+	assert.equal(total, 10);
+	assert.deepEqual(files.map((file) => file.path).at(-1), "extra.txt", "what clashed comes first");
+	assert.deepEqual(Object.fromEntries(files.map(({ path, side, also }) => [path, side ?? (also ? "also" : "by hand")])), {
+		"a.txt": "by hand", "b b.txt": "theirs", bin: "theirs", "both-mine.txt": "yours", "both-theirs.txt": "deleted", "both.txt": "deleted", "moved.txt": "by hand", "ours-gone.txt": "deleted", "theirs-gone.txt": "yours", "extra.txt": "also",
+	});
+	assert.match(by.get("a.txt")!.diff!, /^@@ .*\n-<<<<<<< HEAD\n-mine\n-=======\n-theirs\n->>>>>>> [0-9a-f]{40}\n\+both$/);
+	assert.equal(by.get("extra.txt")!.diff, "@@ -0,0 +1 @@\n+the agent's");
+	assert.equal(by.get("b b.txt")!.diff, undefined, "one side taken whole says so in a word");
+	assert.equal(await fx.shows(sha, "clean.txt"), "theirs");
+	assert.equal(await fx.raw(fx.project, "log", "-1", "--format=%P%n%B", sha), `${fx.sides.ours} ${fx.sides.theirs}\nMerge main from GitHub\n\nLokkit-Conversation: c-1`);
+	assert.equal(await fx.git.branchTip(fx.project, tree.branch), sha);
+	assert.equal(await fx.raw(tree.worktree, "status", "--porcelain"), "", "nothing is under way there any more");
+	// The user's branch can go there, and what they have uncommitted stays.
+	assert.deepEqual(await fx.git.pullTo(fx.project, "main", { from: fx.sides.ours, commit: sha }), { ok: true });
+	assert.equal(await fx.raw(fx.project, "rev-parse", "HEAD"), sha);
+});
+
+test("fix: a correction after the merge commit is looked at the same way, new markers too, and makes a new commit with the same two parents", async (t) => {
+	const marked = "<<<<<<< HEAD\nan example\n=======\nof a conflict\n>>>>>>> main\n";
+	const fx = await started(t, { "a.txt": "base\n", "lock.json": "base\n", ".gitattributes": "lock.json -diff\n", ".gitignore": "*.log\n" }, { "a.txt": "mine\n", "lock.json": "mine\n", "docs.md": marked }, { "a.txt": "theirs\n", "lock.json": "theirs\n", "theirs.md": marked });
+	const { tree } = fx;
+	assert.deepEqual(await fx.look(), { markers: ["a.txt", "lock.json"], undecided: [] }, "not the texts that hold an example of one, but a file git shows no diff of");
+	fx.write(tree.worktree, "a.txt", "mine\ntheirs\n");
+	fx.write(tree.worktree, "lock.json", `mine\n>>>>>>> ${fx.sides.theirs}\n`);
+	assert.deepEqual((await fx.look()).markers, ["lock.json"]);
+	fx.write(tree.worktree, "lock.json", "both\n");
+	fx.write(tree.worktree, "notes.log", "ignored\n");
+	const first = await fx.commit();
+	assert.equal(await fx.raw(fx.project, "ls-tree", "-r", "--name-only", first.sha), ".gitattributes\n.gitignore\na.txt\ndocs.md\nlock.json\ntheirs.md", "no ignored file");
+	assert.deepEqual(first.files.map(({ path, word }) => [path, word]), [["a.txt", undefined], ["lock.json", "binary"]]);
+	fx.write(tree.worktree, "a.txt", "mine\n<<<<<<< HEAD\nx\n=======\n");
+	assert.deepEqual(await fx.look(), { markers: ["a.txt"], undecided: [] });
+	fx.write(tree.worktree, "a.txt", "better\n");
+	const second = await fx.commit();
+	assert.notEqual(second.sha, first.sha);
+	assert.equal(await fx.raw(fx.project, "log", "-1", "--format=%P", second.sha), `${fx.sides.ours} ${fx.sides.theirs}`);
+	assert.equal(await fx.shows(second.sha, "a.txt"), "better");
+	// Back to what git left: undecided again, unless it is named.
+	fx.write(tree.worktree, "a.txt", "theirs\n");
+	assert.equal((await fx.commit()).files[0]!.side, "theirs");
+	// The agent made the commit itself: Lokkit's own stands in its place.
+	fx.write(tree.worktree, "a.txt", "by the agent\n");
+	await fx.raw(tree.worktree, "commit", "-qam", "The agent's");
+	const last = await fx.commit();
+	assert.equal(await fx.raw(fx.project, "log", "-1", "--format=%P %s", last.sha), `${fx.sides.ours} ${fx.sides.theirs} Merge main from GitHub`);
+	// On another branch there, nothing is committed.
+	await fx.raw(tree.worktree, "switch", "-q", "-c", "elsewhere");
+	await assert.rejects(fx.commit(), /not lokkit\/pull-/);
+	await fx.same();
+});
+
+test("fix, invariant 4: agent settings files are as git merged them, whatever the agent wrote; what is written after the look isn't committed", async (t) => {
+	const json = (a: string, b: string) => `{\n  "a": ${a},\n${Array.from({ length: 8 }, (_, i) => `  "x${i}": 0,\n`).join("")}  "b": ${b}\n}\n`;
+	const fx = await started(t, { "a.txt": "base\n", ".claude/settings.json": json("0", "0") }, { "a.txt": "mine\n", ".claude/settings.json": json("1", "0") }, { "a.txt": "theirs\n", ".claude/settings.json": json("0", "2"), ".codex/config.toml": "theirs = 1\n" });
+	const { tree, git, fix } = fx;
+	fx.write(tree.worktree, "a.txt", "both\n");
+	fx.write(tree.worktree, ".claude/settings.json", json("9", "9"));
+	fx.write(tree.worktree, ".claude/settings.local.json", "{}\n");
+	rmSync(fx.at(".codex/config.toml"));
+	const seen = await git.lookAtFix(tree, fix);
+	fx.write(tree.worktree, "a.txt", "<<<<<<< later\n");
+	const sha = await git.commitFix(tree, fix, seen, "m\n");
+	assert.deepEqual([await fx.shows(sha, "a.txt"), await fx.shows(sha, ".claude/settings.json"), await fx.shows(sha, ".codex/config.toml")], ["both", json("1", "2").trim(), "theirs = 1"]);
+	assert.doesNotMatch(await fx.raw(fx.project, "ls-tree", "-r", "--name-only", sha), /settings\.local/);
+	assert.deepEqual((await git.filesOfFix(fx.project, fix, sha)).files.map((file) => file.path), ["a.txt"]);
+	assert.deepEqual((await fx.look()).markers, ["a.txt"]);
+	await fx.same();
+});
+
+test("fix: refused in words before anything is made: a clash in agent settings, no identity, and histories with nothing in common", async (t) => {
+	const settings = await fixing(t, { ".claude/settings.json": "base\n" }, { ".claude/settings.json": "mine\n" }, { ".claude/settings.json": "theirs\n" });
+	assert.deepEqual(await settings.start(), { ok: false, error: "Both versions changed .claude/settings.json, and Lokkit never merges agent settings files. To merge the two versions yourself, run git pull in Terminal." });
+	const nobody = await fixing(t, { "a.txt": "base\n" }, { "a.txt": "mine\n" }, { "a.txt": "theirs\n" });
+	writeFileSync(join(nobody.home, ".gitconfig"), "[user]\n\tuseConfigOnly = true\n");
+	assert.deepEqual(await nobody.start(), { ok: false, error: "Git has no user.name and user.email here, so Lokkit can't merge the two. Set them, then pull again." });
+	const strangers = await fixing(t, { "a.txt": "base\n" }, { "a.txt": "mine\n" }, { "a.txt": "theirs\n" });
+	const alone = await strangers.raw(strangers.project, "commit-tree", `${strangers.sides.theirs}^{tree}`, "-m", "alone");
+	strangers.sides.theirs = alone;
+	assert.deepEqual(await strangers.start(), { ok: false, error: "git says: refusing to merge unrelated histories" });
+	const clean = await fixing(t, {}, { "b.txt": "mine\n" }, { "c.txt": "theirs\n" });
+	assert.match((await clean.start() as { error: string }).error, /don't clash any more/);
+	for (const fx of [settings, nobody, strangers, clean]) {
+		assert.equal(existsSync(join(fx.project, ".git/worktrees")), false, "nothing was made");
+		await fx.same();
+		assert.equal(existsSync(fx.path), false);
+	}
+	await assert.rejects(clean.git.dropFix(clean.project, clean.other), /isn't the folder of a merge/);
+	assert.ok(existsSync(clean.other));
+	// What stands there already is nobody's to delete.
+	nobody.write(nobody.path, "keep.txt", "keep\n");
+	writeFileSync(join(nobody.home, ".gitconfig"), "[user]\n\tname = T\n\temail = t@example.invalid\n");
+	await assert.rejects(nobody.start(), /is there already/);
+	assert.ok(existsSync(join(nobody.path, "keep.txt")));
+});
+
+test("fix: a start that is cut off, or goes otherwise than worked out, leaves no folder and no branch; signing, hooks and the user's own merge settings change nothing", async (t) => {
+	const fx = await fixing(t, { "a.txt": "base\n" }, { "a.txt": "mine\n" }, { "a.txt": "theirs\n" });
+	const real = (await run("which", ["git"])).stdout.trim();
+	const shim = async (does: string) => {
+		const bin = join(fx.root, `bin-${does.length}`);
+		fx.write(bin, "git", `#!/bin/sh\ncase " $* " in ${does} esac\nexec '${real}' "$@"\n`);
+		chmodSync(join(bin, "git"), 0o755);
+		return new Git({ PATH: `${bin}:${process.env.PATH}`, HOME: fx.home }).startFix(fx.project, fx.path, fx.sides);
+	};
+	assert.match((await shim(`*" merge "*--no-commit*) echo "fatal: no" >&2; exit 128;;`) as { error: string }).error, /^git says: /);
+	await fx.same(true);
+	assert.deepEqual(await shim(`*" merge "*--no-commit*) '${real}' "$@"; echo other > a.txt; exit 1;;`), { ok: false, error: "git started the merge in another way than Lokkit worked out." });
+	await fx.same(true);
+	await assert.rejects(shim(`*" worktree add "*) '${real}' "$@"; exit 1;;`));
+	await fx.same(true);
+	// Lokkit itself ended in the middle: whatever is there goes, and once more changes nothing.
+	const add = () => fx.raw(fx.project, "worktree", "add", "-q", "-b", "lokkit/pull-00000000000a", fx.path, fx.sides.ours);
+	await add();
+	await fx.raw(fx.project, "worktree", "lock", "--reason", "initializing", fx.path);
+	await fx.git.dropFix(fx.project, fx.path);
+	await fx.same(true);
+	await add();
+	rmSync(fx.path, { recursive: true });
+	await fx.git.dropFix(fx.project, fx.path);
+	await fx.same(true);
+	await add();
+	writeFileSync(join(fx.path, ".git"), "gitdir: /nowhere\n");
+	symlinkSync(fx.project, join(fx.path, "link"));
+	for (let i = 0; i < 2; i++) await fx.git.dropFix(fx.project, fx.path);
+	await fx.same(true);
+	// The user's own config.
+	const hooks = join(fx.root, "hooks");
+	for (const name of ["pre-commit", "post-checkout", "pre-merge-commit", "post-merge", "commit-msg", "reference-transaction"]) fx.trap(join(hooks, name));
+	writeFileSync(join(fx.home, ".gitconfig"), `[user]\n\tname = T\n\temail = t@example.invalid\n[commit]\n\tgpgSign = true\n[gpg]\n\tprogram = ${fx.trap(join(fx.root, "gpg"))}\n[core]\n\thooksPath = ${hooks}\n[merge]\n\tconflictStyle = diff3\n[rerere]\n\tenabled = true\n`);
+	const made = await fx.start();
+	assert.ok(made.ok, JSON.stringify(made));
+	const fix = { ...fx.sides, ...made };
+	assert.doesNotMatch(readFileSync(join(fx.path, "a.txt"), "utf8"), /\|\|\|\|/);
+	fx.write(fx.path, "a.txt", "both\n");
+	const sha = await fx.git.commitFix(made.tree, fix, await fx.git.lookAtFix(made.tree, fix), "m\n");
+	assert.doesNotMatch(await fx.raw(fx.project, "cat-file", "-p", sha), /gpgsig/);
+	assert.equal(existsSync(fx.marker), false);
+	await fx.git.dropFix(fx.project, fx.path);
+	await fx.same(true);
+});
+
+test("fix: 200 of 230 files are read in under a second, and what is too long to show says so", async (t) => {
+	const all = (text: string) => Object.fromEntries(Array.from({ length: 230 }, (_, i) => [`f${String(i).padStart(3, "0")}.txt`, `${text}\n`]));
+	const fx = await started(t, all("base"), all("mine"), all("theirs"));
+	for (const path of fx.fix.files) fx.write(fx.tree.worktree, path, "both\n");
+	fx.write(fx.tree.worktree, "f000.txt", "x".repeat(DIFF_CAP + 1));
+	const seen = await fx.git.lookAtFix(fx.tree, fx.fix);
+	const sha = await fx.git.commitFix(fx.tree, fx.fix, seen, "m\n");
+	const from = performance.now();
+	const { files, total } = await fx.git.filesOfFix(fx.project, fx.fix, sha);
+	const took = performance.now() - from;
+	assert.deepEqual([files.length, total, files[0]!.word, files.slice(1).every((file) => file.diff !== undefined)], [MAX_LISTED, 230, "long", true]);
+	assert.ok(took < 1000, `${took} ms`);
+});

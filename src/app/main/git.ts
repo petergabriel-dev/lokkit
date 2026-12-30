@@ -13,11 +13,11 @@
 import { execFile, spawn, type ExecFileException } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { access, lstat, readdir, readFile, readlink, rmdir, stat, unlink } from "node:fs/promises";
-import { delimiter, dirname, isAbsolute, join, resolve as absolute, sep } from "node:path";
+import { access, copyFile, lstat, readdir, readFile, readlink, rm, rmdir, stat, unlink } from "node:fs/promises";
+import { basename, delimiter, dirname, isAbsolute, join, resolve as absolute, sep } from "node:path";
 import type { Readable } from "node:stream";
 import { endGroup } from "./codex.ts";
-import { childEnv } from "./policy.ts";
+import { childEnv, FIX_ID } from "./policy.ts";
 
 /** A Build's worktree with the git directory Lokkit recorded when it made it, before any agent ran. */
 export interface BuildTree {
@@ -172,9 +172,34 @@ export interface BranchTarget {
 export type Pull =
 	| { kind: "none" }
 	| { kind: "forward"; from: string; commit: string; behind: number; ahead: number }
-	| { kind: "conflict"; files: string[] }
+	| { kind: "conflict"; files: string[]; from: string; theirs: string }
 	/** In words, without what was or wasn't changed. */
 	| { kind: "refused"; error: string };
+
+/** The two commits of a pull that clashed: the branch's own, and the remote's. */
+export interface FixSides {
+	ours: string;
+	theirs: string;
+}
+
+/** A clashing merge under way in a folder of its own (ADR-0055): the files that clash, and the tree of the folder as git left it, markers and all. */
+export interface FixStart {
+	files: string[];
+	start: string;
+}
+
+/** What a fix's folder holds: the tree that would be committed, the files that still have a marker, and those without one that are as git left them, so that nobody chose a side. */
+export interface FixLook {
+	tree: string;
+	markers: string[];
+	undecided: string[];
+}
+
+/** One file of a finished fix. Taken whole from one side, or deleted, it has no diff; otherwise what was changed by hand, as a WayChange. `also`: it didn't clash. */
+export interface FixFile extends WayChange {
+	side?: "yours" | "theirs" | "deleted";
+	also?: true;
+}
 
 /** What git and the server said when a check or a push failed, cleaned for the page: no name or secret of an address, and no path on this Mac. */
 export interface Said {
@@ -277,6 +302,7 @@ const SAFE: readonly string[] = [
 const NO_DRIVERS: readonly string[] = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"];
 /** Conflict markers as `git merge` writes them by default, whatever the user's config, and no recorded resolutions. */
 const PLAIN_MERGE: readonly string[] = ["-c", "merge.conflictStyle=merge", "-c", "rerere.enabled=false"];
+const NO_IDENTITY = "Git has no user.name and user.email here, so Lokkit can't merge the two. Set them, then pull again.";
 const SHA = /^[0-9a-f]{40,64}$/;
 
 // Files that set an agent's own limits or hooks. A Build never changes them in the project: the
@@ -305,6 +331,8 @@ interface RunOptions {
 	config?: readonly string[];
 	/** In place of the usual time limit. */
 	timeoutMs?: number;
+	/** Another index file than the folder's own. */
+	index?: string;
 }
 
 interface Run {
@@ -677,17 +705,7 @@ export class Git {
 			// "./" keeps a file named "-" from being read as the standard input.
 			return this.#run(project, ["diff", "--no-index", ...NO_DRIVERS, "--", "/dev/null", `./${file.path}`], cut);
 		});
-		let left = most;
-		return files.map((file, i) => {
-			const out = read[i];
-			if (!out) return { ...file };
-			const parts = out.stdout.split(/^(?=diff --git )/m);
-			const diff = parts.map((part) => part.slice(part.search(/^@@ /m)).replace(/\n$/, "")).filter((part) => part.startsWith("@@ ")).join("\n");
-			if (out.truncated || Buffer.byteLength(diff) > left) return { ...file, word: "long" as const };
-			if (diff === "") return { ...file, ...(/^Binary files .* differ$/m.test(out.stdout) ? { word: "binary" as const } : /^old mode /m.test(out.stdout) ? {} : { word: "empty" as const }) };
-			left -= Buffer.byteLength(diff);
-			return { ...file, diff };
-		});
+		return shown(files, read, most);
 	}
 
 	/**
@@ -757,14 +775,15 @@ export class Git {
 		return "files" in merged ? { kind: "conflict", files: merged.files } : { kind: "merge" };
 	}
 
-	/** The tree that merging `from` into `into` gives, or the files that conflict. Touches no HEAD, index or file. */
-	async #mergeTree(where: Where, into: string, from: string): Promise<{ tree: string } | { files: string[] }> {
+	/** The tree that merging `from` into `into` gives, and the files that conflict, if any: then the tree has them with their markers. Touches no HEAD, index or file. */
+	async #mergeTree(where: Where, into: string, from: string): Promise<{ tree: string } | { tree: string; files: string[] }> {
 		// Exit 1 means conflicts. With -z: the tree's id, then each conflicted file, then an empty field.
-		const out = await this.#run(where, ["merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", into, from], { ok: [0, 1] });
-		const [tree = "", ...fields] = out.stdout.split("\0");
-		if (out.code === 0) return { tree: tree.trim() };
+		const out = await this.#run(where, ["merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", into, from], { ok: [0, 1], config: PLAIN_MERGE });
+		const [first = "", ...fields] = out.stdout.split("\0");
+		const tree = first.trim();
+		if (out.code === 0) return { tree };
 		const end = fields.indexOf("");
-		return { files: [...new Set(end === -1 ? fields : fields.slice(0, end))] };
+		return { tree, files: [...new Set(end === -1 ? fields : fields.slice(0, end))] };
 	}
 
 	/**
@@ -779,22 +798,31 @@ export class Git {
 		const [ahead, behind] = (await this.#run(project, ["rev-list", "--left-right", "--count", `${from}...${theirs}`])).stdout.trim().split("\t").map(Number) as [number, number];
 		if (behind === 0) return { kind: "none" };
 		if (ahead === 0) return { kind: "forward", from, commit: theirs, behind, ahead };
-		let merged: { tree: string } | { files: string[] };
-		try {
-			merged = await this.#mergeTree(project, from, theirs);
-		} catch (error) {
-			if (error instanceof GitError && error.code !== null) return { kind: "refused", error: `git says: ${gitSays(error)}` };
-			throw error;
-		}
-		if ("files" in merged) return { kind: "conflict", files: merged.files };
-		const repo = await this.repoState(project);
-		if (!repo.ok || !repo.identity) return { kind: "refused", error: "Git has no user.name and user.email here, so Lokkit can't merge the two. Set them, then pull again." };
+		const merged = await this.#tryMerge(project, from, theirs);
+		if ("error" in merged) return { kind: "refused", error: merged.error };
+		if ("files" in merged) return { kind: "conflict", files: merged.files, from, theirs };
+		if (!await this.#canCommit(project)) return { kind: "refused", error: NO_IDENTITY };
 		return { kind: "forward", from, commit: await this.#commitTree(project, merged.tree, [from, theirs], `Merge ${branch} from ${remote.word}\n`), behind, ahead };
 	}
 
+	/** `#mergeTree`, or in words why git won't merge the two, such as histories with nothing in common. */
+	async #tryMerge(project: string, into: string, from: string): Promise<{ tree: string } | { tree: string; files: string[] } | { error: string }> {
+		try {
+			return await this.#mergeTree(project, into, from);
+		} catch (error) {
+			if (error instanceof GitError && error.code !== null) return { error: `git says: ${gitSays(error)}` };
+			throw error;
+		}
+	}
+
+	async #canCommit(project: string): Promise<boolean> {
+		const repo = await this.repoState(project);
+		return repo.ok && repo.identity;
+	}
+
 	/** A commit that nothing points to yet: no branch, index or file changes. */
-	async #commitTree(project: string, tree: string, parents: readonly string[], message: string): Promise<string> {
-		return (await this.#run(project, ["commit-tree", "--no-gpg-sign", tree, ...parents.flatMap((parent) => ["-p", parent]), "-F", "-"], { stdin: message })).stdout.trim();
+	async #commitTree(where: Where, tree: string, parents: readonly string[], message: string): Promise<string> {
+		return (await this.#run(where, ["commit-tree", "--no-gpg-sign", tree, ...parents.flatMap((parent) => ["-p", parent]), "-F", "-"], { stdin: message })).stdout.trim();
 	}
 
 	/**
@@ -1108,12 +1136,17 @@ export class Git {
 	async leftoverMarkers(tree: BuildTree, from: string): Promise<string[]> {
 		checkSha(from);
 		await this.#run(tree, ["add", "-A"]);
+		return this.#markers(tree, ["--cached"], ["HEAD", from], []);
+	}
+
+	/** The files with conflict markers that are new against both sides, in the index or in a tree. */
+	async #markers(tree: BuildTree, how: readonly string[], sides: readonly [string, string], held: readonly string[]): Promise<string[]> {
 		const found = async (against: string) => {
 			// Only the markers are wanted: with these off, spaces at line ends print nothing.
-			const out = await this.#run(tree, ["diff", "--cached", "--check", ...NO_DRIVERS, against], { ok: [0, 2], config: ["-c", "core.whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab"] });
+			const out = await this.#run(tree, ["diff", ...how, "--check", ...NO_DRIVERS, against, ...held], { ok: [0, 2], config: ["-c", "core.whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab"] });
 			return new Set(out.stdout.split("\n").filter((line) => /:\d+: leftover conflict marker$/.test(line)));
 		};
-		const [mine, theirs] = [await found("HEAD"), await found(from)];
+		const [mine, theirs] = await Promise.all([found(sides[0]), found(sides[1])]);
 		return [...new Set([...mine].filter((line) => theirs.has(line)).map((line) => line.replace(/:\d+: leftover conflict marker$/, "")))];
 	}
 
@@ -1175,6 +1208,115 @@ export class Git {
 		if (!changed.length) return null;
 		const sha = await this.commitPaths(project, changed, message);
 		return sha === null ? null : { sha, branch: repo.branch, files: changed };
+	}
+
+	// --- a clashing pull, merged in a folder of its own (ADR-0055) -----------------------------------
+
+	/**
+	 * Starts the merge of the two sides in a new worktree at `path`, whose last part is the fix's id, on the branch `lokkit/<id>`, and leaves it
+	 * half-finished as git does. The project folder isn't touched. A refusal is in words, as `pull`'s, and leaves nothing behind. The start
+	 * must be what `merge-tree` works out: what was changed by hand is told by it later.
+	 */
+	async startFix(project: string, path: string, { ours, theirs }: FixSides): Promise<{ ok: true; tree: BuildTree & { branch: string } } & FixStart | { ok: false; error: string }> {
+		checkSha(ours);
+		checkSha(theirs);
+		const branch = fixBranch(path);
+		const refuse = (error: string) => ({ ok: false as const, error });
+		const clash = await this.#tryMerge(project, ours, theirs);
+		if ("error" in clash) return refuse(clash.error);
+		if (!("files" in clash)) return refuse("The two versions don't clash any more. Pull again.");
+		const settings = clash.files.find(isAgentSettings);
+		if (settings !== undefined) return refuse(`Both versions changed ${settings}, and Lokkit never merges agent settings files. To merge the two versions yourself, run git pull in Terminal.`);
+		if (!await this.#canCommit(project)) return refuse(NO_IDENTITY);
+		// What stands there isn't this fix's, so it isn't this one's to delete.
+		if (await lstat(path).then(() => true, () => false) || await this.branchTip(project, branch) !== null) throw new GitError(`git: ${path} is there already`, null, "");
+		let made = false;
+		try {
+			const tree = { ...await this.addWorktree(project, path, branch, ours), branch };
+			const begun = await this.startUpdate(tree, theirs);
+			if (begun.kind === "refused") return refuse(`git says: ${begun.reason}`);
+			const [found, start] = [await this.#mergeTree(tree, "HEAD", theirs), await this.#treeOf(tree)];
+			if (begun.kind !== "conflict" || !("files" in found) || found.tree !== start) return refuse("git started the merge in another way than Lokkit worked out.");
+			made = true;
+			return { ok: true, tree, files: found.files, start };
+		} finally {
+			if (!made) await this.dropFix(project, path);
+		}
+	}
+
+	/** The tree of everything in a worktree as it is now. Its index, which knows which files clash, stays as it is. */
+	async #treeOf(tree: BuildTree): Promise<string> {
+		const index = join(tree.gitDir, "lokkit-index");
+		await copyFile(join(tree.gitDir, "index"), index);
+		try {
+			await this.#run(tree, ["add", "-A"], { index });
+			return (await this.#run(tree, ["write-tree"], { index })).stdout.trim();
+		} finally {
+			await rm(index, { force: true });
+		}
+	}
+
+	/**
+	 * What the fix's folder holds now, as one tree: what is checked is then what is committed, whatever is written meanwhile. Agent settings
+	 * files are as git merged them. `kept`: files that stay as git left them because somebody chose that.
+	 */
+	async lookAtFix(tree: BuildTree, { ours, theirs, start, files }: FixSides & FixStart, kept: readonly string[] = []): Promise<FixLook> {
+		for (const sha of [ours, theirs, start]) checkSha(sha);
+		await this.#run(tree, ["add", "-A"]);
+		const names = async (args: readonly string[]) => (await this.#run(tree, ["diff", "--name-only", "-z", ...NO_DRIVERS, ...args], { cap: WHOLE_LIST_CAP })).stdout.split("\0").filter(Boolean);
+		const settings = (await names(["--cached", start])).filter(isAgentSettings);
+		if (settings.length) await this.#run(tree, ["reset", "--quiet", start, "--", ...settings.map(literal)]);
+		const now = (await this.#run(tree, ["write-tree"])).stdout.trim();
+		const [marked, own, changed, there] = await Promise.all([
+			this.#markers(tree, [], [ours, theirs], [now]),
+			// git's check skips a file that .gitattributes marks as having no diff. The line it ends a clash with names the other commit, so no text of the user's is like it.
+			this.#run(tree, ["grep", "--name-only", "-z", "--text", "--fixed-strings", "-e", `>>>>>>> ${theirs}`, now, "--", ...files.map(literal)], { ok: [0, 1] }),
+			names([start, now]),
+			this.#run(tree, ["ls-tree", "-r", "-z", "--name-only", start], { cap: WHOLE_LIST_CAP }),
+		]);
+		const markers = [...new Set([...marked, ...own.stdout.split("\0").filter(Boolean).map((name) => name.slice(now.length + 1))])].sort();
+		// The old name of a file that each side renamed is in no tree: its new names are what to decide.
+		const [settled, inStart] = [new Set([...markers, ...changed, ...kept]), new Set(there.stdout.split("\0"))];
+		return { tree: now, markers, undecided: files.filter((path) => inStart.has(path) && !settled.has(path)) };
+	}
+
+	/** Makes the one commit that merges the two sides, with the tree that was looked at, and puts the fix's own branch on it. The user's branch doesn't move. Again after a correction: a new commit with the same parents. */
+	async commitFix(tree: BuildTree & { branch: string }, { ours, theirs }: FixSides, look: Pick<FixLook, "tree">, message: string): Promise<string> {
+		for (const sha of [ours, theirs, look.tree]) checkSha(sha);
+		await this.#onBranch(tree);
+		const commit = await this.#commitTree(tree, look.tree, [ours, theirs], message);
+		await this.#run(tree, ["update-ref", `refs/heads/${plain(tree.branch)}`, commit, await this.head(tree)]);
+		await this.#run(tree, ["merge", "--quit"]);
+		return commit;
+	}
+
+	/** The files of a finished fix, at most MAX_LISTED of `total`: those that clashed, then what else was changed. Reads at most LISTED_DIFF_CAP of diffs. */
+	async filesOfFix(project: string, { ours, theirs, start, files }: FixSides & FixStart, commit: string): Promise<{ files: FixFile[]; total: number }> {
+		for (const sha of [ours, theirs, start, commit]) checkSha(sha);
+		const [byHand, fromOurs, fromTheirs] = await Promise.all([start, ours, theirs].map((side) => this.#between(project, side, commit)));
+		const clashed = new Set(files);
+		const sideOf = (path: string): FixFile["side"] => {
+			const letters = [byHand, fromOurs, fromTheirs].map((side) => side!.get(path));
+			// Gone, or the old name of a file that each side renamed, which none of them has.
+			if (letters.includes("D") || letters.every((letter) => letter === undefined)) return "deleted";
+			return letters[1] === undefined ? "yours" : letters[2] === undefined ? "theirs" : undefined;
+		};
+		const all: FixFile[] = [...files.map((path) => ({ path, side: sideOf(path) })), ...[...byHand!.keys()].filter((path) => !clashed.has(path)).sort().map((path) => ({ path, also: true as const, ...(byHand!.get(path) === "D" ? { side: "deleted" as const } : {}) }))]
+			.map(({ side, ...file }) => ({ ...file, ...(side ? { side } : {}) }));
+		const listed = all.slice(0, MAX_LISTED);
+		const read = await atMost(FILES_AT_ONCE, listed, async ({ path, side }) => side ? undefined : this.#run(project, ["diff", ...NO_DRIVERS, start, commit, "--", literal(path)], { truncateAt: DIFF_CAP }));
+		return { files: shown(listed, read, LISTED_DIFF_CAP), total: all.length };
+	}
+
+	/** Leaves nothing of a fix: its folder with all it holds, and its branch. Also of one whose start was cut off anywhere. */
+	async dropFix(project: string, path: string): Promise<void> {
+		const branch = fixBranch(path);
+		// A start that was cut off leaves git's lock on it, which keeps "prune" away.
+		await this.#run(project, ["worktree", "unlock", "--", path], { ok: [0, 128] });
+		// Not git's own remove: it refuses a folder it doesn't know and one whose `.git` file was changed. Follows no link.
+		await rm(path, { recursive: true, force: true, maxRetries: 3 });
+		await this.#run(project, ["worktree", "prune"]);
+		if (await this.branchTip(project, branch) !== null) await this.deleteBranch(project, branch, true);
 	}
 
 	/** Makes the one commit that merges a whole feature (ADR-0050): its files are exactly `from`'s, which already contains `into`. No branch, index or file changes. */
@@ -1396,13 +1538,13 @@ export class Git {
 		});
 	}
 
-	#env(): Record<string, string> {
+	#env(index?: string): Record<string, string> {
 		const clean: Record<string, string> = {};
 		for (const [name, value] of Object.entries(this.#parent)) {
 			// GIT_DIR, GIT_WORK_TREE, GIT_CONFIG_*, GIT_EXTERNAL_DIFF, GIT_SSH_COMMAND and the rest.
 			if (value !== undefined && !name.startsWith("GIT_")) clean[name] = value;
 		}
-		return { ...clean, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" };
+		return { ...clean, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C", ...(index === undefined ? {} : { GIT_INDEX_FILE: index }) };
 	}
 
 	#run(where: Where, args: readonly string[], options: RunOptions = {}): Promise<Run> {
@@ -1413,7 +1555,7 @@ export class Git {
 		const timeout = options.timeoutMs ?? this.#timeoutMs;
 		const what = `git ${args[0]}`;
 		return new Promise((resolve, reject) => {
-			const child = execFile("git", [...SAFE, ...options.config ?? [], ...place, ...args], { cwd, env: this.#env(), timeout, maxBuffer: cap, encoding: "utf8", windowsHide: true },
+			const child = execFile("git", [...SAFE, ...options.config ?? [], ...place, ...args], { cwd, env: this.#env(options.index), timeout, maxBuffer: cap, encoding: "utf8", windowsHide: true },
 				(error: ExecFileException | null, stdout: string, stderr: string) => {
 					if (!error) return resolve({ stdout, stderr, code: 0, truncated: false });
 					if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
@@ -1439,6 +1581,21 @@ interface Ref {
 	sha: string;
 	at: string;
 	worktree?: string;
+}
+
+/** Each file with its changes from the first hunk on, out of what `git diff` printed for it, or a word in place of them. At most `most` bytes in all. */
+function shown<T extends { path: string }>(files: readonly T[], read: readonly (Pick<Run, "stdout" | "truncated"> | undefined)[], most: number): (T & Pick<WayChange, "diff" | "word">)[] {
+	let left = most;
+	return files.map((file, i) => {
+		const out = read[i];
+		if (!out) return { ...file };
+		const parts = out.stdout.split(/^(?=diff --git )/m);
+		const diff = parts.map((part) => part.slice(part.search(/^@@ /m)).replace(/\n$/, "")).filter((part) => part.startsWith("@@ ")).join("\n");
+		if (out.truncated || Buffer.byteLength(diff) > left) return { ...file, word: "long" as const };
+		if (diff === "") return { ...file, ...(/^Binary files .* differ$/m.test(out.stdout) ? { word: "binary" as const } : /^old mode /m.test(out.stdout) ? {} : { word: "empty" as const }) };
+		left -= Buffer.byteLength(diff);
+		return { ...file, diff };
+	});
 }
 
 /** Runs `work` on every item, `most` at a time, and keeps their order. */
@@ -1591,6 +1748,13 @@ function byDecision(paths: Iterable<string>): Map<string, string[]> {
 	}
 	return found;
 }
+/** The branch of the fix whose folder this is. Any other folder is refused: it is made, and deleted with all it holds. */
+function fixBranch(path: string): string {
+	const id = basename(path);
+	if (!isAbsolute(path) || !FIX_ID.test(id)) throw new GitError("git: that isn't the folder of a merge Lokkit started", null, "");
+	return `lokkit/${id}`;
+}
+
 const usedTwice = (found: ReadonlyMap<string, string[]>): string[] => [...found].filter(([, paths]) => paths.length > 1).map(([number]) => number).sort();
 
 function checkSha(sha: string): void {
