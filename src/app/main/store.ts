@@ -30,9 +30,10 @@ import { chatEvent, EFFORT, FEATURE_BRANCH, GROUP_ID, isAfter, isAppSetting, isS
  * older file is read as 9 with everything finished or stuck in it told already (seedTold). Version 10 (ADR-0048)
  * adds a Build's updates and what the conversation sent back; an older file is read as 10 with none. Version 11
  * (ADR-0049) adds the groups, orders for several pieces of work; an older file is read as 11 with none. Version 12
- * (ADR-0050) adds large features: a group with a branch of its own; an older file is read as 12 with none.
+ * (ADR-0050) adds large features: a group with a branch of its own; an older file is read as 12 with none. Version 13
+ * (ADR-0051) adds the branch a single order was given on; an older file is read as 13 with none.
  */
-export const STATE_VERSION = 12;
+export const STATE_VERSION = 13;
 /** models.json's version. */
 const MODELS_VERSION = 1;
 /** settings.json's version. */
@@ -263,6 +264,8 @@ export interface OrderRecord {
 	sentBack?: 1 | 2;
 	/** ADR-0049: the group this order is one piece of. Trouble holds that piece; only a merge, Discard or a cancel ends this order. */
 	group?: string;
+	/** ADR-0051: the branch the project folder was on when it was given, only on a single order that builds. `homeBranch` says which branch counts. */
+	branch?: string;
 }
 
 /**
@@ -354,7 +357,7 @@ export type GroupInput = Pick<GroupRecord, "conversation" | "said" | "build" | "
 export type HoldInput = { reason: string; question?: string; options?: readonly { label: string; note?: string }[] };
 
 /** What takeOrder records: the order's target and its words; the id, state and time are the store's. */
-export type OrderInput = Pick<OrderRecord, "conversation" | "build" | "merge" | "planner" | "plan" | "buildId" | "head" | "said">;
+export type OrderInput = Pick<OrderRecord, "conversation" | "build" | "merge" | "planner" | "plan" | "buildId" | "head" | "said" | "branch">;
 
 export type OfferState = "offered" | "declined" | "committed" | "empty";
 
@@ -508,7 +511,7 @@ export const OFFER_ID = /^o-[0-9a-f]{12}$/;
 const STOP_ID = /^s-[0-9a-f]{12}$/;
 const OFFER_STATES: readonly string[] = ["offered", "declined", "committed", "empty"];
 const ORDER_STATES: readonly string[] = ["open", "done", "stopped", "canceled"];
-const ORDER_KEYS: readonly string[] = ["id", "conversation", "build", "merge", "planner", "plan", "buildId", "head", "said", "state", "at", "endedAt", "reason", "sentBack", "group"];
+const ORDER_KEYS: readonly string[] = ["id", "conversation", "build", "merge", "planner", "plan", "buildId", "head", "said", "state", "at", "endedAt", "reason", "sentBack", "group", "branch"];
 const GROUP_KEYS: readonly string[] = ["id", "conversation", "said", "build", "merge", "baseBranch", "state", "pieces", "at", "endedAt", "feature", "hold"];
 const FEATURE_KEYS: readonly string[] = ["title", "branch", "baseSha", "head", "worktree", "gitDir", "pending", "mergeCommit"];
 const PIECE_KEYS: readonly string[] = ["title", "line", "planner", "plan", "order", "hold", "note", "dropped", "after"];
@@ -1767,7 +1770,7 @@ export class Store {
 			id, conversation: input.conversation, build: input.build, merge: input.merge,
 			...(input.planner !== undefined ? { planner: input.planner } : {}), ...(input.plan !== undefined ? { plan: input.plan } : {}),
 			...(input.buildId !== undefined ? { buildId: input.buildId } : {}), ...(input.head !== undefined ? { head: input.head } : {}),
-			said: input.said, state: "open", at, ...(input.group !== undefined ? { group: input.group } : {}),
+			said: input.said, state: "open", at, ...(input.group !== undefined ? { group: input.group } : {}), ...(input.branch !== undefined ? { branch: input.branch } : {}),
 		};
 		if (!isOrder(order) || !state.threads.some((t) => t.id === order.conversation && t.mode === "home")) throw new StoreError("Lokkit can't record this order: its details aren't in the form Lokkit expects.");
 		if (order.planner !== undefined && !state.threads.some((t) => t.id === order.planner && t.mode === "plan")) throw new StoreError("There's no such planner in this project.");
@@ -2254,6 +2257,8 @@ function parseState(text: string): ProjectState {
 	if (version < 11 && (data.groups !== undefined || (Array.isArray(data.orders) && data.orders.some((o) => isObject(o) && o.group !== undefined)))) throw new Error("unknown state.json");
 	// Large features came with version 12.
 	if (version < 12 && ((Array.isArray(data.groups) && data.groups.some(hasFeature)) || (Array.isArray(data.builds) && data.builds.some(hasReopened)))) throw new Error("unknown state.json");
+	// The branch an order was given on came with version 13.
+	if (version < 13 && Array.isArray(data.orders) && data.orders.some((o) => isObject(o) && o.branch !== undefined)) throw new Error("unknown state.json");
 	const builds = old ? [] : data.builds;
 	if (!Array.isArray(builds) || !data.threads.every(isThread) || !data.plans.every(isPlan) || !data.notes.every(isNote) || !builds.every(isBuild)
 		|| !optional(data.setupCommand, isSetupCommand) || !optional(data.testCommand, isSetupCommand) || !optional(data.connectors, isConnectorList) || !optional(data.mcpAllowlist, isMcpAllowlist) || !optional(data.defaults, isDefaults)) throw new Error("bad record in state.json");
@@ -2505,6 +2510,18 @@ export function featureOf(state: ProjectState, planId: string): FeatureGroup | u
 export const intoBranch = (state: ProjectState, group: GroupRecord, order: Work): string =>
 	state.builds.find((b) => b.id === order.buildId)?.baseBranch ?? (order.plan === undefined ? undefined : featureOf(state, order.plan)?.feature.branch) ?? (notInMain(group) ? group.feature.branch : group.baseBranch);
 
+/**
+ * ADR-0051: the branch a single order waits for the project folder to be on: its Build's, else the one it was given on. None for
+ * a piece of a group, for work of a large feature that isn't in main, whose own branch and folder decide, or when none is known.
+ */
+export function homeBranch(state: ProjectState, order: OrderRecord): string | undefined {
+	if (order.group !== undefined) return undefined;
+	const built = state.builds.find((b) => b.id === order.buildId)?.baseBranch;
+	if (built === undefined && ((order.plan !== undefined && featureOf(state, order.plan)) || (order.planner !== undefined && featureFor(state, order.planner)))) return undefined;
+	const branch = built ?? order.branch;
+	return branch === undefined || featureOn(state, branch) ? undefined : branch;
+}
+
 /** Two pieces are the same work. One with a Build is only that Build: its planner may plan other work. */
 const samePiece = (state: ProjectState, a: Work, b: Work): boolean =>
 	a.buildId === undefined && b.buildId === undefined ? sameWork(state, a, b) : a.plan !== undefined && a.plan === b.plan;
@@ -2694,7 +2711,8 @@ function isOffer(o: unknown): o is OfferRecord {
 
 /**
  * An order as saved: exactly its keys, each in its form; `build` or `merge`; a planner or a plan; a Build only with its
- * plan; a head only to merge; `endedAt` exactly when it ended, and a reason only when it stopped.
+ * plan; a head only to merge; `endedAt` exactly when it ended, and a reason only when it stopped; a branch only on a
+ * single order that builds.
  */
 function isOrder(o: unknown): o is OrderRecord {
 	return isObject(o) && Object.keys(o).every((key) => ORDER_KEYS.includes(key) && o[key] !== undefined)
@@ -2707,7 +2725,8 @@ function isOrder(o: unknown): o is OrderRecord {
 		&& (o.state === "stopped") === (o.reason !== undefined) && optional(o.reason, (r) => isLine(r, MAX_ORDER_REASON) && (r as string).isWellFormed())
 		&& optional(o.sentBack, (n) => (n === 1 || n === 2) && o.merge === true && o.buildId !== undefined && o.head === undefined)
 		// A piece's order never binds a commit, and never stops.
-		&& optional(o.group, (id) => matches(GROUP_ID)(id) && o.head === undefined && o.state !== "stopped");
+		&& optional(o.group, (id) => matches(GROUP_ID)(id) && o.head === undefined && o.state !== "stopped")
+		&& optional(o.branch, (branch) => isBranch(branch) && o.build === true && o.group === undefined);
 }
 
 const hasOnly = (value: Fields, keys: readonly string[]) => Object.keys(value).every((key) => keys.includes(key) && value[key] !== undefined);

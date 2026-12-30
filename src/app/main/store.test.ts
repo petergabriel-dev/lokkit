@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { AWAY_MINUTES } from "../renderer/labels.ts";
 import { buildCap, PART_LIMITS } from "./policy.ts";
-import { BUILD_AGAIN, BUILD_DISCARDED, buildViews, conversationOf, featureOf, featureOn, FINISH_WITHOUT, IN_GROUP, lastRecorded, pieceFinished, startOf, isHeld, MAX_GROUPS, MAX_ORDERS, planView, workEvents, type BuildRecord, DEFAULT_ROLES, fitBytes, foreignRef, objectSnapshot, STATE_VERSION, type GroupInput, type ProjectState, MAX_OFFER_MESSAGE, MAX_OFFERS, MAX_CONVERSATION_BYTES, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, MAX_PLAN_CHANGE_PROPOSAL, MAX_SETUP_COMMAND, PLAN_CHANGE_WAITING, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
+import { BUILD_AGAIN, BUILD_DISCARDED, buildViews, conversationOf, featureOf, featureOn, FINISH_WITHOUT, homeBranch, IN_GROUP, lastRecorded, pieceFinished, startOf, isHeld, MAX_GROUPS, MAX_ORDERS, planView, workEvents, type BuildRecord, DEFAULT_ROLES, fitBytes, foreignRef, objectSnapshot, STATE_VERSION, type GroupInput, type ProjectState, MAX_OFFER_MESSAGE, MAX_OFFERS, MAX_CONVERSATION_BYTES, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, MAX_PLAN_CHANGE_PROPOSAL, MAX_SETUP_COMMAND, PLAN_CHANGE_WAITING, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -2828,7 +2828,7 @@ test("version 11: files of version 1 to 10 read as 11 with no groups and nothing
 	const { store, project, path, group, saved } = grouping(t);
 	const taken = group();
 	const full = saved();
-	assert.equal(full.version, 12);
+	assert.equal(full.version, 13);
 	const plain = { ...full, orders: full.orders!.map(({ group: _, ...o }) => o) } as ProjectState;
 	delete plain.groups;
 	for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
@@ -3208,7 +3208,7 @@ function featuring(t: TestContext) {
 	return { ...fx, path, piece, feature, input, saved, now, orderOf, buildOf, starts, plans, builds, finish, mergeAt, merges, refused, once, take: (extra: Partial<GroupInput> = {}) => store.takeGroup(project, input(extra)) };
 }
 
-test("version 12: files of version 1 to 11 read as 12 with no features and nothing else changed, and refuse every field that came with it", (t) => {
+test("version 12: files of version 1 to 11 read as 13 with no features and nothing else changed, and refuse every field that came with it", (t) => {
 	const { store, project, path, group, saved, build } = grouping(t);
 	const running = build(0);
 	group({ pieces: [{ title: "One", line: "x" }, { title: "Two", line: "y" }] });
@@ -3228,7 +3228,7 @@ test("version 12: files of version 1 to 11 read as 12 with no features and nothi
 		const read = store.snapshot(project);
 		// Version 5 gave the open Build's planner its conversation, as before.
 		const adopted = (state: unknown) => version === 4 ? JSON.parse(JSON.stringify(state), (key, value) => key === "startedBy" ? undefined : value) : state;
-		assert.deepEqual(adopted(bare(read)), adopted(bare({ builds: [], ...old, version: 12 })), `version ${version}`);
+		assert.deepEqual(adopted(bare(read)), adopted(bare({ builds: [], ...old, version: 13 })), `version ${version}`);
 		assert.equal(readFileSync(path, "utf8"), text, "a read writes nothing");
 		if (version === 1) continue;
 		const mine = (old.builds as BuildRecord[]).find((b) => b.id === running.id)!;
@@ -3677,4 +3677,103 @@ test("version 12 round-trips; a damaged feature, a wrong order of pieces, or two
 		writeFileSync(path, JSON.stringify(fine));
 		assert.deepEqual(store.snapshot(project), JSON.parse(JSON.stringify(fine)));
 	}
+});
+
+// ── The branch an order was given on (ADR-0051): version 13 ──
+
+test("version 13: an order to build keeps the branch it was given on, across a restart; any other order or form is refused", (t) => {
+	const { root, project, store, draft, take, refused, buildOf } = ordering(t);
+	const order = take({ branch: "fix/#12", merge: true });
+	assert.equal(order.branch, "fix/#12");
+	assert.equal(take({ branch: "x".repeat(255) }).branch, "x".repeat(255), "to build only");
+	assert.equal("branch" in take(), false, "none known, none kept");
+	const build = buildOf(1);
+	const merge = { build: false, merge: true, plan: build.plan, buildId: build.id };
+	assert.equal("branch" in take(merge), false);
+	for (const bad of ["", "two\nlines", "x".repeat(256), 3]) refused(() => take({ branch: bad }), /can't record this order/);
+	refused(() => take({ ...merge, branch: "main" }), /can't record this order/);
+	const kept = take({ branch: "main" });
+	const again = new Store(root).snapshot(project);
+	assert.equal(again.version, 13);
+	assert.deepEqual(again.orders!.find((o) => o.id === kept.id), { id: kept.id, conversation: H, build: true, merge: false, plan: draft.id, said: "Build it", state: "open", at: NOW, branch: "main" });
+});
+
+test("version 13: files of version 7 to 12 read as 13 with nothing added or lost, and refuse the field; a damaged one is never overwritten", (t) => {
+	const { store, project, path, take, draft } = ordering(t);
+	const order = take({ branch: "main" });
+	const full = JSON.parse(readFileSync(path, "utf8")) as ProjectState;
+	const { branch: _, ...plain } = order;
+	for (const version of [7, 8, 9, 10, 11, 12]) {
+		const old = JSON.parse(JSON.stringify({ ...full, version, orders: [plain] }), (key, value) => key === "told" && version < 9 ? undefined : value);
+		const text = JSON.stringify(old);
+		writeFileSync(path, text);
+		const read = store.snapshot(project);
+		assert.deepEqual({ ...read, plans: old.plans }, { ...old, version: 13 }, `version ${version}`);
+		assert.equal(homeBranch(read, read.orders![0]!), undefined);
+		assert.equal(readFileSync(path, "utf8"), text, "a read writes nothing");
+		const held = JSON.stringify({ ...old, orders: [order] });
+		writeFileSync(path, held);
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, `version ${version}`);
+		assert.throws(() => take(), StoreError);
+		assert.equal(readFileSync(path, "utf8"), held);
+	}
+	const group = "g-000000000001";
+	for (const bad of [{ ...order, branch: "" }, { ...order, branch: "a\nb" }, { ...order, branch: "x".repeat(256) }, { ...order, branch: null }, { ...order, group }, { ...order, build: false, merge: true }]) {
+		const text = JSON.stringify({ ...full, orders: [bad] });
+		writeFileSync(path, text);
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, JSON.stringify(bad));
+		assert.equal(readFileSync(path, "utf8"), text);
+	}
+	assert.ok(draft);
+});
+
+test("homeBranch: a single order's Build decides, else the branch it was given on; nothing for an order that knows neither", (t) => {
+	const { store, project, take, order, buildOf, path } = ordering(t);
+	const home = (id: string) => homeBranch(store.snapshot(project), order(id));
+	assert.equal(home(take().id), undefined);
+	assert.equal(home(take({ plan: undefined, planner: P, branch: "map-tiles" }).id), "map-tiles");
+	const ahead = take({ merge: true, branch: "map-tiles" });
+	assert.equal(home(ahead.id), "map-tiles");
+	// Its Build was started from another branch, with the user's own click.
+	store.createBuild(project, buildInput(ahead.plan!, 2, { baseBranch: "release" }));
+	assert.equal(order(ahead.id).buildId, "b-000000000002");
+	assert.equal(home(ahead.id), "release");
+	const merge = buildOf(3);
+	const only = take({ build: false, merge: true, plan: merge.plan, buildId: merge.id });
+	assert.equal(home(only.id), merge.baseBranch);
+	// An open order of version 12, with a Build, goes by that Build.
+	const file = JSON.parse(readFileSync(path, "utf8"));
+	for (const o of file.orders) delete o.branch;
+	writeFileSync(path, JSON.stringify({ ...file, version: 12 }));
+	assert.equal(home(ahead.id), "release");
+});
+
+test("homeBranch: none for a piece, and none for work of a large feature until that is in main", (t) => {
+	const { store, project, take, now, starts, plans, builds, orderOf } = featuring(t);
+	take();
+	starts(1);
+	const state = () => store.snapshot(project);
+	assert.equal(homeBranch(state(), orderOf(1)), undefined);
+	const draft = plans(1);
+	const single = { id: "r-000000000001", conversation: H, build: true, merge: true, said: "x", state: "open", at: NOW, branch: "main" } as const;
+	assert.equal(homeBranch(state(), { ...single, plan: draft.id }), undefined, "its plan is a piece's");
+	assert.equal(homeBranch(state(), { ...single, planner: P }), undefined, "its planner plans a piece");
+	assert.equal(homeBranch(state(), { ...single, planner: B }), "main", "any other planner");
+	assert.equal(homeBranch(state(), { ...single, planner: B, branch: "trip-planner" }), undefined, "given on the feature's own branch");
+	const build = builds(draft.id, 1);
+	assert.equal(homeBranch(state(), { ...single, build: false, plan: draft.id, buildId: build.id }), undefined, "its Build goes into the feature");
+	const landed = state();
+	for (const group of landed.groups!) group.feature!.mergeCommit = "e".repeat(40);
+	assert.equal(homeBranch(landed, { ...single, plan: draft.id }), "main", "the feature is in main");
+	assert.ok(now());
+});
+
+test("version 13: relink carries an order's branch", (t) => {
+	const { base, project, store, take } = ordering(t);
+	const order = take({ branch: "map-tiles" });
+	const moved = join(base, "work", "moved");
+	renameSync(project, moved);
+	const merged = store.relink(projectKey(project), moved);
+	assert.deepEqual(merged.orders!.map((o) => [o.id, o.state, o.branch]), [[order.id, "stopped", "map-tiles"]]);
+	assert.deepEqual(store.snapshot(moved).orders, merged.orders);
 });
