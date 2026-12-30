@@ -14,7 +14,7 @@ import { readCodexUsage, startCodex, type UsageDeps } from "./codex.ts";
 import { checkArgs, COMMAND_REFUSALS, commandInfo, COMMANDS, type CommandSpec } from "./commands.ts";
 import { buildHandoff } from "./handoff.ts";
 import {
-	CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_MERGE, CHECKOUT_DOCS, CHECKOUT_COMMIT, OFFER_ID, type CheckoutWait, type CheckoutView,
+	CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_SWITCH, CHECKOUT_MERGE, CHECKOUT_DOCS, CHECKOUT_COMMIT, OFFER_ID, type CheckoutWait, type CheckoutView,
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, summaryLine, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, WORK_CHANGED, WORK_TURN, type WhatNowResult,
 	skillsConfirmation, commandConfirmation, type CommandListResult, type CommandRunResult, type Confirmation, type MessagePart, type SendResult, type StartParts,
@@ -398,16 +398,18 @@ interface Session {
 type Release = () => void;
 interface Checkout {
 	holder?: Session;
-	action?: { kind: "merge" | "docs" | "commit" };
+	action?: { kind: ActionKind };
 	waiting: Set<Session>;
 	told?: Session;
-	/** M10a: a merge (by Build id), docs setup ("docs") or, since M10c, a commit (by offer id) waiting for the checkout, with the window that asked. */
+	/** M10a: a merge (by Build id), docs setup ("docs"), a switch ("switch") or, since M10c, a commit (by offer id) waiting for the checkout, with the window that asked. */
 	actions: Map<string, { owner: number; resolve: (release: Release | undefined) => void }>;
 }
 
-// M10c: a commit's wait is keyed by its offer id; a merge's by its Build id; docs setup by "docs".
-const OFFER_KEY = OFFER_ID;
-const waitKey = (what: CheckoutWait): string => "build" in what ? what.build : "offer" in what ? what.offer : "docs";
+// M10c: a commit's wait is keyed by its offer id; a merge's by its Build id; docs setup by "docs"; a switch by "switch".
+const waitKey = (what: CheckoutWait): string => "build" in what ? what.build : "offer" in what ? what.offer : "switch" in what ? "switch" : "docs";
+type ActionKind = "merge" | "docs" | "commit" | "switch";
+const kindOf = (key: string): ActionKind => key === "docs" || key === "switch" ? key : OFFER_ID.test(key) ? "commit" : "merge";
+const BUSY: Readonly<Record<ActionKind, string>> = { merge: CHECKOUT_MERGE, docs: CHECKOUT_DOCS, commit: CHECKOUT_COMMIT, switch: CHECKOUT_SWITCH };
 
 function checkoutName(s: Session): string {
 	const name = s.title?.replace(/[\p{Cc}\s]+/gu, " ").trim() || `${CLI_NAMES[s.cli]} · ${s.createdAt.slice(0, 10)}`;
@@ -991,7 +993,7 @@ export class Sessions {
 	}
 
 	#take(project: string, lock: Checkout, key: string): () => void {
-		const action = { kind: key === "docs" ? "docs" as const : OFFER_KEY.test(key) ? "commit" as const : "merge" as const };
+		const action = { kind: kindOf(key) };
 		lock.action = action;
 		this.#changed(project);
 		return () => {
@@ -1003,7 +1005,7 @@ export class Sessions {
 	}
 
 	/**
-	 * M10a: a confirmed merge or docs setup waits here for the checkout. It resolves with Lokkit's hold,
+	 * M10a: a confirmed merge, docs setup, a commit or a switch waits here for the checkout. It resolves with Lokkit's hold,
 	 * already taken (so no conversation can claim between the release and the action), or undefined when
 	 * canceled: by the window, by its window closing, or because the same wait is already queued.
 	 */
@@ -1032,12 +1034,13 @@ export class Sessions {
 	checkout(project: string): CheckoutView {
 		this.#advance(project);
 		const lock = this.#locks.get(project);
-		const commits = [...(lock?.actions.keys() ?? [])].filter(k => OFFER_KEY.test(k));
+		const waiting = (kind: ActionKind) => [...(lock?.actions.keys() ?? [])].filter(k => kindOf(k) === kind);
+		const commits = waiting("commit");
 		const s = lock?.holder;
 		return {
 			...(s ? { holder: { thread: s.id, name: checkoutName(s) } } : lock?.action ? { holder: { lokkit: lock.action.kind } } : {}),
 			waiting: Array.from(lock?.waiting ?? [], w => w.id),
-			merges: [...(lock?.actions.keys() ?? [])].filter(k => k !== "docs" && !OFFER_KEY.test(k)),
+			merges: waiting("merge"),
 			...(lock?.actions.has("docs") ? { docs: true as const } : {}),
 			...(commits.length ? { commits } : {}),
 		};
@@ -1071,7 +1074,7 @@ export class Sessions {
 			this.#changed(project);
 			return { ok: true, text: CHECKOUT_GRANTED, fresh: { project } };
 		}
-		const busy = holder ? `Busy: ${checkoutName(holder)} is editing.` : lock.action?.kind === "docs" ? CHECKOUT_DOCS : lock.action?.kind === "commit" ? CHECKOUT_COMMIT : CHECKOUT_MERGE;
+		const busy = holder ? `Busy: ${checkoutName(holder)} is editing.` : BUSY[lock.action!.kind];
 		if (!lock.waiting.has(s)) {
 			lock.waiting.add(s);
 			const waiting = `${checkoutName(s)} is waiting for the checkout.`;

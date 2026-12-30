@@ -2765,6 +2765,66 @@ test("M10a T10: a conversation in a turn without a claim doesn't delay a wait; a
 	next();
 });
 
+test("switch: a merge, a commit and a switch take the checkout in the order they came; a switch counts as neither of the others", async (t) => {
+	const { sessions, a, status, checkout } = await checkoutFixture(t, 1);
+	const offer = "o-0123456789ab", build = "b-000000000001";
+	const wait = { merge: () => sessions.waitForCheckout(PROJECT, { build }, 1), commit: () => sessions.waitForCheckout(PROJECT, { offer }, 1), switch: () => sessions.waitForCheckout(PROJECT, { switch: true }, 1) };
+	for (const order of [["merge", "commit", "switch"], ["switch", "merge", "commit"], ["commit", "switch", "merge"]] as const) {
+		status(a, "working");
+		assert.ok(sessions.claim(a).ok);
+		const waits = order.map((kind) => ({ kind, got: wait[kind]() }));
+		assert.deepEqual([checkout().merges, checkout().commits], [[build], [offer]]);
+		assert.equal(await wait.switch(), undefined, "one switch waits at a time");
+		status(a, "idle");
+		for (const { kind, got } of waits) {
+			const release = await got;
+			assert.deepEqual(checkout().holder, { lokkit: kind });
+			if (kind === "switch") assert.ok(!checkout().merges.includes("switch") && !checkout().commits?.includes("switch"));
+			release!();
+		}
+		assert.deepEqual(checkout(), { waiting: [], merges: [] });
+	}
+});
+
+test("switch: one that waits ends with Cancel or its closed tab, and changes nothing", async (t) => {
+	const { sessions, a, checkout } = await checkoutFixture(t, 1);
+	assert.equal(sessions.cancelWait(PROJECT, { switch: true }), false, "nothing waits");
+	sessions.claim(a);
+	const canceled = sessions.waitForCheckout(PROJECT, { switch: true }, 1);
+	assert.equal(sessions.cancelWait(PROJECT, { switch: true }), true);
+	assert.equal(await canceled, undefined);
+	assert.equal((checkout().holder as { thread: string }).thread, a, "the conversation still holds it");
+	const other = sessions.waitForCheckout(PROJECT, { switch: true }, 2);
+	const mine = sessions.waitForCheckout(PROJECT, { build: "b-000000000001" }, 1);
+	await sessions.closeOwner(2, { final: true });
+	assert.equal(await other, undefined);
+	assert.deepEqual([checkout().merges, (checkout().holder as { thread: string }).thread], [["b-000000000001"], a]);
+	sessions.cancelWait(PROJECT, { build: "b-000000000001" });
+	assert.equal(await mine, undefined);
+	// One that has begun isn't a wait any more: Cancel does nothing to it.
+	await sessions.close(1, a);
+	const release = await sessions.waitForCheckout(PROJECT, { switch: true }, 1);
+	assert.equal(sessions.cancelWait(PROJECT, { switch: true }), false);
+	assert.deepEqual(checkout().holder, { lokkit: "switch" });
+	release!();
+	assert.deepEqual(checkout(), { waiting: [], merges: [] });
+});
+
+test("switch: a claim during one is refused in its words, and woken after it", async (t) => {
+	const { sessions, a, status, last, events, checkout } = await checkoutFixture(t, 1);
+	const release = await sessions.waitForCheckout(PROJECT, { switch: true }, 1);
+	const busy = "Busy: Lokkit is switching the project folder to another branch.";
+	assert.deepEqual(sessions.claim(a), { ok: false, error: busy + CHECKOUT_REFUSED });
+	await Promise.resolve();
+	assert.ok(events.get(a)!.some((e) => e.type === "notice" && e.text === `${busy} This conversation makes the change when the checkout is free.`));
+	status(a, "idle");
+	assert.deepEqual([checkout().waiting, last(a).sent.length], [[a], 1]);
+	release!();
+	assert.equal(last(a).sent.at(-1), CHECKOUT_FREE);
+	status(a, "working");
+	assert.ok(sessions.claim(a).ok);
+});
+
 test("M10a T12: the first message starts the agent and is the first user turn; a refused, failed or signed-out start saves no thread and no log", async (t) => {
 	// Every file under the store: a conversation's log is one of them once it's written.
 	const files = (root: string): string[] => existsSync(root) ? readdirSync(root, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name)) : [];

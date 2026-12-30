@@ -108,6 +108,7 @@ export const CHECKOUT_REFUSED = " Don't change files in this turn. Say that you'
 export const CHECKOUT_DOCS = "Busy: Lokkit is setting up the docs in this checkout.";
 export const CHECKOUT_MERGE = "Busy: Lokkit is merging into this checkout.";
 export const CHECKOUT_COMMIT = "Busy: Lokkit is committing in this checkout.";
+export const CHECKOUT_SWITCH = "Busy: Lokkit is switching the project folder to another branch.";
 export const WHAT_NOW_NOTICE = "Lokkit asked this conversation what's next.";
 /** M9c: start_plan's refusal in the turn Lokkit started. */
 export const WHAT_NOW_NO_PLAN = "This turn answers Lokkit's message, not the user's: a Plan starts only after the user says yes in their own message. Wait for it.";
@@ -660,10 +661,10 @@ export type MenuCommand =
 	| { type: "returned"; awayMs: number };
 
 /** A window's project state, sent on request and pushed after every change. `error` when it can't be read. */
-/** `build`: a Build that waits to be merged, or a whole large feature by its group's id. */
-export type CheckoutWait = { build: string } | { docs: true } | { offer: string };
+/** `build`: a Build that waits to be merged, or a whole large feature by its group's id. `switch`: the project folder's switch to another branch, one at a time. */
+export type CheckoutWait = { build: string } | { docs: true } | { offer: string } | { switch: true };
 export interface CheckoutView {
-	holder?: { thread: string; name: string } | { lokkit: "merge" | "docs" | "commit" };
+	holder?: { thread: string; name: string } | { lokkit: "merge" | "docs" | "commit" | "switch" };
 	waiting: string[];
 	merges: string[];
 	docs?: true;
@@ -1411,13 +1412,14 @@ const isBuildId = (value: unknown): value is string => typeof value === "string"
 
 /**
  * M10a: the window's Cancel merge or Cancel setup while it waits for the checkout: exactly `{ build }` or
- * `{ docs: true }`. M10c: or a commit's Cancel, `{ offer }`.
+ * `{ docs: true }`. M10c: or a commit's Cancel, `{ offer }`. Or a switch's, `{ switch: true }`.
  */
 export function parseCancelWait(value: unknown): CheckoutWait | null {
 	const build = record(value, ["build"]);
 	if (build && isBuildId(build.build)) return { build: build.build };
 	const offer = record(value, ["offer"]);
 	if (offer && typeof offer.offer === "string" && OFFER_ID.test(offer.offer)) return { offer: offer.offer };
+	if (record(value, ["switch"])?.switch === true) return { switch: true };
 	const docs = record(value, ["docs"]);
 	return docs?.docs === true ? { docs: true } : null;
 }

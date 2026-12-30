@@ -1878,11 +1878,13 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	assert.ok(!WINDOW_METHODS.some((m) => /(^|[:-])mode($|[:-])|switch-to/.test(m)), "no mode request (set-model is the model picker)");
 });
 
-test("M10a T10: checkout:cancel-wait takes exactly { build } with a Build id, or { docs: true }; its refusal is false", () => {
+test("M10a T10: checkout:cancel-wait takes exactly { build } with a Build id, { docs: true } or { switch: true }; its refusal is false", () => {
 	assert.ok(WINDOW_METHODS.includes("checkout:cancel-wait"));
 	assert.equal(refused("checkout:cancel-wait"), false);
 	assert.deepEqual(parseCancelWait({ build: "b-0123456789ab" }), { build: "b-0123456789ab" });
 	assert.deepEqual(parseCancelWait({ docs: true }), { docs: true });
+	assert.deepEqual(parseCancelWait({ switch: true }), { switch: true });
+	for (const bad of [{ switch: false }, { switch: "map-tiles" }, { switch: true, docs: true }, { switch: true, to: "map-tiles" }]) assert.equal(parseCancelWait(bad), null, JSON.stringify(bad));
 	for (const bad of [undefined, null, "docs", {}, { docs: false }, { docs: "true" }, { build: "b-xyz" }, { build: "B-0123456789AB" }, { build: "b-0123456789ab", docs: true },
 		{ build: "b-0123456789ab", extra: 1 }, { docs: true, project: "/tmp" }, ["b-0123456789ab"], Object.assign(Object.create({ build: "b-0123456789ab" }), {})]) {
 		assert.equal(parseCancelWait(bad), null, JSON.stringify(bad));

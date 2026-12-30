@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { dayOf, ago, buildState, buildWords, BUILD_STATE_WORDS, duration, CHECKOUT_LABELS, conversationName, dateFormat, MODE_LABELS, MODE_LIMITS, noteWhen, planChangeLine, planStatus, planThreadName, reviewSummary, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
+import { dayOf, ago, buildState, buildWords, BUILD_STATE_WORDS, duration, CHECKOUT_LABELS, checkoutWait, conversationName, dateFormat, MODE_LABELS, MODE_LIMITS, noteWhen, offerWait, planChangeLine, planStatus, planThreadName, reviewSummary, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
 
 const MORNING = "2026-12-10T09:05:00Z";
 const AFTERNOON = "2026-12-10T16:10:00Z";
@@ -195,4 +195,12 @@ test("Orders T14: a finished Build's words with its order: Done (open, next, che
 	assert.deepEqual(words48("update"), ["Done", "Building", "Done", "Needs you", "Plan change"]);
 	// get_work's words stay as they are.
 	assert.equal(BUILD_STATE_WORDS["ready to review"], "Ready to review");
+});
+
+test("a merge, a docs setup and a commit that wait say that Lokkit is switching branches", () => {
+	const build = "b-0123456789ab", offer = "o-0123456789ab";
+	const checkout = { waiting: [], merges: [build], docs: true as const, commits: [offer], holder: { lokkit: "switch" as const } };
+	assert.deepEqual(checkoutWait(checkout, { build }), { name: "Lokkit", line: "Lokkit is switching branches. This merge starts when it ends; nothing has changed yet." });
+	assert.deepEqual(checkoutWait(checkout, { docs: true }), { name: "Lokkit", line: "Lokkit is switching branches. This setup starts when it ends; nothing has changed yet." });
+	assert.deepEqual(offerWait(checkout, offer), { line: "Lokkit is switching branches. The commit goes in when it ends; nothing has changed yet." });
 });
