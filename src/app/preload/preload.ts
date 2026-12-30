@@ -6,7 +6,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "ele
 import type {
 	AppSetting, AppSettingsResult, AppSettingsView, ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	CommandListResult, CommandRunResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved,
-	FileSearchResult, GitCheckResult, GroupResult, ConnectionCardResult, SplitResult, ConnectionResult, ConnectorsResult, McpServersResult, ServerInput, ServerRemoveResult, ServerSaveResult, SignInResult, OfferResult, OrderCancelResult, OutsideLink, ConnectionScope, ProjectSettingsResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, TestCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
+	FileSearchResult, GitBranchesResult, GitCheckResult, GitDoneResult, GroupResult, ConnectionCardResult, SplitResult, ConnectionResult, ConnectorsResult, McpServersResult, ServerInput, ServerRemoveResult, ServerSaveResult, SignInResult, OfferResult, OrderCancelResult, OutsideLink, ConnectionScope, ProjectSettingsResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, TestCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { CommandName } from "../main/copy.ts";
 import type { RecentProjects } from "../main/opening.ts";
@@ -202,6 +202,14 @@ const api = {
 	searchFiles: (query: string, id?: string): Promise<FileSearchResult> => ipcRenderer.invoke("files:search", id === undefined ? { query } : { query, id }),
 	/** Whether this tab's project can take a Build, and the first thing it needs: folder names only, never a path. */
 	gitCheck: (): Promise<GitCheckResult> => ipcRenderer.invoke("git:check"),
+	/** ADR-0051: reads this tab's project folder now. What it found comes with the project's state. */
+	gitView: (): Promise<GitDoneResult> => ipcRenderer.invoke("git:view"),
+	/** The project's branches whose name holds `query`, in three groups. */
+	gitBranches: (query: string): Promise<GitBranchesResult> => ipcRenderer.invoke("git:branches", { query }),
+	/** Checks the project's remote for new commits. `asked`: the user pressed Check now. Resolves when the check ended. */
+	gitFetch: (asked: boolean): Promise<GitDoneResult> => ipcRenderer.invoke("git:fetch", { asked }),
+	/** Ends that check. */
+	gitCancel: (): Promise<GitDoneResult> => ipcRenderer.invoke("git:cancel"),
 	/** M11b: the skills an agent can be asked to use: session `id`'s, or `cli`'s in the window's project. Labels and opaque ids only. */
 	listSkills: (target: { cli: Cli } | { id: string }): Promise<SkillListResult> => ipcRenderer.invoke("skills:list", target),
 	/** M11b: a plan, conversation or Build of the window's project as it is now, for a pill and its preview. */

@@ -12,6 +12,8 @@ import { basename, delimiter, isAbsolute, join, normalize, sep } from "node:path
 import type { BuildReview, MergePreflight, RevisionPreflight, StartPreflight, TaskNames } from "./builds.ts";
 import type { PlanTask, SectionDiff } from "./plans.ts";
 import type { CommandInfo } from "./commands.ts";
+import type { BranchList, BranchRow } from "./git.ts";
+import type { GitState } from "./repos.ts";
 import type { SkillHit } from "./skills.ts";
 import type { SnippetList, SnippetRead, SnippetRemoved, SnippetSaved } from "./snippets.ts";
 import type { Defaults, NoteRecord, PlanRecord, ThreadRecord } from "./store.ts";
@@ -690,6 +692,8 @@ export interface ProjectStateView {
 	orders?: OrderView[];
 	/** ADR-0049: the project's open orders for several pieces, oldest first; absent when none. */
 	groups?: GroupView[];
+	/** ADR-0051: the project folder for the Git pane; `unread` when it couldn't be read. Absent until the first read and where there is no pane. */
+	git?: GitState | { unread: true };
 	error?: string;
 }
 
@@ -808,6 +812,15 @@ export interface OfferView {
  */
 export type GitCheckResult = StoreResult<{ ready: boolean; need?: "tools" | "repository" | "top" | "commit" | "identity"; folder?: string; top?: string }>;
 
+export type { GitState };
+/** A branch in the Git pane's list. `worktree`: the folder of another worktree that has it open, written with `~`; `lokkit` when that folder is Lokkit's own. */
+export type BranchView = BranchRow & { lokkit?: true };
+export interface BranchViews { rows: BranchView[]; total: number }
+/** What `git:branches` answers: the default branch's name and the three groups. The names and folders are untrusted text (rule 10). */
+export type GitBranchesResult = StoreResult<Pick<BranchList, "base"> & Record<"recent" | "remote" | "merged", BranchViews>>;
+/** What `git:view`, `git:fetch` and `git:cancel` answer: they were done. What they found is in the project's state. */
+export type GitDoneResult = StoreResult<object>;
+
 /** M10c: what offer:commit and offer:decline answer. `canceled`: the user canceled the commit's wait. */
 export type OfferResult = { ok: true } | { ok: false; error: string; canceled?: true };
 
@@ -922,6 +935,8 @@ export const WINDOW_METHODS = [
 	"group:answer", "group:retry",
 	// Onboarding: whether the project can take a Build, and the first thing it needs.
 	"git:check",
+	// ADR-0051: the Git pane reads the folder, lists its branches, and starts or ends a check of its remote. No tool reaches them.
+	"git:view", "git:branches", "git:fetch", "git:cancel",
 	// M11a: a pasted image saved to the attachments cache, and the project's files for the @ list.
 	"attachment:save-image", "files:search",
 	// M11b: the skills the agent can be asked to use, for the / list; a Lokkit object as it is now, for the @ list.
@@ -3051,6 +3066,22 @@ export function parseFileSearch(value: unknown): { query: string; id?: string } 
 	if (!r || typeof r.query !== "string" || r.query.length > ATTACHMENT_LIMITS.query || /[\u0000-\u001F\u007F-\u009F]/.test(r.query) || !r.query.isWellFormed()) return null;
 	if (Object.hasOwn(r, "id") && !isSessionId(r.id)) return null;
 	return r.id === undefined ? { query: r.query } : { query: r.query, id: r.id as string };
+}
+
+/** The longest text the branch list searches for. */
+export const MAX_BRANCH_QUERY = 200;
+
+/** `git:branches`: `{ query }`, what a branch's name has to contain. */
+export function parseGitBranches(value: unknown): { query: string } | null {
+	const r = record(value, ["query"]);
+	if (!r || typeof r.query !== "string" || r.query.length > MAX_BRANCH_QUERY || /[\u0000-\u001F\u007F-\u009F]/.test(r.query) || !r.query.isWellFormed()) return null;
+	return { query: r.query };
+}
+
+/** `git:fetch`: `{ asked }`, whether the user pressed Check now. Never a remote. */
+export function parseGitFetch(value: unknown): { asked: boolean } | null {
+	const r = record(value, ["asked"]);
+	return r && typeof r.asked === "boolean" ? { asked: r.asked } : null;
 }
 
 /**

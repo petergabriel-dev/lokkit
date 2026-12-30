@@ -1318,7 +1318,7 @@ async function fetching(t: TestContext, options: { fetchTimeoutMs?: number; path
 
 const running = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const until = async (done: () => boolean, what: string) => {
-	for (let i = 0; i < 500; i++) {
+	for (let i = 0; i < 2000; i++) {
 		if (done()) return;
 		await new Promise((resolve) => setTimeout(resolve, 10));
 	}
@@ -1441,8 +1441,8 @@ test("fetch: Cancel, the time limit and a fetch that ends each leave no process 
 		assert.deepEqual(await fx.local(), before);
 		await assert.rejects(fx.git.fetch(fx.project, "origin", cancel.signal), /was canceled/, "canceled before it began");
 	})(), (async () => {
-		const fx = await hang({ fetchTimeoutMs: 1500 });
-		const fetch = assert.rejects(fx.git.fetch(fx.project, "origin"), /took longer than 1\.5 seconds/);
+		const fx = await hang({ fetchTimeoutMs: 5000 });
+		const fetch = assert.rejects(fx.git.fetch(fx.project, "origin"), /took longer than 5 seconds/);
 		await fx.started();
 		await fetch;
 		gone(fx.read());

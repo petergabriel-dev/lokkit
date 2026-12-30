@@ -13,17 +13,18 @@ import { Offers } from "./offers.ts";
 import { mergeOrdered, Orders } from "./orders.ts";
 import { Builds } from "./builds.ts";
 import { Channel } from "./channel.ts";
-import { Git, GitError, type Where } from "./git.ts";
+import { Git, GitError, type BranchGroup, type Where, type Wrap } from "./git.ts";
 import { notificationBody, plannerBody, type NotifyEvent, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
-	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseCardId, parseEmailAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
+	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseGitBranches, parseGitFetch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseCardId, parseEmailAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
-	KEY_NOT_SAVED, KEY_UNREADABLE, showsEmail, parseCancelWait, parseOfferCommit, parseOfferDecline, parseGroupAnswer, parseGroupRetry, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseSignIn, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
+	KEY_NOT_SAVED, KEY_UNREADABLE, showsEmail, parseCancelWait, parseOfferCommit, parseOfferDecline, parseGroupAnswer, parseGroupRetry, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseSignIn, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, sandboxProfile, worktreesRoot, wrapCommand,
 	type AppSettingsResult, type AppSettingsView, type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
-	type FileSearchResult, type GitCheckResult, type ConnectionCardResult, type ConnectionResult, type ConnectorsResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SplitResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
+	type FileSearchResult, type BranchViews, type GitBranchesResult, type GitCheckResult, type GitDoneResult, type ConnectionCardResult, type ConnectionResult, type ConnectorsResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SplitResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
 	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type GroupResult, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SignInResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
+import { Repos } from "./repos.ts";
 import { Peer, type Port } from "./rpc.ts";
 import { readLoginPath, Sessions, type ReadConnectors, type ReadUsage, type StartDriver, type TokenSession } from "./sessions.ts";
 import { claudeSignIn } from "./claude.ts";
@@ -58,6 +59,8 @@ export interface ServeOptions {
 	worktrees?: { root: string; temps?: readonly string[] };
 	/** Tests only: where pasted images are saved. Otherwise `attachmentsRoot` of the user's home. */
 	attachments?: string;
+	/** Tests only: how git's check of a remote is started. Otherwise under the agents' sandbox rule (invariant 2). */
+	wrap?: Wrap;
 }
 
 /** A window request's params: its owner window and that window's project, both named by the Electron process. */
@@ -88,6 +91,10 @@ interface Ready {
 	channel: Channel<TokenSession>;
 	/** M11a: lists a folder's files for the @ list. Reads only. */
 	git: Git;
+	/** ADR-0051: what the Git pane shows of each project folder, and the checks of its remote. The window's requests only (invariant 1). */
+	repos: Repos;
+	/** Lokkit's own worktrees: the page never gets a folder in it. */
+	worktrees: string;
 	/** M11b: Lokkit's app data folder, real path: no skill is read from it. */
 	dataDir: string;
 	/** Browser sign-ins to servers, one per server while it runs. The window's requests only: no tool reaches it (rule 1). */
@@ -102,6 +109,8 @@ export type InitResult = { ok: true; settings: AppSettingsView } | { ok: false; 
 const NOT_RUNNING = "This conversation isn't running.";
 /** A project's key Lokkit has nothing saved under. */
 const NOT_SAVED = "Lokkit no longer has that project saved.";
+const OPEN_FIRST = "Open a project first.";
+const BRANCHES_FAILED = "Couldn't list the branches.";
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -226,9 +235,10 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const offers = offerViews(state);
 			const orders = ready.orders.views(project, state);
 			const groups = ready.orders.groups(project, state, orders);
+			const folder = ready.repos.view(project);
 			return {
 				checkout: ready.sessions.checkout(project), threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(defaults !== undefined ? { defaults } : {}), ...(docsMissing ? { docsMissing } : {}),
-				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}), ...(orders.length ? { orders } : {}), ...(groups.length ? { groups } : {}),
+				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}), ...(orders.length ? { orders } : {}), ...(groups.length ? { groups } : {}), ...(folder ? { git: folder } : {}),
 			};
 		} catch (error) {
 			return { ...EMPTY_PROJECT_STATE, error: errorText(error) };
@@ -296,15 +306,20 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					pushState(project);
 				}, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind) });
 			// Lokkit's only way to run git.
-			const git = new Git(env);
+			const git = new Git(env, { wrap: options.wrap ?? ((bin, args) => wrapCommand(sandboxProfile([dataDir]), bin, args)) });
 			const builds = new Builds({ store, git, env, root: worktrees.root, ...(worktrees.temps ? { temps: worktrees.temps } : {}), pathNote: note, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind) });
 			// M10c (ADR-0032): made once Sessions exists; a claim's release reaches it through this binding.
 			let offers: Offers | undefined;
+			let repos: Repos | undefined;
 			const sessions = new Sessions({
 				prompts: options.prompts,
 				env,
 				events: {
-					checkout: pushState,
+					checkout: (project) => {
+						pushState(project);
+						// A claim or Lokkit's own hold may just have ended: what it did to the folder shows at once.
+						if (repos?.knows(project)) void repos.read(project);
+					},
 					released: (project, id) => void offers?.released(project, id),
 					// D7: a conversation's turn ended; an order it took or was woken for and never acted on stops. Then
 					// Lokkit looks for what's due (a planner's turn ending makes its plan ready; a resume wakes once).
@@ -404,6 +419,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			// ADR-0042: the ordered approve and merge mark what's in flight and stop orders through orders.ts.
 			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secrets.encrypt, signOut: (name) => leaving.leave(name), signInNeeded: (name, cli) => leaving.needed(name, cli) });
 			offers = new Offers({ store, git, sessions });
+			repos = new Repos({ git, held: (project) => "lokkit" in (sessions.checkout(project).holder ?? {}), changed: pushState, orders, offers });
 			const offered = offers;
 			const ordering = orders;
 			const channel = new Channel<TokenSession>({
@@ -459,7 +475,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			});
 			// Before any window: a session started without the channel would have tools that can't save.
 			await channel.listen(SOCKET);
-			ready = { store, sessions, builds, actions, offers, orders, channel, git, dataDir, snippets: new Snippets(join(dataDir, "snippets")), signIns };
+			ready = { store, sessions, builds, actions, offers, orders, channel, git, repos, worktrees: worktrees.root, dataDir, snippets: new Snippets(join(dataDir, "snippets")), signIns };
 			// Main needs them before the first window: its theme.
 			return { ok: true, settings: store.appSettings() };
 		} catch (error) {
@@ -474,8 +490,9 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const { sessions, builds, channel } = ready;
 			// What closes now asks no other conversation and starts nothing.
 			ready.orders.quit();
+			const checks = ready.repos.close();
 			// No orphan agents or test commands: end every session and test run, then close the socket.
-			await Promise.all([sessions.closeAll(), builds.closeTests(), ready.signIns.closeAll()]).finally(() => channel.close());
+			await Promise.all([sessions.closeAll(), builds.closeTests(), ready.signIns.closeAll(), checks]).finally(() => channel.close());
 		})();
 		return stopping;
 	}
@@ -588,6 +605,44 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		if (project === undefined) return { ok: false, error: "Open a project first." };
 		const { root, ...needs } = await git.buildNeeds(project);
 		return { ok: true, ...needs, ...(root !== undefined ? { folder: basename(project), top: basename(root) } : {}) };
+	}));
+
+	// ADR-0051: the Git pane, for the tab's own project. What a read or a check found is in the pushed state.
+	window("git:view", ({ repos }, { project, payload }) => guard<GitDoneResult>((error) => ({ ok: false, error }), async () => {
+		if (payload !== undefined) return refused("git:view") as GitDoneResult;
+		if (project === undefined) return { ok: false, error: OPEN_FIRST };
+		await repos.read(project);
+		return { ok: true };
+	}));
+
+	window("git:branches", ({ git, worktrees }, { project, payload }) => guard<GitBranchesResult>((error) => ({ ok: false, error }), async () => {
+		const request = parseGitBranches(payload);
+		if (!request) return refused("git:branches") as GitBranchesResult;
+		if (project === undefined) return { ok: false, error: OPEN_FIRST };
+		// Not even the reason, here or in the log: git's words can hold what neither may.
+		const list = await git.branches(project, request.query).catch(() => undefined);
+		if (!list) return { ok: false, error: BRANCHES_FAILED };
+		// git writes real paths. Before the first Build there is no such folder, and none of the branches is in it.
+		const own = `${existsSync(worktrees) ? realpathSync(worktrees) : worktrees}/`;
+		const shown = ({ rows, total }: BranchGroup): BranchViews => ({
+			total, rows: rows.map(({ worktree, ...row }) => worktree === undefined ? row : worktree.startsWith(own) ? { ...row, lokkit: true } : { ...row, worktree: shownPath(worktree, homedir()) }),
+		});
+		return { ok: true, ...(list.base === undefined ? {} : { base: list.base }), recent: shown(list.recent), remote: shown(list.remote), merged: shown(list.merged) };
+	}));
+
+	window("git:fetch", ({ repos }, { project, payload }) => guard<GitDoneResult>((error) => ({ ok: false, error }), async () => {
+		const request = parseGitFetch(payload);
+		if (!request) return refused("git:fetch") as GitDoneResult;
+		if (project === undefined) return { ok: false, error: OPEN_FIRST };
+		await repos.check(project, request.asked);
+		return { ok: true };
+	}));
+
+	window("git:cancel", ({ repos }, { project, payload }) => guard<GitDoneResult>((error) => ({ ok: false, error }), () => {
+		if (payload !== undefined) return refused("git:cancel") as GitDoneResult;
+		if (project === undefined) return { ok: false, error: OPEN_FIRST };
+		repos.cancel(project);
+		return { ok: true };
 	}));
 
 	window("files:search", ({ sessions, store, git }, { owner, project, payload }) => guard<FileSearchResult>((error) => ({ ok: false, error }), async () => {

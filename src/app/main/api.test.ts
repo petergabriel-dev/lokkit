@@ -12,7 +12,7 @@ import { applyInit, planInit } from "../../docs/docs.ts";
 import { confirmOver, secretsOver, serve } from "./api.ts";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
-import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, FEATURE_READY, FEATURE_READY_TESTED, FEATURE_STUCK, FIRST_MESSAGES, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PLANNER_FIRST_MESSAGES, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WORK_CHANGED, WORK_TURN, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type GroupView, type SecretStorage, type SignInInput, type WindowMethod } from "./policy.ts";
+import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, FEATURE_READY, FEATURE_READY_TESTED, FEATURE_STUCK, FIRST_MESSAGES, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PLANNER_FIRST_MESSAGES, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WORK_CHANGED, WORK_TURN, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type GitBranchesResult, type GitState, type GroupView, type ProjectStateView, type SecretStorage, type SignInInput, type WindowMethod } from "./policy.ts";
 import type { AgentSignIn } from "./signins.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
@@ -168,6 +168,8 @@ function setup(t: TestContext, envExtra: (dir: string) => Record<string, string 
 		signIns: { claude: signer("claude"), codex: signer("codex") },
 		worktrees: { root: join(dir, "worktrees"), temps: [] },
 		attachments: join(dir, "attachments"),
+		// Sandboxes don't nest, and these tests may run inside one: sandbox.test.ts tries the real rule.
+		wrap: (command, args) => ({ command, args: [...args] }),
 	});
 	const electron = new Peer(electronSide);
 	const events: { event: string; payload: Record<string, unknown> }[] = [];
@@ -437,6 +439,94 @@ test("onboarding: git:check answers one need at a time, in order, and names fold
 	for (const bad of [undefined, null, {}, { project: 3 }]) assert.deepEqual(await electron.request("project:top", bad), { ok: false, error: REFUSED });
 	assert.deepEqual(await call("git:check", 1, undefined, null), { ok: false, error: "Open a project first." });
 	assert.equal((await call("git:check", 1, undefined, join(dir, "gone")) as { ok: boolean }).ok, false);
+});
+
+/** The Git pane's requests on a real repository, whose remote answers through a fake SSH that waits until it is ended. */
+async function gitPane(t: TestContext) {
+	const s = setup(t);
+	const path = join(s.dir, "tides");
+	mkdirSync(path);
+	const git = async (...args: string[]) => (await run("git", args, { cwd: path, env: { PATH: process.env.PATH, HOME: s.home, GIT_CONFIG_NOSYSTEM: "1" } })).stdout.trim();
+	await git("init", "-q");
+	await git("commit", "-q", "--allow-empty", "-m", "base");
+	const shown = () => s.events.filter((e) => e.event === "state:changed" && e.payload.project === path).map((e) => (e.payload.state as ProjectStateView).git);
+	const view = async () => {
+		assert.deepEqual(await s.call("git:view", 1, undefined, path), { ok: true });
+		return (await s.call("state:get", 1, undefined, path) as ProjectStateView).git;
+	};
+	/** A remote whose check hangs. The answer is its SSH's process. */
+	const hangs = async () => {
+		const [ssh, pid] = [join(s.dir, "ssh"), join(s.dir, "ssh.pid")];
+		writeFileSync(ssh, `#!/bin/sh\necho $$ > '${pid}.new'; mv '${pid}.new' '${pid}'\nexec sleep 60\n`);
+		chmodSync(ssh, 0o755);
+		await git("config", "core.sshCommand", ssh);
+		await git("remote", "add", "origin", "ssh://git:hush@host.invalid/tides.git");
+		return async () => {
+			await s.until(() => existsSync(pid), "the check's SSH");
+			const id = Number(readFileSync(pid, "utf8"));
+			rmSync(pid);
+			return id;
+		};
+	};
+	return { ...s, path, git, shown, view, hangs };
+}
+
+test("ADR-0051: the Git pane's four requests answer only after init, for a project, with their exact payload", async (t) => {
+	const { userData, electron, call, dir, path, git, view, shown } = await gitPane(t);
+	const good = [["git:view", undefined], ["git:branches", { query: "" }], ["git:fetch", { asked: true }], ["git:cancel", undefined]] as const;
+	for (const [method, payload] of good) assert.deepEqual(await call(method, 1, payload, path), refused(method), `${method} before init`);
+	await electron.request("init", { userData });
+	for (const [method, payload] of good) assert.deepEqual(await call(method, 1, payload, null), { ok: false, error: "Open a project first." }, method);
+	for (const [method, bad] of [["git:view", {}], ["git:branches", undefined], ["git:branches", { query: "a\nb" }], ["git:branches", { query: "", folder: dir }], ["git:fetch", undefined], ["git:fetch", { asked: true, remote: "origin" }], ["git:cancel", { remote: "origin" }]] as const) {
+		assert.deepEqual(await call(method, 1, bad, path), refused(method), `${method} ${JSON.stringify(bad)}`);
+	}
+	assert.equal((await call("state:get", 1, undefined, path) as ProjectStateView).git, undefined, "nothing is read before the page asks");
+
+	const head = await git("rev-parse", "HEAD");
+	assert.deepEqual(await view(), { branch: "main", head, files: 0 });
+	writeFileSync(join(path, "new.txt"), "x");
+	await view();
+	assert.deepEqual(shown().at(-1), { branch: "main", head, files: 1 }, "it is sent to the page too");
+	const sent = shown().length;
+	await view();
+	assert.equal(shown().length, sent, "and not again when nothing changed");
+
+	// Other worktrees: the user's own by its folder, Lokkit's own without one.
+	await git("worktree", "add", "-q", "-b", "fix/#12", join(dir, "elsewhere"));
+	await git("worktree", "add", "-q", "-b", "pieces", join(dir, "worktrees", "a", "g-1"));
+	const list = await call("git:branches", 1, { query: "" }, path) as Extract<GitBranchesResult, { ok: true }>;
+	const row = (name: string) => list.merged.rows.find((r) => r.name === name)!;
+	assert.deepEqual([list.ok, list.base, list.recent.rows.map((r) => r.name), list.remote, list.merged.total], [true, "main", ["main"], { rows: [], total: 0 }, 2]);
+	assert.deepEqual([row("fix/#12").worktree, row("fix/#12").lokkit, row("pieces").worktree, row("pieces").lokkit], [join(dir, "elsewhere"), undefined, undefined, true]);
+	assert.ok(!JSON.stringify(list).includes("g-1"));
+	assert.deepEqual((await call("git:branches", 1, { query: "#12" }, path) as typeof list).merged.rows.map((r) => r.name), ["fix/#12"]);
+
+	// Without a remote there is nothing to check or to end. Outside a repository there is no pane and no list.
+	assert.deepEqual([await call("git:fetch", 1, { asked: true }, path), await call("git:cancel", 1, undefined, path)], [{ ok: true }, { ok: true }]);
+	assert.deepEqual(await call("git:view", 1, undefined, dir), { ok: true });
+	assert.equal((await call("state:get", 1, undefined, dir) as ProjectStateView).git, undefined);
+	assert.deepEqual(await call("git:branches", 1, { query: "" }, dir), { ok: false, error: "Couldn't list the branches." });
+});
+
+test("ADR-0051: git:fetch checks the remote once for two askers, git:cancel ends it, and quitting ends one that runs", async (t) => {
+	const { userData, electron, call, server, path, view, shown, hangs, events } = await gitPane(t);
+	const ssh = await hangs();
+	await electron.request("init", { userData });
+	await view();
+	const checks = [call("git:fetch", 1, { asked: false }, path), call("git:fetch", 2, { asked: true }, path)];
+	const first = await ssh();
+	assert.deepEqual((shown().at(-1) as GitState).check, { running: true });
+	assert.deepEqual(await call("git:cancel", 1, undefined, path), { ok: true });
+	assert.deepEqual(await Promise.all(checks), [{ ok: true }, { ok: true }]);
+	assert.equal(alive(first), false, "its SSH ended with it");
+	assert.deepEqual((shown().at(-1) as GitState).check, { failed: true });
+	assert.deepEqual([await call("git:fetch", 1, { asked: false }, path), (shown().at(-1) as GitState).check], [{ ok: true }, { failed: true }], "after a failure only the user starts one");
+
+	void call("git:fetch", 1, { asked: true }, path);
+	const second = await ssh();
+	await server.shutdown();
+	assert.equal(alive(second), false, "quitting ended it");
+	assert.doesNotMatch(JSON.stringify(events), /hush|host\.invalid/, "no address reaches the page");
 });
 
 /** A setup with no agent on its PATH, and a login shell that logs each run and prints what `says` holds. */
@@ -3059,6 +3149,36 @@ test("several, end to end: an uncommitted file in the project folder: nothing is
 	assert.deepEqual(await c.log({ byHand: 2 }), ["Alpha", "Beta"]);
 	assert.equal(await c.git(c.path, "show", "main:tracked.txt"), "mine again");
 	assert.ok(!(await c.notices()).some((n) => /can't go on|Order stopped/.test(n)));
+});
+
+test("ADR-0051: a branch switched outside Lokkit is seen at the next git:view, which lets a waiting group go on; and a claim's end reads the folder again", async (t) => {
+	const c = await crew(t);
+	const works = await c.finished("Alpha", "Beta");
+	const view = async () => assert.deepEqual(await c.now().call("git:view", 1, undefined, c.path), { ok: true });
+	const branch = () => (c.shown() as { git?: GitState } | undefined)?.git?.branch;
+	await c.git(c.path, "switch", "-q", "-c", "mine");
+	await view();
+	assert.equal(branch(), "mine");
+	await c.several(works, "plan_build_and_merge", "Merge both");
+	await c.until(() => c.card()?.folder !== undefined, "the card says why");
+	assert.match(c.card()!.folder!, /mine.*Check out main, then try again\./);
+	await c.git(c.path, "switch", "-q", "main");
+	await c.settle();
+	assert.notEqual(c.card()!.folder, undefined, "nobody has looked yet");
+	await view();
+	assert.equal(branch(), "main");
+	await c.closes();
+	assert.deepEqual(await c.log(), ["Alpha", "Beta"]);
+	// Lokkit's own hold for each merge ended, and nobody asked since.
+	const head = await c.main();
+	await c.until(() => (c.shown() as { git?: GitState }).git?.head === head, "the merges in the pane");
+
+	const home = c.now().launches.find((a) => a.input.session === c.id)!;
+	c.status(home, "working");
+	await c.works(home, "claim_checkout", {});
+	writeFileSync(join(c.path, "tracked.txt"), "mine\n");
+	c.status(home, "idle");
+	await c.until(() => (c.shown() as { git?: GitState }).git?.files === 1, "the claim's change in the pane");
 });
 
 test("several, end to end: another conversation's single order in the same line: both finish, and neither merges in the middle of the other's turn", async (t) => {
