@@ -11,12 +11,14 @@
 // `previews` adds the chat previews' rows to "Fix the header" (PREVIEWS) and a saved plan with code to its planner.
 // `usage` is what each agent's limits are, Claude Code's then Codex's, of "ok", "near", "weekly", "low", "reached", "none", "failed" and "long"
 // ("ok,ok" without it); window.lk.usage is what the next read finds.
+// `pane` gives the project the Git pane's folder and branches (GitPane.md), "main" by default, or one of GIT_CASES by its
+// name; window.lk.branches is what the list finds, and a script steers the rest with lk.state.git and lk.answers.
 // Orders: window.lk.orders(phase, extra) gives the header conversation a finished Build, a Build request and its closed
 // planner, each with an order in that phase (OrderLine.md's table), and sends them; extra changes each order.
 // Groups: window.lk.groups(views, builds) sends the header conversation's open orders for several (GroupCard.md), with a
 // saved planner or a Build behind each piece that names one; builds changes a Build by its id.
 import { snippetsApi } from "./store.ts";
-import type { AppSetting, AppSettingsView, ConnectorsResult, McpServerRow, McpServerView, ServerInput, AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
+import type { BranchView, GitBranchesResult, GitState, AppSetting, AppSettingsView, ConnectorsResult, McpServerRow, McpServerView, ServerInput, AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
 import type { RecentProjects } from "../../../src/app/main/opening.ts";
 import type { ChatEvent, GroupView, OpenProjectResult, OrderPhase, OrderView, PieceView, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
 import type { SectionDiff } from "../../../src/app/main/plans.ts";
@@ -209,6 +211,24 @@ function windowFixture(state: ProjectStateView, logs: Record<string, ChatEvent[]
 		{ thread: PLANNER, status: "draft", conversation: HEADER, buildRequest: { cli: "claude", at: at(58) } });
 }
 
+const HEAD = "9f1c2ab".padEnd(40, "0");
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const MAIN: GitState = { branch: "main", head: HEAD, files: 3, remote: "GitHub", ahead: 2, behind: 0, check: { at: minutesAgo(2) } };
+/** The Git pane's variants. A name in `?pane=` that isn't here is "main". */
+export const GIT_CASES: Record<string, GitState | { unread: true }> = {
+	main: MAIN,
+	clean: { ...MAIN, files: 0, ahead: 0 },
+	pull: { ...MAIN, files: 1, behind: 3 },
+	most: { ...MAIN, files: 5001, behind: 1200 },
+	local: { branch: "fix/#12", head: HEAD, files: 0, remote: "GitHub", check: {} },
+	alone: { branch: "main", head: HEAD, files: 2 },
+	long: { ...MAIN, branch: `feature/${"tide-alerts-for-every-station-".repeat(7)}`.slice(0, 200) },
+	detached: { branch: null, head: HEAD, files: 0, remote: "GitHub", check: { at: minutesAgo(2) } },
+	merge: { ...MAIN, busy: "merge" }, rebase: { ...MAIN, busy: "rebase" }, pick: { ...MAIN, busy: "cherry-pick" }, revert: { ...MAIN, busy: "revert" },
+	empty: { branch: "main", head: null, files: 0, remote: "GitHub", check: {} },
+	unread: { unread: true },
+};
+
 function fixture() {
 	const params = new URLSearchParams(location.search);
 	const state: ProjectStateView = {
@@ -218,6 +238,7 @@ function fixture() {
 			{ id: PLANNER, cli: "claude", mode: "plan", title: "Plan the header", createdAt: at(3), lastActiveAt: at(20), claudeSessionId: PLANNER, startedBy: HEADER },
 			{ id: OTHER, cli: "claude", mode: "plan", title: "Plan the login", createdAt: at(4), lastActiveAt: at(10), claudeSessionId: OTHER, startedBy: LOGIN },
 		],
+		...(params.has("pane") ? { git: structuredClone(GIT_CASES[params.get("pane")!] ?? MAIN) } : {}),
 		plans: [], notes: [], builds: [],
 		models: { claude: [{ id: "opus", label: "Opus", efforts: ["low", "high"] }], codex: [{ id: "gpt", label: "GPT", efforts: [] }] } as ProjectStateView["models"],
 	};
@@ -275,6 +296,7 @@ function fixture() {
 		state, logs, calls, answers, open, texts, diffs, tasks, reviews, delay: 30,
 		push: () => say("state", structuredClone(state)),
 		agents, usage, git: params.get("git"),
+		branches: { base: "main", recent: [], remote: [], merged: [] } as { base?: string } & Record<"recent" | "remote" | "merged", BranchView[]>,
 		settings: { ["1".padStart(32, "0")]: { defaults: { home: { cli: "claude", model: "opus", effort: "high" } }, setupCommand: "npm ci", allowed: ["playwright", "tide-gauges"] } } as Record<string, { defaults?: object; setupCommand?: string; testCommand?: string; allowed?: string[] }>,
 		app: { appearance: "system", keepAwake: false, quiet: [] } as AppSettingsView,
 		servers: [
@@ -443,6 +465,29 @@ function fixture() {
 		cancelSignIn: (cli: Cli) => logins[cli]?.({ signedIn: false, canceled: true }),
 		copyCommand: () => true,
 		gitCheck: () => gitCase(lk.git),
+		gitView: () => ({ ok: true }),
+		// As the server: at most 50 rows a group, and how many there are.
+		gitBranches: (query: string): GitBranchesResult => {
+			const group = (rows: BranchView[]) => {
+				const found = rows.filter((r) => r.name.toLowerCase().includes(query.trim().toLowerCase()));
+				return { rows: found.slice(0, 50), total: found.length };
+			};
+			return { ok: true, ...(lk.branches.base ? { base: lk.branches.base } : {}), recent: group(lk.branches.recent), remote: group(lk.branches.remote), merged: group(lk.branches.merged) };
+		},
+		// A check nobody pressed for finds nothing new. One that was asked for runs until the script ends it, or Cancel does.
+		gitFetch: (asked: boolean) => {
+			const git = state.git;
+			if (!asked || !git || "unread" in git) return { ok: true };
+			git.check = { ...git.check, running: true };
+			lk.push();
+			return { ok: true };
+		},
+		gitCancel: () => {
+			const git = state.git;
+			if (git && !("unread" in git)) git.check = { ...(git.check?.at ? { at: git.check.at } : {}), failed: true };
+			lk.push();
+			return { ok: true };
+		},
 		openTopFolder: (): OpenProjectResult => ({ status: "elsewhere" }),
 		threadLog: (id: string) => structuredClone(logs[id] ?? null),
 		history: (id: string) => structuredClone(logs[id] ?? null),

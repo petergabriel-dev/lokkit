@@ -94,7 +94,7 @@ test("M10d T4: the field, glass columns and Button, never frosted, with Reduce t
 	assert.doesNotMatch(rule("body"), /background|ambient/);
 	assert.doesNotMatch(read("./app.css").replace(/\/\*[\s\S]*?\*\//g, ""), /^\s*(html|body|#root)[^{]*\{[^}]*background/m);
 	assert.match(read("./strip.css"), /html,\nbody \{\n\tbackground:\n\t\tradial-gradient\([^;]*var\(--ambient-pool-cool\)[^;]*var\(--ambient-pool-glow\)[^;]*var\(--ambient-base\);/);
-	assert.match(rule(".threads,\n.usage,\n.centre,\n.pane"), /background: linear-gradient\(135deg, var\(--glass-sheen\), transparent 45%\), var\(--glass-fill\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-lg\);\s*box-shadow: var\(--shadow-glass\);/);
+	assert.match(rule(".git,\n.threads,\n.usage,\n.centre,\n.pane"), /background: linear-gradient\(135deg, var\(--glass-sheen\), transparent 45%\), var\(--glass-fill\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-lg\);\s*box-shadow: var\(--shadow-glass\);/);
 	assert.match(rule(".button"), /min-height: var\(--size-button\);[\s\S]*font: var\(--type-body-strong\);[\s\S]*background: var\(--glass-fill\);[\s\S]*border-radius: var\(--radius-md\);/);
 	assert.match(rule(".button-small"), /min-height: var\(--size-control\);/, "24 px, the WCAG 2.2 minimum target");
 	assert.match(rule(".button:focus-visible"), /outline: 2px solid var\(--focus\);\s*outline-offset: 2px;/);
@@ -107,7 +107,7 @@ test("M10d T4: the field, glass columns and Button, never frosted, with Reduce t
 	// Reduce transparency: columns and buttons turn solid; what you act on is one step raised.
 	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
 	assert.ok(reduced.length > 0, "a Reduce transparency block");
-	assert.match(reduced, /\.threads,\s*\.usage,\s*\.centre,\s*\.pane,\s*\.button \{\s*background: var\(--surface-solid\);/);
+	assert.match(reduced, /\.git,\s*\.threads,\s*\.usage,\s*\.centre,\s*\.pane,\s*\.button \{\s*background: var\(--surface-solid\);/);
 	assert.match(reduced, /\.button:hover:not\(:disabled\),\s*\.button:active:not\(:disabled\) \{\s*background: var\(--surface-solid-raised\);/);
 });
 
@@ -1766,15 +1766,19 @@ test("a \"Plan saved\" notice draws its plan's card live and from a saved log; a
 	assert.equal(render(Transcript, { rows: chatFrom(events).rows, mode: "plan" as const, status: "idle" as const, onAnswer: () => {} }).match(/chat-notice/g)!.length, 3, "without plans, plain lines");
 });
 
-test("usage: the left column holds Conversations over the Usage panel, and hides both; a turn's end counts for its agent", () => {
+test("usage: the left column holds the Git pane, Conversations and the Usage panel, and hides them all; a turn's end counts for its agent", () => {
 	const column = app.slice(app.indexOf("{threadsOpen && ("), app.indexOf('<div className="centre"'));
-	assert.match(column, /^\{threadsOpen && \(\s*<div className="left">\s*<ThreadList [\s\S]*?\/>\s*<UsagePanel using=\{using\} \/>\s*<\/div>\s*\)\}/);
+	assert.match(column, /^\{threadsOpen && \(\s*<div className="left">\s*\{state\.git && <GitPane git=\{state\.git\} [^\n]*\/>\}\s*<ThreadList [\s\S]*?\/>\s*<UsagePanel using=\{using\} \/>\s*<\/div>\s*\)\}/);
 	// The reads are the window's: around all of it, so hiding the column doesn't stop them.
 	assert.match(app, /return \(\s*<UsageProvider connected=\{connected\} turns=\{turns\}>\s*\{settingUp && [\s\S]*\{threadsOpen && \([\s\S]*<WorkerModal [\s\S]*<\/UsageProvider>\s*\);\s*\}\s*$/);
 	assert.ok(app.includes("const { cli: usedCli, model: usedModel } = activeRow ?? choice;"), "the conversation in view, else the new one's choice");
 	const css = read("./app.css");
 	assert.match(css, /\n\.left \{\s*display: flex;\s*flex-direction: column;\s*gap: var\(--space-2\);\s*min-width: 0;\s*min-height: 0;/);
 	assert.match(css, /\n\.left > \.threads \{\s*flex: 1;/, "alone, it fills the column");
+	assert.match(rule(".usage"), /max-height: 50%;/);
+	assert.match(css, /\n\.left > \.git ~ \.usage \{\s*max-height: 40%;/, "less with the Git pane above");
+	// Its reads are the page's too: a hook of App, never of the pane, which may not be there.
+	assert.ok(app.includes("\n\tuseGitReads(project?.path);"));
 	assert.ok(app.includes('if ((was === "working" || was === "waiting") && event.status !== "working" && event.status !== "waiting") {'));
 	assert.ok(app.includes("if (cli) setTurns((all) => ({ ...all, [cli]: (all[cli] ?? 0) + 1 }));"));
 });

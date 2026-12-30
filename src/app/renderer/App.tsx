@@ -21,6 +21,7 @@ import type { AskedSignIn } from "./SettingsConnections.tsx";
 import { checkoutWait, CLI_LABELS, CLIS, conversationName, MODE_LIMITS, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
+import { GitPane, useGitReads } from "./GitPane.tsx";
 import {
 	gatherWork, mergesInto, needsCount, needsYou, NO_WORK, othersNeedingYou, placeWork, plansNeedingYou, pruneAnswered, returnAction, savedLabel, tabReport, withCards, workAnnouncement, workByConversation, workerOf, workItems,
 	isAnswered as isAnsweredIn, type Answered, type WorkerItem, type WorkerTab, type WorkItem, type WorkPlacement,
@@ -1272,6 +1273,8 @@ export function App() {
 		return off;
 	}, [project]);
 
+	// The Git pane's folder is read while the project is open, also with Conversations hidden.
+	useGitReads(project?.path);
 
 	const atStart = Boolean(project) && state !== EMPTY_STATE && activeKey === undefined;
 	useEffect(() => {
@@ -1774,6 +1777,7 @@ export function App() {
 		<div className="app" hidden={settingUp || settings !== undefined} data-threads={threadsOpen || undefined} data-plans={(plansOpen && !plansOverlay) || undefined}>
 			{threadsOpen && (
 				<div className="left">
+					{state.git && <GitPane git={state.git} onRead={() => void window.lokkit.gitView()} onCheck={(asked) => void window.lokkit.gitFetch(asked)} onCancelCheck={() => void window.lokkit.gitCancel()} branches={window.lokkit.gitBranches} />}
 					<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey} onNew={newConversation}
 						onClose={(key) => void closeSession(key)} onRename={(id, title) => void renameThread(id, title)} />
 					<UsagePanel using={using} />
