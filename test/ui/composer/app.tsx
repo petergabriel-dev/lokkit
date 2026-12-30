@@ -595,6 +595,11 @@ function fixture() {
 			lk.emit(HEADER, { type: "splitEnded", id: card, state: "approved" });
 			return { ok: true };
 		},
+		// The switch that a card holds: the folder is on another branch then, and the card's end comes before the answer.
+		answerGit: (card: string, yes: boolean) => {
+			lk.emit(HEADER, { type: "switchEnded", id: card, state: yes ? "switched" : "notSwitched" });
+			return { ok: true };
+		},
 		listSkills: () => ({ ok: true, skills: [] }),
 		// The same as Lokkit's, on store.ts.
 		listSnippets: snippetsApi.list, readSnippet: snippetsApi.read, createSnippet: snippetsApi.create, saveSnippet: snippetsApi.save, removeSnippet: snippetsApi.remove, revealSnippets: snippetsApi.reveal,

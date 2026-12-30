@@ -542,6 +542,26 @@ test("SplitCard: replayed from the log it has no buttons, and one with no end on
 	assert.equal(render(Transcript, { rows: resumed, mode: "home", status: "idle", onAnswer: noop, splits }).split(">Approve split<").length - 1, 1);
 });
 
+const switchAsk = (id: string, more: object = {}): ChatEvent => ({ type: "switchAsk", id, from: "main", to: "map-tiles", isNew: false, work: [{ kind: "build", title: "Quiet hours", state: "", done: 2, total: 5 }], along: 0, ...more });
+
+test("SwitchCard: the events: one waits, a second ends the first, the same id again has the new work, and each keeps its own end", () => {
+	const states = (rows: readonly ChatRow[]) => rows.map((r) => (r.kind === "switch" ? [r.id, r.state, r.work.length] : r.kind));
+	const two = [{ kind: "build", title: "Quiet hours", state: "", done: 2, total: 5 }, { kind: "planner", title: "Harbor map" }];
+	const events: ChatEvent[] = [switchAsk("a"), { type: "switchEnded", id: "a", state: "notSwitched" }, switchAsk("b"), switchAsk("b", { work: two }), { type: "switchEnded", id: "z", state: "switched" }];
+	assert.deepEqual(states(chatFrom(events).rows), [["a", "notSwitched", 1], ["b", "waiting", 2]]);
+	assert.deepEqual(chatFrom(events).rows.filter(isWaitingCard).map((r) => r.id), ["b"]);
+	assert.deepEqual(states(chatFrom([...events, { type: "switchEnded", id: "b", state: "switched" }]).rows), [["a", "notSwitched", 1], ["b", "switched", 2]]);
+	const show = (rows: readonly ChatRow[], extra = {}) => render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, onGit: async () => {}, ...extra });
+	const html = show(chatFrom(events).rows, { questionErrors: { b: "Nothing was switched." } });
+	assert.deepEqual([html.split(">Switch</button>").length - 1, html.includes('role="alert">Nothing was switched.</p>')], [1, true]);
+	// A saved transcript: one with no end on record switched nothing, and nothing takes a click.
+	assert.deepEqual(states(savedChat(events).rows), [["a", "notSwitched", 1], ["b", "notSwitched", 2]]);
+	const resumed = withHistory(chatFrom(events), chatFrom([switchAsk("n")])).rows;
+	assert.deepEqual(states(resumed), [["a", "notSwitched", 1], ["b", "notSwitched", 2], ["n", "waiting", 1]]);
+	assert.equal(show(resumed).split(">Switch</button>").length - 1, 1);
+	assert.doesNotMatch(show(savedChat(events).rows, { onGit: undefined }), /<button|data-waiting/);
+});
+
 test("ConnectionCard: approved, it asks for each sign-in its servers need, until the user has signed in; from the log it only says so", () => {
 	const end = (...signIn: string[]): ChatEvent => ({ type: "connectionsEnded", id: "c", state: "approved", needs: ["KEY"], ...(signIn.length ? { signIn } : {}) });
 	const show = (rows: readonly ChatRow[]) => render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, connections: actions });

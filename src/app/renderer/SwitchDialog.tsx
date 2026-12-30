@@ -2,9 +2,9 @@
 // waits or is refused, and the dialog for files in the way or for open work. The server checks everything; the page only
 // names the branch and says what the user saw. Branch names, paths, titles and git's words are plain text (rule 10).
 import { useEffect, useId, useRef, useState } from "react";
-import type { BranchTarget, GitSwitchRequest, GitState, SwitchAsk, SwitchResult, WayChange, WayFiles } from "../main/policy.ts";
+import type { BranchTarget, GitSwitchRequest, GitState, OpenWork, SwitchAsk, SwitchResult, WayChange, WayFiles } from "../main/policy.ts";
 import { Icon } from "./Icon.tsx";
-import { comeAlong, openWorkWords, othersComeAlong, turnedUp, wayWords, workIntro } from "./labels.ts";
+import { openWorkWords, othersComeAlong, switchMoves, turnedUp, wayWords, workIntro } from "./labels.ts";
 import { ToolPreview } from "./Preview.tsx";
 
 /** store.ts's MAX_OFFER_MESSAGE. */
@@ -40,7 +40,7 @@ export function SwitchDialog({ ask, from, pending, error, onSwitch, onCommit, on
 	const pulls = "remote" in ask, to = pulls ? ask.remote : ask.to;
 	const files = "files" in ask ? ask : undefined;
 	const commits = files?.print !== undefined;
-	const along = files ? commits ? othersComeAlong(files.others) : undefined : `New plans and Builds start from ${to} while you're on it. ${"work" in ask ? comeAlong(ask.along) ?? "" : ""}`.trim();
+	const along = files ? commits ? othersComeAlong(files.others) : undefined : switchMoves(to, "work" in ask ? ask.along : 0);
 	const words = "work" in ask ? [workIntro(ask.work, from, ask.committed !== undefined)] : pulls ? [...(ask.committed ? [`Committed on ${from}.`] : []), ...wayWords({ ...ask, to }, from, "pulling")] : wayWords(ask, from);
 	const ready = !commits || message.trim() !== "";
 	return (
@@ -67,19 +67,7 @@ export function SwitchDialog({ ask, from, pending, error, onSwitch, onCommit, on
 						{files.files.map((file) => <li key={file.path}><FileRow file={file} /></li>)}
 						{files.total > files.files.length && <li className="switch-more">and {files.total - files.files.length} more</li>}
 					</ul>
-				) : (
-					<ul className="switch-list switch-work" aria-label="Open work">
-						{"work" in ask && ask.work.map((row, i) => {
-							const { title, state, line } = openWorkWords(row, to, from);
-							return (
-								<li key={i}>
-									<p className="switch-row"><span className="switch-title" title={title}>{title}</span><span className="switch-state">{state}</span></p>
-									<p className="switch-line">{line}</p>
-								</li>
-							);
-						})}
-					</ul>
-				)}
+				) : <OpenWorkList work={"work" in ask ? ask.work : []} to={to} from={from} />}
 				{commits && (
 					<label className="dialog-field">
 						Commit message, on {from}
@@ -94,6 +82,23 @@ export function SwitchDialog({ ask, from, pending, error, onSwitch, onCommit, on
 				</div>
 			</form>
 		</dialog>
+	);
+}
+
+/** The open work that a switch leaves waiting: each one's title, how far it is, and what happens to it. */
+export function OpenWorkList({ work, to, from }: { work: readonly OpenWork[]; to: string; from: string | null }) {
+	return (
+		<ul className="switch-list switch-work" aria-label="Open work">
+			{work.map((row, i) => {
+				const { title, state, line } = openWorkWords(row, to, from);
+				return (
+					<li key={i}>
+						<p className="switch-row"><span className="switch-title" title={title}>{title}</span><span className="switch-state">{state}</span></p>
+						<p className="switch-line">{line}</p>
+					</li>
+				);
+			})}
+		</ul>
 	);
 }
 

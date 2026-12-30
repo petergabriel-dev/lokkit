@@ -368,6 +368,7 @@ interface Props extends PlanChangeActions {
 	onConnections?(id: string, cardId: string, approve: boolean): Promise<unknown>;
 	/** The user's one click on a large feature's split, by the card's id; and a message in its place, which answers with the refusal or nothing. */
 	onApproveSplit?(id: string, cardId: string): Promise<unknown>;
+	onGit?(id: string, cardId: string, yes: boolean): Promise<unknown>;
 	onReplySplit?(id: string, text: string): Promise<string | undefined>;
 	onOpenConnections?(): void;
 	/** Opens the sign-in to `server` in Settings, and comes back to the session `key` once it is closed. */
@@ -424,7 +425,7 @@ export function headerName(name: string): string {
 }
 
 export function SessionPanel({ checking,
-	session, label: name, active, rows, hidden, questionErrors, sendError, onEdited, onSend, onStop, onAnswer, onEmail, onConnections, onOpenConnections, onSignInServer, onApproveSplit, onReplySplit, onSetModel, build,
+	session, label: name, active, rows, hidden, questionErrors, sendError, onEdited, onSend, onStop, onAnswer, onEmail, onConnections, onOpenConnections, onSignInServer, onApproveSplit, onReplySplit, onGit, onSetModel, build,
 	savedModels, connected, missing, resume, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers, plans,
 	login, onSignIn, onCheckSignIn, work, groups, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, objects, actions, snippets, commands, onSaveSnippet, onField, drop, inWindow = false, ...planActions
 }: Props) {
@@ -525,6 +526,7 @@ export function SessionPanel({ checking,
 							if (refused === undefined) setSent((n) => n + 1);
 							return refused;
 						} } } : {})}
+						{...(id && onGit ? { onGit: (card, yes) => onGit(id, card, yes) } : {})}
 						cards={!build && onProposal && onDismissProposal ? {
 							cli: session.cli, lists: { ...savedModels, ...(session.models ? { [session.cli]: session.models } : {}) },
 							...(connected ? { connected } : {}), ...(plannerDefault ? { plannerDefault } : {}),

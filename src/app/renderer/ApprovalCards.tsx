@@ -4,12 +4,14 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ChatRow, Mode } from "../main/policy.ts";
 import { Icon } from "./Icon.tsx";
-import { list } from "./labels.ts";
+import { list, switchMoves, workIntro } from "./labels.ts";
+import { OpenWorkList } from "./SwitchDialog.tsx";
 import { ReplyBox } from "./Work.tsx";
 
 export type EmailRow = Extract<ChatRow, { kind: "email" }>;
 export type ConnectionRow = Extract<ChatRow, { kind: "connections" }>;
 export type SplitRow = Extract<ChatRow, { kind: "split" }>;
+export type SwitchRow = Extract<ChatRow, { kind: "switch" }>;
 
 /** The shell: a badge, a title and how it ended, then the content, then the buttons it has. `live`: it waits for the user's click. */
 function ApprovalCard({ label, badge, title, end, live, busy, error, actions, children }: { label: string; badge: string; title: string; end: string; live: boolean; busy: boolean; error?: string; actions?: ReactNode; children: ReactNode }) {
@@ -206,6 +208,40 @@ export function SplitCard({ row: { id, split, state }, actions, error }: SplitCa
 			</ol>
 			<p className="split-words">They come together on their own branch, {branch}. It goes into {base} once, when {ALL_IN[pieces.length]} are in and the tests pass.</p>
 			{waiting && <p className="split-words split-starts">{splitStarts(split)}</p>}
+		</ApprovalCard>
+	);
+}
+
+const SWITCH_ENDS: Readonly<Record<SwitchRow["state"], string>> = { waiting: "", switched: "Switched", notSwitched: "Not switched" };
+
+export interface SwitchCardProps {
+	row: SwitchRow;
+	/** Switch, or Stay. Without it the card is a record. Settles once Lokkit has switched, or refused. */
+	onAnswer?(id: string, yes: boolean): Promise<unknown>;
+	/** Why the last click switched nothing. */
+	error?: string;
+}
+
+/** A switch the user asked for that leaves open work waiting (ADR-0055): the switch dialog's words and rows, and the click that makes it. */
+export function SwitchCard({ row: { id, from, to, isNew, work, along, state }, onAnswer, error }: SwitchCardProps) {
+	const [busy, setBusy] = useState<"switch" | "stay">();
+	const waiting = state === "waiting";
+	const live = waiting && onAnswer !== undefined;
+	const answer = (yes: boolean) => {
+		if (busy || !live) return;
+		setBusy(yes ? "switch" : "stay");
+		void onAnswer(id, yes).finally(() => setBusy(undefined));
+	};
+	const title = isNew ? `Create ${to} and switch to it` : `Switch to ${to}`;
+	return (
+		<ApprovalCard label="Branch switch to approve" badge="Git" title={waiting ? `${title}?` : title} end={live && busy === "switch" ? "Switching…" : SWITCH_ENDS[state]} live={live} busy={live && busy !== undefined} {...(error && live ? { error } : {})}
+			actions={live && <>
+				<button type="button" className="button button-primary" aria-disabled={busy !== undefined || undefined} onClick={() => answer(true)}>Switch</button>
+				<button type="button" className="button button-quiet" aria-disabled={busy !== undefined || undefined} onClick={() => answer(false)}>{from === null ? "Stay here" : `Stay on ${from}`}</button>
+			</>}>
+			<p className="switch-intro">{workIntro(work, from, false)}</p>
+			<OpenWorkList work={work} to={to} from={from} />
+			{waiting && <p className="switch-along">{switchMoves(to, along)}</p>}
 		</ApprovalCard>
 	);
 }

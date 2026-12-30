@@ -98,6 +98,17 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 			const at = find(state.rows, "split", event.id);
 			return at === -1 ? state : replace(state, at, { ...(state.rows[at] as Extract<ChatRow, { kind: "split" }>), state: event.state });
 		}
+		case "switchAsk": {
+			// The same card again, with other work: the click that found it did nothing.
+			const { type: _, ...asked } = event;
+			const at = find(state.rows, "switch", event.id);
+			const next: ChatRow = { kind: "switch", ...asked, state: "waiting" };
+			return at === -1 ? append(state, next) : replace(state, at, next);
+		}
+		case "switchEnded": {
+			const at = find(state.rows, "switch", event.id);
+			return at === -1 ? state : replace(state, at, { ...(state.rows[at] as Extract<ChatRow, { kind: "switch" }>), state: event.state });
+		}
 		case "signIn": {
 			const at = find(state.rows, "signIn", event.id);
 			const next: ChatRow = { kind: "signIn", id: event.id, name: event.name, state: event.state };
@@ -153,8 +164,8 @@ export function settleProposals(state: ChatState): ChatState {
 /** A question the agent still waits on: no answer, and no other end on record (L19). */
 export const isOpenQuestion = (r: ChatRow): r is Extract<ChatRow, { kind: "question" }> => r.kind === "question" && r.answers === undefined && !r.withdrawn && !r.ended;
 
-/** A card that waits for the user's click: an email, a change to the connections, or a large feature's split. */
-export const isWaitingCard = (r: ChatRow): r is Extract<ChatRow, { kind: "email" | "connections" | "split" }> => (r.kind === "email" || r.kind === "connections" || r.kind === "split") && r.state === "waiting";
+/** A card that waits for the user's click: an email, a change to the connections, a large feature's split, or a switch to another branch. */
+export const isWaitingCard = (r: ChatRow): r is Extract<ChatRow, { kind: "email" | "connections" | "split" | "switch" }> => (r.kind === "email" || r.kind === "connections" || r.kind === "split" || r.kind === "switch") && r.state === "waiting";
 
 /** L35: the user's messages sent while a question of the agent's, or an email, is open, by id, with what they wait for: they aren't its answer. */
 export function waitingMessages(rows: readonly ChatRow[]): ReadonlyMap<string, "question" | "email"> {
@@ -166,13 +177,13 @@ export function waitingMessages(rows: readonly ChatRow[]): ReadonlyMap<string, "
 /**
  * L19: a saved transcript's questions with no end on record take no answer, and don't claim how they ended. An email's
  * Send is logged before its tool runs: with none it wasn't sent, and with no end after it nobody can tell. A connection
- * change is logged as approved once it is saved: with no end it wasn't made. Nor did a split without one start. The same state
- * when there's none.
+ * change is logged as approved once it is saved: with no end it wasn't made. Nor did a split without one start, or a switch
+ * happen. The same state when there's none.
  */
 export function closeQuestions(state: ChatState): ChatState {
 	const open = (r: ChatRow) => isOpenQuestion(r) || (r.kind === "email" && r.state === "sending") || isWaitingCard(r);
 	if (!state.rows.some(open)) return state;
-	return { rows: state.rows.map((r) => (!open(r) ? r : r.kind === "connections" ? { ...r, state: "notChanged" as const } : r.kind === "split" ? { ...r, state: "notStarted" as const } : r.kind === "email" ? { ...r, state: r.state === "waiting" ? "notSent" as const : "unknown" as const } : { ...r, ended: "unknown" as const } as ChatRow)), hidden: state.hidden };
+	return { rows: state.rows.map((r) => (!open(r) ? r : r.kind === "connections" ? { ...r, state: "notChanged" as const } : r.kind === "split" ? { ...r, state: "notStarted" as const } : r.kind === "switch" ? { ...r, state: "notSwitched" as const } : r.kind === "email" ? { ...r, state: r.state === "waiting" ? "notSent" as const : "unknown" as const } : { ...r, ended: "unknown" as const } as ChatRow)), hidden: state.hidden };
 }
 
 /** A saved transcript, read-only: its rows from its log, with every question ended (L19). */

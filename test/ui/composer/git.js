@@ -676,6 +676,83 @@ async page => {
   check("  also with a switch that waits", await room(), { rows: true, order: true, usage: true, inside: true, page: true });
   await page.screenshot({ path: "shots/git-room-waits.png" });
 
+  // The card for a switch the user asked the conversation for (ApprovalCards.md, SwitchCard), by keyboard alone.
+  const HEADER = "123e4567-e89b-42d3-a456-426614174000";
+  const centre = page.locator(".centre main:not([hidden])");
+  const asks = centre.getByRole("region", { name: "Branch switch to approve" });
+  const emit = (...events) => page.evaluate(([h, events]) => { for (const e of events) window.lk.emit(h, e); }, [HEADER, events]);
+  const converse = async () => {
+    await load("pane");
+    await page.getByRole("button", { name: /Fix the header/ }).first().click(); await wait();
+    await page.evaluate((h) => window.lk.opened(h), HEADER); await wait();
+  };
+  const said = (text) => ({ type: "user", id: `u-${text}`, text });
+  const THREE = [{ kind: "build", title: "Quiet hours", state: "", done: 2, total: 5 }, { kind: "build", title: "Station search", state: "", done: 4, total: 6, ordered: true }, { kind: "build", title: "Smoother map zoom", state: "ready to review", done: 3, total: 3 }];
+  const asked2 = (more = {}) => ({ type: "switchAsk", id: "s1", from: "main", to: "map-tiles", isNew: false, work: THREE, along: 3, ...more });
+  const ended2 = (state) => ({ type: "switchEnded", id: "s1", state });
+  const idle = { type: "status", status: "idle" };
+  const endOf = (card) => card.locator(".approval-end").textContent();
+  const off = (card) => card.locator(".approval-actions button").evaluateAll((all) => all.map((b) => b.getAttribute("aria-disabled")));
+  const at2 = () => page.evaluate(() => { const at = document.activeElement; return at === document.body ? "body" : at.className || at.tagName; });
+  const needs = () => page.evaluate(() => window.lk.calls.filter((c) => c.name === "reportTab").at(-1)?.args[0].needs);
+  const counts2 = async () => /1 needs you/i.test(await page.getByRole("button", { name: /Fix the header/ }).first().textContent());
+  const answers = () => page.evaluate(() => window.lk.calls.filter((c) => c.name === "answerGit").map((c) => c.args));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await converse();
+  const [was, had] = [await at2(), await needs()];
+  await emit(said("Switch to map-tiles."), asked2(), idle); await wait();
+  check("a switch's card: no focus taken, said once, and counted", [await at2() === was, await centre.locator("[role=status]").evaluateAll((all) => all.filter((el) => el.textContent === "A switch to another branch is waiting for you").length), await needs() - had, await counts2()], [true, 1, 1, true]);
+  await page.evaluate(() => { window.lk.delay = 250; window.lk.answers.answerGit = { ok: false, error: "Nothing was switched: files on main are in the way of map-tiles." }; });
+  await asks.getByRole("button", { name: "Switch", exact: true }).focus();
+  await page.keyboard.press("Enter"); await page.keyboard.press("Enter"); await wait(60);
+  check("  Switch: said, busy, both off, the focus kept", [await endOf(asks), await asks.getAttribute("aria-busy"), await off(asks), await at2()], ["Switching…", "true", ["true", "true"], "button button-primary"]);
+  await page.keyboard.press("Tab"); await page.keyboard.press("Enter"); await wait(400);
+  check("  refused: why, and both work again; Stay did nothing meanwhile", [await asks.getByRole("alert").textContent(), await endOf(asks), await off(asks), await answers()], ["Nothing was switched: files on main are in the way of map-tiles.", "", [null, null], [["s1", true]]]);
+  await page.evaluate(() => { delete window.lk.answers.answerGit; window.lk.delay = 0; });
+  await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Space"); await wait();
+  check("  a second try: how it ended, no buttons, the focus on the head, nothing counted, and the card's id each time", [await endOf(asks), await asks.getByRole("button").count(), await asks.getByRole("alert").count(), await at2(), await needs() - had, await counts2(), await answers()], ["Switched", 0, 0, "approval-head", 0, false, [["s1", true], ["s1", true]]]);
+  await converse(); await emit(said("Switch to map-tiles."), asked2(), idle); await wait();
+  await asks.getByRole("button", { name: "Stay on main" }).focus(); await page.keyboard.press("Enter"); await wait();
+  check("  Stay: the same, and nothing switched", [await endOf(asks), await asks.getByRole("button").count(), await at2(), await answers(), await branch()], ["Not switched", 0, "approval-head", [["s1", false]], "main"]);
+
+  // Its pictures: each state, size and look. Nothing is cut or wider than its box.
+  const LONG = Array.from({ length: 8 }, (_, i) => ({ kind: i % 3 ? "build" : "ordered", title: `${i + 1} ${"Stations and their tides, day by day, ".repeat(5)}`.slice(0, i % 2 ? 160 : 40), ...(i % 3 ? { state: "", done: i, total: 12 } : { planning: true }) }));
+  const never = () => page.evaluate(() => { window.lk.answers.answerGit = () => new Promise(() => {}); });
+  const looks = [["dark", "dark", false], ["light", "light", false], ["solid", "dark", true], ["solid-light", "light", true]];
+  const pictures = async (prefix, card, states) => {
+    for (const [name, events, act] of states) {
+      const wide = [];
+      try {
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await converse(); await emit(...events, idle); await wait();
+        if (act) { await act(); await wait(); }
+        for (const [look, scheme, solid] of looks) {
+          await media(scheme, solid);
+          for (const [width, height] of [[900, 600], [1280, 800], [1440, 900]]) {
+            await page.setViewportSize({ width, height }); await wait(80);
+            await card.evaluate((el) => el.scrollIntoView({ block: el.offsetHeight > el.closest(".chat-transcript").clientHeight ? "end" : "nearest" })); await wait(40);
+            wide.push(...await card.evaluate((el) => [el, ...el.querySelectorAll("*")].filter((n) => n.clientWidth && n.scrollWidth > n.clientWidth + 1 && !n.matches(".visually-hidden, .preview-text, .preview-body, .preview-body *")).map((n) => n.className || n.tagName)));
+            await page.screenshot({ path: `shots/${prefix}-${name}-${look}-${width}.png` });
+          }
+        }
+        await media("dark", false);
+        check(`${prefix} ${name}: nothing wider than its box`, [...new Set(wide)], []);
+      } catch (error) { out.push(`FAIL ${prefix} ${name}: ${String(error).slice(0, 300)}`); }
+    }
+  };
+  const first = said("Switch to map-tiles.");
+  await pictures("switch-card", asks, [
+    ["ask", [first, asked2()]],
+    ["new", [first, asked2({ isNew: true, along: 1 })]],
+    ["planners", [first, asked2({ from: null, along: 0, work: [{ kind: "planner", title: "Harbor map" }] })]],
+    ["long", [first, asked2({ from: "f".repeat(200), to: "a-very-long-branch-name/".repeat(9), work: LONG })]],
+    ["switching", [first, asked2()], async () => { await never(); await asks.getByRole("button", { name: "Switch", exact: true }).click(); }],
+    ["refused", [first, asked2()], async () => { await page.evaluate(() => { window.lk.answers.answerGit = { ok: false, error: "Nothing was switched: the open work has changed. Look at it again." }; }); await asks.getByRole("button", { name: "Switch", exact: true }).click(); }],
+    // Under it, the lines of picture 14.
+    ["switched", [said("Push main, then switch to map-tiles. I want to look at the harbor map."), asked2(), ended2("switched"), ...["Pushed 2 commits from main to GitHub.", "Switched to map-tiles. Your 3 uncommitted changes came along."].map((text, i) => ({ type: "notice", id: `n${i}`, level: "info", text: `${text} From your message: “Push main, then switch to map-tiles. I want to look at the harbor map.”` }))]],
+    ["not-switched", [first, asked2(), ended2("notSwitched")]],
+  ]);
+
   // The clock, last: it stays installed.
   await page.clock.install();
   await load("pane");

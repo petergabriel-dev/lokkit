@@ -461,6 +461,11 @@ export function App() {
 		const result = await window.lokkit.approveSplit(card).catch(() => ({ ok: false as const, error: "Lokkit couldn't take your answer. Try again." }));
 		return result.ok ? undefined : result.error;
 	});
+	/** The one click on a card about git: a switch, or a merged clash's commit. Its card's id, and yes or no. */
+	const answerGit = (id: string, card: string, yes: boolean) => answerCard(id, card, async () => {
+		const result = await window.lokkit.answerGit(card, yes).catch(() => ({ ok: false as const, error: "Lokkit couldn't take your answer. Try again." }));
+		return result.ok ? undefined : result.error;
+	});
 	const replySplit = async (id: string, text: string): Promise<string | undefined> => {
 		const sent = sentResult(await window.lokkit.send(id, text).catch(() => false as const), "Lokkit couldn't send your reply: the session isn't running.");
 		return sent.ok ? undefined : sent.error;
@@ -1642,7 +1647,7 @@ export function App() {
 				onField={(handle) => (handle ? fields.current.set(session.key, handle) : fields.current.delete(session.key))}
 				attachments={attachmentsFor(session.key)} drop={dropFor(session.key)}
 				{...(session.id ? { mentions: mentionsFor(session.id) } : {})}
-				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)} onEmail={answerEmail} onConnections={answerConnections} onOpenConnections={() => openSettings("connections")} onSignInServer={signInServer} onApproveSplit={approveSplit} onReplySplit={replySplit}
+				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)} onEmail={answerEmail} onConnections={answerConnections} onOpenConnections={() => openSettings("connections")} onSignInServer={signInServer} onApproveSplit={approveSplit} onReplySplit={replySplit} onGit={answerGit}
 				onSetModel={(key, model, effort) => void setModel(key, model, effort)}
 				savedModels={state.models} connected={connected} missing={missing} {...(session.id && !build ? resumeFor(session, session.id) : {})} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
 				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps} plans={renderPlan}

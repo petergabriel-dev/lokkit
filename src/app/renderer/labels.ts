@@ -312,6 +312,9 @@ export function workIntro(work: readonly OpenWork[], from: string | null, commit
 	return committed ? `Committed on ${from}. ${words}` : words;
 }
 
+/** Under its rows: what a switch does to the work that starts next, and to the user's files. */
+export const switchMoves = (to: string, along: number): string => `New plans and Builds start from ${to} while you're on it. ${comeAlong(along) ?? ""}`.trim();
+
 /** One row of the warning. Titles are agent text (rule 10). */
 export function openWorkWords(row: OpenWork, to: string, from: string | null): { title: string; state: string; line: string } {
 	const reads = `It reads the project folder, so it sees ${to} from now on.`;

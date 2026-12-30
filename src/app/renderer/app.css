@@ -5941,6 +5941,49 @@ button.preview-line:active {
 	border-top: 0;
 }
 
+/* A switch: the dialog's rows, whole, since the transcript scrolls. A row's state goes under a title that leaves it no room. */
+.switch-intro {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.approval-card .switch-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.approval-card .switch-work > li:last-child {
+	border-bottom: 0;
+}
+
+.approval-card .switch-row {
+	flex-wrap: wrap;
+	gap: 0 var(--space-3);
+}
+
+.approval-card .switch-title {
+	flex: 1 1 auto;
+	max-width: 100%;
+	overflow: visible;
+	white-space: normal;
+	unicode-bidi: isolate;
+}
+
+.approval-card .switch-line {
+	font: var(--type-detail);
+	unicode-bidi: plaintext;
+}
+
+.approval-card .switch-along {
+	margin: 0;
+}
+
+.approval-card .switch-list ~ .approval-actions {
+	padding-top: var(--space-1);
+	border-top: 0;
+}
+
 .approval-actions > .work-reply {
 	flex: 1 1 100%;
 	min-width: 0;
