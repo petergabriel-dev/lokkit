@@ -796,6 +796,8 @@ export interface FieldHandle {
 	focus(): void;
 	/** Replaces the draft with `text`, as one step Undo takes back, and puts the caret at its end. */
 	fill(text: string): void;
+	/** Puts `text` after the draft, on a line of its own, as one step Undo takes back, and the caret at its end. */
+	append(text: string): void;
 	/** M11c: Save as Snippet's text: the selection, or the whole draft when nothing is selected; pills left out. */
 	snippetText(): string;
 }
@@ -1092,7 +1094,15 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 		refocus.current = true;
 		apply({ draft: [...textDraft(text)], caret: text.length }, "other", lastCaret.current);
 	};
+	const append = useRef<(text: string) => void>(() => {});
+	// Also while the conversation starts: the draft keeps it.
+	append.current = (text) => {
+		const draft = latest.current, end = draftLength(draft);
+		refocus.current = true;
+		apply(insertText(draft, end, end, end && !draftClipboard(draft).endsWith("\n") ? `\n${text}` : text), "other", lastCaret.current);
+	};
 	useImperativeHandle(fieldRef, () => ({
+		append: (text) => append.current(text),
 		fill: (text) => fill.current(text),
 		focus: () => {
 			const element = field.current;

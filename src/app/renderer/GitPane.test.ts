@@ -84,6 +84,7 @@ test("git pane: a switch that waits, one that runs, and one that didn't happen",
 	const text = "Nothing was switched: files on main are in the way of <b>.";
 	assert.match(draw(MAIN, { alert: { text, onRetry: none, onClose: none } }), /<div class="git-alert" role="alert"><p>Nothing was switched: files on main are in the way of &lt;b&gt;\.<\/p><button type="button" class="button button-quiet">Try again<\/button><button type="button" class="button button-quiet">Close<\/button><\/div><\/section>$/);
 	assert.match(draw(MAIN, { alert: { text, retry: "Show files", onRetry: none, onClose: none } }), />Show files<\/button><button [^>]*>Close</);
+	assert.match(draw(MAIN, { alert: { text, retry: "Show", onRetry: none, onClose: none } }), />Show<\/button><button [^>]*>Close</, "a pull that clashed");
 	assert.doesNotMatch(draw(MAIN, { alert: { text, onClose: none } }), /Try again/);
 	assert.match(draw({ ...MAIN, busy: "merge" }, { alert: { text, onClose: none } }), /git-alert/, "also when there is no list");
 });

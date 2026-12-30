@@ -939,6 +939,15 @@ test("invariant 1, first message: a suggestion only fills the field, and waits f
 	assert.ok(app.includes("suggestions={state !== EMPTY_STATE && !state.error && rows.length === 0 && isSuggestion(draft) && !attached[START_KEY]?.length}"));
 });
 
+test("invariant 1, a clash: Ask the conversation only adds to the message box in view, else to the one that starts a conversation", () => {
+	const ask = app.slice(app.indexOf("const askConversation ="), app.indexOf("const asking ="));
+	assert.ok(ask.includes("fieldOf(inView ? activeKey! : START_KEY)?.append(text);"));
+	const chatSource = read("./Chat.tsx");
+	const append = chatSource.slice(chatSource.indexOf("append.current = (text) => {"), chatSource.indexOf("useImperativeHandle(fieldRef"));
+	assert.ok(append.includes("apply(insertText("));
+	for (const code of [ask, append]) assert.doesNotMatch(code, /send|window\.lokkit/i);
+});
+
 test("first message: git is asked once, when the screen first shows, and again only on Check again; Not now lasts; the top folder opens by the window's own request", () => {
 	assert.ok(app.includes("const atStart = Boolean(project) && state !== EMPTY_STATE && activeKey === undefined;"), "never for a project that opens on a conversation");
 	assert.ok(app.includes("if (!atStart || gitAsked.current) return;\n\t\tgitAsked.current = true;\n\t\tvoid checkGit(false);"));
@@ -1770,7 +1779,7 @@ test("usage: the left column holds the Git pane, Conversations and the Usage pan
 	const column = app.slice(app.indexOf("{threadsOpen && ("), app.indexOf('<div className="centre"'));
 	assert.match(column, /^\{threadsOpen && \(\s*<div className="left">\s*\{state\.git && <GitPane git=\{state\.git\} [^\n]*\/>\}\s*<ThreadList [\s\S]*?\/>\s*<UsagePanel using=\{using\} \/>\s*<\/div>\s*\)\}/);
 	// One hook for every switch of the page, so the pane's alert stays while the column is hidden.
-	assert.match(column, /onSwitch=\{\(target\) => void goTo\(target\)\} onCancelSwitch=\{\(\) => void window\.lokkit\.cancelSwitchWait\(\)\} \{\.\.\.\(state\.checkout \? \{ checkout: state\.checkout \} : \{\}\)\} work=\{gitWork\} \{\.\.\.\(gitWork\.alert \?\? switches\.alert \? \{ alert: gitWork\.alert \?\? switches\.alert \} : \{\}\)\}/);
+	assert.match(column, /onSwitch=\{\(target\) => void goTo\(target\)\} onCancelSwitch=\{\(\) => void window\.lokkit\.cancelSwitchWait\(\)\} \{\.\.\.\(state\.checkout \? \{ checkout: state\.checkout \} : \{\}\)\} work=\{\{ \.\.\.gitWork, sync: \{ \.\.\.gitWork\.sync, onAsk: askConversation, \.\.\.\(asking \? \{ asking \} : \{\}\) \} \}\} \{\.\.\.\(gitWork\.alert \?\? switches\.alert \? \{ alert: gitWork\.alert \?\? switches\.alert \} : \{\}\)\}/);
 	assert.ok(app.includes("useGitWork(state.git, state.checkout, threadsOpen, () => switches.alert?.onClose())"), "one alert at a time, and no panel while the column is hidden");
 	// The reads are the window's: around all of it, so hiding the column doesn't stop them.
 	assert.match(app, /return \(\s*<UsageProvider connected=\{connected\} turns=\{turns\}>\s*\{settingUp && [\s\S]*\{threadsOpen && \([\s\S]*<WorkerModal [\s\S]*<\/UsageProvider>\s*\);\s*\}\s*$/);

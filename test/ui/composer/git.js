@@ -351,9 +351,83 @@ async page => {
 
   // A clash, what Lokkit can't push, a new branch, and what can't be read.
   await toSync("pane=pull"); await page.evaluate(() => { window.lk.answers.gitPull = { ok: false, clash: { files: ["src/alerts/copy.ts"], total: 1 } }; }); await key("Enter"); await wait();
-  check("a clash: which file, git pull in Terminal, and only Close, which has the focus", [await panel.locator(".git-panel-body p").allTextContents(), await panel.getByRole("alert").count(), await foot2(), await focused()], [["Pull stopped. Nothing was changed.", "You and GitHub both changed src/alerts/copy.ts.", "To merge the two versions yourself, run git pull in Terminal."], 1, ["Close"], "Close"]);
+  const CAN = "The conversation can merge the two versions and show you the result before it commits.";
+  check("a clash: which file, what the conversation can do, and the focus on Ask the conversation", [await panel.locator(".git-panel-body p").allTextContents(), await panel.getByRole("alert").count(), await foot2(), await focused()], [["Pull stopped. Nothing was changed.", "You and GitHub both changed src/alerts/copy.ts.", CAN], 1, ["Close", "Ask the conversation"], "Ask the conversation"]);
   await page.screenshot({ path: "shots/git-clash.png" });
-  await key("Enter"); check("  Close closes it", [await panel.count(), await focused(), await block()], [0, "Pull 3 commits from GitHub", null]);
+  await key("Shift+Tab"); await key("Enter"); check("  Close closes it", [await panel.count(), await focused(), await block()], [0, "Pull 3 commits from GitHub", null]);
+
+  // Ask the conversation: the request in the box in view, by keyboard alone. Nothing is sent.
+  const CLASH = { ok: false, clash: { files: ["src/alerts/copy.ts"], total: 1 } }, ASK = "Pull main and merge the two versions of src/alerts/copy.ts. Show me the result before you commit.";
+  const box = page.locator(".centre main:not([hidden]) .chat-composer-input, .start-conversation .chat-composer-input");
+  /** The box's text, whether the focus is in it with the caret at its end, the panel, the pane's alert, and what was sent. */
+  const written = async () => [await box.evaluate((el) => el.innerText.replace(/\n$/, "")), await box.evaluate((el) => {
+    const at = getSelection(), rest = document.createRange();
+    if (document.activeElement !== el || !at.isCollapsed) return false;
+    rest.selectNodeContents(el); rest.setStart(at.focusNode, at.focusOffset);
+    return rest.toString().trim() === "";
+  })];
+  const boxed = async () => [...await written(), await panel.count(), await block(), await calls("send", "sendParts", "startSession", "startParts")];
+  const clashes = async (result = CLASH) => { await page.evaluate((result) => { window.lk.answers.gitPull = result; }, result); await page.locator(".git-counts button").last().focus(); await key("Enter"); await wait(); await key("Enter"); await wait(150); };
+  /** A conversation in view, with `text` in its box. */
+  const inView = async (text) => {
+    await load("pane=pull"); await page.getByRole("button", { name: /Fix the header/ }).first().click(); await wait();
+    await page.evaluate(() => window.lk.opened("123e4567-e89b-42d3-a456-426614174000")); await wait();
+    if (text) { await box.focus(); await type(text); }
+    await calls();
+  };
+  await inView(); await clashes(); await key("Escape");
+  check("Escape closes the clash, and the focus is back on its button", [await panel.count(), await focused(), await box.textContent()], [0, "Pull 3 commits from GitHub", ""]);
+  await clashes(); await page.screenshot({ path: "shots/git-clash-ask.png" }); await key("Enter"); await wait();
+  check("Ask the conversation: the request in its box, the caret at its end, the panel closed, nothing sent", await boxed(), [ASK, true, 0, null, []]);
+  await page.screenshot({ path: "shots/git-clash-asked.png" });
+  await key("Meta+z"); check("  Undo takes it back", await boxed(), ["", true, 0, null, []]);
+  await key("Meta+Shift+z"); check("  Redo", (await boxed())[0], ASK);
+  await inView("Look at @ the /tides"); await key("Escape"); await key("ArrowLeft"); await clashes(); await key("Enter"); await wait();
+  check("a box with text keeps it, and the request goes on a line of its own", await boxed(), [`Look at @ the /tides\n${ASK}`, true, 0, null, []]);
+  check("  no list of mentions or commands opens", await page.getByRole("listbox").count(), 0);
+  await page.screenshot({ path: "shots/git-clash-asked-text.png" });
+  await key("Meta+z"); check("  Undo takes only the request back", (await boxed())[0], "Look at @ the /tides");
+  await inView(); await page.evaluate(() => { window.lk.answers.pickAttachments = [{ path: "/Users/me/tide notes.md", kind: "file" }]; window.lk.menu({ type: "attach" }); }); await wait(150);
+  const pills = () => page.locator(".centre main:not([hidden]) .attachment-pill").count();
+  await clashes(); await key("Enter"); await wait();
+  check("a box with an attachment keeps it", [await pills(), ...await boxed()], [1, ASK, true, 0, null, []]);
+  await page.screenshot({ path: "shots/git-clash-asked-attachment.png" });
+  await key("Meta+z"); check("  Undo leaves it", [await pills(), (await boxed())[0]], [1, ""]);
+  await load("pane=pull"); await calls(); await clashes(); await key("Enter"); await wait();
+  check("no conversation in view: the box that starts one has it", [await page.locator(".start-conversation").count(), ...await boxed()], [1, ASK, true, 0, null, []]);
+  await page.screenshot({ path: "shots/git-clash-asked-start.png" });
+  await load("pane=pull"); await page.getByRole("button", { name: /Fix the header/ }).first().click(); await wait(); await calls(); await clashes(); await key("Enter"); await wait();
+  check("a past conversation, which takes no message: the same", [await page.locator(".start-conversation").count(), ...await boxed()], [1, ASK, true, 0, null, []]);
+  await inView(); await page.evaluate(() => window.lk.exit("123e4567-e89b-42d3-a456-426614174000")); await wait(); await calls(); await clashes(); await key("Enter"); await wait();
+  check("one that has ended: the same", [await page.locator(".start-conversation").count(), ...await boxed()], [1, ASK, true, 0, null, []]);
+  // From the pane's alert, also when the left column was hidden as the pull ended.
+  await inView("Before"); await runs("pull"); await page.locator(".git-counts button").last().focus(); await key("Enter"); await wait(); await key("Enter"); await wait(); await key("Escape"); await ends(CLASH);
+  check("a clash with the panel closed: an alert with Show, and nothing opens", [await panel.count(), await block(), await focused()], [0, "Pull stopped. Nothing was changed. You and GitHub both changed src/alerts/copy.ts.ShowClose", "Pull 3 commits from GitHub"]);
+  await page.screenshot({ path: "shots/git-clash-alert.png" });
+  const toggle = async () => { await page.evaluate(() => window.lk.menu({ type: "toggle-threads" })); await wait(); };
+  await page.getByRole("button", { name: "Show", exact: true }).focus(); await key("Enter"); await wait();
+  check("  Show opens the panel with the clash, and the focus on Ask the conversation", [await title(), await panel.locator(".git-panel-body p").allTextContents(), await block(), await foot2(), await focused(), await calls("gitPull")], ["Pull into main", ["Pull stopped. Nothing was changed.", "You and GitHub both changed src/alerts/copy.ts.", CAN], null, ["Close", "Ask the conversation"], "Ask the conversation", [["gitPull", { branch: "main" }]]]);
+  await key("Enter"); await wait(); check("  and it asks", await boxed(), [`Before\n${ASK}`, true, 0, null, []]);
+  await toggle(); check("  the left column hidden: the box and its focus stay", [await page.locator(".git-pane").count(), ...await written()], [0, `Before\n${ASK}`, true]);
+  await inView(); await runs("pull"); await page.locator(".git-counts button").last().focus(); await key("Enter"); await wait(); await key("Enter"); await wait(); await toggle(); await ends(CLASH);
+  check("the left column hidden while it pulled: nothing opens", [await page.locator(".git-pane").count(), await panel.count()], [0, 0]);
+  await toggle(); check("  the pane has the alert when it is back", [await panel.count(), await block()], [0, "Pull stopped. Nothing was changed. You and GitHub both changed src/alerts/copy.ts.ShowClose"]);
+  await page.getByRole("button", { name: "Show", exact: true }).focus(); await key("Enter"); await wait(); await key("Enter"); await wait();
+  check("  Show, then Ask the conversation", await boxed(), [ASK, true, 0, null, []]);
+  // While a conversation merges, and for a file that Lokkit doesn't merge.
+  const merging = (state) => page.evaluate((state) => { window.lk.state.fixes = state && [{ id: "pull-00000000000a", conversation: "123e4567-e89b-42d3-a456-426614174000", branch: "main", remote: "GitHub", state, files: ["src/alerts/copy.ts"], total: 1 }]; window.lk.push(); }, state);
+  await inView(); await merging("merging"); await wait(); await clashes();
+  const askButton = panel.getByRole("button", { name: "Ask the conversation" });
+  check("a conversation merges already: why, and the button off with the focus", [await panel.locator(".sync-about").textContent(), await askButton.getAttribute("aria-disabled"), await focused(), await askButton.evaluate((el) => document.getElementById(el.getAttribute("aria-describedby")).textContent)], ["A conversation is merging this already.", "true", "Ask the conversation", "A conversation is merging this already."]);
+  await page.screenshot({ path: "shots/git-clash-merging.png" });
+  await key("Enter"); check("  it does nothing", [await panel.count(), await box.textContent()], [1, ""]);
+  await merging("ready"); await wait(); check("  the same while it waits for Commit", await askButton.getAttribute("aria-disabled"), "true");
+  await merging("committed"); await wait(); check("  and it works once that ended", [await askButton.getAttribute("aria-disabled"), await panel.locator(".sync-about").textContent(), await focused()], [null, CAN, "Ask the conversation"]);
+  await merging();
+  await inView(); await clashes({ ok: false, clash: { files: ["src/a.ts", ".claude/settings.json"], total: 2 } });
+  check("an agent settings file: git pull in Terminal, and only Close, which has the focus", [await panel.locator(".sync-about").textContent(), await foot2(), await focused()], ["To merge the two versions yourself, run git pull in Terminal.", ["Close"], "Close"]);
+  await page.screenshot({ path: "shots/git-clash-settings.png" });
+  await key("Escape");
   await toSync("pane", { cannot: "lfs" });
   check("Git LFS: why, the command, and Close with the focus", [await page.getByRole("dialog", { name: "Lokkit can't push this project" }).count(), await panel.locator(".preview-text").textContent(), await foot2(), await focused()], [1, "git push", ["Close"], "Close"]);
   await page.evaluate(() => { window.copied = []; window.addEventListener("copy", (event) => window.copied.push(event.clipboardData.getData("text/plain"))); });
@@ -554,7 +628,7 @@ async page => {
     "large files": ["push", { ...list20, cannot: "lfs" }, undefined, [["Close"], 0, 0]],
     "goes elsewhere": ["push", { ...list20, cannot: "elsewhere", isNew: true }, undefined, [["Close"], 0, 0]],
     "pull": ["pull", { ...list20, ours: 1284 }, undefined, [["Cancel", "Pull 1284 commits"], 0, 20]],
-    "pull that clashes": ["pull", list20, { ok: false, clash: { files: Array.from({ length: 13 }, (_, i) => i ? `src/alerts/copy-${i}.ts` : deep(0)), total: 13 } }, [["Close"], 1, 10]],
+    "pull that clashes": ["pull", list20, { ok: false, clash: { files: Array.from({ length: 13 }, (_, i) => i ? `src/alerts/copy-${i}.ts` : deep(0)), total: 13 } }, [["Close", "Ask the conversation"], 1, 10]],
     "pull that runs": ["pull", { ...list20, ours: 2 }, "runs", [["Cancel", "Pulling…"], 0, 20]],
   };
   /** What must hold for a panel, whatever is in it. `sideways`: what is wider than its place and isn't cut with "…" on purpose; a field scrolls, and a row's arrow reaches out as it turns. */

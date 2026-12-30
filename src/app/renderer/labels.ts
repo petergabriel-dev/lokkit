@@ -401,6 +401,16 @@ export const inTheWay = (committed: number | undefined, branch: string): string 
 /** What both sides changed, in one line. */
 export const clashed = ({ files, total }: { files: readonly string[]; total: number }, remote: string): string => `You and ${remote} both changed ${files[0]}${total > 1 ? ` and ${counted(total - 1, "more file")}` : ""}.`;
 
+/** What "Ask the conversation" puts in the message box, for the user to send. */
+export const askToMerge = (branch: string, { files, total }: { files: readonly string[]; total: number }): string =>
+	`Pull ${branch} and merge the two versions of ${list.format([...files.slice(0, 3), ...(total > 3 ? [counted(total - 3, "more file")] : [])])}. Show me the result before you commit.`;
+
+// As git.ts's isAgentSettings; labels.test.ts keeps them the same.
+const AGENT_SETTINGS = /(^|\/)(\.claude(\/settings(\.local)?\.json)?|\.codex(\/.*)?)$/i;
+/** Lokkit merges no agent settings file for a conversation, so those stay the user's own. */
+// ponytail: only the files the server named (at most 50) are looked at. With one past those, the button shows, and Lokkit refuses the merge with its reason.
+export const mergesByHand = ({ files }: { files: readonly string[] }): boolean => files.some((path) => AGENT_SETTINGS.test(path));
+
 /** After a refusal that looks like a sign-in. */
 export const signInWords = (remote: string): string => `Lokkit uses the ${remote === "GitHub" ? "GitHub " : ""}sign-in that git has on this Mac.`;
 

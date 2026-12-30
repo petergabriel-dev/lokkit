@@ -178,10 +178,14 @@ test("a pull: a clash, a refusal, and files in the way: a dialog at once, an ale
 	assert.deepEqual([came("pull", { ok: true, pulled: 3 }), came("pull", { ok: true, pulled: 1, committed: 2, waited: true }, "waits"), came("pull", { ok: true, pulled: 0 })].map((view) => view.said), ["Pulled 3 commits from GitHub", "Committed 2 files. Pulled 1 commit from GitHub", "Nothing to pull"]);
 	const clash = (total: number) => ({ ok: false as const, clash: { files: ["src/alerts/copy.ts", "b", "c", "d"].slice(0, total), total } });
 	assert.deepEqual(came("pull", clash(1)), { n: 1, open: "sync", way: "pull", result: clash(1) });
-	assert.deepEqual([came("pull", clash(1), "closed"), came("pull", { ...clash(4), committed: 1 }, "waits")], [
-		{ n: 1, alert: { text: "Pull stopped. Nothing was changed. You and GitHub both changed src/alerts/copy.ts." } },
-		{ n: 1, alert: { text: "Committed 1 file on main. Pull stopped. Nothing was changed. You and GitHub both changed src/alerts/copy.ts and 3 more files." } },
+	const after = { ...clash(4), committed: 1 };
+	assert.deepEqual([came("pull", clash(1), "closed"), came("pull", after, "waits")], [
+		{ n: 1, alert: { text: "Pull stopped. Nothing was changed. You and GitHub both changed src/alerts/copy.ts.", retry: "pull", shows: { result: clash(1) } } },
+		{ n: 1, alert: { text: "Committed 1 file on main. Pull stopped. Nothing was changed. You and GitHub both changed src/alerts/copy.ts and 3 more files.", retry: "pull", shows: { result: after, committed: 1 } } },
 	]);
+	// Show: the panel with that clash, and the alert goes.
+	const { alert: waited, ...rest } = came("pull", after, "waits");
+	assert.deepEqual(stepWork({ ...rest, alert: waited! }, { type: "open", panel: "sync", way: "pull", shows: waited!.shows! }), { n: 1, open: "sync", way: "pull", result: after, committed: 1 });
 	const way = { ok: false as const, ask };
 	const dialog = came("pull", way);
 	assert.deepEqual(dialog, { n: 1, dialog: { ask, branch: "main", remote: "GitHub" } }, "the panel closes for it");
@@ -193,7 +197,7 @@ test("a pull: a clash, a refusal, and files in the way: a dialog at once, an ale
 	const then = (result: Result) => stepWork(go, { type: "answer", n: 2, result });
 	assert.deepEqual(then({ ok: false, error: "Nothing was changed. No room." }), { n: 2, dialog: { ask, branch: "main", remote: "GitHub", error: "Nothing was changed. No room." } });
 	assert.deepEqual(then({ ...way, error: "Files changed." }).dialog?.error, "Files changed.");
-	assert.deepEqual(then({ ...clash(1), committed: 1 }).alert, { text: "Committed 1 file on main. Pull stopped. Nothing was changed. You and GitHub both changed src/alerts/copy.ts." });
+	assert.deepEqual(then({ ...clash(1), committed: 1 }).alert, { text: "Committed 1 file on main. Pull stopped. Nothing was changed. You and GitHub both changed src/alerts/copy.ts.", retry: "pull", shows: { result: { ...clash(1), committed: 1 }, committed: 1 } });
 	const waits = stepWork(go, { type: "waits" });
 	assert.equal(waits.dialog, undefined);
 	assert.deepEqual(stepWork(waits, { type: "answer", n: 2, result: { ok: false, error: "No room.", waited: true } }), { n: 2, alert: { text: "No room.", retry: "again" } });
@@ -231,11 +235,22 @@ test("the pull panel: the commits, those of both sides, and a clash", () => {
 	assert.deepEqual([both(2), both(1)], ["You also have 2 commits that GitHub doesn't. Lokkit merges the two. If they clash, nothing changes and you see which files.", "You also have 1 commit that GitHub doesn't. Lokkit merges the two. If they clash, nothing changes and you see which files."]);
 	assert.deepEqual(words(sync("pull", log({ commits: [], total: 0 }))), ["Pull into main", "Nothing to pull.", "Close"]);
 	const clash = (n: number): PullResult => ({ ok: false, clash: { files: Array.from({ length: n }, (_, i) => `f${i}.ts`), total: n } });
-	const one = sync("pull", log(), { result: clash(1), committed: 3 });
-	assert.deepEqual(words(one), ["Pull into main", "Committed 3 files on main.", "Pull stopped. Nothing was changed.", "You and GitHub both changed f0.ts.", "To merge the two versions yourself, run git pull in Terminal.", "Close"]);
+	const onAsk = none;
+	const one = sync("pull", log(), { result: clash(1), committed: 3, onAsk });
+	assert.deepEqual(words(one), ["Pull into main", "Committed 3 files on main.", "Pull stopped. Nothing was changed.", "You and GitHub both changed f0.ts.", "The conversation can merge the two versions and show you the result before it commits.", "Close", "Ask the conversation"]);
 	assert.match(one, /<div class="sync-refused" role="alert">/);
-	assert.match(one, /<div class="git-panel-actions"><button type="button" class="button button-quiet" data-focus="true">Close<\/button><\/div>/);
-	const many = words(sync("pull", log(), { result: clash(13) }));
+	assert.match(one, /<p id="([^"]+)" class="sync-about">.*<div class="git-panel-actions"><button type="button" class="button button-quiet">Close<\/button><button type="button" class="button button-primary" data-focus="true" aria-describedby="\1">Ask the conversation<\/button><\/div>/);
+	// A conversation is at it already: the button stays, off, with why.
+	const busy = sync("pull", log(), { result: clash(1), onAsk, asking: true });
+	assert.deepEqual(words(busy).slice(-3), ["A conversation is merging this already.", "Close", "Ask the conversation"]);
+	assert.match(busy, /data-focus="true" aria-disabled="true" aria-describedby=/);
+	// An agent settings file, wherever it is in the list: the user's own to merge, also while a conversation merges.
+	for (const asking of [undefined, true] as const) {
+		const own = sync("pull", log(), { result: { ok: false, clash: { files: ["a.ts", ".claude/settings.json"], total: 2 } }, onAsk, ...(asking ? { asking } : {}) });
+		assert.deepEqual(words(own).slice(-2), ["To merge the two versions yourself, run git pull in Terminal.", "Close"]);
+		assert.match(own, /<div class="git-panel-actions"><button type="button" class="button button-quiet" data-focus="true">Close<\/button><\/div>/);
+	}
+	const many = words(sync("pull", log(), { result: clash(13), onAsk }));
 	assert.deepEqual([many[2], many.slice(3, 13), many[13]], ["You and GitHub both changed these files:", Array.from({ length: 10 }, (_, i) => `f${i}.ts`), "and 3 more"]);
 	assert.ok(!words(sync("pull", log(), { result: clash(10) })).some((line) => line.startsWith("and")));
 });

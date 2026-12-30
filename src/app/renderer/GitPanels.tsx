@@ -3,7 +3,7 @@
 // it showed. Paths, names and git's words are plain text (rule 10).
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { CheckoutView, CommitResult, GitCommitsResult, GitFile, GitFilesResult, GitState, GitWay, PullRequest, PullResult, PushResult, Said, WayFiles } from "../main/policy.ts";
-import { changedBy, clashed, committedFiles, countOf, counted, editedBy, inTheWay, pushCommand, pushStopped, settingsLeft, signInWords, syncTitle } from "./labels.ts";
+import { askToMerge, changedBy, clashed, committedFiles, counted, countOf, editedBy, inTheWay, mergesByHand, pushCommand, pushStopped, settingsLeft, signInWords, syncTitle } from "./labels.ts";
 import { CodePreview } from "./Preview.tsx";
 import { FileRow, MOST_MESSAGE, type SwitchDialogProps } from "./SwitchDialog.tsx";
 
@@ -171,6 +171,10 @@ export interface SyncPanelProps {
 	/** Cancel while it runs. */
 	onCancel(): void;
 	onClose(): void;
+	/** Ask the conversation: the request for a clash, for its message box. */
+	onAsk?(text: string): void;
+	/** A conversation merges a clash already. */
+	asking?: true;
 }
 
 /** Why a push can't come from here: what it found when it was asked, else what the list knows. */
@@ -180,9 +184,14 @@ export const syncName = (props: Pick<SyncPanelProps, "side" | "branch" | "remote
 const MOST_CLASHED = 10;
 
 export function SyncPanel(props: SyncPanelProps) {
-	const { side, branch, remote, commits, result, committed, pending, onGo, onCancel, onClose } = props;
+	const { side, branch, remote, commits, result, committed, pending, onGo, onCancel, onClose, onAsk, asking } = props;
+	const about = useId();
 	const list = commits?.ok ? commits : undefined, cannot = cannotOf(props);
 	const clash = result && "clash" in result ? result.clash : undefined;
+	const asks = clash && onAsk && !mergesByHand(clash) ? () => {
+		onClose();
+		onAsk(askToMerge(branch, clash));
+	} : undefined;
 	const refused = result && "error" in result && !("ask" in result) ? result : undefined;
 	// A branch that moved shows its new commits under the refusal, with the button they are for.
 	const lists = !cannot && !clash && (!refused || refused.moved);
@@ -211,7 +220,7 @@ export function SyncPanel(props: SyncPanelProps) {
 							{clash.total > MOST_CLASHED && <p>and {countOf(clash.total - MOST_CLASHED)} more</p>}
 						</>}
 					</div>
-					<p className="sync-about">To merge the two versions yourself, run git pull in Terminal.</p>
+					<p id={about} className="sync-about">{!asks ? "To merge the two versions yourself, run git pull in Terminal." : asking ? "A conversation is merging this already." : "The conversation can merge the two versions and show you the result before it commits."}</p>
 				</>}
 				{lists && !commits && <p role="status">Reading the commits…</p>}
 				{lists && commits && !commits.ok && <p className="error" role="alert">Couldn't read the commits.</p>}
@@ -226,9 +235,10 @@ export function SyncPanel(props: SyncPanelProps) {
 			</div>
 			{(pending || result || commits) && (
 				<div className="git-panel-actions">
-					<button type="button" className="button button-quiet" data-focus={!main || undefined} onClick={pending ? onCancel : onClose}>{pending || main && main !== "Try again" ? "Cancel" : "Close"}</button>
+					<button type="button" className="button button-quiet" data-focus={!main && !asks || undefined} onClick={pending ? onCancel : onClose}>{pending || main && main !== "Try again" ? "Cancel" : "Close"}</button>
 					{/* aria-disabled, not disabled, so the focus stays. */}
 					{main && <button type="button" className="button button-primary" data-focus aria-disabled={pending || undefined} aria-busy={pending || undefined} onClick={() => pending || onGo()}>{main}</button>}
+					{!main && asks && <button type="button" className="button button-primary" data-focus aria-disabled={asking} aria-describedby={about} onClick={() => asking || asks()}>Ask the conversation</button>}
 				</div>
 			)}
 		</div>
@@ -249,6 +259,8 @@ function Refusal({ error, said, remote }: { error: string; said?: Said; remote: 
 
 /** What the page asked for, as its panel showed it. */
 export type Asked = { branch: string; remote?: string } & ({ kind: "commit"; push: boolean } | { kind: "push"; isNew: boolean } | { kind: "pull"; commits: boolean });
+/** A pull that clashed with its panel closed. */
+type Shows = { result: PullResult; committed?: number };
 type PullAsk = WayFiles & { committed?: number };
 
 /** What the page knows of its own requests: the one that runs, the open panel, the dialog, and what the pane says. */
@@ -267,15 +279,15 @@ export interface WorkView {
 	committed?: number;
 	/** The files in the way of a pull. */
 	dialog?: { ask: PullAsk; branch: string; remote: string; error?: string };
-	/** What it came to with its panel closed. `retry`: the panel its button opens, "message" for the files panel, "again" for the same pull. */
-	alert?: { text: string; retry?: "files" | "message" | GitWay | "again" };
+	/** What it came to with its panel closed. `retry`: the panel its button opens, "message" for the files panel, "again" for the same pull. `shows`: what that panel then holds. */
+	alert?: { text: string; retry: "files" | "message" | GitWay | "again"; shows?: Shows };
 	/** What worked, for a screen reader. */
 	said?: string;
 }
 export const NO_WORK: WorkView = { n: 0 };
 
 export type WorkStep =
-	| { type: "open"; panel: GitPanel; way?: GitWay }
+	| { type: "open"; panel: GitPanel; way?: GitWay; shows?: Shows }
 	| { type: "closed"; panel: GitPanel }
 	| { type: "go"; asked: Asked }
 	/** The request waits for the checkout. */
@@ -294,7 +306,7 @@ export function stepWork(view: WorkView, step: WorkStep): WorkView {
 		case "open": {
 			if (open === step.panel) return view;
 			const runs = pending?.kind === "commit" ? pending.push ? "push" as const : undefined : pending?.kind;
-			return { ...kept, open: step.panel, ...(step.panel === "sync" ? { way: runs ?? step.way ?? "push" } : {}) };
+			return { ...kept, open: step.panel, ...(step.panel === "sync" ? { way: runs ?? step.way ?? "push", ...step.shows } : {}) };
 		}
 		case "closed": return open === step.panel ? { ...kept, ...(pending ? { away: true } : {}), ...(dialog ? { dialog } : {}), ...(view.alert ? { alert: view.alert } : {}), ...(view.said !== undefined ? { said: view.said } : {}) } : view;
 		case "go": return pending ? view : { n: n + 1, pending: step.asked, ...(open ? { open } : {}), ...(way ? { way } : {}), ...(committed !== undefined && open === "sync" ? { committed } : {}), ...(dialog ? { dialog: { ask: dialog.ask, branch: dialog.branch, remote: dialog.remote } } : {}) };
@@ -338,7 +350,7 @@ function answered(view: WorkView, asked: Asked, result: CommitResult | PushResul
 		return { n, dialog: { ask: answer.ask, branch: asked.branch, remote, ...(answer.error !== undefined ? { error: answer.error } : {}) } };
 	}
 	if (open === "sync") return { ...idle, result: answer };
-	if ("clash" in answer) return { n, alert: { text: `${first ? `${first} on ${asked.branch}. ` : ""}Pull stopped. Nothing was changed. ${clashed(answer.clash, remote)}` } };
+	if ("clash" in answer) return { n, alert: { text: `${first ? `${first} on ${asked.branch}. ` : ""}Pull stopped. Nothing was changed. ${clashed(answer.clash, remote)}`, retry: "pull", shows: { result: answer, ...(answer.committed !== undefined ? { committed: answer.committed } : {}) } } };
 	return dialog && !waited ? { n, dialog: { ...dialog, error: answer.error } } : { n, alert: { text: answer.error, retry: "again" } };
 }
 
@@ -472,7 +484,8 @@ export function useGitWork(git: GitState | { unread: true } | undefined, checkou
 		commitsFirst: pending?.kind === "pull" && pending.commits,
 		...(alert ? { alert: {
 			text: alert.text, onClose: () => step({ type: "clear" }),
-			...(retry ? { ...(retry === "files" ? { retry: "Show files" } : {}), onRetry: () => retry === "again" ? branch && pull(branch) : step(retry === "push" || retry === "pull" ? { type: "open", panel: "sync", way: retry } : { type: "open", panel: "files" }) } : {}),
+			...(alert.shows ? { retry: "Show" } : retry === "files" ? { retry: "Show files" } : {}),
+			onRetry: () => retry === "again" ? branch && pull(branch) : step(retry === "push" || retry === "pull" ? { type: "open", panel: "sync", way: retry, ...(alert.shows ? { shows: alert.shows } : {}) } : { type: "open", panel: "files" }),
 		} } : {}),
 		files: filesPanel,
 		sync: syncPanel,

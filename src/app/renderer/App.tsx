@@ -13,7 +13,7 @@ import { addAttachments, attachedLine, collectFiles, draftOf, IMAGE_TYPES, LINK_
 import { dropZone, editStep, type ComposerAttachments, type ComposerMentions, type ComposerCommands, type ComposerObjects, type ComposerSkills, type ComposerSnippets, type FieldHandle } from "./Chat.tsx";
 import { draftHasContent, draftMessage, EMPTY_DRAFT, withoutSent, type Draft } from "./draft.ts";
 import { proposalAction, type ProposalAction } from "../main/proposals.ts";
-import { isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, type AgentChoice, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
+import { homeAlive, isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, type AgentChoice, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
 import { PlanCard } from "./PlanCard.tsx";
 import { focusPlans, PlansPane, PLANS_WIDE, plansVisible, type BuildChoice, type PlansChoice } from "./PlansPane.tsx";
 import { isSuggestion, planAlone, type GitView } from "./SessionPanel.tsx";
@@ -1316,6 +1316,14 @@ export function App() {
 	};
 	/** Switch to ‹branch› on an order that waits for it: the same switch as the branch list's. */
 	const switchBack = (branch: string, focusAfter: () => void) => goTo({ to: branch, how: "here" }, focusAfter);
+	/** Ask the conversation on a pull that clashed: the request goes in the message box of the conversation in view, else of a new one. Only the user's Send sends it (invariant 1). */
+	const askConversation = (text: string) => {
+		const inView = sessions.some((session) => session.key === activeKey && homeAlive(session));
+		// An ended conversation takes no message: the box that starts a new one does.
+		if (!inView) flushSync(() => setActiveKey(undefined));
+		fieldOf(inView ? activeKey! : START_KEY)?.append(text);
+	};
+	const asking = state.fixes?.some((fix) => fix.state === "merging" || fix.state === "ready");
 	/** Show files on an order that waits for them: the pane's files panel, with nothing over it. */
 	const showFiles = () => {
 		// Closed first: a dialog gives the focus back to its opener, and holds it until then.
@@ -1807,7 +1815,7 @@ export function App() {
 		<div className="app" hidden={settingUp || settings !== undefined} data-threads={threadsOpen || undefined} data-plans={(plansOpen && !plansOverlay) || undefined}>
 			{threadsOpen && (
 				<div className="left">
-					{state.git && <GitPane git={state.git} onRead={() => void window.lokkit.gitView()} onCheck={(asked) => void window.lokkit.gitFetch(asked)} onCancelCheck={() => void window.lokkit.gitCancel()} branches={window.lokkit.gitBranches} onSwitch={(target) => void goTo(target)} onCancelSwitch={() => void window.lokkit.cancelSwitchWait()} {...(state.checkout ? { checkout: state.checkout } : {})} work={gitWork} {...(gitWork.alert ?? switches.alert ? { alert: gitWork.alert ?? switches.alert } : {})} />}
+					{state.git && <GitPane git={state.git} onRead={() => void window.lokkit.gitView()} onCheck={(asked) => void window.lokkit.gitFetch(asked)} onCancelCheck={() => void window.lokkit.gitCancel()} branches={window.lokkit.gitBranches} onSwitch={(target) => void goTo(target)} onCancelSwitch={() => void window.lokkit.cancelSwitchWait()} {...(state.checkout ? { checkout: state.checkout } : {})} work={{ ...gitWork, sync: { ...gitWork.sync, onAsk: askConversation, ...(asking ? { asking } : {}) } }} {...(gitWork.alert ?? switches.alert ? { alert: gitWork.alert ?? switches.alert } : {})} />}
 					<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey} onNew={newConversation}
 						onClose={(key) => void closeSession(key)} onRename={(id, title) => void renameThread(id, title)} />
 					<UsagePanel using={using} />

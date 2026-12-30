@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
+import { isAgentSettings } from "../main/git.ts";
 import * as labels from "./labels.ts";
 import { dayOf, ago, buildState, buildWords, BUILD_STATE_WORDS, duration, CHECKOUT_LABELS, checkoutWait, conversationName, dateFormat, MODE_LABELS, MODE_LIMITS, noteWhen, offerWait, planChangeLine, planStatus, planThreadName, reviewSummary, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
 
@@ -245,6 +246,11 @@ test("the commit, the push and the pull: the words for 0, 1, several and more th
 test("the pull's and the push's other words: files in the way, a clash, the sign-in, and a command with no name a shell could read", () => {
 	assert.deepEqual([undefined, 0, 1, 2].map((n) => labels.inTheWay(n, "main")), ["Nothing was pulled: files on main are in the way.", "Nothing was pulled: files on main are in the way.", "Committed 1 file on main. Nothing was pulled: files on main are in the way.", "Committed 2 files on main. Nothing was pulled: files on main are in the way."]);
 	assert.deepEqual([1, 2, 4].map((total) => labels.clashed({ files: ["a.ts", "b.ts"], total }, "GitHub")), ["You and GitHub both changed a.ts.", "You and GitHub both changed a.ts and 1 more file.", "You and GitHub both changed a.ts and 3 more files."]);
+	const asked = (total: number) => labels.askToMerge("main", { files: ["src/a.ts", "@b.ts", "/c d.ts", "e.ts"].slice(0, total), total });
+	assert.deepEqual([1, 2, 3, 4, 13].map(asked), ["src/a.ts", "src/a.ts and @b.ts", "src/a.ts, @b.ts and /c d.ts", "src/a.ts, @b.ts, /c d.ts and 1 more file", "src/a.ts, @b.ts, /c d.ts and 10 more files"].map((files) => `Pull main and merge the two versions of ${files}. Show me the result before you commit.`));
+	// The same files that git.ts keeps out of every commit Lokkit makes.
+	for (const path of [".claude/settings.json", ".CLAUDE/Settings.JSON", ".claude/settings.local.json", ".codex", ".codex/rules/x.rules", ".claude", "a/b/.claude/settings.json", ".claude/commands/x.md", ".claude/settings.json.bak", ".codexrc", "src/.codex.ts", "settings.json"]) assert.equal(labels.mergesByHand({ files: ["a.ts", path] }), isAgentSettings(path), path);
+	assert.equal(labels.mergesByHand({ files: [".codex/config.toml"] }), true);
 	assert.deepEqual(["GitHub", "origin"].map(labels.signInWords), ["Lokkit uses the GitHub sign-in that git has on this Mac.", "Lokkit uses the sign-in that git has on this Mac."]);
 	assert.deepEqual([labels.pushCommand(false, "origin"), labels.pushCommand(true, "my_up.stream-2"), labels.pushCommand(true, undefined)], ["git push", "git push -u my_up.stream-2 HEAD", "git push"]);
 	for (const name of ["a b", "$(x)", "a;b", "a/b", "ü", "", "-x", "a\nb"]) assert.equal(labels.pushCommand(true, name), "git push", name);
