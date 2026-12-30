@@ -2786,6 +2786,64 @@ test("switch: a merge, a commit and a switch take the checkout in the order they
 	}
 });
 
+test("the Git pane's commit and pull wait in the same line as a merge, an offer and a switch, and count as none of them", async (t) => {
+	const { sessions, a, status, checkout } = await checkoutFixture(t, 1);
+	const offer = "o-0123456789ab", build = "b-000000000001";
+	const what = { merge: { build }, offer: { offer }, switch: { switch: true }, commit: { commit: true }, pull: { pull: true } } as const;
+	const holds = { merge: "merge", offer: "commit", switch: "switch", commit: "commit", pull: "pull" };
+	for (const order of [["merge", "offer", "switch", "commit", "pull"], ["pull", "commit", "switch", "offer", "merge"], ["commit", "merge", "pull", "offer", "switch"]] as const) {
+		status(a, "working");
+		assert.ok(sessions.claim(a).ok);
+		const waits = order.map((kind) => ({ kind, got: sessions.waitForCheckout(PROJECT, what[kind], 1) }));
+		assert.deepEqual({ ...checkout(), holder: undefined }, { holder: undefined, waiting: [], merges: [build], commits: [offer] });
+		for (const kind of ["commit", "pull"] as const) assert.equal(await sessions.waitForCheckout(PROJECT, what[kind], 1), undefined, `one ${kind} waits at a time`);
+		status(a, "idle");
+		for (const { kind, got } of waits) {
+			const release = await got;
+			assert.deepEqual(checkout().holder, { lokkit: holds[kind] }, kind);
+			release!();
+		}
+		assert.deepEqual(checkout(), { waiting: [], merges: [] });
+	}
+});
+
+test("the Git pane's commit and pull: one that waits ends with Cancel or its closed tab; one that has begun doesn't", async (t) => {
+	for (const [what, kind] of [[{ commit: true }, "commit"], [{ pull: true }, "pull"]] as const) {
+		const { sessions, a, checkout } = await checkoutFixture(t, 1);
+		assert.equal(sessions.cancelWait(PROJECT, what), false, "nothing waits");
+		sessions.claim(a);
+		const canceled = sessions.waitForCheckout(PROJECT, what, 1);
+		assert.equal(sessions.cancelWait(PROJECT, kind === "pull" ? { commit: true } : { pull: true }), false, "the other's Cancel isn't its own");
+		assert.equal(sessions.cancelWait(PROJECT, what), true);
+		assert.equal(await canceled, undefined);
+		const other = sessions.waitForCheckout(PROJECT, what, 2);
+		await sessions.closeOwner(2, { final: true });
+		assert.equal(await other, undefined);
+		assert.equal((checkout().holder as { thread: string }).thread, a, "the conversation still holds it");
+		await sessions.close(1, a);
+		const release = await sessions.waitForCheckout(PROJECT, what, 1);
+		assert.equal(sessions.cancelWait(PROJECT, what), false);
+		assert.deepEqual(checkout().holder, { lokkit: kind });
+		release!();
+		assert.deepEqual(checkout(), { waiting: [], merges: [] });
+	}
+});
+
+test("pull: a claim during one is refused in its words, and woken after it", async (t) => {
+	const { sessions, a, status, last, events, checkout } = await checkoutFixture(t, 1);
+	const release = await sessions.waitForCheckout(PROJECT, { pull: true }, 1);
+	const busy = "Busy: Lokkit is pulling new commits into this checkout.";
+	assert.deepEqual(sessions.claim(a), { ok: false, error: busy + CHECKOUT_REFUSED });
+	await Promise.resolve();
+	assert.ok(events.get(a)!.some((e) => e.type === "notice" && e.text === `${busy} This conversation makes the change when the checkout is free.`));
+	status(a, "idle");
+	assert.deepEqual([checkout().waiting, last(a).sent.length], [[a], 1]);
+	release!();
+	assert.equal(last(a).sent.at(-1), CHECKOUT_FREE);
+	status(a, "working");
+	assert.ok(sessions.claim(a).ok);
+});
+
 test("switch: one that waits ends with Cancel or its closed tab, and changes nothing", async (t) => {
 	const { sessions, a, checkout } = await checkoutFixture(t, 1);
 	assert.equal(sessions.cancelWait(PROJECT, { switch: true }), false, "nothing waits");

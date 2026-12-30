@@ -23,7 +23,7 @@ export function checkoutWait(checkout: CheckoutView | undefined, wait: Extract<C
 		return { name, line: `${name} is editing. This ${it} starts when the checkout is free; nothing has changed yet.` };
 	}
 	if (holder) {
-		const doing = holder.lokkit === "docs" ? "setting up the docs" : holder.lokkit === "commit" ? "committing" : holder.lokkit === "switch" ? "switching branches" : merge ? "merging another Build" : "merging a Build";
+		const doing = { docs: "setting up the docs", commit: "committing", switch: "switching branches", pull: "pulling new commits", merge: merge ? "merging another Build" : "merging a Build" }[holder.lokkit];
 		return { name: "Lokkit", line: `Lokkit is ${doing}. This ${it} starts when it ends; nothing has changed yet.` };
 	}
 	return { name: "", line: `This ${it} starts when the checkout is free; nothing has changed yet.` };
@@ -38,7 +38,7 @@ export function offerWait(checkout: CheckoutView | undefined, id: string): { lin
 	const holder = checkout.holder;
 	if (holder && "thread" in holder) return { line: `${plain(holder.name)} is editing the checkout. The commit goes in when its turn ends; nothing has changed yet.` };
 	if (holder) {
-		const doing = holder.lokkit === "docs" ? "setting up the docs" : holder.lokkit === "commit" ? "committing another offer" : holder.lokkit === "switch" ? "switching branches" : "merging a Build";
+		const doing = { docs: "setting up the docs", commit: "committing another offer", switch: "switching branches", pull: "pulling new commits", merge: "merging a Build" }[holder.lokkit];
 		return { line: `Lokkit is ${doing}. The commit goes in when it ends; nothing has changed yet.` };
 	}
 	return { line: "The commit goes in when the checkout is free; nothing has changed yet." };
@@ -335,7 +335,7 @@ export function switchWait({ to, isNew, commits }: Pick<Switching, "to" | "isNew
 	const what = commits ? `Committing, then switching to ${to}` : `${isNew ? "Creating" : "Switching to"} ${to}`;
 	if (holder && "thread" in holder) return { what, when: `when ${plain(holder.name)} stops editing.` };
 	if (!holder) return { what, when: "when the checkout is free." };
-	return { what, when: `when Lokkit has ${{ merge: "merged a Build", docs: "set up the docs", commit: "committed", switch: "switched branches" }[holder.lokkit]}.` };
+	return { what, when: `when Lokkit has ${{ merge: "merged a Build", docs: "set up the docs", commit: "committed", switch: "switched branches", pull: "pulled" }[holder.lokkit]}.` };
 }
 
 /** What the pane says when files or open work turned up while a switch waited: no dialog opens then. */

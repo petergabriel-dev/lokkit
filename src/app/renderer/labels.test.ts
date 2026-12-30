@@ -205,6 +205,20 @@ test("a merge, a docs setup and a commit that wait say that Lokkit is switching 
 	assert.deepEqual(offerWait(checkout, offer), { line: "Lokkit is switching branches. The commit goes in when it ends; nothing has changed yet." });
 });
 
+test("everything that waits says that Lokkit is pulling, or committing from the pane", async () => {
+	const { switchWait } = await import("./labels.ts");
+	const build = "b-0123456789ab", offer = "o-0123456789ab";
+	const waits = (lokkit: "pull" | "commit") => {
+		const checkout = { waiting: [], merges: [build], docs: true as const, commits: [offer], holder: { lokkit } };
+		return [checkoutWait(checkout, { build })!.line, checkoutWait(checkout, { docs: true })!.line, offerWait(checkout, offer)!.line, switchWait({ to: "map-tiles", isNew: false, commits: false }, checkout.holder).when];
+	};
+	assert.deepEqual(waits("pull"), [
+		"Lokkit is pulling new commits. This merge starts when it ends; nothing has changed yet.", "Lokkit is pulling new commits. This setup starts when it ends; nothing has changed yet.",
+		"Lokkit is pulling new commits. The commit goes in when it ends; nothing has changed yet.", "when Lokkit has pulled.",
+	]);
+	assert.deepEqual([waits("commit")[0], waits("commit")[3]], ["Lokkit is committing. This merge starts when it ends; nothing has changed yet.", "when Lokkit has committed."]);
+});
+
 test("switch: how many files come along, for none, one, several and more than Lokkit counts", async () => {
 	const { comeAlong, countOf, othersComeAlong, wayWords } = await import("./labels.ts");
 	assert.deepEqual([0, 1, 2, 5000, 5001].map(comeAlong), [undefined, "Your uncommitted file comes along.", "Your 2 uncommitted files come along.", "Your 5000 uncommitted files come along.", "Your 5000+ uncommitted files come along."]);
