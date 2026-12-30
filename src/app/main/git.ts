@@ -12,7 +12,7 @@
 import { execFile, type ExecFileException } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { access, lstat, readlink } from "node:fs/promises";
+import { access, lstat, readFile, readlink } from "node:fs/promises";
 import { delimiter, isAbsolute, join, sep } from "node:path";
 
 /** A Build's worktree with the git directory Lokkit recorded when it made it, before any agent ran. */
@@ -82,6 +82,53 @@ export interface BuildNeeds {
 	root?: string;
 }
 
+/** What someone started and hasn't finished in the project folder, in Lokkit or outside it. */
+export type Busy = "merge" | "rebase" | "cherry-pick" | "revert";
+
+/** The project folder as the Git pane shows it (docs/design/components/GitPane.md). */
+export interface RepoSummary {
+	/** null when HEAD is detached. During a rebase, the branch being rebased. */
+	branch: string | null;
+	/** null before the first commit. */
+	head: string | null;
+	/** Every uncommitted file: new ones too, ignored ones and agent settings files left out. */
+	files: number;
+	busy?: Busy;
+	/** The one the branch follows, else `origin`, else the only one. `word` is what the page calls it. */
+	remote?: { name: string; word: string };
+	/** Commits to push and to pull. Absent when the branch isn't on that remote. */
+	ahead?: number;
+	behind?: number;
+}
+
+export interface BranchRow {
+	name: string;
+	/** Its last commit's time. */
+	at: string;
+	current?: true;
+	/** How many commits it has that the default branch doesn't. Absent without a default branch. */
+	ahead?: number;
+	/** The folder of another worktree that has it checked out. */
+	worktree?: string;
+}
+
+/** At most MAX_BRANCH_ROWS rows, and how many there are. */
+export interface BranchGroup {
+	rows: BranchRow[];
+	total: number;
+}
+
+export interface BranchList {
+	/** The default branch's name. */
+	base?: string;
+	/** The current branch, the default one, then the rest by last commit. */
+	recent: BranchGroup;
+	/** The remote's branches with no local one of that name. */
+	remote: BranchGroup;
+	/** Local branches that the default one already holds. */
+	merged: BranchGroup;
+}
+
 export type MergeCheck = { kind: "ff" } | { kind: "merge" } | { kind: "conflict"; files: string[] };
 export type MergeResult = { kind: "ff" | "merge"; commit: string; regenerated?: true } | { kind: "conflict"; files: string[] };
 
@@ -117,6 +164,12 @@ export const DIFF_CAP = 256 * 1024;
 export const MAX_FILES = 20_000;
 /** M10c: the most uncommitted files fingerprint reads; more is refused, never cut. */
 export const MAX_FINGERPRINT = 5000;
+
+/** The most branches of one group in a list. */
+export const MAX_BRANCH_ROWS = 50;
+/** Above this many uncommitted files a summary's number may be too low, but never this low. */
+export const MAX_UNCOMMITTED = 5000;
+const COUNTS_AT_ONCE = 16;
 
 // Passed before the subcommand on every call. `-c` values also reach any git process git starts itself.
 const SAFE: readonly string[] = [
@@ -201,14 +254,119 @@ export class Git {
 		try {
 			repo = await this.repoState(project);
 		} catch (error) {
-			// The tools were moved or removed since they were chosen.
-			if (error instanceof GitError && /^xcrun: error/m.test(error.stderr)) return { ready: false, need: "tools" };
+			if (toolsGone(error)) return { ready: false, need: "tools" };
 			throw error;
 		}
 		if (!repo.ok) return repo.reason === "not-a-repo" ? { ready: false, need: "repository" } : { ready: false, need: "top", root: repo.root };
 		if (repo.head === null) return { ready: false, need: "commit" };
 		if (!repo.identity) return { ready: false, need: "identity" };
 		return { ready: repo.branch !== null };
+	}
+
+	/** The project folder's branch and what there is to commit, push and pull; undefined without git's tools, outside a repository and below its top folder. */
+	async summary(project: string): Promise<RepoSummary | undefined> {
+		const gitDir = await this.#top(project);
+		if (gitDir === undefined) return undefined;
+		const status = await this.#run(project, ["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=all"], { truncateAt: GIT_OUTPUT_CAP });
+		const fields = status.stdout.split("\0");
+		// What follows the last separator: nothing, or half an entry where the output was cut.
+		fields.pop();
+		const header = (name: string) => fields.find((field) => field.startsWith(`# ${name} `))?.slice(name.length + 3);
+		// The path comes after 8 fields, 10 for a conflicted file, or only the mark of a new one.
+		const paths = fields.filter((field) => !field.startsWith("#")).map((field) => field.split(" ").slice(field[0] === "?" ? 1 : field[0] === "u" ? 10 : 8).join(" "));
+		const files = paths.filter((path) => !isAgentSettings(path)).length;
+		const { busy, rebasing } = await underWay(gitDir);
+		const [oid, on] = [header("branch.oid"), header("branch.head")];
+		// "(detached)" can also be a branch's name.
+		const branch = rebasing ?? (on === undefined || on === "(detached)" ? await this.branch(project) : on);
+		const head = oid === undefined || oid === "(initial)" ? null : oid;
+		const { remote, ref } = await this.#remoteOf(project, branch);
+		const summary: RepoSummary = { branch, head, files: status.truncated ? Math.max(files, MAX_UNCOMMITTED + 1) : files, ...(busy ? { busy } : {}), ...(remote ? { remote } : {}) };
+		if (branch === null || head === null || ref === undefined || await this.#revParse(project, ref) === null) return summary;
+		const [ahead, behind] = (await this.#run(project, ["rev-list", "--left-right", "--count", `refs/heads/${branch}...${ref}`])).stdout.trim().split("\t").map(Number);
+		return { ...summary, ahead: ahead!, behind: behind! };
+	}
+
+	/**
+	 * The branches whose name holds `query`, in three groups, without Lokkit's own; undefined where `summary` is. The page's
+	 * text only filters here: it never reaches git.
+	 */
+	async branches(project: string, query = ""): Promise<BranchList | undefined> {
+		if (await this.#top(project) === undefined) return undefined;
+		const current = await this.branch(project);
+		const { remote } = await this.#remoteOf(project, current);
+		// A folder's name can hold a line break, so each ref is five fields that each end in a NUL. The newest first.
+		// ponytail: about 25,000 refs fit in the output cap, and more is an error. Upgrade path: read them in pages.
+		const out = await this.#run(project, ["for-each-ref", "--sort=refname", "--sort=-committerdate", `--format=${["refname", "objectname", "committerdate:unix", "worktreepath", "symref"].map((field) => `%(${field})%00`).join("")}`, "refs/heads", "refs/remotes"]);
+		const fields = out.stdout.split("\0");
+		const local = new Map<string, Ref>(), away = new Map<string, Ref>();
+		const under = remote && `refs/remotes/${remote.name}/`;
+		let main: string | undefined;
+		for (let i = 0; i + 5 < fields.length; i += 5) {
+			const [ref = "", sha = "", seconds, worktree = "", symref = ""] = fields.slice(i, i + 5);
+			const full = ref.replace(/^\n/, "");
+			if (under && full === `${under}HEAD`) main = symref.startsWith(under) ? symref.slice(under.length) : undefined;
+			// Another name for a branch, not a branch.
+			if (symref) continue;
+			const found = { sha, at: new Date(Number(seconds) * 1000).toISOString(), ...(worktree && worktree !== project ? { worktree } : {}) };
+			if (full.startsWith("refs/heads/")) local.set(full.slice("refs/heads/".length), found);
+			else if (under && full.startsWith(under)) away.set(full.slice(under.length), found);
+		}
+		const base = main !== undefined && (local.has(main) || away.has(main)) ? main : ["main", "master"].find((name) => local.has(name));
+		const baseSha = base === undefined ? undefined : (local.get(base) ?? away.get(base))!.sha;
+		const held = new Set(baseSha === undefined ? [] : (await this.#run(project, ["for-each-ref", `--merged=${baseSha}`, "--format=%(refname)", "refs/heads"])).stdout.split("\n").map((ref) => ref.slice("refs/heads/".length)));
+		const wanted = query.trim().toLowerCase();
+		const shown = (name: string) => !name.startsWith("lokkit/") && name.toLowerCase().includes(wanted);
+		const first = [...new Set([current, base])].filter((name): name is string => typeof name === "string" && local.has(name));
+		const rest = [...local.keys()].filter((name) => !first.includes(name));
+		const group = async (names: readonly string[], refs: ReadonlyMap<string, Ref>): Promise<BranchGroup> => {
+			const all = names.filter(shown);
+			const rows = await atMost(COUNTS_AT_ONCE, all.slice(0, MAX_BRANCH_ROWS), async (name): Promise<BranchRow> => {
+				const { sha, at, worktree } = refs.get(name)!;
+				const isCurrent = refs === local && name === current;
+				const ahead = baseSha === undefined ? undefined : sha === baseSha || (refs === local && held.has(name)) ? 0 : Number((await this.#run(project, ["rev-list", "--count", `${baseSha}..${sha}`])).stdout);
+				return { name, at, ...(isCurrent ? { current: true as const } : {}), ...(ahead === undefined ? {} : { ahead }), ...(worktree !== undefined && !isCurrent ? { worktree } : {}) };
+			});
+			return { rows, total: all.length };
+		};
+		return {
+			...(base === undefined ? {} : { base }),
+			recent: await group([...first, ...rest.filter((name) => !held.has(name))], local),
+			remote: await group([...away.keys()].filter((name) => !local.has(name)), away),
+			merged: await group(rest.filter((name) => held.has(name)), local),
+		};
+	}
+
+	/** The git directory of a project that is a repository's top folder; undefined for any other folder and without git's tools. */
+	async #top(project: string): Promise<string | undefined> {
+		if (!await this.#hasTools()) return undefined;
+		try {
+			const found = await this.#run(project, ["rev-parse", "--show-toplevel", "--absolute-git-dir"], { ok: [0, 128] });
+			const [root, gitDir] = found.stdout.split("\n");
+			return found.code === 0 && root === project ? gitDir : undefined;
+		} catch (error) {
+			if (toolsGone(error)) return undefined;
+			throw error;
+		}
+	}
+
+	/**
+	 * The remote a branch goes with, and the ref that holds the branch as it was there at the last check. Never its address,
+	 * which can hold a token: only whether it is on github.com is read from it.
+	 */
+	async #remoteOf(project: string, branch: string | null): Promise<{ remote?: { name: string; word: string }; ref?: string }> {
+		const names = (await this.#run(project, ["remote"])).stdout.split("\n").filter(Boolean);
+		const [upstream = "", follows = ""] = branch === null ? [] : (await this.#run(project, ["for-each-ref", "--format=%(upstream)%00%(upstream:remotename)", `refs/heads/${branch}`])).stdout.replace(/\n$/, "").split("\0");
+		// A branch can also follow a local one ("."), or name an address in place of a remote.
+		const own = names.includes(follows);
+		const name = own ? follows : names.includes("origin") ? "origin" : names.length === 1 ? names[0] : undefined;
+		if (name === undefined) return {};
+		const address = await this.#run(project, ["remote", "get-url", "--", name], { ok: [0, 2, 128] });
+		const under = `refs/remotes/${name}/`;
+		return {
+			remote: { name, word: address.code === 0 && hostOf(address.stdout.split("\n")[0]!) === "github.com" ? "GitHub" : name },
+			...(branch === null ? {} : { ref: own && upstream.startsWith(under) ? upstream : `${under}${branch}` }),
+		};
 	}
 
 	/** Whether PATH's git can run. Apple's own is never run without its tools: that would open their install window. */
@@ -715,6 +873,52 @@ export class Git {
 			child.stdin?.end(options.stdin ?? "");
 		});
 	}
+}
+
+/** Apple's tools were moved or removed since they were chosen. */
+const toolsGone = (error: unknown): boolean => error instanceof GitError && /^xcrun: error/m.test(error.stderr);
+
+interface Ref {
+	sha: string;
+	at: string;
+	worktree?: string;
+}
+
+/** Runs `work` on every item, `most` at a time, and keeps their order. */
+async function atMost<T, R>(most: number, items: readonly T[], work: (item: T) => Promise<R>): Promise<R[]> {
+	const results: R[] = [];
+	let next = 0;
+	await Promise.all(Array.from({ length: Math.min(most, items.length) }, async () => {
+		while (next < items.length) {
+			const i = next++;
+			results[i] = await work(items[i]!);
+		}
+	}));
+	return results;
+}
+
+/**
+ * What is under way, as `git status` finds it: a rebase first, since it leaves the others' marks too, then the first
+ * line of what is left of several picks. `rebasing` is the branch a rebase will move.
+ * ponytail: `git am` isn't one of the four, and refs kept as a reftable hide a single pick. Upgrade path: ask `git status`.
+ */
+async function underWay(gitDir: string): Promise<{ busy?: Busy; rebasing?: string | null }> {
+	const text = (...path: string[]) => readFile(join(gitDir, ...path), "utf8").catch(() => undefined);
+	const [merging, applying, am, merge, pick, revert, todo] = await Promise.all([
+		text("rebase-merge", "head-name"), text("rebase-apply", "head-name"), text("rebase-apply", "applying"),
+		text("MERGE_HEAD"), text("CHERRY_PICK_HEAD"), text("REVERT_HEAD"), text("sequencer", "todo"),
+	]);
+	const name = merging ?? (am === undefined ? applying : undefined);
+	if (name !== undefined) return { busy: "rebase", rebasing: name.startsWith("refs/heads/") ? name.slice("refs/heads/".length).replace(/\n$/, "") : null };
+	if (merge !== undefined) return { busy: "merge" };
+	if (pick !== undefined || todo?.startsWith("pick ")) return { busy: "cherry-pick" };
+	return revert !== undefined || todo?.startsWith("revert ") ? { busy: "revert" } : {};
+}
+
+/** The host of a remote's address: a URL, or `user@host:path`. Whatever stands before the last "@" is a name or a secret, never the host. */
+function hostOf(address: string): string | undefined {
+	const place = address.match(/^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i)?.[1] ?? address.match(/^([^/:]+(?=:)|\[[^\]]*\](?=:))/)?.[1];
+	return place?.slice(place.lastIndexOf("@") + 1).replace(/:\d*$/, "").toLowerCase();
 }
 
 /** git's own reason, which can follow progress lines such as "Preparing worktree". */

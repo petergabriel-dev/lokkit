@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { DIFF_CAP, Git, GitError, isAgentSettings, MAX_FILES, MAX_FINGERPRINT, type BuildTree } from "./git.ts";
+import { DIFF_CAP, Git, GitError, isAgentSettings, MAX_BRANCH_ROWS, MAX_FILES, MAX_FINGERPRINT, MAX_UNCOMMITTED, type BranchList, type BuildTree } from "./git.ts";
 import { ATTACHMENT_LIMITS } from "./policy.ts";
 
 const run = promisify(execFile);
@@ -360,19 +360,15 @@ test("invariants 3 and 4: a branch name is taken exactly when git's own check ta
 	});
 	const good = ["main", "fix/#12", "größe/ünï", "日本語", "🌊", "#1", "+x", "_x", "=x", "!x", "%x", "a@b", "@x", "x@", "@/x", "a{b}", "a.b", "a./b", "a/-b", "a-", "x.locker", "lock", "a'b\"c", "a;b|c&d$e`f", "a\u00a0", "a\u0085b", "a,b", "<b>", "(x)", "HEAD", "refs/heads/x"];
 	const bad = ["", ".", "..", ".x", "a/.x", "a..b", "a...b", "main..other", "a.", "a/", "/a", "a//b", "/", "@{", "@{-1}", "main@{u}", "a@{b", "a b", " a", "a ", "a~1", "a^", "main^{tree}", "a:b", ":/x", "a?", "a*", "a[b", "a\\b", "a.lock", "a.lock/b", "a/b.lock", ".lock", "a\tb", "a\nb", "a\u0001", "a\u007fb"];
-	for (const name of good) assert.deepEqual([name, await accepts(name), await takes(name)], [name, true, true]);
-	for (const name of bad) assert.deepEqual([name, await accepts(name), await takes(name)], [name, false, false]);
-	for (const name of ["-x", "-", "--upload-pack=x", "-/x", "@"]) assert.deepEqual([name, await accepts(name), await takes(name)], [name, true, false], "git's check takes it, Lokkit never does: an option, or HEAD");
 	// Every character of the first 256, and each of git's special ones, in every place of a short name.
-	for (let code = 1; code < 256; code++) {
-		const c = String.fromCharCode(code);
-		const name = `a${c}b`;
-		assert.deepEqual([code, await takes(name)], [code, await accepts(name)]);
-	}
-	for (const a of ["a", ".", "/", "@", "{", ".lock"]) for (const b of ["a", ".", "/", "@", "{", ".lock"]) for (const c of ["", "a", ".", "/", "{", ".lock"]) {
-		const name = a + b + c;
-		assert.deepEqual([name, await takes(name)], [name, await accepts(name)]);
-	}
+	const parts = ["a", ".", "/", "@", "{", ".lock"];
+	const mixed = [...Array.from({ length: 255 }, (_, i) => `a${String.fromCharCode(i + 1)}b`), ...parts.flatMap((a) => parts.flatMap((b) => ["", ...parts].map((c) => a + b + c)))];
+	const all = [...good, ...bad, ...mixed].filter((name) => name !== "@");
+	const answers: [string, boolean, boolean][] = [];
+	for (let i = 0; i < all.length; i += 16) answers.push(...await Promise.all(all.slice(i, i + 16).map(async (name): Promise<[string, boolean, boolean]> => [name, await accepts(name), await takes(name)])));
+	for (const [name, git, lokkit] of answers) assert.deepEqual([name, lokkit], [name, git]);
+	assert.deepEqual(answers.slice(0, good.length + bad.length).filter(([, , lokkit]) => lokkit).map(([name]) => name), good);
+	for (const name of ["-x", "-", "--upload-pack=x", "-/x", "@"]) assert.deepEqual([name, await accepts(name), await takes(name)], [name, true, false], "git's check takes it, Lokkit never does: an option, or HEAD");
 
 	// No call that takes a name lets a bad one through, and none of them changes anything.
 	const before = await snapshot(fx, project);
@@ -1022,4 +1018,275 @@ test("a whole feature, invariant 4: its one commit has exactly the feature's fil
 	for (const name of ["one", "two"]) await fx.raw(project, "commit", "-q", "--allow-empty", "-m", name);
 	assert.equal(await git.broughtBy(project, "ahead", feature), feature, "with commits after it");
 	await assert.rejects(git.wholeCommit(project, "main", feature, "x"));
+});
+
+/** Everything a read must leave as it is: HEAD, the index's own bytes, every ref, git's config and every file. */
+async function everything(fx: { raw: (cwd: string, ...args: string[]) => Promise<string> }, dir: string) {
+	const git = join(dir, ".git");
+	return {
+		head: readFileSync(join(git, "HEAD"), "utf8"), index: existsSync(join(git, "index")) ? readFileSync(join(git, "index")).toString("base64") : "", config: readFileSync(join(git, "config"), "utf8"),
+		refs: await fx.raw(dir, "for-each-ref", "--format=%(refname) %(objectname) %(symref)"), git: readdirSync(git, { recursive: true }).map(String).sort(),
+		files: readdirSync(dir, { recursive: true }).map(String).filter((f) => f !== ".git" && !f.startsWith(".git/")).sort().map((f) => { try { return `${f}=${readFileSync(join(dir, f), "utf8")}`; } catch { return f; } }),
+	};
+}
+
+/** Reads through `read` and checks that it changed nothing. */
+async function reading<T>(fx: Awaited<ReturnType<typeof ready>>, read: () => Promise<T>, dir = fx.project): Promise<T> {
+	const before = await everything(fx, dir);
+	const answer = await read();
+	assert.deepEqual(await everything(fx, dir), before, "a read changes nothing");
+	return answer;
+}
+
+/** `ready` with a bare repository beside it as `origin`, which holds main. */
+async function remoted(t: TestContext) {
+	const fx = await ready(t);
+	const bare = join(fx.root, "origin.git");
+	await fx.raw(fx.root, "init", "-q", "--bare", bare);
+	await fx.raw(fx.project, "remote", "add", "origin", bare);
+	await fx.raw(fx.project, "push", "-q", "-u", "origin", "main");
+	let n = 0;
+	const commit = async (dir = fx.project, date?: string) => {
+		fx.write(dir, `c${++n}.txt`, `${n}\n`);
+		await fx.raw(dir, "add", "-A");
+		await run("git", ["commit", "-q", "-m", `c${n}`], { cwd: dir, env: { ...fx.env, ...(date ? { GIT_COMMITTER_DATE: date } : {}) } });
+	};
+	return { ...fx, bare, commit, summary: () => reading(fx, () => fx.git.summary(fx.project)), branches: (query?: string) => reading(fx, () => fx.git.branches(fx.project, query)) };
+}
+
+test("summary: the branch, the commit, every uncommitted file but ignored ones and settings, and a branch named fix/#12", async (t) => {
+	const fx = await ready(t);
+	const { project, raw, git, write } = fx;
+	const summary = () => reading(fx, () => git.summary(project));
+	const head = await raw(project, "rev-parse", "HEAD");
+	assert.deepEqual(await summary(), { branch: "main", head, files: 0 });
+
+	write(project, ".gitignore", "*.log\n");
+	write(project, "seen.log", "ignored\n");
+	write(project, "a.txt", "edited\n");
+	write(project, "sub/new one.txt", "new\n");
+	write(project, "sub/line\nbreak", "new\n");
+	write(project, "staged.txt", "staged\n");
+	await raw(project, "add", "staged.txt");
+	write(project, ".claude/settings.json", "{}\n");
+	write(project, ".codex/config.toml", "x\n");
+	assert.deepEqual(await summary(), { branch: "main", head, files: 5 }, ".gitignore, a.txt, staged.txt and the two new files in sub");
+
+	await raw(project, "switch", "-q", "-c", "fix/#12");
+	assert.equal((await summary())?.branch, "fix/#12");
+	await raw(project, "switch", "-q", "--detach");
+	assert.deepEqual(await summary(), { branch: null, head, files: 5 });
+	await raw(project, "switch", "-q", "-c", "(detached)");
+	assert.equal((await summary())?.branch, "(detached)", "a real branch of that name");
+
+	// Below the top folder, outside a repository, and before the first commit.
+	assert.equal(await git.summary(join(project, "sub")), undefined);
+	assert.equal(await git.branches(join(project, "sub")), undefined);
+	assert.equal(await git.summary(fx.home), undefined);
+	assert.equal(await git.branches(fx.home), undefined);
+	const fresh = join(fx.root, "fresh");
+	mkdirSync(fresh);
+	await raw(fresh, "init", "-q");
+	write(fresh, "x", "x");
+	assert.deepEqual(await git.summary(fresh), { branch: "main", head: null, files: 1 });
+});
+
+test("summary: 5,000 uncommitted files are counted exactly, and a list too long to read says more, never an error", async (t) => {
+	const fx = await ready(t);
+	for (let i = 0; i < 5000; i++) writeFileSync(join(fx.project, `n${i}`), "");
+	assert.equal((await fx.git.summary(fx.project))?.files, 5000);
+	const long = "d".repeat(200);
+	mkdirSync(join(fx.project, long, long, long, long), { recursive: true });
+	for (let i = 0; i < 5000; i++) writeFileSync(join(fx.project, long, long, long, long, `n${i}`), "");
+	const summary = await fx.git.summary(fx.project);
+	assert.equal(summary?.branch, "main");
+	assert.ok(summary!.files > MAX_UNCOMMITTED);
+});
+
+test("summary: a merge, rebase, cherry-pick or revert under way, with the branch a rebase moves", async (t) => {
+	const fx = await ready(t);
+	const { project, raw, write } = fx;
+	const summary = async () => { const { branch, busy, files } = (await reading(fx, () => fx.git.summary(project)))!; return { branch, busy, files }; };
+	const failing = (...args: string[]) => assert.rejects(raw(project, ...args));
+	const save = async (text: string) => { write(project, "a.txt", text); await raw(project, "commit", "-qam", text.trim()); };
+	await raw(project, "switch", "-q", "-c", "fix/#12");
+	await save("theirs\n");
+	await save("theirs again\n");
+	await raw(project, "switch", "-q", "main");
+	await save("ours\n");
+
+	await failing("merge", "fix/#12");
+	assert.deepEqual(await summary(), { branch: "main", busy: "merge", files: 1 }, "a conflicted file counts once");
+	await raw(project, "merge", "--abort");
+	await failing("cherry-pick", "main..fix/#12");
+	assert.deepEqual(await summary(), { branch: "main", busy: "cherry-pick", files: 1 });
+	// The pick is committed by hand, and the next one hasn't started.
+	write(project, "a.txt", "by hand\n");
+	await raw(project, "commit", "-qam", "by hand");
+	assert.deepEqual(await summary(), { branch: "main", busy: "cherry-pick", files: 0 });
+	await raw(project, "cherry-pick", "--quit");
+	await save("once more\n");
+	await failing("revert", "--no-edit", "HEAD~1");
+	assert.deepEqual(await summary(), { branch: "main", busy: "revert", files: 1 });
+	await raw(project, "revert", "--abort");
+	await raw(project, "switch", "-q", "fix/#12");
+	for (const how of ["--merge", "--apply"]) {
+		await failing("rebase", how, "main");
+		assert.equal(await fx.git.branch(project), null);
+		assert.deepEqual(await summary(), { branch: "fix/#12", busy: "rebase", files: 1 }, how);
+		await raw(project, "rebase", "--abort");
+	}
+	assert.deepEqual(await summary(), { branch: "fix/#12", busy: undefined, files: 0 });
+});
+
+test("summary: what there is to push and pull, on the branch's own upstream, else origin, else the only remote", async (t) => {
+	const fx = await remoted(t);
+	const { project, raw, commit, summary } = fx;
+	const counts = async () => { const { ahead, behind, remote } = (await summary())!; return [remote, ahead, behind]; };
+	const origin = { name: "origin", word: "origin" };
+	assert.deepEqual(await counts(), [origin, 0, 0]);
+	await commit();
+	await commit();
+	assert.deepEqual(await counts(), [origin, 2, 0]);
+	await raw(project, "push", "-q");
+	await raw(project, "reset", "-q", "--hard", "HEAD~2");
+	await commit();
+	assert.deepEqual(await counts(), [origin, 1, 2]);
+
+	// Not there yet; there under its own name with no upstream; and an upstream that is a local branch.
+	await raw(project, "switch", "-q", "-c", "fix/#12");
+	assert.deepEqual(await counts(), [origin, undefined, undefined]);
+	await raw(project, "push", "-q", "origin", "fix/#12");
+	await commit();
+	assert.deepEqual(await counts(), [origin, 1, 0]);
+	await raw(project, "switch", "-q", "-c", "local", "--track", "main");
+	assert.deepEqual(await counts(), [origin, undefined, undefined], "main here isn't a remote");
+	// An upstream whose branch is gone.
+	await raw(project, "switch", "-q", "main");
+	await raw(project, "update-ref", "-d", "refs/remotes/origin/main");
+	assert.deepEqual(await counts(), [origin, undefined, undefined]);
+
+	// Two remotes: the one it follows, under another name there. One that isn't origin, alone. Two and neither is origin.
+	const other = join(fx.root, "other.git");
+	await raw(fx.root, "init", "-q", "--bare", other);
+	await raw(project, "remote", "add", "fork", other);
+	assert.deepEqual((await counts())[0], origin);
+	await raw(project, "push", "-q", "-u", "fork", "main:theirs");
+	await commit();
+	assert.deepEqual(await counts(), [{ name: "fork", word: "fork" }, 1, 0]);
+	await raw(project, "switch", "-q", "--detach");
+	assert.deepEqual(await counts(), [origin, undefined, undefined]);
+	await raw(project, "remote", "remove", "origin");
+	assert.deepEqual((await counts())[0], { name: "fork", word: "fork" });
+	await raw(project, "remote", "rename", "fork", "one");
+	await raw(project, "remote", "add", "two", other);
+	assert.deepEqual(await counts(), [undefined, undefined, undefined]);
+});
+
+test("a remote is called GitHub by its host alone, and its address, which can hold a token, is in no answer", async (t) => {
+	const fx = await remoted(t);
+	const { project, raw } = fx;
+	const secret = "ghp_sEcReT";
+	for (const [address, word] of [
+		[`https://${secret}@github.com/a/b.git`, "GitHub"], [`https://me:${secret}@GitHub.com:443/a/b`, "GitHub"], ["git@github.com:a/b.git", "GitHub"], ["ssh://git@github.com:22/a/b", "GitHub"], ["github.com:a/b", "GitHub"], ["gh:a/b", "GitHub"],
+		[`https://github.com:${secret}@evil.example/a`, "origin"], [`https://${secret}@gitlab.com/github.com/b`, "origin"], ["git@github.com.evil.example:a/b", "origin"], ["/github.com/a", "origin"], ["../github.com:a", "origin"], [`https://notgithub.com/${secret}`, "origin"],
+	] as const) {
+		await raw(project, "config", "remote.origin.url", address);
+		await raw(project, "config", "url.https://github.com/.insteadOf", "gh:");
+		const answers = [await fx.summary(), await fx.branches()];
+		assert.equal((answers[0] as { remote?: { word: string } }).remote?.word, word, address);
+		assert.doesNotMatch(JSON.stringify(answers), new RegExp(secret));
+		assert.doesNotMatch(JSON.stringify(answers), /https?:|\.git/);
+	}
+	// A branch that names an address in place of a remote.
+	await raw(project, "config", "branch.main.remote", `https://${secret}@github.com/a/b`);
+	const summary = await fx.summary();
+	assert.deepEqual([summary?.remote?.name, JSON.stringify(summary).includes(secret)], ["origin", false]);
+});
+
+test("branches: the three groups in their order, with counts, other worktrees and without Lokkit's own", async (t) => {
+	const fx = await remoted(t);
+	const { project, raw, commit } = fx;
+	const names = (list: BranchList | undefined) => Object.fromEntries((["recent", "remote", "merged"] as const).map((group) => [group, list![group].rows.map((row) => row.name)]));
+	const make = async (name: string, commits: number, date: string) => {
+		await raw(project, "switch", "-q", "-c", name, "main");
+		for (let i = 0; i < commits; i++) await commit(project, date);
+	};
+	await make("older", 2, "2026-12-01T10:00:00Z");
+	await make("fix/#12", 1, "2026-12-20T10:00:00Z");
+	await make("lokkit/b-000000000001", 1, "2026-12-21T10:00:00Z");
+	await make("away", 3, "2026-12-10T10:00:00Z");
+	await make("gone-in", 0, "");
+	for (const name of ["tide", "lokkit/b-000000000002"]) await raw(project, "push", "-q", "origin", `away:refs/heads/${name}`);
+	await raw(project, "push", "-q", "origin", "older");
+	await raw(project, "switch", "-q", "older");
+	const folder = join(fx.root, "other\nfolder");
+	await raw(project, "worktree", "add", "-q", folder, "away");
+
+	const list = await fx.branches();
+	assert.equal(list?.base, "main");
+	assert.deepEqual(names(list), { recent: ["older", "main", "fix/#12", "away"], remote: ["tide"], merged: ["gone-in"] });
+	assert.deepEqual(list!.recent.rows.map(({ ahead, current, worktree }) => [ahead, current, worktree]), [[2, true, undefined], [0, undefined, undefined], [1, undefined, undefined], [3, undefined, folder]]);
+	assert.equal(list!.recent.rows[2]!.at, "2026-12-20T10:00:00.000Z");
+	assert.deepEqual(list!.remote, { rows: [{ name: "tide", at: "2026-12-10T10:00:00.000Z", ahead: 3 }], total: 1 });
+
+	// A search, in any case, never as a pattern or an option.
+	assert.deepEqual(names(await fx.branches("  TID ")), { recent: [], remote: ["tide"], merged: [] });
+	assert.deepEqual(names(await fx.branches("#1")), { recent: ["fix/#12"], remote: [], merged: [] });
+	for (const nothing of ["*", "--all", "lokkit", ".*"]) assert.deepEqual(names(await fx.branches(nothing)), { recent: [], remote: [], merged: [] }, nothing);
+
+	// The default branch is what the remote's HEAD points to, also when it is only there.
+	await raw(project, "push", "-q", "origin", "main:trunk");
+	await raw(project, "remote", "set-head", "origin", "trunk");
+	const trunk = await fx.branches();
+	assert.equal(trunk?.base, "trunk");
+	assert.deepEqual(names(trunk), { recent: ["older", "fix/#12", "away"], remote: ["trunk", "tide"].sort((a, b) => (a === "trunk" ? -1 : b === "trunk" ? 1 : 0)), merged: ["gone-in", "main"] });
+	// Detached, and with no default branch at all: no counts and nothing merged.
+	await raw(project, "remote", "set-head", "origin", "--delete");
+	await raw(project, "switch", "-q", "--detach");
+	await raw(project, "branch", "-m", "main", "plain");
+	const none = await fx.branches();
+	assert.equal(none?.base, undefined);
+	assert.deepEqual(none!.merged, { rows: [], total: 0 });
+	assert.equal([...none!.recent.rows, ...none!.remote.rows].some((row) => row.ahead !== undefined || row.current), false);
+	await raw(project, "branch", "-m", "plain", "master");
+	assert.equal((await fx.branches())?.base, "master");
+	// No remote.
+	await raw(project, "remote", "remove", "origin");
+	assert.deepEqual((await fx.branches())!.remote, { rows: [], total: 0 });
+	assert.equal((await fx.summary())!.remote, undefined);
+});
+
+test("branches: 500 local and 500 remote ones answer in under a second, 50 rows a group with the total", async (t) => {
+	const fx = await remoted(t);
+	const { project } = fx;
+	const env = fx.env;
+	// One commit each, made in one go.
+	const input = Array.from({ length: 1000 }, (_, i) => {
+		const ref = i < 500 ? `refs/heads/local-${i}` : `refs/remotes/origin/far-${i}`;
+		return `commit ${ref}\ncommitter T <t@example.invalid> ${1790000000 + i} +0000\ndata 1\nx\nfrom refs/heads/main^0\nM 100644 inline f${i}\ndata 1\nx\n\n`;
+	}).join("");
+	const child = run("git", ["fast-import", "--quiet"], { cwd: project, env });
+	child.child.stdin!.end(input);
+	await child;
+	await fx.git.branches(project);
+	const from = performance.now();
+	const list = await fx.git.branches(project);
+	const took = performance.now() - from;
+	assert.ok(took < 1000, `took ${Math.round(took)} ms`);
+	assert.deepEqual([list!.recent.rows.length, list!.recent.total, list!.remote.rows.length, list!.remote.total], [MAX_BRANCH_ROWS, 501, MAX_BRANCH_ROWS, 500]);
+	assert.deepEqual(list!.recent.rows.slice(0, 2).map((row) => row.name), ["main", "local-499"]);
+	assert.ok(list!.recent.rows.slice(1).every((row) => row.ahead === 1));
+});
+
+test("summary and branches never run Apple's git without its tools", async (t) => {
+	const fx = await ready(t);
+	const git = fx.trap(join(fx.root, "apple", "git"));
+	const select = join(fx.root, "apple", "xcode-select");
+	fx.write(join(fx.root, "apple"), "xcode-select", "#!/bin/sh\nexit 2\n");
+	chmodSync(select, 0o755);
+	const bare = new Git({ PATH: dirname(git), HOME: fx.home }, { apple: { git, select } });
+	assert.deepEqual([await bare.summary(fx.project), await bare.branches(fx.project)], [undefined, undefined]);
+	assert.equal(existsSync(fx.marker), false, "Apple's git never ran");
+	assert.equal(await new Git({ PATH: join(fx.root, "nowhere"), HOME: fx.home }).summary(fx.project), undefined);
 });
