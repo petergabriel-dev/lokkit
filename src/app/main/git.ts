@@ -164,6 +164,17 @@ export interface BranchTarget {
 	how: "here" | "remote" | "new";
 }
 
+/**
+ * What a pull would bring in, from what the last check of the remote found. `commit` is where the branch goes: the
+ * remote's own commit, or with commits on both sides a merge commit that is made and that nothing points to yet.
+ */
+export type Pull =
+	| { kind: "none" }
+	| { kind: "forward"; from: string; commit: string; behind: number; ahead: number }
+	| { kind: "conflict"; files: string[] }
+	/** In words, without what was or wasn't changed. */
+	| { kind: "refused"; error: string };
+
 export type MergeCheck = { kind: "ff" } | { kind: "merge" } | { kind: "conflict"; files: string[] };
 export type MergeResult = { kind: "ff" | "merge"; commit: string; regenerated?: true } | { kind: "conflict"; files: string[] };
 
@@ -684,12 +695,48 @@ export class Git {
 	async mergeCheck(where: Where, base: string, branch: string): Promise<MergeCheck> {
 		const [into, from] = [plain(base), plain(branch)];
 		if (await this.contains(where, from, into)) return { kind: "ff" };
+		const merged = await this.#mergeTree(where, into, from);
+		return "files" in merged ? { kind: "conflict", files: merged.files } : { kind: "merge" };
+	}
+
+	/** The tree that merging `from` into `into` gives, or the files that conflict. Touches no HEAD, index or file. */
+	async #mergeTree(where: Where, into: string, from: string): Promise<{ tree: string } | { files: string[] }> {
 		// Exit 1 means conflicts. With -z: the tree's id, then each conflicted file, then an empty field.
-		const tree = await this.#run(where, ["merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", into, from], { ok: [0, 1] });
-		if (tree.code === 0) return { kind: "merge" };
-		const fields = tree.stdout.split("\0").slice(1);
+		const out = await this.#run(where, ["merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", into, from], { ok: [0, 1] });
+		const [tree = "", ...fields] = out.stdout.split("\0");
+		if (out.code === 0) return { tree: tree.trim() };
 		const end = fields.indexOf("");
-		return { kind: "conflict", files: [...new Set(end === -1 ? fields : fields.slice(0, end))] };
+		return { files: [...new Set(end === -1 ? fields : fields.slice(0, end))] };
+	}
+
+	/**
+	 * Works out a pull of `branch`, the one checked out, and changes nothing the user can see: with commits on both sides it
+	 * makes the merge commit first, so the branch only has to move forward to it. A real `git merge` overwrites an ignored
+	 * file whatever its options say, and refuses while anything is staged (ADR-0054).
+	 */
+	async pull(project: string, branch: string): Promise<Pull> {
+		const { remote, ref } = await this.#remoteOf(project, branch);
+		const [from, theirs] = [await this.branchTip(project, branch), ref === undefined ? null : await this.#revParse(project, ref)];
+		if (!remote || from === null || theirs === null) return { kind: "none" };
+		const [ahead, behind] = (await this.#run(project, ["rev-list", "--left-right", "--count", `${from}...${theirs}`])).stdout.trim().split("\t").map(Number) as [number, number];
+		if (behind === 0) return { kind: "none" };
+		if (ahead === 0) return { kind: "forward", from, commit: theirs, behind, ahead };
+		let merged: { tree: string } | { files: string[] };
+		try {
+			merged = await this.#mergeTree(project, from, theirs);
+		} catch (error) {
+			if (error instanceof GitError && error.code !== null) return { kind: "refused", error: `git says: ${gitSays(error)}` };
+			throw error;
+		}
+		if ("files" in merged) return { kind: "conflict", files: merged.files };
+		const repo = await this.repoState(project);
+		if (!repo.ok || !repo.identity) return { kind: "refused", error: "Git has no user.name and user.email here, so Lokkit can't merge the two. Set them, then pull again." };
+		return { kind: "forward", from, commit: await this.#commitTree(project, merged.tree, [from, theirs], `Merge ${branch} from ${remote.word}\n`), behind, ahead };
+	}
+
+	/** A commit that nothing points to yet: no branch, index or file changes. */
+	async #commitTree(project: string, tree: string, parents: readonly string[], message: string): Promise<string> {
+		return (await this.#run(project, ["commit-tree", "--no-gpg-sign", tree, ...parents.flatMap((parent) => ["-p", parent]), "-F", "-"], { stdin: message })).stdout.trim();
 	}
 
 	/**
@@ -972,7 +1019,7 @@ export class Git {
 	async wholeCommit(project: string, into: string, from: string, message: string): Promise<string> {
 		checkSha(into);
 		checkSha(from);
-		return (await this.#run(project, ["commit-tree", `${from}^{tree}`, "-p", into, "-p", from, "-F", "-"], { stdin: message })).stdout.trim();
+		return this.#commitTree(project, `${from}^{tree}`, [into, from], message);
 	}
 
 	/** Moves `base` on to `branch` in the checkout `where`, only as a fast-forward: false, and nothing changed, when `base` has commits `branch` lacks. */
@@ -1068,36 +1115,72 @@ export class Git {
 			const [first] = (await this.inTheWay(project, tip)).files;
 			if (first) return refuse(`Nothing was switched: ${first.path} is in the way.`);
 		}
+		const start = how === "here" ? ["--no-guess", name] : how === "remote" ? ["--track", "-c", name, (await this.#remoteRef(project, name))!] : ["--no-track", "-c", name];
+		return this.#moveFolder(project, from, tip, ["switch", "--quiet", "--no-recurse-submodules", "--no-overwrite-ignore", ...start], {
+			// The folder is on it all the same: what failed came after.
+			done: async () => await this.branch(project) === name,
+			undo: async () => {
+				if (was === null && await this.branchTip(project, name) !== null) await this.deleteBranch(project, name, true);
+			},
+			nothing: "Nothing was switched.",
+		});
+	}
+
+	/**
+	 * Moves the branch checked out forward to `commit`, as `pull` worked it out: only from where it was then, and only with
+	 * nothing in the way. The caller holds the checkout. Uncommitted files come along, and a refusal is as `switchTo`'s.
+	 */
+	async pullTo(project: string, branch: string, { from, commit }: { from: string; commit: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+		checkSha(commit);
+		const refuse = (error: string) => ({ ok: false as const, error });
+		if (await this.branch(project) !== branch || await this.head(project) !== from) return refuse(`Nothing was changed: ${branch} has moved meanwhile.`);
+		const [first] = (await this.inTheWay(project, commit)).files;
+		if (first) return refuse(`Nothing was changed: ${first.path} is in the way.`);
+		const moved = await this.#moveFolder(project, from, commit, ["merge", "--ff-only", "--no-verify", "--no-stat", "--no-squash", "--no-autostash", "--no-overwrite-ignore", commit], {
+			done: async () => await this.head(project) !== from,
+			nothing: "Nothing was changed.",
+			// With "-s ours" there, git forgets --ff-only and makes a merge that drops what the remote has.
+			config: ["-c", `branch.${plain(branch)}.mergeOptions=`],
+		});
+		if (!moved.ok || await this.head(project) === commit) return moved;
+		return refuse(`git moved ${branch} to another commit than the one Lokkit asked for. Check it with git log.`);
+	}
+
+	/**
+	 * Runs the one git command that takes the project folder's files from commit `from` to commit `to`, and puts everything
+	 * back when git stops part-way. The caller has checked that nothing is in the way, so what differs between the two is
+	 * committed here. `done`: whether the folder moved although git failed. `undo`: what else git may have made.
+	 */
+	async #moveFolder(project: string, from: string, to: string, args: readonly string[], { done, undo, nothing, config = [] }: { done(): Promise<boolean>; undo?(): Promise<void>; nothing: string; config?: readonly string[] }): Promise<{ ok: true } | { ok: false; error: string }> {
+		const refuse = (error: string) => ({ ok: false as const, error });
 		const status = async () => (await this.#statusEntries(project, ["--untracked-files=all"], { cap: WHOLE_LIST_CAP })).map((entry) => `${entry.xy} ${entry.path}`);
-		const [before, differ] = [await status(), await this.#between(project, from, tip)];
+		const [before, differ] = [await status(), await this.#between(project, from, to)];
 		const stands = (path: string) => lstat(join(project, path)).then(() => true, () => false);
 		/** Those of the paths where nothing stands. */
 		const free = async (paths: readonly string[]) => (await atMost(FILES_AT_ONCE, paths, async (path) => await stands(path) ? [] : [path])).flat();
-		// What only the switch can put there: not a committed file whose name differs in case, nor an empty folder of the user's.
+		// What only this move can put there: not a committed file whose name differs in case, nor an empty folder of the user's.
 		const theirs = await free([...differ].filter(([, letter]) => letter === "A").map(([path]) => path));
 		const folders = await free([...new Set(theirs.flatMap((path) => path.split("/").slice(0, -1).map((_, i, names) => names.slice(0, i + 1).join("/"))))]);
-		const start = how === "here" ? ["--no-guess", name] : how === "remote" ? ["--track", "-c", name, (await this.#remoteRef(project, name))!] : ["--no-track", "-c", name];
 		let stopped: GitError;
 		try {
-			await this.#run(project, ["switch", "--quiet", "--no-recurse-submodules", "--no-overwrite-ignore", ...start], { timeoutMs: this.#switchTimeoutMs });
+			await this.#run(project, args, { timeoutMs: this.#switchTimeoutMs, config });
 			return { ok: true };
 		} catch (error) {
 			if (!(error instanceof GitError)) throw error;
 			stopped = error;
 		}
-		// The folder is on it all the same: what failed came after.
-		if (await this.branch(project) === name) return { ok: true };
-		if (was === null && await this.branchTip(project, name) !== null) await this.deleteBranch(project, name, true);
-		const nothing = `Nothing was switched. git says: ${gitSays(stopped)}`;
+		if (await done()) return { ok: true };
+		await undo?.();
+		const why = `${nothing} git says: ${gitSays(stopped)}`;
 		// git looks at every file before it writes one, and says this when it wrote none.
-		if (/^Aborting$/m.test(stopped.stderr)) return refuse(nothing);
+		if (/^Aborting$/m.test(stopped.stderr)) return refuse(why);
 		const wrong = async () => {
 			const [now, old] = [new Set(await status()), new Set(before)];
 			const gone = new Set(await free(theirs));
 			const left = theirs.filter((path) => !gone.has(path));
 			return [...new Set([...[...now].filter((entry) => !old.has(entry)), ...before.filter((entry) => !now.has(entry))].map((entry) => entry.slice(3)).concat(left))].sort();
 		};
-		if ((await wrong()).length === 0) return refuse(nothing);
+		if ((await wrong()).length === 0) return refuse(why);
 		try {
 			await atMost(FILES_AT_ONCE, theirs, (path) => unlink(join(project, path)).catch(() => {}));
 			// The deepest first; one that isn't empty stays.
@@ -1108,7 +1191,7 @@ export class Git {
 			// What it left is what the look finds.
 		}
 		const files = await wrong();
-		return refuse(files.length ? `git stopped part-way, and Lokkit couldn't put everything back. Check these files with git status: ${someOf(files, 10)}` : nothing);
+		return refuse(files.length ? `git stopped part-way, and Lokkit couldn't put everything back. Check these files with git status: ${someOf(files, 10)}` : why);
 	}
 
 	/** Removes a Build's worktree, changes and all. The caller has checked that `path` is Lokkit's own. */

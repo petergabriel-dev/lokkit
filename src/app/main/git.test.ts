@@ -1854,14 +1854,18 @@ test("to commit: 200 rows of 5,000 files under 1.5 seconds", async (t) => {
 
 /** Switches, and checks that a refusal left every ref, the index's entries and every file as they were. */
 async function refused(fx: Awaited<ReturnType<typeof ready>>, target: BranchTarget, git = fx.git): Promise<string> {
+	return stays(fx, () => git.switchTo(fx.project, target));
+}
+/** Runs what should be refused, and checks that it left every ref, the index's entries and every file as they were. */
+async function stays(fx: Awaited<ReturnType<typeof ready>>, act: () => Promise<{ ok: true } | { ok: false; error: string }>): Promise<string> {
 	const look = async () => {
 		const { files, refs, packed, head } = untouched(fx.project);
 		// The time of a file that was put back is a new one, and so are the index's own bytes.
 		return { files: files.map((line) => line.replace(/ [\d.]+ (?=\S*$)/, " ")), refs, packed, head, index: await fx.raw(fx.project, "ls-files", "--stage", "-v"), status: await fx.raw(fx.project, "status", "--porcelain=v1", "--untracked-files=all", "--ignored"), config: readFileSync(join(fx.project, ".git/config"), "utf8") };
 	};
 	const before = await look();
-	const answer = await git.switchTo(fx.project, target);
-	assert.ok(!answer.ok, "it switched");
+	const answer = await act();
+	assert.ok(!answer.ok, "it went ahead");
 	assert.deepEqual(await look(), before, answer.error);
 	return answer.error;
 }
@@ -2048,4 +2052,222 @@ test("switch: 10,000 files in under 5 seconds", async (t) => {
 	const back = performance.now();
 	t.diagnostic(`${Math.round(there - at)} ms there, ${Math.round(back - there)} ms back`);
 	assert.ok(there - at < 5000 && back - there < 5000);
+});
+
+// --- a pull (ADR-0054) ---
+
+/** A project on main with a bare repository as its remote, and a second clone that pushes there. */
+async function shared(t: TestContext, files: Record<string, string> = {}) {
+	const fx = await ready(t);
+	for (const [path, text] of Object.entries(files)) fx.write(fx.project, path, text);
+	await fx.raw(fx.project, "add", "-A");
+	await fx.raw(fx.project, "commit", "-q", "--allow-empty", "-m", "files");
+	const remote = join(fx.root, "remote.git"), other = join(fx.root, "other");
+	await fx.raw(fx.root, "init", "-q", "--bare", remote);
+	await fx.raw(fx.project, "remote", "add", "origin", remote);
+	await fx.raw(fx.project, "push", "-q", "-u", "origin", "main");
+	await fx.raw(fx.root, "clone", "-q", remote, other);
+	/** Someone else's commit on the remote's main, null for a file it deletes, and a check that brings it here. */
+	const theirs = async (changes: Record<string, string | null>, title = "theirs") => {
+		for (const [path, text] of Object.entries(changes)) {
+			if (text === null) await fx.raw(other, "rm", "-rqf", "--", path);
+			else {
+				fx.write(other, path, text);
+				await fx.raw(other, "add", "-f", "--", path);
+			}
+		}
+		await fx.raw(other, "commit", "-q", "--allow-empty", "-m", title);
+		await fx.raw(other, "push", "-q", "origin", "main");
+		await fx.raw(fx.project, "fetch", "-q", "origin");
+		return fx.raw(other, "rev-parse", "HEAD");
+	};
+	const mine = async (changes: Record<string, string | null>, title = "mine") => {
+		for (const [path, text] of Object.entries(changes)) if (text === null) rmSync(join(fx.project, path)); else fx.write(fx.project, path, text);
+		await fx.raw(fx.project, "add", "-A", "--", ...Object.keys(changes));
+		await fx.raw(fx.project, "commit", "-q", "-m", title);
+		return fx.raw(fx.project, "rev-parse", "HEAD");
+	};
+	/** Works it out, and checks that this changed nothing. */
+	const plan = async () => {
+		const before = untouched(fx.project);
+		const found = await fx.git.pull(fx.project, "main");
+		assert.deepEqual(untouched(fx.project), before, "working it out changed something");
+		return found;
+	};
+	const forward = async () => {
+		const found = await plan();
+		assert.ok(found.kind === "forward", JSON.stringify(found));
+		return found;
+	};
+	return { ...fx, remote, other, theirs, mine, plan, forward };
+}
+
+test("pull: nothing new, the remote's commits alone, and no branch on the remote", async (t) => {
+	const fx = await shared(t);
+	assert.deepEqual(await fx.plan(), { kind: "none" });
+	await fx.mine({ "mine.txt": "mine\n" });
+	assert.deepEqual(await fx.plan(), { kind: "none" });
+	await fx.raw(fx.project, "reset", "-q", "--hard", "HEAD~1");
+	const from = await fx.raw(fx.project, "rev-parse", "HEAD");
+	await fx.theirs({ "b.txt": "b\n" });
+	const commit = await fx.theirs({ "deep/c.txt": "c\n", "a.txt": null });
+	const found = await fx.forward();
+	assert.deepEqual(found, { kind: "forward", from, commit, behind: 2, ahead: 0 });
+	assert.deepEqual(await fx.git.pullTo(fx.project, "main", found), { ok: true });
+	assert.equal(await fx.raw(fx.project, "rev-parse", "main"), commit);
+	assert.equal(await fx.raw(fx.project, "status", "--porcelain"), "");
+	assert.equal(readFileSync(join(fx.project, "deep/c.txt"), "utf8"), "c\n");
+	assert.equal(existsSync(join(fx.project, "a.txt")), false);
+	await fx.raw(fx.project, "switch", "-q", "-c", "alone");
+	assert.deepEqual(await fx.git.pull(fx.project, "alone"), { kind: "none" });
+});
+
+test("pull: commits on both sides become one merge commit with both parents, this branch's first, unsigned; until the branch moves nothing shows it", async (t) => {
+	const fx = await shared(t);
+	await fx.raw(fx.project, "remote", "set-url", "origin", "https://github.com/x/y.git");
+	await fx.raw(fx.project, "remote", "set-url", "origin", fx.remote);
+	const theirs = await fx.theirs({ "b.txt": "theirs\n" });
+	const mine = await fx.mine({ "c.txt": "mine\n" });
+	await fx.raw(fx.project, "config", "commit.gpgSign", "true");
+	await fx.raw(fx.project, "config", "gpg.program", "/usr/bin/false");
+	const found = await fx.forward();
+	assert.deepEqual([found.from, found.behind, found.ahead], [mine, 1, 1]);
+	assert.deepEqual(await fx.git.pullTo(fx.project, "main", found), { ok: true });
+	assert.equal(await fx.raw(fx.project, "log", "-1", "--format=%H %P %s"), `${found.commit} ${mine} ${theirs} Merge main from origin`);
+	assert.equal(await fx.raw(fx.project, "status", "--porcelain"), "");
+	assert.deepEqual(["b.txt", "c.txt"].map((name) => readFileSync(join(fx.project, name), "utf8")), ["theirs\n", "mine\n"]);
+	// On github.com the message says GitHub. Nothing is asked of it: the last check is what counts.
+	await fx.theirs({ "d.txt": "theirs\n" });
+	await fx.raw(fx.project, "remote", "set-url", "origin", "https://github.com/x/y.git");
+	assert.equal(await fx.raw(fx.project, "log", "-1", "--format=%s", (await fx.forward()).commit), "Merge main from GitHub");
+});
+
+test("pull, invariant 4: a clash in lines, or a file one side deleted, names the files and changes nothing; unrelated histories and no identity are refused in words", async (t) => {
+	const fx = await shared(t, { "gone.txt": "one\n", "lines.txt": "one\n" });
+	await fx.theirs({ "lines.txt": "theirs\n", "gone.txt": null, "fine.txt": "theirs\n" });
+	await fx.mine({ "lines.txt": "mine\n", "gone.txt": "mine\n" });
+	const clash = await fx.plan();
+	assert.ok(clash.kind === "conflict");
+	assert.deepEqual(clash.files.sort(), ["gone.txt", "lines.txt"]);
+
+	const apart = await shared(t);
+	await apart.raw(apart.project, "switch", "-q", "--orphan", "lone");
+	apart.write(apart.project, "z.txt", "z\n");
+	await apart.raw(apart.project, "add", "-A");
+	await apart.raw(apart.project, "commit", "-q", "-m", "lone");
+	await apart.raw(apart.project, "branch", "-q", "-M", "lone", "main");
+	assert.deepEqual(await apart.plan(), { kind: "refused", error: "git says: refusing to merge unrelated histories" });
+
+	const nobody = await shared(t);
+	await nobody.theirs({ "b.txt": "theirs\n" });
+	const empty = join(nobody.root, "empty-home");
+	mkdirSync(empty);
+	const anonymous = new Git({ PATH: process.env.PATH, HOME: empty, XDG_CONFIG_HOME: empty });
+	// Moving forward makes no commit, so it needs none.
+	assert.equal((await anonymous.pull(nobody.project, "main")).kind, "forward");
+	await nobody.mine({ "c.txt": "mine\n" });
+	assert.deepEqual(await anonymous.pull(nobody.project, "main"), { kind: "refused", error: "Git has no user.name and user.email here, so Lokkit can't merge the two. Set them, then pull again." });
+});
+
+test("pull, invariant 4: edited, staged, new, deleted and ignored files come along byte for byte, with commits on one side and on both", async (t) => {
+	for (const both of [false, true]) {
+		const fx = await shared(t, { "edited.txt": "base\n", "staged.txt": "base\n", "deleted.txt": "base\n", ".gitignore": ".env\n" });
+		await fx.theirs({ "b.txt": "theirs\n", "a.txt": "theirs\n" });
+		if (both) await fx.mine({ "c.txt": "mine\n" });
+		fx.write(fx.project, "edited.txt", "mine\n");
+		fx.write(fx.project, "staged.txt", "mine\n");
+		await fx.raw(fx.project, "add", "staged.txt");
+		fx.write(fx.project, "staged.txt", "mine, half\n");
+		rmSync(join(fx.project, "deleted.txt"));
+		for (const name of ["new.txt", ".env"]) fx.write(fx.project, name, "mine\n");
+		const status = await fx.raw(fx.project, "status", "--porcelain=v1", "--ignored");
+		const staged = await fx.raw(fx.project, "ls-files", "--stage", "staged.txt");
+		const found = await fx.forward();
+		// Settings of the user's that would stash the files, or leave the branch where it is or in another merge.
+		await fx.raw(fx.project, "config", "merge.autoStash", "true");
+		await fx.raw(fx.project, "config", "branch.main.mergeOptions", both ? "-s ours" : "--squash");
+		assert.deepEqual(await fx.git.pullTo(fx.project, "main", found), { ok: true });
+		assert.equal(await fx.raw(fx.project, "rev-parse", "main"), found.commit);
+		assert.equal(await fx.raw(fx.project, "status", "--porcelain=v1", "--ignored"), status);
+		assert.equal(await fx.raw(fx.project, "ls-files", "--stage", "staged.txt"), staged);
+		assert.equal(await fx.raw(fx.project, "stash", "list"), "");
+		const text = (name: string) => readFileSync(join(fx.project, name), "utf8");
+		assert.deepEqual(["edited.txt", "staged.txt", "new.txt", ".env", "a.txt", "b.txt"].map(text), ["mine\n", "mine, half\n", "mine\n", "mine\n", "theirs\n", "theirs\n"]);
+	}
+});
+
+test("pull, invariant 4: an edited, staged, new, deleted or ignored file in the way stops it, and everything is as before; so does a branch that moved", async (t) => {
+	const base = { "edited.txt": "base\n", "staged.txt": "base\n", "deleted.txt": "base\n", ".gitignore": ".env\n" };
+	const change = { "edited.txt": "theirs\n", "staged.txt": "theirs\n", "deleted.txt": "theirs\n", "new.txt": "theirs\n", ".env": "theirs\n" };
+	for (const both of [false, true]) {
+		const fx = await shared(t, base);
+		await fx.theirs(change);
+		if (both) await fx.mine({ "c.txt": "mine\n" });
+		const found = await fx.forward();
+		for (const [path, put] of Object.entries({
+			"edited.txt": () => fx.write(fx.project, "edited.txt", "mine\n"),
+			"staged.txt": async () => {
+				fx.write(fx.project, "staged.txt", "mine\n");
+				await fx.raw(fx.project, "add", "staged.txt");
+			},
+			"deleted.txt": () => rmSync(join(fx.project, "deleted.txt")),
+			"new.txt": () => fx.write(fx.project, "new.txt", "mine\n"),
+			".env": () => fx.write(fx.project, ".env", "mine\n"),
+		})) {
+			await put();
+			assert.equal(await stays(fx, () => fx.git.pullTo(fx.project, "main", found)), `Nothing was changed: ${path} is in the way.`);
+			await fx.raw(fx.project, "reset", "-q", "--hard");
+			await fx.raw(fx.project, "clean", "-qfdx");
+		}
+		await fx.raw(fx.project, "commit", "-q", "--allow-empty", "-m", "meanwhile");
+		assert.equal(await stays(fx, () => fx.git.pullTo(fx.project, "main", found)), "Nothing was changed: main has moved meanwhile.");
+		await fx.raw(fx.project, "reset", "-q", "--hard", found.from);
+		await fx.raw(fx.project, "switch", "-q", "-c", "elsewhere");
+		assert.equal(await stays(fx, () => fx.git.pullTo(fx.project, "main", found)), "Nothing was changed: main has moved meanwhile.");
+		await assert.rejects(fx.git.pullTo(fx.project, "elsewhere", { from: found.from, commit: "origin/main" }), /full commit id/);
+	}
+});
+
+test("pull, invariant 4: a required filter that fails, and a time limit, put every file, folder, ref and the index back; a put-back that can't work names the files", async (t) => {
+	const files = { ".gitattributes": "*.big filter=big\n", "m.big": "base\n", "changed.txt": "base\n", "removed.txt": "base\n", "folder/x.txt": "base\n", "mine.txt": "base\n" };
+	const filtered = async () => {
+		const fx = await shared(t, files);
+		await fx.raw(fx.project, "config", "filter.big.required", "true");
+		await fx.raw(fx.project, "config", "filter.big.clean", "cat");
+		await fx.raw(fx.project, "config", "filter.big.smudge", "false");
+		return fx;
+	};
+	const fx = await filtered();
+	await fx.theirs({ "added.txt": "theirs\n", "changed.txt": "theirs\n", "deep/er/new.txt": "theirs\n", "kept-empty/new.txt": "theirs\n", "folder": null, "removed.txt": null, "z.big": "theirs\n" });
+	await fx.mine({ "c.txt": "mine\n" });
+	fx.write(fx.project, "mine.txt", "mine\n");
+	fx.write(fx.project, "staged.txt", "mine\n");
+	await fx.raw(fx.project, "add", "staged.txt");
+	fx.write(fx.project, "new.txt", "mine\n");
+	mkdirSync(join(fx.project, "kept-empty"));
+	const found = await fx.forward();
+	assert.match(await stays(fx, () => fx.git.pullTo(fx.project, "main", found)), /^Nothing was changed\. git says: .*filter/);
+	await fx.raw(fx.project, "config", "filter.big.smudge", "sleep 5; cat");
+	const hurried = new Git({ PATH: process.env.PATH, HOME: fx.home }, { switchTimeoutMs: 700 });
+	assert.equal(await stays(fx, () => hurried.pullTo(fx.project, "main", found)), "Nothing was changed. git says: git merge took longer than 0.7 seconds");
+	assert.equal(existsSync(join(fx.project, ".git/index.lock")), false);
+	await fx.raw(fx.project, "config", "filter.big.smudge", "cat");
+	assert.deepEqual(await fx.git.pullTo(fx.project, "main", found), { ok: true });
+
+	// git removes m.big first, and then neither side's big file can be written.
+	const worse = await filtered();
+	await worse.theirs({ "m.big": null, "z.big": "theirs\n" });
+	const answer = await worse.git.pullTo(worse.project, "main", await worse.forward());
+	assert.ok(!answer.ok);
+	assert.match(answer.error, /^git stopped part-way, and Lokkit couldn't put everything back\. Check these files with git status: .*m\.big/);
+	assert.doesNotMatch(answer.error, /Nothing was changed/);
+});
+
+test("pull: no hook runs", async (t) => {
+	const fx = await shared(t);
+	const ran = fx.trap(join(fx.root, "hooks", "post-merge"));
+	await fx.raw(fx.project, "config", "core.hooksPath", dirname(ran));
+	await fx.theirs({ "b.txt": "theirs\n" });
+	assert.deepEqual(await fx.git.pullTo(fx.project, "main", await fx.forward()), { ok: true });
+	assert.equal(existsSync(fx.marker), false);
 });
