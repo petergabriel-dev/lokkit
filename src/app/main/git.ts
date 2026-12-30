@@ -7,13 +7,16 @@
 // - hooks and fsmonitor are off for every call, whatever the repository's config or a tracked hook
 //   folder says, and no diff runs an external driver or a textconv program;
 // - every call is one execFile with an argument list: no shell, GIT_* removed from the environment,
-//   no terminal prompt, a time limit and an output cap;
+//   no terminal prompt, a time limit and an output cap. The one other start is `fetch`: it runs programs the
+//   project's own config names, so it goes under the agents' sandbox rule, in a process group of its own;
 // - a commit goes only to the branch the caller names, and a merge that would conflict changes nothing.
-import { execFile, type ExecFileException } from "node:child_process";
+import { execFile, spawn, type ExecFileException } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
 import { access, lstat, readFile, readlink } from "node:fs/promises";
 import { delimiter, isAbsolute, join, sep } from "node:path";
+import { endGroup } from "./codex.ts";
+import { childEnv } from "./policy.ts";
 
 /** A Build's worktree with the git directory Lokkit recorded when it made it, before any agent ran. */
 export interface BuildTree {
@@ -154,6 +157,8 @@ export class GitError extends Error {
 }
 
 export const GIT_TIMEOUT_MS = 120_000;
+/** A fetch may bring in a lot over a slow line. */
+export const FETCH_TIMEOUT_MS = 10 * 60_000;
 /** Apple's git without its developer tools only opens an install window, and `xcode-select -p` says whether they're there. */
 const APPLE = { git: "/usr/bin/git", select: "/usr/bin/xcode-select" };
 const SELECT_TIMEOUT_MS = 5000;
@@ -216,16 +221,23 @@ interface Run {
 	truncated: boolean;
 }
 
+/** Starts a program under the agents' sandbox rule (`wrapCommand` with `sandboxProfile([dataDir])`), given its absolute path. */
+export type Wrap = (bin: string, args: readonly string[]) => { command: string; args: string[] };
+
 export class Git {
 	readonly #parent: Readonly<Record<string, string | undefined>>;
 	readonly #timeoutMs: number;
 	readonly #apple: typeof APPLE;
+	readonly #wrap: Wrap | undefined;
+	readonly #fetchTimeoutMs: number;
 
-	/** `env` is the app's environment: PATH finds git, HOME finds the user's own git config. Read on each call: its PATH may change. `apple` is for tests. */
-	constructor(env: Readonly<Record<string, string | undefined>>, options: { timeoutMs?: number; apple?: typeof APPLE } = {}) {
+	/** `env` is the app's environment: PATH finds git, HOME finds the user's own git config. Read on each call: its PATH may change. Without `wrap` it never fetches. `apple` is for tests. */
+	constructor(env: Readonly<Record<string, string | undefined>>, options: { timeoutMs?: number; fetchTimeoutMs?: number; wrap?: Wrap; apple?: typeof APPLE } = {}) {
 		this.#parent = env;
 		this.#timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
 		this.#apple = options.apple ?? APPLE;
+		this.#wrap = options.wrap;
+		this.#fetchTimeoutMs = options.fetchTimeoutMs ?? FETCH_TIMEOUT_MS;
 	}
 
 	// --- reading ---------------------------------------------------------------------------------
@@ -249,7 +261,7 @@ export class Git {
 
 	/** Whether the project can take a Build, and if not, the first thing it needs. Approving a Build checks again. */
 	async buildNeeds(project: string): Promise<BuildNeeds> {
-		if (!await this.#hasTools()) return { ready: false, need: "tools" };
+		if (await this.#tool() === undefined) return { ready: false, need: "tools" };
 		let repo: RepoState;
 		try {
 			repo = await this.repoState(project);
@@ -339,7 +351,7 @@ export class Git {
 
 	/** The git directory of a project that is a repository's top folder; undefined for any other folder and without git's tools. */
 	async #top(project: string): Promise<string | undefined> {
-		if (!await this.#hasTools()) return undefined;
+		if (await this.#tool() === undefined) return undefined;
 		try {
 			const found = await this.#run(project, ["rev-parse", "--show-toplevel", "--absolute-git-dir"], { ok: [0, 128] });
 			const [root, gitDir] = found.stdout.split("\n");
@@ -369,8 +381,8 @@ export class Git {
 		};
 	}
 
-	/** Whether PATH's git can run. Apple's own is never run without its tools: that would open their install window. */
-	async #hasTools(): Promise<boolean> {
+	/** PATH's git, or undefined when it can't run. Apple's own is never run without its tools: that would open their install window. */
+	async #tool(): Promise<string | undefined> {
 		let found: string | undefined;
 		for (const dir of (this.#parent.PATH ?? "").split(delimiter).filter(isAbsolute)) {
 			const path = join(dir, "git");
@@ -379,11 +391,11 @@ export class Git {
 				break;
 			}
 		}
-		if (found !== this.#apple.git) return found !== undefined;
+		if (found !== this.#apple.git) return found;
 		return new Promise((resolve, reject) => {
 			const child = execFile(this.#apple.select, ["-p"], { env: this.#env(), timeout: SELECT_TIMEOUT_MS }, (error) => {
 				if (error?.killed) reject(new GitError(`xcode-select took longer than ${SELECT_TIMEOUT_MS / 1000} seconds`, null, ""));
-				else resolve(!error);
+				else resolve(error ? undefined : found);
 			});
 			child.stdin?.end();
 		});
@@ -566,6 +578,55 @@ export class Git {
 		if (!paths.length) return [];
 		const out = await this.#run(tree, ["log", "-z", "--format=%(trailers:key=Lokkit-Build,valueonly,separator=%x1e)", "--stdin", `${onto}..${from}`], { stdin: `--\n${paths.map(literal).join("\n")}\n` });
 		return [...new Set(out.stdout.split(/[\0\x1e]/).map((id) => id.trim()).filter(Boolean))];
+	}
+
+	// --- checking a remote -----------------------------------------------------------------------
+
+	/**
+	 * Asks `remote` for its branches as they are now. Only refs under refs/remotes/ change: a remote whose settings write
+	 * anywhere else is refused before git starts, since with `--prune` those delete local branches. git runs programs that
+	 * the project's config names, which an agent can edit, so it starts under the agents' sandbox rule or not at all
+	 * (invariant 2). Nothing here can ask the user anything, and an error never holds git's own words: they can name an
+	 * address with a token in it. However it ends, everything it started has ended too.
+	 */
+	async fetch(project: string, remote: string, signal?: AbortSignal): Promise<void> {
+		const wrap = this.#wrap;
+		if (!wrap) throw new GitError("git fetch needs Lokkit's sandbox rule", null, "");
+		const bin = await this.#tool();
+		if (bin === undefined) throw new GitError("git fetch: there is no git to run", null, "");
+		if (!(await this.#run(project, ["remote"])).stdout.split("\n").filter(Boolean).includes(remote)) throw new GitError("git fetch: there is no such remote", null, "");
+		// With a group of that name, git fetches every remote in it instead, each with settings of its own.
+		if ((await this.#settings(project, `remotes.${remote}`)).length) throw new GitError("git fetch: this remote's name is also a group's", null, "");
+		const writes = (await this.#settings(project, `remote.${remote}.fetch`)).filter((spec) => !spec.startsWith("^"));
+		if (!writes.length || !writes.every((spec) => /^[^:]*:refs\/remotes\//.test(spec))) throw new GitError("git fetch: this remote's settings write outside refs/remotes", null, "");
+		const ssh = (await this.#settings(project, "core.sshCommand")).at(-1) || "ssh";
+		const { command, args } = wrap(bin, [
+			...SAFE, "-c", "credential.interactive=false", "-c", `core.sshCommand=${ssh} -o BatchMode=yes`,
+			"fetch", "--quiet", "--prune", "--no-prune-tags", "--no-tags", "--no-auto-maintenance", "--no-write-fetch-head", "--recurse-submodules=no", "--", remote,
+		]);
+		if (signal?.aborted) throw new GitError("git fetch was canceled", null, "");
+		// Nothing it prints is read, so there is nothing to cap and nothing to leak.
+		const child = spawn(command, args, { cwd: project, env: { ...childEnv(this.#env()), GIT_ASKPASS: "" }, stdio: ["ignore", "ignore", "ignore"], detached: true });
+		let stop = () => {};
+		let timer: NodeJS.Timeout | undefined;
+		try {
+			await new Promise<void>((resolve, reject) => {
+				stop = () => reject(new GitError("git fetch was canceled", null, ""));
+				timer = setTimeout(() => reject(new GitError(`git fetch took longer than ${this.#fetchTimeoutMs / 1000} seconds`, null, "")), this.#fetchTimeoutMs);
+				signal?.addEventListener("abort", stop, { once: true });
+				child.once("error", () => reject(new GitError("git fetch couldn't run", null, "")));
+				child.once("exit", (code) => (code === 0 ? resolve() : reject(new GitError(`git fetch failed: exit ${code}`, code, ""))));
+			});
+		} finally {
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", stop);
+			await endGroup(child);
+		}
+	}
+
+	/** Every value a setting has, from the user's own config and the project's, the one that counts last. */
+	async #settings(project: string, key: string): Promise<string[]> {
+		return (await this.#run(project, ["config", "-z", "--get-all", key], { ok: [0, 1] })).stdout.split("\0").slice(0, -1);
 	}
 
 	// --- writing ---------------------------------------------------------------------------------

@@ -1,11 +1,12 @@
 import { strict as assert } from "node:assert";
 import { execFile, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { after, test } from "node:test";
+import { Git } from "./git.ts";
 import { SANDBOX_EXEC, sandboxProfile, wrapCommand } from "./policy.ts";
 
 // The data-folder rule, run for real with /usr/bin/sandbox-exec on temp folders (invariant 2, ADR-0022).
@@ -79,4 +80,18 @@ test("invariant 2: a process under the rule can still connect to the relay's soc
 	} finally {
 		server.close();
 	}
+});
+
+test("invariant 2: a program the project's git config names can't write inside the protected folder when Lokkit checks a remote", { skip }, async () => {
+	const project = join(work, "project"), target = join(data, "ssh.json"), ran = join(work, "ran");
+	mkdirSync(project);
+	const git = (...args: string[]) => assert.equal(spawnSync("git", args, { cwd: project, env: { PATH: process.env.PATH, HOME: work, GIT_CONFIG_NOSYSTEM: "1" } }).status, 0, args.join(" "));
+	git("init", "-q");
+	git("remote", "add", "origin", "git@example.invalid:x.git");
+	git("config", "ssh.variant", "ssh");
+	git("config", "core.sshCommand", `f() { echo ran > '${ran}'; echo x > '${target}'; exit 1; }; f`);
+	const checking = new Git({ PATH: process.env.PATH, HOME: work }, { wrap: (bin, args) => wrapCommand(profile, bin, args) });
+	await assert.rejects(checking.fetch(project, "origin"), /git fetch failed/);
+	assert.equal(readFileSync(ran, "utf8"), "ran\n", "the program ran");
+	assert.equal(existsSync(target), false, "and couldn't write there");
 });

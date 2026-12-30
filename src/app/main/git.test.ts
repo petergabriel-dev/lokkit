@@ -553,6 +553,7 @@ test("git.ts is the app's only way to run git: no shell, no synchronous call, no
 	assert.ok(!/from "electron"/.test(source));
 	assert.ok(!/execSync|execFileSync|spawnSync|shell:\s*true|\bexec\(/.test(source));
 	assert.deepEqual(source.match(/execFile\([^,]+,/g), ["execFile(this.#apple.select,", 'execFile("git",'], "one wrapper for git, and xcode-select");
+	assert.deepEqual(source.match(/\bspawn\(.*/g), ['spawn(command, args, { cwd: project, env: { ...childEnv(this.#env()), GIT_ASKPASS: "" }, stdio: ["ignore", "ignore", "ignore"], detached: true });'], "and the fetch, in a group of its own, with no fourth stdio entry");
 	assert.ok(source.includes('{ git: "/usr/bin/git", select: "/usr/bin/xcode-select" }'));
 	// git worktree move rewrites the moved worktree's .git file, which an agent may have made a link.
 	assert.ok(!/"worktree",\s*"move"/.test(source), "no git worktree move");
@@ -1289,4 +1290,170 @@ test("summary and branches never run Apple's git without its tools", async (t) =
 	assert.deepEqual([await bare.summary(fx.project), await bare.branches(fx.project)], [undefined, undefined]);
 	assert.equal(existsSync(fx.marker), false, "Apple's git never ran");
 	assert.equal(await new Git({ PATH: join(fx.root, "nowhere"), HOME: fx.home }).summary(fx.project), undefined);
+});
+
+// ── The check of a remote (ADR-0051) ──
+
+/** The wrapper's place in these tests: it runs git as it is, and keeps what it was asked to start. */
+function wrapping() {
+	const started: { bin: string; args: readonly string[] }[] = [];
+	return { started, wrap: (bin: string, args: readonly string[]) => { started.push({ bin, args }); return { command: bin, args: [...args] }; } };
+}
+
+/** `remoted`, with a Git that may fetch, and `local`: everything but refs/remotes and the objects. */
+async function fetching(t: TestContext, options: { fetchTimeoutMs?: number; path?: string } = {}) {
+	const fx = await remoted(t);
+	const { started, wrap } = wrapping();
+	const git = new Git({ PATH: options.path ? `${options.path}:${process.env.PATH}` : process.env.PATH, HOME: fx.home, SSH_ASKPASS: "/never", DISPLAY: ":0" }, { wrap, ...(options.fetchTimeoutMs ? { fetchTimeoutMs: options.fetchTimeoutMs } : {}) });
+	const other = join(fx.root, "other");
+	await fx.raw(fx.root, "clone", "-q", fx.bare, other);
+	const local = async () => {
+		const { refs, git: _, ...rest } = await everything(fx, fx.project);
+		return { ...rest, refs: refs.split("\n").filter((line) => !line.startsWith("refs/remotes/")), fetched: existsSync(join(fx.project, ".git", "FETCH_HEAD")) };
+	};
+	const remotes = async () => (await fx.raw(fx.project, "for-each-ref", "--format=%(refname:lstrip=3) %(objectname)", "refs/remotes/origin")).split("\n").filter((line) => line && !line.startsWith("HEAD ")).sort();
+	const heads = async () => (await fx.raw(fx.bare, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads")).split("\n").filter(Boolean).sort();
+	return { ...fx, git, started, other, local, remotes, heads };
+}
+
+const running = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const until = async (done: () => boolean, what: string) => {
+	for (let i = 0; i < 500; i++) {
+		if (done()) return;
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	}
+	assert.fail(`timed out waiting for ${what}`);
+};
+
+test("fetch: new, moved and deleted branches come in, and nothing else in the repository changes", async (t) => {
+	const fx = await fetching(t);
+	const { project, raw, other, git, remotes, heads, local } = fx;
+	await raw(project, "push", "-q", "origin", "main:going");
+	await raw(project, "branch", "mine");
+	await raw(project, "tag", "local-tag");
+	fx.write(project, "a.txt", "uncommitted\n");
+	await fx.commit(other);
+	await raw(other, "tag", "their-tag");
+	await raw(other, "push", "-q", "--tags", "origin", "HEAD:main", "HEAD:fix/#12", ":going");
+	for (const [key, value] of [["remote.origin.pruneTags", "true"], ["fetch.pruneTags", "true"], ["remote.origin.tagOpt", "--tags"], ["fetch.recurseSubmodules", "true"]]) await raw(project, "config", key!, value!);
+	const before = await local();
+	await git.fetch(project, "origin");
+	assert.deepEqual(await remotes(), await heads());
+	assert.deepEqual((await remotes()).map((line) => line.split(" ")[0]), ["fix/#12", "main"]);
+	assert.deepEqual(await local(), before, "branches, tags, HEAD, index, config and files are as they were");
+	assert.deepEqual([(await git.summary(project))?.behind, (await git.summary(project))?.ahead], [1, 0]);
+	const { bin, args } = fx.started[0]!;
+	assert.ok(bin.startsWith("/") && bin.endsWith("/git"), "git's absolute path");
+	assert.equal(args.slice(args.indexOf("fetch")).join(" "), "fetch --quiet --prune --no-prune-tags --no-tags --no-auto-maintenance --no-write-fetch-head --recurse-submodules=no -- origin");
+	assert.ok(args.includes("core.hooksPath=/dev/null"));
+});
+
+test("invariant 2: without the sandbox rule, and for a remote whose settings could write a local branch, fetch refuses before git starts", async (t) => {
+	const fx = await fetching(t);
+	const { project, raw, git, bare, local } = fx;
+	await raw(project, "branch", "unpushed");
+	await raw(project, "remote", "add", "mirror", bare);
+	await raw(project, "config", "remote.mirror.fetch", "+refs/heads/*:refs/heads/*");
+	const before = await local();
+	await assert.rejects(new Git({ PATH: process.env.PATH, HOME: fx.home }).fetch(project, "origin"), /needs Lokkit's sandbox rule/);
+	const refuses = async (name: string, why: RegExp) => {
+		await assert.rejects(git.fetch(project, name), (error: unknown) => error instanceof GitError && why.test(error.message));
+		assert.deepEqual(fx.started, [], "git never started");
+	};
+	await refuses("mirror", /outside refs\/remotes/);
+	for (const spec of ["+refs/*:refs/*", "refs/heads/main:refs/heads/main", "refs/heads/main", "refs/tags/*:refs/tags/*", "+refs/heads/*:refs/remotesx/*", ":"]) {
+		await raw(project, "config", "remote.mirror.fetch", spec);
+		await refuses("mirror", /outside refs\/remotes/);
+	}
+	// One good setting beside a bad one, and none at all.
+	await raw(project, "config", "--add", "remote.origin.fetch", "+refs/heads/x:refs/heads/x");
+	await refuses("origin", /outside refs\/remotes/);
+	await raw(project, "config", "--unset-all", "remote.origin.fetch");
+	await refuses("origin", /outside refs\/remotes/);
+	// Settings that write to refs/remotes, but under a name that git takes for a group with the mirror in it.
+	await raw(project, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+	await raw(project, "config", "remote.mirror.fetch", "+refs/heads/*:refs/heads/*");
+	await raw(project, "config", "remotes.origin", "mirror origin");
+	await refuses("origin", /also a group's/);
+	for (const name of ["nowhere", "", "--upload-pack=x", bare]) await refuses(name, /no such remote/);
+	await raw(project, "config", "--unset", "remotes.origin");
+	await raw(project, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+	assert.deepEqual(await local(), before);
+	// Leaving branches out writes nothing.
+	await raw(project, "config", "--add", "remote.origin.fetch", "^refs/heads/not-this");
+	await git.fetch(project, "origin");
+	assert.equal(fx.started.length, 1);
+});
+
+test("fetch: SSH gets BatchMode=yes after the user's own arguments, or as plain ssh, and nothing can ask", async (t) => {
+	const bin = join(realpathSync(mkdtempSync(join(tmpdir(), "lokkit-ssh-"))), "bin");
+	t.after(() => rmSync(dirname(bin), { recursive: true, force: true }));
+	const fx = await fetching(t, { path: bin });
+	const { project, raw, git, bare, root } = fx;
+	const said = join(root, "said");
+	/** Stands in for SSH: it keeps its arguments and what could ask, and serves the local repository. No network. */
+	const fake = (path: string) => {
+		fx.write(dirname(path), path.slice(dirname(path).length + 1), `#!/bin/sh\nfor a in "$@"; do echo "$a"; done > '${said}'\necho "askpass=[$GIT_ASKPASS] prompt=[$GIT_TERMINAL_PROMPT]" >> '${said}'\nexec git upload-pack '${bare}'\n`);
+		chmodSync(path, 0o755);
+	};
+	fake(join(bin, "ssh"));
+	fake(join(root, "my ssh"));
+	await raw(project, "config", "remote.origin.url", "git@example.invalid:x.git");
+	await raw(project, "config", "ssh.variant", "ssh");
+	const lines = () => readFileSync(said, "utf8").trim().split("\n");
+	await git.fetch(project, "origin");
+	assert.deepEqual(lines().slice(0, 2), ["-o", "BatchMode=yes"]);
+	assert.equal(lines().at(-1), "askpass=[] prompt=[0]");
+	assert.ok(fx.started[0]!.args.includes("credential.interactive=false"));
+	await raw(project, "config", "core.sshCommand", `'${join(root, "my ssh")}' -i 'a key'`);
+	await git.fetch(project, "origin");
+	assert.deepEqual(lines().slice(0, 4), ["-i", "a key", "-o", "BatchMode=yes"]);
+});
+
+test("fetch: a failure carries no address, and nothing git said", async (t) => {
+	const fx = await fetching(t);
+	await fx.raw(fx.project, "config", "remote.origin.url", join(fx.root, "ghp_sEcReT", "gone.git"));
+	await assert.rejects(fx.git.fetch(fx.project, "origin"), (error: unknown) => error instanceof GitError && error.message === "git fetch failed: exit 128" && error.stderr === "" && !/sEcReT/.test(JSON.stringify([error, error.stack])));
+});
+
+test("fetch: Cancel, the time limit and a fetch that ends each leave no process behind", async (t) => {
+	const hang = async (options: { fetchTimeoutMs?: number }) => {
+		const fx = await fetching(t, options);
+		const pids = join(fx.root, "pids");
+		// The other side of a fetch: it starts a helper of its own that ignores a polite end, and never answers.
+		fx.write(fx.root, "hang", `#!/bin/sh\n(trap '' TERM HUP; echo $$ > '${pids}.tmp'; while :; do sleep 0.1; done) &\necho $! >> '${pids}'\necho $$ >> '${pids}'\nwait\n`);
+		chmodSync(join(fx.root, "hang"), 0o755);
+		await fx.raw(fx.project, "config", "remote.origin.uploadpack", `'${join(fx.root, "hang")}'`);
+		const read = () => (existsSync(pids) ? readFileSync(pids, "utf8").trim().split("\n").map(Number) : []);
+		return { ...fx, read, started: () => until(() => read().length === 2, "the helper") };
+	};
+	const gone = (pids: number[]) => assert.deepEqual([pids.length, pids.filter(running)], [2, []]);
+	await Promise.all([(async () => {
+		const fx = await hang({});
+		const before = await fx.local();
+		const cancel = new AbortController();
+		const fetch = assert.rejects(fx.git.fetch(fx.project, "origin", cancel.signal), /was canceled/);
+		await fx.started();
+		assert.equal(fx.read().every(running), true);
+		cancel.abort();
+		await fetch;
+		gone(fx.read());
+		assert.deepEqual(await fx.local(), before);
+		await assert.rejects(fx.git.fetch(fx.project, "origin", cancel.signal), /was canceled/, "canceled before it began");
+	})(), (async () => {
+		const fx = await hang({ fetchTimeoutMs: 1500 });
+		const fetch = assert.rejects(fx.git.fetch(fx.project, "origin"), /took longer than 1\.5 seconds/);
+		await fx.started();
+		await fetch;
+		gone(fx.read());
+	})(), (async () => {
+		// It answers, and leaves a helper behind.
+		const fx = await fetching(t);
+		const pid = join(fx.root, "pid");
+		fx.write(fx.root, "leaves", `#!/bin/sh\nsleep 60 >/dev/null 2>&1 </dev/null &\necho $! > '${pid}'\nexec git-upload-pack "$@"\n`);
+		chmodSync(join(fx.root, "leaves"), 0o755);
+		await fx.raw(fx.project, "config", "remote.origin.uploadpack", `'${join(fx.root, "leaves")}'`);
+		await fx.git.fetch(fx.project, "origin");
+		assert.equal(running(Number(readFileSync(pid, "utf8"))), false);
+	})()]);
 });
