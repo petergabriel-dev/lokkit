@@ -5982,6 +5982,35 @@ button.preview-line:active {
 	margin-left: auto;
 }
 
+/* An order that waits for its branch: its two buttons go to a line of their own when they don't fit, never the words
+   without their icon. A long branch breaks inside its button. */
+.order-line[data-phase="away"] {
+	flex-wrap: wrap;
+	row-gap: 0;
+}
+
+.order-line[data-phase="away"] > .order-words {
+	max-width: calc(100% - var(--size-icon-line) - var(--space-2));
+}
+
+.order-line[data-phase="away"] > .order-actions {
+	flex: 0 1 auto;
+	align-items: center;
+	min-width: 0;
+	/* Less the border, so a line that doesn't wrap stays --size-button-large high. */
+	padding: calc(var(--space-1) - 1px) 0;
+}
+
+.order-switch {
+	min-width: 0;
+	text-align: start;
+	overflow-wrap: anywhere;
+}
+
+.order-switch + .button {
+	flex: none;
+}
+
 .order-line[data-phase="update"] > .icon,
 .order-line[data-phase="conflict"] > .icon,
 .order-line[data-phase="checks"] > .icon,

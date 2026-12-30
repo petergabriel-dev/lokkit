@@ -1295,6 +1295,8 @@ export function App() {
 	const pastConversation = host ? undefined : state.threads.find((t) => t.id === activeKey && t.mode === "home")?.id;
 	const conversation = host?.id ?? pastConversation;
 	const switches = useSwitch(state.git, host?.id ?? undefined);
+	/** Switch to ‹branch› on an order that waits for it: the same switch as the branch list's. */
+	const switchBack = (branch: string, focusAfter: () => void) => switches.go({ to: branch, how: "here" }, focusAfter);
 	const pastLog = pastConversation === undefined ? undefined : logs[pastConversation];
 	const pastChat = useMemo(() => (pastLog ? savedChat(pastLog) : undefined), [pastLog]);
 	useEffect(() => {
@@ -1492,8 +1494,8 @@ export function App() {
 			approveError={item.kind === "approve" && approveError?.plan === item.plan ? approveError.text : undefined}
 			{...asksOf(item)}
 			onApprove={(planId, choice) => void approveBuild(planId, choice, false)}
-			{...(orderFor(state.orders ?? [], item) ? { order: orderFor(state.orders ?? [], item)! } : {})} onCancelOrder={cancelOrder} onOpenConversation={openConversation} />
-	), [connected, state.models, state.buildCap, state.orders, approving, approveError, questionErrors, answered]);
+			{...(orderFor(state.orders ?? [], item) ? { order: orderFor(state.orders ?? [], item)! } : {})} onCancelOrder={cancelOrder} onSwitchBranch={switchBack} onOpenConversation={openConversation} />
+	), [connected, state.models, state.buildCap, state.orders, state.git, host?.id, approving, approveError, questionErrors, answered]);
 
 	// The stored plan a "Plan saved" notice names, in its planner's chat. Its key folds or opens it as it stops or starts being the draft.
 	const renderPlan = useCallback((planId: string, onSized: () => void) => {
@@ -1815,7 +1817,7 @@ export function App() {
 			<WorkerModal open={workerModal !== undefined} kind={workerModal?.kind ?? "planner"} state={workerModal?.state ?? ""} attention={workerModal?.attention ?? false} title={workerModal?.title ?? ""}
 				tab={modal?.tab ?? "chat"} others={others} details={workerModal?.details ?? {}} menu={workerModal?.menu} resume={workerModal?.resume} status={workerModal?.status}
 				{...(workerModal?.error ? { error: workerModal.error } : {})}
-				{...(workerModal?.order ? { order: { order: workerModal.order, onCancel: cancelOrder, onOpen: openConversation } } : {})}
+				{...(workerModal?.order ? { order: { order: workerModal.order, onCancel: cancelOrder, onSwitch: switchBack, onOpen: openConversation } } : {})}
 				onTab={openWorkerTab} onClose={() => setModal(undefined)}>
 				{workerModal?.panel}
 			</WorkerModal>

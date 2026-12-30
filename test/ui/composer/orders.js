@@ -35,7 +35,7 @@ async page => {
     behind: { build: ["clock", "Waits to merge into main", "After Day view", ["Cancel order"]] },
     update: { build: ["loader-circle", "Bringing it up to date", "With main", ["Cancel order"]] },
     conflict: { build: ["loader-circle", "Fixing a conflict before it merges", `With Day view, in src/search/index.ts. Then ${C} checks it.`, ["Cancel order"]] },
-    away: { build: ["clock", "Waits until you're back on main", null, ["Cancel order"]], request: ["clock", "Waits until you're back on main", null, ["Cancel order"]], planner: ["clock", "Waits until you're back on main", null, ["Cancel order"]] },
+    away: { build: ["clock", "Waits until you're back on main", null, ["Switch to main", "Cancel order"]], request: ["clock", "Waits until you're back on main", null, ["Switch to main", "Cancel order"]], planner: ["clock", "Waits until you're back on main", null, ["Switch to main", "Cancel order"]] },
     dirty: { build: ["clock", "Waits until the files on main are committed", null, ["Cancel order"]] },
     waits: { build: ["clock", `Waits until you open ${C}`, "It checks the Build there, then merges it.", ["Open conversation", "Cancel order"]], request: ["clock", `Waits until you open ${C}`, PLAN, ["Open conversation", "Cancel order"]], planner: ["clock", `Waits until you open ${C}`, PLAN, ["Open conversation", "Cancel order"]] },
     stopped: { build: ["circle-alert", "Order stopped", "The Build needs you. Nothing was merged.", []], request: ["circle-alert", "Order stopped", "The Build needs you. Nothing was built.", []], planner: ["circle-alert", "Order stopped", "The Build needs you. Nothing was merged.", []] },
@@ -152,13 +152,17 @@ async page => {
     return [color(el.querySelector(".order-words")) === attention, color(el.querySelector(".icon")) === attention, getComputedStyle(el).borderTopColor === attention, color(el.querySelector(".order-words")) === ink, getComputedStyle(el.querySelector(".icon")).animationName];
   });
   check("away while the Build is at work: the plain look", await look(row("build")), [false, false, false, true, "none"]);
+  await orders("away"); await wait();
+  check("away on main: one line, as high as before", await row("build").locator(".order-line").evaluate((el) => el.getBoundingClientRect().height), 36);
   const NAME = `fix/${"tiles-".repeat(42)}`.slice(0, 255);
   for (const [w, h] of [[900, 600], [1440, 900]]) {
     await page.setViewportSize({ width: w, height: h });
     for (const [phase, words] of [["away", `Waits until you're back on ${NAME}`], ["dirty", `Waits until the files on ${NAME} are committed`], ["open", `Merges when it's done and you're back on ${NAME}`]]) {
       const whole = (scope) => scope.locator(".order-line").evaluate((el) => {
-        const words = el.querySelector(".order-words"), button = el.querySelector("button"), box = (e) => e.getBoundingClientRect(), card = el.closest(".work-card, dialog");
-        return [words.textContent, words.scrollWidth <= words.clientWidth, words.scrollHeight <= words.clientHeight + 1, el.scrollWidth <= el.clientWidth, box(el).right <= box(card).right, button.scrollWidth <= button.clientWidth + 1 && box(button).right <= box(el).right && box(button).left >= box(words).right];
+        const words = el.querySelector(".order-words"), buttons = [...el.querySelectorAll("button")], box = (e) => e.getBoundingClientRect(), card = el.closest(".work-card, dialog"), cancel = buttons.at(-1);
+        // Beside the words, or on a line of their own under them; the icon is on the words' own line.
+        const apart = (e) => box(e).left >= box(words).right || box(e).top >= box(words).bottom;
+        return [words.textContent, words.scrollWidth <= words.clientWidth, words.scrollHeight <= words.clientHeight + 1, el.scrollWidth <= el.clientWidth, box(el).right <= box(card).right, buttons.every((b) => b.scrollWidth <= b.clientWidth + 1 && b.scrollHeight <= b.clientHeight + 1 && box(b).left >= box(el).left && box(b).right <= box(el).right && box(b).bottom <= box(el).bottom && apart(b)) && box(cancel).height === 28 && box(el.querySelector(".icon")).bottom <= box(words).bottom && box(el.querySelector(".icon")).top >= box(words).top];
       });
       await orders(phase, { branch: NAME });
       await wait();
@@ -178,7 +182,7 @@ async page => {
     await row("build").getByRole("button", { name: "Open", exact: true }).click();
     await wait(250);
     check(`${phase}, window: with the message, read as a status`, [await line(modal), await modal.locator(".order-line").getAttribute("role"), await modal.locator(".order-line").evaluate((el) => document.getElementById(el.getAttribute("aria-describedby")).textContent)],
-      [["clock", phase === "away" ? "Waits until you're back on main" : "Waits until the files on main are committed", "“merge it when it's done”", ["Cancel order"]], "status", "From your message: “merge it when it's done”"]);
+      [["clock", phase === "away" ? "Waits until you're back on main" : "Waits until the files on main are committed", "“merge it when it's done”", phase === "away" ? ["Switch to main", "Cancel order"] : ["Cancel order"]], "status", "From your message: “merge it when it's done”"]);
     if (phase === "dirty") {
       await modal.locator(".order").getByRole("button", { name: "Cancel order" }).focus();
       await page.keyboard.press("Enter");
@@ -194,6 +198,66 @@ async page => {
   await page.keyboard.press("Enter");
   await wait(300);
   check("away, row: Cancel order by keyboard, focus on the row's Open", [await row("request").locator(".order").count(), await focus()], [0, "Open"]);
+
+  // ── Switch to ‹branch› (piece 3), by keyboard: the same switch as the branch list's, on a row and in the window. ──
+  const asked = () => page.evaluate(() => window.lk.calls.splice(0).filter((c) => c.name === "gitSwitch").map(({ args: [{ to, how, from, yes }] }) => [to, how, from, yes ?? false]));
+  const where = () => page.evaluate(() => { const el = document.activeElement; return [el.getAttribute("role") ?? el.tagName, (el.getAttribute("aria-label") ?? el.textContent).trim(), el.closest('[role="group"]')?.getAttribute("aria-label") ?? ""]; });
+  const switchTo = (scope) => scope.locator(".order").getByRole("button", { name: "Switch to main" });
+  const ask = page.locator("dialog.switch-dialog[open]");
+  /** On map-tiles, and what the next switches answer: "ok" switches as the server does, and the orders go on. */
+  const answers = (...next) => page.evaluate((next) => {
+    const { lk } = window;
+    lk.state.git = { ...structuredClone(lk.gitCases.main), branch: "map-tiles" };
+    lk.push();
+    const answer = async () => {
+      const now = next.shift();
+      if (next.length) lk.answers.gitSwitch = answer;
+      if (now !== "ok") return now;
+      lk.state.git.branch = "main";
+      lk.orders("next");
+      return { ok: true, switched: { along: 3 } };
+    };
+    lk.answers.gitSwitch = answer;
+  }, next);
+  const WORK = { ok: false, ask: { to: "main", how: "here", work: [{ kind: "build", title: "Quiet hours", state: "", done: 2, total: 5 }], along: 3 } };
+  const ROW = ["BUTTON", "Open", "Build: Ship search"];
+  await orders("away"); await answers("ok"); await wait(); await asked();
+  await switchTo(row("build")).focus(); await page.keyboard.press("Enter"); await wait(300);
+  check("row, Switch to main: the folder switches, the line changes, and the focus is on the row's Open", [await asked(), await line(row("build")), (await where()).slice(0, 2)], [[["main", "here", "map-tiles", false]], ["git-merge", `${C} checks it next`, null, ["Cancel order"]], ROW.slice(0, 2)]);
+  await orders("away"); await answers({ ok: false, error: "A merge is in progress in the project folder. Finish it first." }); await wait();
+  await switchTo(row("build")).focus(); await page.keyboard.press("Enter"); await wait(300);
+  check("row: a refusal is under the line, not in the pane, and the button keeps the focus", [await row("build").locator('.order-error[role="alert"]').textContent(), await page.locator(".git-alert").count(), (await where())[1]], ["A merge is in progress in the project folder. Finish it first.", 0, "Switch to main"]);
+  await answers(WORK, "ok"); await asked(); await page.keyboard.press("Enter"); await wait(300);
+  check("row: open work asks in the dialog, and the refusal is gone", [await ask.locator(".dialog-title").textContent(), await row("build").locator(".order-error").count(), (await where())[1]], ["Switch to main?", 0, "Stay on map-tiles"]);
+  await page.keyboard.press("Tab"); await page.keyboard.press("Enter"); await wait(300);
+  check("row: Switch in the dialog, and the focus is on the row's Open", [await asked(), await ask.count(), (await where()).slice(0, 2)], [[["main", "here", "map-tiles", false], ["main", "here", "map-tiles", true]], 0, ROW.slice(0, 2)]);
+  for (const how of ["Stay", "Switch"]) {
+    await orders("away"); await answers(WORK, "ok"); await wait();
+    await row("build").getByRole("button", { name: "Open", exact: true }).click(); await wait(250);
+    await switchTo(modal).focus(); await page.keyboard.press("Enter"); await wait(300);
+    check(`window, ${how}: the dialog is over the worker window`, [await modal.count(), await ask.count(), await page.evaluate(() => { const r = document.querySelector("dialog.switch-dialog").getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + 30)?.closest("dialog").className; })], [1, 1, "dialog switch-dialog"]);
+    if (how === "Stay") {
+      await page.screenshot({ path: "shots/orders-switch-over-window.png" });
+      await page.keyboard.press("Escape"); await wait(300);
+      check("window: Escape closes only that dialog, and the focus is on the button again", [await modal.count(), await ask.count(), (await where())[1]], [1, 0, "Switch to main"]);
+    } else {
+      await page.keyboard.press("Tab"); await page.keyboard.press("Enter"); await wait(300);
+      check("window: Switch, and the focus is on the selected tab", [await modal.count(), await ask.count(), (await where())[0], (await line(modal))[1]], [1, 0, "tab", `${C} checks it next`]);
+    }
+    await page.evaluate(() => { delete window.lk.answers.gitSwitch; });
+    await page.keyboard.press("Escape"); await wait(250);
+  }
+  await orders("away"); await answers("ok"); await wait();
+  await row("build").getByRole("button", { name: "Open", exact: true }).click(); await wait(250);
+  await switchTo(modal).focus(); await page.keyboard.press("Enter"); await wait(300);
+  check("window, Switch to main at once: the focus is on the selected tab", [(await line(modal))[1], (await where())[0]], [`${C} checks it next`, "tab"]);
+  await page.keyboard.press("Escape"); await wait(250);
+  // It waits for the checkout: the button keeps the focus, and is pressable again.
+  await orders("away"); await answers("ok"); await wait();
+  await page.evaluate(() => { window.lk.answers.gitSwitch = () => new Promise(() => { window.lk.state.git.switching = { to: "main", isNew: false, commits: false, waits: true }; window.lk.push(); }); });
+  await switchTo(row("build")).focus(); await page.keyboard.press("Enter"); await wait(300);
+  check("row: a switch that waits is in the pane, and the button is free with the focus on it", [await page.locator(".git-wait").textContent(), await switchTo(row("build")).getAttribute("aria-busy"), (await where())[1]], ["Switching to main when the checkout is free.Cancel", null, "Switch to main"]);
+  await page.evaluate(() => { delete window.lk.state.git; window.lk.push(); }); await wait();
 
   // ── A piece of an order for several (ADR-0049): its words in its own window, and no Cancel order there. ──
   const PIECE = { group: "g-0123456789ab", branch: "main" };

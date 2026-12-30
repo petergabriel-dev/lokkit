@@ -801,7 +801,7 @@ test("M9b T8 (M10b): a conversation's rows: answers reach the planner's own sess
 	assert.ok(app.includes("approveError={item.kind === \"approve\" && approveError?.plan === item.plan ? approveError.text : undefined}"), "a refusal shows under its own card");
 	assert.ok(app.includes("onOpen: openWork, onReply: replyTo,"));
 	// The render callback changes only with what a row shows (and what's answered), so a conversation's delta re-renders none.
-	assert.ok(app.includes("), [connected, state.models, state.buildCap, state.orders, approving, approveError, questionErrors, answered]);"));
+	assert.ok(app.includes("), [connected, state.models, state.buildCap, state.orders, state.git, host?.id, approving, approveError, questionErrors, answered]);"));
 	// Hooks before the window's early return.
 	assert.ok(app.indexOf("const renderWork = useCallback(") < app.indexOf("if (!project) return <>{settingsPage}<OpenProject"));
 });

@@ -9,7 +9,7 @@ import type { Cli, OrderView, ProjectStateView } from "../main/policy.ts";
 import { MAX_MESSAGE_BYTES, QuestionCard } from "./Chat.tsx";
 import { IconButton } from "./Icon.tsx";
 import { buildWords } from "./labels.ts";
-import { OrderLine } from "./OrderLine.tsx";
+import { OrderLine, type OrderLineProps } from "./OrderLine.tsx";
 import { ApproveBuild, TaskBar, type BuildChoice } from "./PlansPane.tsx";
 import { canOpen, canReply, needsYou, PLANNER_STATE_WORDS, type WorkerItem, type WorkerTab, type WorkItem } from "./work.ts";
 
@@ -45,6 +45,8 @@ export interface WorkRowProps extends WorkAsksProps {
 	order?: OrderView;
 	/** Cancel order: resolves to Lokkit's refusal in words, or nothing once canceled. */
 	onCancelOrder?(id: string): Promise<string | undefined>;
+	/** Switch to ‹branch› on an order that waits for it. */
+	onSwitchBranch?: OrderLineProps["onSwitch"];
 	/** Open conversation: selects that conversation and resumes it if it isn't live. */
 	onOpenConversation?(id: string): void;
 }
@@ -202,7 +204,7 @@ export function WorkRow(props: WorkRowProps) {
 	const open = <IconButton ref={openButton} icon="maximize-2" name="Open" onClick={() => props.onOpen(item)} />;
 	// The card's last line; once a button takes it away, focus goes to the row's Open button.
 	const orderLine = props.order && (
-		<OrderLine order={props.order} withSaid={false} onCancel={props.onCancelOrder ?? (async () => undefined)} onOpen={props.onOpenConversation ?? (() => {})}
+		<OrderLine order={props.order} withSaid={false} onCancel={props.onCancelOrder ?? (async () => undefined)} onSwitch={props.onSwitchBranch ?? (async () => undefined)} onOpen={props.onOpenConversation ?? (() => {})}
 			focusAfter={() => requestAnimationFrame(() => openButton.current?.focus())} />
 	);
 	const state = <span className="work-state" data-answered={answered || undefined}>{words}</span>;

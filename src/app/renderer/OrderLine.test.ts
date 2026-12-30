@@ -9,7 +9,7 @@ import { iconWords, render as draw } from "./render.ts";
 const render: typeof draw = (component, props) => iconWords(draw(component, props));
 const { OrderLine, orderWords } = await import("./OrderLine.tsx");
 const noop = () => {};
-const props = { withSaid: true, onCancel: async () => undefined, onOpen: noop, focusAfter: noop };
+const props = { withSaid: true, onCancel: async () => undefined, onSwitch: async () => undefined, onOpen: noop, focusAfter: noop };
 const order = (extra: Partial<OrderView> = {}): OrderView => ({ id: "r-0123456789ab", phase: "open", build: false, merge: true, buildId: "b-0123456789ab", plan: "p-0123456789ab", conversation: "Tide alerts", conversationId: "c1", said: "merge it", ...extra });
 const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
 /** The line's icon, its words, the text beside them, and its buttons. */
@@ -24,9 +24,9 @@ test("Orders T13: every phase's icon, words, the text beside them and its button
 		[{}, ["git-merge", "Merges when it&#x27;s done", "“merge it”", ["Cancel order"]]],
 		// ADR-0052: a single order that waits for its branch.
 		[{ branch: "main" }, ["git-merge", "Merges when it&#x27;s done and you&#x27;re back on main", "“merge it”", ["Cancel order"]]],
-		[{ phase: "away", branch: "main" }, ["clock", "Waits until you&#x27;re back on main", "“merge it”", ["Cancel order"]]],
-		[{ phase: "away", branch: "<b>fix</b>/#12", buildId: undefined, build: true }, ["clock", "Waits until you&#x27;re back on &lt;b&gt;fix&lt;/b&gt;/#12", "“merge it”", ["Cancel order"]]],
-		[{ phase: "away", branch: "main", ...planner, build: true }, ["clock", "Waits until you&#x27;re back on main", "“merge it”", ["Cancel order"]]],
+		[{ phase: "away", branch: "main" }, ["clock", "Waits until you&#x27;re back on main", "“merge it”", ["Switch to main", "Cancel order"]]],
+		[{ phase: "away", branch: "<b>fix</b>/#12", buildId: undefined, build: true }, ["clock", "Waits until you&#x27;re back on &lt;b&gt;fix&lt;/b&gt;/#12", "“merge it”", ["Switch to &lt;b&gt;fix&lt;/b&gt;/#12", "Cancel order"]]],
+		[{ phase: "away", branch: "main", ...planner, build: true }, ["clock", "Waits until you&#x27;re back on main", "“merge it”", ["Switch to main", "Cancel order"]]],
 		[{ phase: "dirty", branch: "main" }, ["clock", "Waits until the files on main are committed", "“merge it”", ["Cancel order"]]],
 		[{ phase: "next" }, ["git-merge", "Tide alerts checks it next", "“merge it”", ["Cancel order"]]],
 		[{ phase: "checks" }, ["loader-circle", "Tide alerts is checking it before it merges", "“merge it”", ["Cancel order"]]],
@@ -51,6 +51,10 @@ test("Orders T13: every phase's icon, words, the text beside them and its button
 		[{ ...piece, phase: "line", after: "Day view" }, ["clock", "Next to merge into trips", "After Day view", []]],
 	];
 	for (const [extra, expected] of cases) assert.deepEqual(parts(render(OrderLine, { ...props, order: order(extra) })), expected, JSON.stringify(extra));
+	// Only `away` offers the switch, also on a row, and only for a branch that main named.
+	for (const phase of ["open", "place", "dirty", "held", "line", "behind", "update", "conflict", "next", "checks", "tests", "waits", "stopped"] as const) assert.doesNotMatch(render(OrderLine, { ...props, order: order({ phase, branch: "main" }) }), /Switch to/, phase);
+	assert.match(render(OrderLine, { ...props, withSaid: false, order: order({ phase: "away", branch: "main" }) }), /<span class="order-actions"><button type="button" class="button button-quiet order-switch">Switch to main<\/button><button type="button" class="button button-quiet">Cancel order<\/button><\/span>/);
+	assert.doesNotMatch(render(OrderLine, { ...props, order: order({ phase: "away" }) }), /Switch to/);
 	// Waits and stopped take the attention colours; the others don't.
 	for (const phase of ["waits", "away", "dirty", "stopped", "held"] as const) assert.equal(orderWords(order({ phase })).attention, true);
 	for (const phase of ["open", "place", "line", "behind", "update", "conflict", "next", "checks", "tests"] as const) assert.equal(orderWords(order({ phase })).attention, undefined);
@@ -95,6 +99,14 @@ test("Orders T13: the line is a status with the whole message in its title and d
 	assert.match(attention, /<button type="button" class="button button-quiet">Open conversation<\/button><button type="button" class="button button-quiet">Cancel order<\/button>/);
 });
 
+test("Switch to ‹branch›: a refusal shows under the line, a second press does nothing, and the focus moves on once the button is gone", () => {
+	// The page's own clicks are in test/ui/composer/orders.js.
+	const source = readFileSync(new URL("./OrderLine.tsx", import.meta.url), "utf8");
+	assert.match(source, /if \(pending\) return;\s*setPending\(what\);\s*setError\(undefined\);\s*const refused = await request\(\);\s*setPending\(undefined\);\s*if \(refused !== undefined\) setError\(refused\);\s*else if \(what === "cancel"\) focusAfter\(\);/);
+	assert.match(source, /\{error !== undefined && <p className="order-error" role="alert">\{error\}<\/p>\}/);
+	assert.match(source, /if \(document\.activeElement === button\) after\.current\(\);/);
+});
+
 test("Orders T13: a long reason wraps and a long message is cut: both CSS blocks and the motion hold the new selectors", () => {
 	const css = readFileSync(new URL("./app.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 	const rule = (selector: string) => {
@@ -115,6 +127,8 @@ test("Orders T13: a long reason wraps and a long message is cut: both CSS blocks
 	const loaders = ["update", "conflict", "checks", "tests"].map((phase) => `.order-line[data-phase="${phase}"] > .icon`);
 	assert.ok(rule(loaders.join(",\n")).includes("animation: order-spin var(--duration-spin) linear infinite;"));
 	assert.ok(rule(".order-actions").includes("margin-left: auto;"));
+	assert.ok(rule('.order-line[data-phase="away"]').includes("flex-wrap: wrap;"));
+	assert.ok(rule(".order-switch").includes("overflow-wrap: anywhere;") && rule(".order-switch + .button").includes("flex: none;"), "a long branch breaks inside its button, and Cancel order is never cut");
 	assert.ok(rule(".order-error").includes("color: var(--danger);"));
 	assert.ok(rule(".worker-modal .order").includes("margin: 0 var(--space-6) var(--space-2);"));
 	// Reduce transparency: solid ground, the tint over solid. Reduced motion: the icon stands still.

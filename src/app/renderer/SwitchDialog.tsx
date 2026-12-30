@@ -174,6 +174,8 @@ export function useSwitch(git: GitState | { unread: true } | undefined, conversa
 	const waiting = useRef<(() => void) | undefined>(undefined);
 	/** What had the focus when the first request went, for when the dialog is gone. */
 	const opener = useRef<HTMLElement | null>(null);
+	/** Where it goes when that is gone. */
+	const elsewhere = useRef<(() => void) | undefined>(undefined);
 	const step = (next: SwitchStep) => {
 		now.current = stepSwitch(now.current, next);
 		setView(now.current);
@@ -202,15 +204,18 @@ export function useSwitch(git: GitState | { unread: true } | undefined, conversa
 		if (!asks) return;
 		return () => {
 			// The branch is no button while the switch runs, and an alert's Try again is gone: then the Git pane has the focus.
-			(opener.current?.isConnected ? opener.current : document.querySelector<HTMLElement>(".git-pane button") ?? document.querySelector<HTMLElement>(".git-pane"))?.focus();
+			if (opener.current?.isConnected) opener.current.focus();
+			else if (elsewhere.current) elsewhere.current();
+			else (document.querySelector<HTMLElement>(".git-pane button") ?? document.querySelector<HTMLElement>(".git-pane"))?.focus();
 		};
 	}, [asks]);
-	/** `quiet`: the caller shows a refusal itself. */
-	const go = ({ to, how }: BranchTarget, quiet = false) => {
+	/** With `focusAfter` the caller shows a refusal itself, and says where the focus goes once its button is gone. */
+	const go = ({ to, how }: BranchTarget, focusAfter?: () => void) => {
 		const { pending, waits } = now.current;
 		if (pending && !waits) return Promise.resolve(undefined);
-		if (!now.current.dialog) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-		return send({ to, how, from, ...(conversation !== undefined ? { conversation } : {}) }, quiet);
+		opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		elsewhere.current = focusAfter;
+		return send({ to, how, from, ...(conversation !== undefined ? { conversation } : {}) }, focusAfter !== undefined);
 	};
 	const close = () => step({ type: "close" });
 	/** The dialog's button: the same request again, from the branch it was about, with what the user said. */
