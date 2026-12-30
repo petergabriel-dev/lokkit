@@ -16,7 +16,7 @@ const second = (git: Partial<GitState>) => rows(draw({ ...MAIN, ...git }))[1];
 
 test("git pane: every variant's first row, and only one with a list is a button", () => {
 	const html = draw(MAIN);
-	assert.match(html, /^<section class="git" aria-label="Git" tabindex="-1"><button type="button" class="button button-quiet git-branch" popoverTarget="([^"]+)" aria-label="Branch: main" aria-haspopup="dialog" aria-expanded="false">/);
+	assert.match(html, /^<section class="git-pane" aria-label="Git" tabindex="-1"><button type="button" class="button button-quiet git-branch" popoverTarget="([^"]+)" aria-label="Branch: main" aria-haspopup="dialog" aria-expanded="false">/);
 	assert.deepEqual(rows(html), ["[git-branch] main [chevron-down]", "3 uncommitted"]);
 	assert.match(html, /<div id="([^"]+)" popover="auto" class="branch-list" role="dialog" aria-label="Branches"><\/div><\/section>$/, "nothing is read until it opens");
 	assert.equal(html.match(/popoverTarget="([^"]+)"/)![1], html.match(/<div id="([^"]+)"/)![1]);
@@ -157,7 +157,7 @@ test("git pane: when the page asks for reads, and for a check nobody pressed for
 test("git pane: its two rows, the ring, and the solid look (GitPane.md)", () => {
 	const css = readFileSync(new URL("./app.css", import.meta.url), "utf8");
 	const rule = (selector: string) => css.split(`\n${selector} {`)[1]!.split("}")[0]!;
-	assert.match(rule(".git"), /flex: none;[\s\S]*padding: var\(--space-2\);/);
+	assert.match(rule(".git-pane"), /flex: none;[\s\S]*padding: var\(--space-2\);/);
 	assert.match(rule(".git-branch"), /min-height: var\(--size-option\);[\s\S]*font: var\(--type-title\);\s*color: var\(--ink\);/);
 	assert.match(rule(".git-name,\n.git-sync > span"), /overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;/);
 	assert.match(rule(".git-work,\n.git-unread"), /min-height: var\(--size-button\);[\s\S]*font: var\(--type-caption\);\s*color: var\(--ink-muted\);/);
@@ -166,5 +166,5 @@ test("git pane: its two rows, the ring, and the solid look (GitPane.md)", () => 
 	assert.match(rule(".branch-row[aria-current]"), /background: var\(--float-selected\);/);
 	assert.match(css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)")), /\.branch-list,\s*\.agent-pane,/);
 	assert.doesNotMatch(css.slice(css.indexOf("/* --- GitPane --- */"), css.indexOf("/* --- UsagePanel --- */")), /transition|animation|:hover/, "nothing of its own moves, and a row has no hover");
-	assert.match(css, /@media \(prefers-reduced-transparency: reduce\) \{\s*\.git,[\s\S]*\.git-branch\[aria-expanded="true"\],\s*\.agent-picker\[aria-expanded="true"\] \{\s*background: var\(--surface-solid-raised\);/);
+	assert.match(css, /@media \(prefers-reduced-transparency: reduce\) \{\s*\.git-pane,[\s\S]*\.git-branch\[aria-expanded="true"\],\s*\.agent-picker\[aria-expanded="true"\] \{\s*background: var\(--surface-solid-raised\);/);
 });

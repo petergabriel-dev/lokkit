@@ -450,7 +450,7 @@ body {
 }
 
 /* M10d: each column is a clear glass pane: its hairline, its lit top edge and a faint sheen, never frosted. */
-.git,
+.git-pane,
 .threads,
 .usage,
 .centre,
@@ -799,7 +799,7 @@ body {
 /* --- GitPane --- */
 
 /* Two rows above Conversations, which never scroll and never give up their height. */
-.git {
+.git-pane {
 	flex: none;
 	min-width: 0;
 	box-sizing: border-box;
@@ -807,7 +807,7 @@ body {
 	anchor-name: --git-pane;
 }
 
-.git:focus-visible {
+.git-pane:focus-visible {
 	outline: 2px solid var(--focus);
 	outline-offset: 2px;
 }
@@ -925,6 +925,11 @@ body {
 	font: var(--type-body);
 }
 
+.branch-find > .dialog-input::placeholder {
+	color: var(--ink-muted);
+	opacity: 1;
+}
+
 .branch-groups {
 	display: flex;
 	flex: 1 1 auto;
@@ -933,6 +938,7 @@ body {
 	min-height: 0;
 	padding: var(--space-2);
 	overflow: hidden auto;
+	overscroll-behavior: contain;
 }
 
 /* Empty it takes no room, but stays there, so what comes into it is announced. */
@@ -1054,7 +1060,7 @@ body {
 }
 
 /* With the Git pane above, Usage takes less, so three conversations stay in sight at 900×600. */
-.left > .git ~ .usage {
+.left > .git-pane ~ .usage {
 	max-height: 40%;
 }
 
@@ -6345,7 +6351,7 @@ button.group-row:is(:hover, :active):not([aria-disabled="true"]) {
 /* macOS's Reduce transparency: glass turns solid. Columns, buttons and fields take --surface-solid; what you act on
    is one step raised. The primary button keeps --action; quiet and disabled buttons stay clear. Later rules join here. */
 @media (prefers-reduced-transparency: reduce) {
-	.git,
+	.git-pane,
 	.threads,
 	.usage,
 	.centre,

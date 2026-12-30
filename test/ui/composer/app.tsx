@@ -295,7 +295,7 @@ function fixture() {
 	const lk = {
 		state, logs, calls, answers, open, texts, diffs, tasks, reviews, delay: 30,
 		push: () => say("state", structuredClone(state)),
-		agents, usage, git: params.get("git"),
+		agents, usage, git: params.get("git"), gitCases: GIT_CASES,
 		branches: {
 			base: "main",
 			recent: [{ name: "main", at: minutesAgo(5), current: true }, { name: "map-tiles", at: minutesAgo(24 * 60), ahead: 4 }, { name: "harbor-notes", at: minutesAgo(6 * 24 * 60), ahead: 1 },

@@ -84,7 +84,7 @@ export function GitPane({ git, onRead, ...list }: GitPaneProps) {
 		if (held && document.activeElement === document.body) (pane.current?.querySelector("button") ?? pane.current)?.focus();
 	});
 	return (
-		<section ref={pane} className="git" aria-label="Git" tabIndex={-1}>
+		<section ref={pane} className="git-pane" aria-label="Git" tabIndex={-1}>
 			{"unread" in git ? (
 				<p className="git-unread">
 					Couldn't read git here.
