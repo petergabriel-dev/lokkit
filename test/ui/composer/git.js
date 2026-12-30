@@ -531,6 +531,124 @@ async page => {
   }
   await media("light", false);
 
+  // Both panels at their worst, in every look, on a branch of 200 characters; at 900×600 also with both Usage rows open.
+  const HUGE = `@@ -1,400 +1,400 @@\n${Array.from({ length: 400 }, (_, i) => `-const old${i} = "${"a line ".repeat(3)}";\n+const new${i} = ${i};`).join("\n")}`;
+  const deep = (i) => `src/${i}/${"stations-with-a-long-name/".repeat(12)}`.slice(0, 297) + ".ts";
+  const some = (path, more = {}) => ({ path, print: "a".repeat(64), diff: DIFF, ...more });
+  const NAMES = ["Launch 2.4, with a long name that goes on and on and a-very-long-word-that-has-to-break-somewhere-in-the-row", "<b>Tide</b> alerts", "Map zoom"];
+  const worstFiles = {
+    files: [some(deep(0), { by: NAMES }), some("art/map.png", { diff: undefined, word: "binary", by: [NAMES[1]] }), some("data.sql", { diff: undefined, word: "long" }), some("empty.txt", { diff: undefined, word: "empty" }), some("src/huge.ts", { diff: HUGE }), some(deep(1), { editing: NAMES[0] }), some("<img src=x>.md"), ...Array.from({ length: 193 }, (_, i) => some(`src/stations/${i}.ts`))],
+    total: 5000, settings: { path: ".claude/settings.json", count: 2 },
+  };
+  const titles = Array.from({ length: 20 }, (_, i) => ({ id: `${i}a41c3f8`.padEnd(40, "0"), title: i === 1 ? "<b>Bold</b>" : `Commit ${i}: ${"a title that goes on and on ".repeat(8)}` }));
+  const LINES = [`remote: error: ${"GH006: Protected branch update failed for this branch. ".repeat(2)}`, "remote: - Changes must be made through a pull request.", `To https://example.com/${"harbor-office/".repeat(9)}tides.git`, "! [remote rejected] <b>main</b> (protected branch hook declined)"].join("\n").slice(0, 500);
+  const refusal = (more = {}) => ({ ok: false, error: "GitHub refused the push. Nothing was sent.", said: { text: LINES, signIn: true }, ...more });
+  const list20 = { commits: titles, total: 1284 };
+  /** Which panel, what its list holds beside the commits, what its button is answered, and what then has to show: buttons, alerts and rows. */
+  const SYNC = {
+    "push": ["push", { ...list20, hook: true, isNew: true }, undefined, [["Cancel", "Push 1284 commits"], 0, 20]],
+    "push that is refused": ["push", list20, refusal(), [["Close", "Try again"], 1, 0]],
+    "push of a branch that moved": ["push", { ...list20, hook: true }, { ok: false, moved: true, error: "Nothing was sent: main has moved since you opened this. Check the commits, then press Push again." }, [["Cancel", "Push 1284 commits"], 1, 20]],
+    "push after a commit, that is refused": ["push", list20, refusal(), [["Close", "Try again"], 1, 0], true],
+    "push that runs": ["push", list20, "runs", [["Cancel", "Pushing…"], 0, 20]],
+    "large files": ["push", { ...list20, cannot: "lfs" }, undefined, [["Close"], 0, 0]],
+    "goes elsewhere": ["push", { ...list20, cannot: "elsewhere", isNew: true }, undefined, [["Close"], 0, 0]],
+    "pull": ["pull", { ...list20, ours: 1284 }, undefined, [["Cancel", "Pull 1284 commits"], 0, 20]],
+    "pull that clashes": ["pull", list20, { ok: false, clash: { files: Array.from({ length: 13 }, (_, i) => i ? `src/alerts/copy-${i}.ts` : deep(0)), total: 13 } }, [["Close"], 1, 10]],
+    "pull that runs": ["pull", { ...list20, ours: 2 }, "runs", [["Cancel", "Pulling…"], 0, 20]],
+  };
+  /** What must hold for a panel, whatever is in it. `sideways`: what is wider than its place and isn't cut with "…" on purpose; a field scrolls, and a row's arrow reaches out as it turns. */
+  const holds = () => panel.evaluate((el) => {
+    const box = (e) => e.getBoundingClientRect(), own = box(el), body = el.querySelector(".git-panel-body"), shown = [...el.querySelectorAll("*")].filter((e) => e.checkVisibility() && !e.closest(".visually-hidden, svg"));
+    const actions = [...el.querySelectorAll(".git-panel-actions button")];
+    return {
+      width: own.width, whole: own.top >= 0 && own.bottom <= innerHeight && own.right <= innerWidth,
+      buttons: actions.every((b) => { const r = box(b); return r.bottom <= own.bottom && r.top >= box(body).bottom - 1 && r.right <= own.right && b.scrollWidth <= b.clientWidth && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b; }),
+      sight: body.clientHeight >= 24, still: el.scrollHeight <= el.clientHeight && document.documentElement.scrollHeight <= innerHeight,
+      sideways: [el, ...shown].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow !== "ellipsis" && getComputedStyle(e).display !== "inline" && !e.matches("input, .preview-meta")).map((e) => e.className || e.tagName),
+      out: shown.filter((e) => box(e).left < own.left || box(e).right > own.right + .5).map((e) => e.className || e.tagName),
+      targets: [...el.querySelectorAll("button, label.files-tick, .dialog-input")].every((e) => box(e).height >= 24 && box(e).width >= 24),
+    };
+  });
+  const HOLDS = { whole: true, buttons: true, sight: true, still: true, sideways: [], out: [], targets: true };
+  /** The body scrolls to its end, and that is in sight. */
+  const reaches = () => panel.locator(".git-panel-body").evaluate((el) => { el.scrollTop = el.scrollHeight; const last = el.lastElementChild.getBoundingClientRect(), own = el.getBoundingClientRect(); return [el.scrollHeight > el.clientHeight, last.bottom <= own.bottom + 1, document.documentElement.scrollTop]; });
+  for (const [look, scheme, solid] of [["light", "light", false], ["dark", "dark", false], ["solid", "dark", true]]) {
+    for (const [width, height] of [[900, 600], [1440, 900]]) {
+      const at = `${look}-${width}`, shot = (name) => page.screenshot({ path: `shots/git-panel-${at}-${name.replace(/\W+/g, "-")}.png` });
+      await page.setViewportSize({ width, height });
+      const fresh = async () => {
+        await load(width === 900 ? "pane&usage=ok,long" : "pane"); await media(scheme, solid);
+        if (width === 900) for (const summary of await page.locator(".usage-summary").all()) await summary.click();
+      };
+      // The files.
+      await fresh();
+      await page.evaluate(([files, branch]) => { window.lk.files = files; Object.assign(window.lk.state.git, { branch, files: 5000 }); window.lk.push(); }, [worstFiles, BRANCH]); await wait(150);
+      await page.locator(".git-counts button").first().click(); await panel.locator(".files-row").first().waitFor(); await wait(150);
+      const field = panel.locator(".dialog-input"), message = "Fix the tide alert ".repeat(120).slice(0, 2000);
+      await field.fill(message);
+      check(`${at}, 200 of 5000 files: whole, its buttons in sight, nothing cut or outside, the page still`, await holds(), { width: 520, ...HOLDS });
+      check("  what can be is ticked; markup is text", [await panel.locator(".files-row").count(), await panel.locator("input:checked").count(), await panel.locator("input:disabled").count(), await panel.locator(".git-panel-actions .button-primary").textContent(), await panel.locator("b, img").count()], [200, 199, 1, "Commit 199 files", 0]);
+      await shot("files");
+      for (const row of [4, 0]) await panel.locator(".files-row").nth(row).locator(".preview-line").click();
+      await wait(80);
+      check("  open, a path of 300 characters is read in full, and a file with a great many changes keeps inside", [await panel.locator(".preview-text").first().evaluate((el) => el.scrollWidth <= el.clientWidth && el.textContent.length), await holds()], [300, { width: 520, ...HOLDS }]);
+      await shot("files-open");
+      check("  its rows scroll to the last words", [await reaches(), await panel.locator(".files-note").allTextContents()], [[true, true, 0], ["and 4800 more. Commit these first.", "Lokkit never commits agent settings files. Commit .claude/settings.json and 1 more with git."]]);
+      await page.evaluate(() => { window.lk.answers.gitCommit = { ok: false, error: "Nothing was committed: files changed since you opened this. Check them, then press Commit again." }; });
+      await field.focus(); await page.keyboard.press("Enter"); await panel.getByRole("alert").waitFor(); await wait(120);
+      check("  a refusal: the message kept, all in sight", [(await field.inputValue()).length, await panel.getByRole("alert").evaluate((el) => el.scrollWidth <= el.clientWidth), await holds()], [2000, true, { width: 520, ...HOLDS }]);
+      await shot("files-end");
+      await page.evaluate(() => { window.lk.answers.gitCommit = () => new Promise(() => { window.lk.state.git.working = { doing: "commit", count: 199, waits: false }; window.lk.push(); }); });
+      await page.keyboard.press("Enter"); await wait(150);
+      check("  while it commits", [await panel.locator('[aria-busy="true"]').textContent(), await holds()], ["Commit 199 files", { width: 520, ...HOLDS }]);
+      await shot("files-commits");
+      // The pushes and pulls.
+      for (const [name, [way, more, answer, [buttons, alerts, rows], committed]] of Object.entries(SYNC)) {
+        await fresh();
+        await page.evaluate(([way, more, answer, branch]) => {
+          const { state, answers } = window.lk, call = way === "push" ? "gitPush" : "gitPull";
+          Object.assign(state.git, { branch, files: 5001, ahead: way === "push" ? 1284 : 2, behind: way === "pull" ? 1284 : 0 });
+          Object.assign(window.lk.more, more);
+          if (answer === "runs") answers[call] = () => new Promise(() => { state.git.working = { doing: way, count: 1284, waits: false }; window.lk.push(); });
+          else if (answer) answers[call] = answer;
+          window.lk.push();
+        }, [way, more, answer, BRANCH]); await wait(120);
+        if (committed) {
+          await page.evaluate((push) => { window.lk.answers.gitCommit = { ok: true, committed: 5000, push }; }, answer);
+          await page.locator(".git-counts button").first().click(); await panel.locator(".files-row").first().waitFor();
+          await panel.locator(".dialog-input").fill("Fix it"); await panel.getByRole("button", { name: "Commit and push" }).click();
+        } else {
+          await page.locator(".git-counts button").last().click(); await panel.locator(".git-panel-actions").waitFor();
+          if (answer) await panel.locator(".button-primary").click();
+        }
+        await page.mouse.move(width - 10, 10); await wait(220);
+        check(`${at}, ${name}`, [await foot2(), await panel.getByRole("alert").count(), await panel.locator(rows === 10 ? ".sync-refused li" : ".sync-commits li").count(), await panel.locator("b").count(), await holds()], [buttons, alerts, rows, 0, { width: 400, ...HOLDS }]);
+        await shot(name);
+        if (rows) { const [, last, top] = await reaches(); check("  its end can be read", [last, top], [true, 0]); await shot(`${name}-end`); }
+      }
+      // The panes that go with them: the wait, the loader and the alert; and the pull's dialog.
+      await fresh();
+      const cut = {}, wide = [];
+      for (const [name, git] of Object.entries({
+        "commit waits": { working: { doing: "commit", count: 5000, waits: true } }, "pull waits": { working: { doing: "pull", count: 1284, waits: true } }, "pull commits first": { working: { doing: "pull", count: 1284, waits: false } }, "push runs": { working: { doing: "push", count: 1284, waits: false } },
+      })) {
+        await page.evaluate(([git, holder]) => { Object.assign(window.lk.state.git, { files: 5001, behind: 1284 }, git); window.lk.state.checkout = { holder: { thread: "t", name: holder }, waiting: [], merges: [] }; window.lk.push(); }, [git, NAMES[0]]); await wait(60);
+        const { cut: short, out: past } = await fits(".git-pane");
+        if (short.length) cut[name] = short;
+        wide.push(...past);
+        await page.screenshot({ path: `shots/git-panel-${at}-pane-${name.replace(/\W+/g, "-")}.png`, clip: { x: 0, y: 0, width: 264, height: 260 } });
+      }
+      check(`${at}, the pane while it waits or runs: nothing cut or outside`, [cut, wide], [{}, []]);
+      await page.evaluate(([branch, ask]) => { const { lk } = window; delete lk.state.git.working; delete lk.state.checkout; Object.assign(lk.state.git, { branch, behind: 1284 }); lk.answers.gitPull = { ok: false, ask }; lk.push(); }, [BRANCH, { files: wayFiles(60), total: 60, others: 5001, print: "a".repeat(64) }]); await wait(80);
+      await page.locator(".git-counts button").last().click(); await panel.locator(".button-primary").click(); await dialog.waitFor(); await wait(220);
+      await dialog.locator(".dialog-input").fill(message);
+      check(`${at}, the pull's dialog: whole, its buttons in sight, nothing sideways`, await dialog.evaluate((el) => { const own = el.getBoundingClientRect(), foot = el.querySelector(".dialog-actions").getBoundingClientRect(), list = el.querySelector(".switch-list"); return [own.width, own.top >= 0 && own.bottom <= innerHeight, foot.bottom <= own.bottom, list.scrollHeight > list.clientHeight, list.clientHeight >= 24, [el, list, ...el.querySelectorAll(".switch-words, .preview-line")].some((e) => e.scrollWidth > e.clientWidth), document.documentElement.scrollHeight <= innerHeight]; }), [520, true, true, true, true, false, true]);
+      await shot("dialog");
+    }
+  }
+  await media("light", false);
+
   // The smallest window, with everything in the left column at its tallest.
   await page.setViewportSize({ width: 900, height: 600 });
   await load("pane&usage=ok,long");

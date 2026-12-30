@@ -222,6 +222,19 @@ test("the order line, and a switch that waits in the Git pane: words, text and q
 	}
 });
 
+test("the Git panels: a ticked box, a refusal's border and an open button's words meet WCAG 2.2 AA where they lie, light and dark, Reduce transparency included", (t) => {
+	// The panels are modal panes; their text, counts and changes are the pairs above. New here: the box, in --action, and
+	// the pane's button while its panel is open, --glass-fill-strong on a column.
+	for (const [fg, min, ground] of [["--action", 3, "a modal or float pane"], ["--action", 3, "a modal's sheen"], ["--action", 3, "--surface-solid-raised"], ["--danger", 3, "a modal or float pane"], ["--danger", 3, "--surface-solid-raised"], ["--ink", 4.5, "a strong fill on a column on base"], ["--ink", 4.5, "--surface-solid-raised"]] as const) {
+		const cells = ([["light", light], ["dark", dark]] as const).map(([theme, tokens]) => {
+			const ratio = contrast(rgba(tokens, fg), grounds(tokens)[ground]!);
+			assert.ok(ratio >= min, `${theme}: ${fg} on ${ground} is ${ratio.toFixed(2)}, needs ${min}`);
+			return ratio.toFixed(2);
+		});
+		t.diagnostic(`| \`${fg}\` on ${ground}${min === 3 ? " (3:1)" : ""} | ${cells.join(" | ")} |`);
+	}
+});
+
 test("the group card: every colour on it and on a hovered row meets WCAG 2.2 AA over a column, light and dark", (t) => {
 	// The card is --glass-fill over a column (--glass-fill on the field), a hovered row one more over it. Under Reduce
 	// transparency they are --surface-solid and --surface-solid-raised, which the pairs above already cover.

@@ -271,13 +271,13 @@ async page => {
     await orders("dirty"); await wait();
   };
   /** The panel, the worker window, and where the focus is; then Escape gives it to the pane's button. */
-  const shown = async (name, field = "Commit message") => {
+  const shown = async (name, field = "Commit message", button = true) => {
     await page.keyboard.press("Enter"); await wait(300);
-    check(`${name}: the files panel is open, no window is over it, and the focus is in it`, [await files.isVisible(), await page.locator("dialog[open]").count(), await counts.getAttribute("aria-expanded"), await files.evaluate((el) => el.contains(document.activeElement)), await page.evaluate(() => { const el = document.activeElement; return el.getAttribute("aria-label") ?? el.labels?.[0]?.textContent ?? el.getAttribute("role"); })], [true, 0, "true", true, field]);
+    check(`${name}: the files panel is open, no window is over it, and the focus is in it`, [await files.isVisible(), await page.locator("dialog[open]").count(), !button || await counts.getAttribute("aria-expanded"), await files.evaluate((el) => el.contains(document.activeElement)), await page.evaluate(() => { const el = document.activeElement; return el.getAttribute("aria-label") ?? el.labels?.[0]?.textContent ?? el.getAttribute("role"); })], [true, 0, button ? "true" : true, true, field]);
   };
-  const escaped = async (name) => {
+  const escaped = async (name, button = counts) => {
     await page.keyboard.press("Escape"); await wait(250);
-    check(`${name}: Escape closes it, and the focus is on the pane's button`, [await files.count(), await counts.evaluate((el) => el === document.activeElement)], [0, true]);
+    check(`${name}: Escape closes it, and the focus is on the pane's button`, [await files.count(), await button.evaluate((el) => el === document.activeElement)], [0, true]);
   };
   await dirty();
   await showFiles(row("build")).focus(); await shown("Show files on a row"); await page.screenshot({ path: "shots/orders-show-files.png" }); await escaped("Show files on a row");
@@ -290,11 +290,11 @@ async page => {
   await toggle(); await wait();
   await row("build").getByRole("button", { name: "Open", exact: true }).click(); await wait(250);
   await showFiles(modal).focus(); await shown("in the window, with the left column hidden"); await escaped("in the window, with the left column hidden");
-  // Only an agent settings file: Lokkit doesn't commit it, and the panel says so.
-  await page.evaluate(() => { window.lk.kept = window.lk.files; window.lk.files = { files: [], settings: { path: ".claude/settings.json", count: 1 } }; }); await dirty(1);
-  await showFiles(row("build")).focus(); await shown("only an agent settings file", "Uncommitted on main");
+  // Only an agent settings file: the pane doesn't count it, so it has no button for the files. Lokkit doesn't commit it, and the panel says so.
+  await page.evaluate(() => { window.lk.kept = window.lk.files; window.lk.files = { files: [], settings: { path: ".claude/settings.json", count: 1 } }; }); await dirty(0);
+  await showFiles(row("build")).focus(); await shown("only an agent settings file", "Uncommitted on main", false);
   check("only an agent settings file: the panel says Lokkit doesn't commit it", await files.locator(".git-panel-body").textContent(), "Nothing to commit.Lokkit never commits agent settings files. Commit .claude/settings.json with git.");
-  await page.screenshot({ path: "shots/orders-show-files-settings.png" }); await escaped("only an agent settings file");
+  await page.screenshot({ path: "shots/orders-show-files-settings.png" }); await escaped("only an agent settings file", page.locator(".git-branch"));
   await page.evaluate(() => { window.lk.files = window.lk.kept; }); await dirty();
   // Committed from there: the line changes, as main says it.
   await showFiles(row("build")).focus(); await shown("before a commit");
