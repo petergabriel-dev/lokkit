@@ -149,6 +149,12 @@ export interface OrderMessage {
 	handedTo?: string;
 }
 
+/** What a conversation may ask Lokkit to do with the project folder's git, each at most once for one message of the user (ADR-0055). */
+export type GitAsk = "switch" | "create" | "commit" | "pull" | "push" | "fixed";
+
+/** The user message a git action comes from. `said`: one line of it, for the chat. `giveBack`: nothing was done, so the message still gives this action. */
+export interface GitMessage { owner: number; project: string; userTurns: number; said: string; giveBack(): void }
+
 /** M9a: the agent, model and effort a Plan handoff names; with no cli, Home's own agent and its default model. */
 export interface HandoffChoice {
 	cli?: Cli;
@@ -351,6 +357,8 @@ interface Session {
 	messageText: string;
 	/** ADR-0046: the user message (by userTurns) that last gave a connection card; -1 for none. Counted apart from orderTurn. */
 	connectionTurn: number;
+	/** ADR-0055: the user message (by userTurns) that last gave each git action. Counted apart from orderTurn. */
+	gitTurns: Map<GitAsk, number>;
 	/** The last refused change shown, by its message, so a second try shows no second line. */
 	connectionRefused: string;
 	/** The split its card shows, until it ends; `applying` while the user's click is carried out (ADR-0050). */
@@ -402,7 +410,10 @@ interface Session {
 type Release = () => void;
 interface Checkout {
 	holder?: Session;
+	/** Lokkit's own hold. It can stand beside the claim of the one conversation it acts for (holdFor), and outlives it. */
 	action?: { kind: ActionKind };
+	/** That claim ended meanwhile: this conversation's. Told once the action has ended (SessionEvents.released). */
+	left?: string;
 	waiting: Set<Session>;
 	told?: Session;
 	/** M10a: a merge (by Build id), docs setup ("docs"), what the Git pane asked for ("switch", "commit" or "pull") or, since M10c, an offer's commit (by offer id) waiting for the checkout, with the window that asked. */
@@ -414,6 +425,9 @@ const waitKey = (what: CheckoutWait): string => "build" in what ? what.build : "
 type ActionKind = "merge" | "docs" | "commit" | "switch" | "pull";
 const kindOf = (key: string): ActionKind => key === "docs" || key === "switch" || key === "commit" || key === "pull" ? key : OFFER_ID.test(key) ? "commit" : "merge";
 const BUSY: Readonly<Record<ActionKind, string>> = { merge: CHECKOUT_MERGE, docs: CHECKOUT_DOCS, commit: CHECKOUT_COMMIT, switch: CHECKOUT_SWITCH, pull: CHECKOUT_PULL };
+
+/** Why nobody else gets the checkout now: what Lokkit does there, else who edits. */
+const busyWith = ({ action, holder }: Checkout): string => action ? BUSY[action.kind] : `Busy: ${checkoutName(holder!)} is editing.`;
 
 function checkoutName(s: Session): string {
 	const name = s.title?.replace(/[\p{Cc}\s]+/gu, " ").trim() || `${CLI_NAMES[s.cli]} · ${s.createdAt.slice(0, 10)}`;
@@ -901,6 +915,7 @@ export class Sessions {
 		next.named = session.named;
 		next.messageText = session.messageText;
 		next.connectionTurn = session.connectionTurn;
+		next.gitTurns = session.gitTurns;
 		next.said = session.said;
 		next.handedTo = session.handedTo;
 		next.branch = session.branch;
@@ -964,11 +979,12 @@ export class Sessions {
 		const gone = (s: Session) => !this.#current(s) || !s.driver || s.driver.exitCode !== null || s.ended || s.status === "ended";
 		let changed = false;
 		if (lock.holder && !this.#inTurn(lock.holder)) {
-			const released = lock.holder;
+			const { id } = lock.holder;
 			lock.holder = undefined;
 			changed = true;
-			// M10c: after this call, so the next claim or Lokkit's own action can't wait on offers.ts.
-			queueMicrotask(() => this.#options.events.released?.(project, released.id));
+			// What it changed is worked out from the folder, never while Lokkit moves it (ADR-0055).
+			if (lock.action) lock.left = id;
+			else this.#released(project, id);
 		}
 		for (const s of lock.waiting) if (gone(s)) {
 			lock.waiting.delete(s);
@@ -1001,13 +1017,23 @@ export class Sessions {
 		if (changed) this.#changed(project);
 	}
 
+	#released(project: string, id: string): void {
+		// M10c: after this call, so the next claim or Lokkit's own action can't wait on offers.ts.
+		queueMicrotask(() => this.#options.events.released?.(project, id));
+	}
+
 	#take(project: string, lock: Checkout, key: string): () => void {
 		const action = { kind: kindOf(key) };
 		lock.action = action;
 		this.#changed(project);
 		return () => {
 			if (lock.action !== action) return;
+			// First: a claim that ended during this and isn't noticed yet ends as one, below.
+			this.#advance(project);
 			lock.action = undefined;
+			const { left } = lock;
+			lock.left = undefined;
+			if (left !== undefined) this.#released(project, left);
 			this.#advance(project);
 			this.#changed(project);
 		};
@@ -1029,6 +1055,19 @@ export class Sessions {
 		});
 	}
 
+	/**
+	 * ADR-0055: Lokkit's hold for what this conversation asked it to do: at once when nobody has the checkout, or when the
+	 * conversation has it itself, whose claim then stays under the hold. Otherwise why not, as `claim` says it. It joins
+	 * no line and nothing waits, and whatever waits already keeps its place.
+	 */
+	holdFor(id: string, kind: "commit" | "switch" | "pull"): Release | string {
+		const s = this.#sessions.get(id);
+		if (!s || s.mode !== "home") return "Only a conversation can ask for this.";
+		this.#advance(s.project);
+		const lock = this.#lock(s.project);
+		return lock.action || (lock.holder && lock.holder !== s) ? busyWith(lock) : this.#take(s.project, lock, kind);
+	}
+
 	cancelWait(project: string, what: CheckoutWait): boolean {
 		const key = waitKey(what);
 		const lock = this.#locks.get(project);
@@ -1048,7 +1087,8 @@ export class Sessions {
 		const commits = waiting.filter(key => OFFER_ID.test(key));
 		const s = lock?.holder;
 		return {
-			...(s ? { holder: { thread: s.id, name: checkoutName(s) } } : lock?.action ? { holder: { lokkit: lock.action.kind } } : {}),
+			// Lokkit's action first: under a conversation's own claim (holdFor), that is what goes on in the folder.
+			...(lock?.action ? { holder: { lokkit: lock.action.kind } } : s ? { holder: { thread: s.id, name: checkoutName(s) } } : {}),
 			waiting: Array.from(lock?.waiting ?? [], w => w.id),
 			merges: waiting.filter(key => kindOf(key) === "merge"),
 			...(lock?.actions.has("docs") ? { docs: true as const } : {}),
@@ -1084,7 +1124,8 @@ export class Sessions {
 			this.#changed(project);
 			return { ok: true, text: CHECKOUT_GRANTED, fresh: { project } };
 		}
-		const busy = holder ? `Busy: ${checkoutName(holder)} is editing.` : BUSY[lock.action!.kind];
+		const busy = busyWith(lock);
+		if (holder === s) return { ok: false, error: `${busy} The checkout is still yours: go on once that call has answered.` };
 		if (!lock.waiting.has(s)) {
 			lock.waiting.add(s);
 			const waiting = `${checkoutName(s)} is waiting for the checkout.`;
@@ -1345,6 +1386,25 @@ export class Sessions {
 		if (!s) return;
 		s.orderTurn = s.userTurns;
 		if (several) s.severalTurn = s.userTurns;
+	}
+
+	// ── Git, when the user's message asks for it (ADR-0055) ──
+
+	/**
+	 * The user message this git action comes from, marked as having given it, or why there is none: a live conversation in
+	 * its turn, after a message the user sent in the window, in a turn Lokkit didn't start, and once for each action
+	 * (rule 1). The check and the mark are one synchronous step, so two calls at once can't both pass.
+	 */
+	takeGit(id: string, action: GitAsk): GitMessage | string {
+		const s = this.#sessions.get(id);
+		if (!s || s.mode !== "home") return "Only a conversation can ask Lokkit to use git.";
+		if (!s.driver || s.ended || !this.#inTurn(s)) return "Lokkit uses git only in the turn of the user's message.";
+		if (s.userTurns === 0) return "This conversation has no message from the user yet, so nobody asked for this.";
+		if (s.lokkitTurn === s.userTurns) return "Lokkit started this turn, so it gives nothing to do with git. Wait for the user's next message.";
+		if (s.gitTurns.get(action) === s.userTurns) return `This message already gave ${GIT_ASKS[action]}. Each works once for one message: wait for the user's next message.`;
+		const { owner, project, userTurns, said, gitTurns } = s;
+		gitTurns.set(action, userTurns);
+		return { owner, project, userTurns, said, giveBack: () => void (gitTurns.get(action) === userTurns && gitTurns.delete(action)) };
 	}
 
 	// ── A large feature's split (ADR-0050) ──
@@ -2628,7 +2688,7 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, feature: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, branch: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, severalTurn: -1, named: [], messageText: "", connectionTurn: -1, connectionRefused: "", split: undefined, proposed: undefined, telling: undefined, signIns: new Map(), signInsTold: new Set(), signInsLater: new Set(), signInCard: undefined, signInsOnCard: new Set(), said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: new Set(), summary: undefined };
+	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, feature: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, branch: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, severalTurn: -1, named: [], messageText: "", connectionTurn: -1, gitTurns: new Map(), connectionRefused: "", split: undefined, proposed: undefined, telling: undefined, signIns: new Map(), signInsTold: new Set(), signInsLater: new Set(), signInCard: undefined, signInsOnCard: new Set(), said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: new Set(), summary: undefined };
 }
 
 /**
@@ -2639,6 +2699,7 @@ function relayEnv(socket: string, token: string): Record<string, string> {
 	return { ELECTRON_RUN_AS_NODE: "1", LOKKIT_SOCKET: socket, LOKKIT_TOKEN: token };
 }
 
+const GIT_ASKS: Readonly<Record<GitAsk, string>> = { switch: "a switch", create: "a new branch", commit: "a commit", pull: "a pull", push: "a push", fixed: "a finished merge" };
 const ORDER_UNTOLD = "Lokkit couldn't tell the conversation about your order.";
 const WORK_UNTOLD = "Lokkit couldn't tell the conversation what changed in its work. Ask it what's open.";
 const ONLY_CONVERSATIONS = "Only a conversation can start here. A Build starts when you approve its plan.";

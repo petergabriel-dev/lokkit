@@ -451,3 +451,83 @@ test("whose, the files panel: what a conversation is editing is what changed sin
 	// Nor does it know of a claim it wasn't told about.
 	assert.deepEqual(await editing(fx.restarted()), [B, "a.txt", "b.txt", "before.txt"]);
 });
+
+// ── ADR-0055: a switch or a pull that Lokkit makes under the conversation's own claim ──
+
+/** main, and `other` with one more commit and another .gitignore; `local.log` is ignored on main only. */
+async function branched(t: TestContext) {
+	const fx = await fixture(t);
+	fx.write(".gitignore", "*.log\n");
+	await fx.raw("add", "-A");
+	await fx.raw("commit", "-q", "-m", "ignore");
+	await fx.raw("switch", "-q", "-c", "other");
+	fx.write(".gitignore", "");
+	fx.write("theirs.txt", "theirs\n");
+	await fx.raw("add", "-A");
+	await fx.raw("commit", "-q", "-m", "theirs");
+	await fx.raw("switch", "-q", "main");
+	fx.write("local.log", "a log\n");
+	const move = (id: string, ...args: string[]) => fx.offers.moved(fx.project, id, () => fx.raw(...args));
+	return { ...fx, move };
+}
+
+test("git, rule 4: after a switch under its own claim a conversation offers what it edited before and after, not what the switch left uncommitted", async (t) => {
+	const fx = await branched(t);
+	fx.write("before.txt", "the user's\n");
+	await fx.claim(A);
+	fx.write("a.txt", "edited before\n");
+	fx.write("new.txt", "new before\n");
+	await fx.move(A, "switch", "-q", "other");
+	assert.match(await fx.raw("status", "--porcelain"), /\?\? local\.log/, "the other branch doesn't ignore it");
+	fx.write("b.txt", "edited after\n");
+	const { offer, dropped } = await fx.offers.offer(fx.project, A, ["a.txt", "new.txt", "b.txt", "local.log", "before.txt", "theirs.txt"], "m");
+	assert.deepEqual([offer!.files, dropped.map((d) => d.path)], [["a.txt", "new.txt", "b.txt"], ["local.log", "before.txt", "theirs.txt"]]);
+	// One that the move left uncommitted, and the conversation then edits, is its change.
+	fx.write("local.log", "edited\n");
+	assert.deepEqual((await fx.offers.offer(fx.project, A, ["local.log"], "m")).offer!.files, ["local.log"]);
+});
+
+test("git, rule 4: an edit before and one after a pull; the claim's end names those two alone, and a file with the user's change stays the user's", async (t) => {
+	const fx = await branched(t);
+	fx.write("before.txt", "the user's\n");
+	await fx.raw("add", "before.txt");
+	await fx.claim(A);
+	fx.write("a.txt", "before\n");
+	await fx.move(A, "merge", "-q", "--ff-only", "other");
+	// Only git's letters change: the file holds what it held.
+	await fx.move(A, "reset", "-q");
+	fx.write("b.txt", "after\n");
+	await fx.release(A);
+	assert.deepEqual(fx.notices.map((n) => n.text), ["Changed with no commit offer: a.txt, b.txt. Ask for one, or commit them with git."]);
+});
+
+test("git, rule 4: a move that failed changes nothing of the claim, and its error comes through; without a claim, or another's, it only moves", async (t) => {
+	const fx = await branched(t);
+	await fx.claim(A);
+	fx.write("a.txt", "mine\n");
+	await assert.rejects(fx.move(A, "switch", "-q", "no-such-branch"));
+	assert.equal(await fx.move(B, "rev-parse", "--abbrev-ref", "HEAD"), "main");
+	fx.write("b.txt", "mine too\n");
+	assert.deepEqual((await fx.offers.offer(fx.project, A, ["a.txt", "b.txt"], "m")).offer!.files, ["a.txt", "b.txt"]);
+});
+
+test("git, rule 4: an offer made during the move waits for its end; a folder that can't be read around it gives no offer, and no wrong one", async (t) => {
+	const fx = await branched(t);
+	await fx.claim(A);
+	fx.write("a.txt", "mine\n");
+	const gate = Promise.withResolvers<void>();
+	const moving = fx.offers.moved(fx.project, A, () => gate.promise.then(() => fx.raw("switch", "-q", "other")));
+	let made = false;
+	const offer = fx.offers.offer(fx.project, A, ["a.txt", "local.log"], "m").finally(() => { made = true; });
+	await new Promise((resolve) => setTimeout(resolve, 60));
+	assert.equal(made, false);
+	gate.resolve();
+	await moving;
+	assert.deepEqual((await offer).offer!.files, ["a.txt"]);
+
+	const { fingerprint } = fx.git;
+	fx.git.fingerprint = () => Promise.reject(new Error("no"));
+	await fx.move(A, "switch", "-q", "main");
+	fx.git.fingerprint = fingerprint;
+	await assert.rejects(fx.offers.offer(fx.project, A, ["a.txt"], "m"), /couldn't read the folder around a switch or a pull/);
+});

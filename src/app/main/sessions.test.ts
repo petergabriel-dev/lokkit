@@ -4938,3 +4938,142 @@ test("branch: a planner in the project hears it, also with a plan change; a Buil
 		}
 	}
 });
+
+// ── ADR-0055: git, when the user's message asks for it ──
+
+const GIVEN = /^This message already gave a (push|switch)\. Each works once for one message/;
+
+test("git, rule 1: each action once for one message, beside an order; a refusal gives it back; never twice at once", async (t) => {
+	const { sessions, last } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session, launch = last(id);
+	const NO_TURN = "Lokkit uses git only in the turn of the user's message.";
+	assert.equal(sessions.takeGit(id, "push"), NO_TURN, "idle");
+	launch.emit({ type: "status", status: "working" });
+	assert.match(sessions.takeGit(id, "push") as string, /^This conversation has no message from the user yet/);
+	launch.emit({ type: "status", status: "idle" });
+	sessions.send(1, id, "Merge it,\npush main and switch to map-tiles");
+	assert.equal(sessions.takeGit(id, "push"), NO_TURN, "sent, but its turn hasn't started");
+	launch.emit({ type: "status", status: "working" });
+	sessions.markOrder(id);
+	const push = sessions.takeGit(id, "push");
+	assert.ok(typeof push !== "string", String(push));
+	const { giveBack, ...message } = push;
+	assert.deepEqual(message, { owner: 1, project: PROJECT, userTurns: 1, said: "Merge it, push main and switch to map-tiles" });
+	assert.match(sessions.takeGit(id, "push") as string, GIVEN, "with no await between: two calls at once can't both pass");
+	assert.ok(typeof sessions.takeGit(id, "switch") !== "string", "another action of the same message");
+	assert.match(sessions.orderMessage(id) as string, /^This message already gave an order/, "the order's mark is its own");
+	// Refused: the message still gives it, once.
+	giveBack();
+	assert.ok(typeof sessions.takeGit(id, "push") !== "string");
+	assert.match(sessions.takeGit(id, "push") as string, GIVEN);
+	// A question card's answer is no message.
+	launch.emit({ type: "status", status: "waiting" });
+	sessions.answer(1, id, "q", { a: "yes, push again" });
+	launch.emit({ type: "status", status: "working" });
+	assert.match(sessions.takeGit(id, "push") as string, GIVEN);
+	launch.emit({ type: "status", status: "idle" });
+	// The other agent keeps what the message gave, and a late refusal still gives it back.
+	assert.ok((await sessions.switchSession(1, id, { cli: "codex" })).ok);
+	last(id).emit({ type: "status", status: "working" });
+	assert.match(sessions.takeGit(id, "switch") as string, GIVEN);
+	last(id).emit({ type: "status", status: "idle" });
+	sessions.send(1, id, "push");
+	last(id).emit({ type: "status", status: "working" });
+	assert.ok(typeof sessions.takeGit(id, "push") !== "string", "the next message gives it anew");
+	giveBack();
+	assert.match(sessions.takeGit(id, "push") as string, GIVEN, "a refusal of the message before gives nothing back here");
+});
+
+test("git, rule 1: nothing from a turn Lokkit started, a planner, a Build, a closed conversation, or one nobody knows", async (t) => {
+	const { dir, sessions, last } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	sessions.send(1, id, "Merge it, then push");
+	for (const status of ["working", "idle"] as const) last(id).emit({ type: "status", status });
+	assert.ok(sessions.orderWake(id, "Lokkit: merge", "Merging", "k"));
+	last(id).emit({ type: "status", status: "working" });
+	assert.match(sessions.takeGit(id, "push") as string, /^Lokkit started this turn, so it gives nothing to do with git/);
+	const ONLY = "Only a conversation can ask Lokkit to use git.";
+	const plan = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }));
+	assert.ok(plan.ok);
+	sessions.send(1, plan.session.id, "push");
+	last(plan.session.id).emit({ type: "status", status: "working" });
+	const build = target(dir);
+	assert.ok((await sessions.startBuild(1, PROJECT, build, "start")).ok);
+	last(build.thread).emit({ type: "status", status: "working" });
+	await sessions.close(1, id);
+	for (const [who, other] of [["a planner", plan.session.id], ["a Build", build.thread], ["a closed one", id], ["nobody", randomUUID()]] as const) {
+		assert.equal(sessions.takeGit(other, "push"), ONLY, who);
+		assert.equal(typeof sessions.holdFor(other, "pull"), "string", who);
+	}
+	assert.equal(sessions.checkout(PROJECT).holder, undefined);
+});
+
+test("git, rule 5: the hold comes at once when the checkout is free or the caller's own, and is Busy without a place in line otherwise", async (t) => {
+	const { sessions, a, b, status, last, checkout, events, released } = await checkoutFixture(t);
+	// Free.
+	const free = sessions.holdFor(a, "switch");
+	assert.ok(typeof free !== "string");
+	assert.deepEqual(checkout().holder, { lokkit: "switch" });
+	assert.equal(sessions.holdFor(b, "commit"), "Busy: Lokkit is switching the project folder to another branch.");
+	free();
+	assert.equal(checkout().holder, undefined);
+	// Another's.
+	assert.ok(sessions.claim(b).ok);
+	const said = events.get(a)!.length;
+	assert.equal(sessions.holdFor(a, "commit"), "Busy: Conversation 1 is editing.");
+	await Promise.resolve();
+	assert.deepEqual([checkout().waiting, events.get(a)!.length], [[], said], "no line, and no notice");
+	status(b, "idle");
+	assert.equal(last(a).sent.length, 1, "nobody is told that it's free");
+	status(a, "working");
+	// Its own: Lokkit's action is what everyone sees, then the claim again. A merge that came meanwhile waits for the turn's end.
+	assert.ok(sessions.claim(a).ok);
+	const merge = sessions.waitForCheckout(PROJECT, { build: "b-000000000001" }, 1);
+	const own = sessions.holdFor(a, "pull");
+	assert.ok(typeof own !== "string");
+	assert.deepEqual(checkout(), { holder: { lokkit: "pull" }, waiting: [], merges: ["b-000000000001"] });
+	assert.deepEqual(sessions.claim(a), { ok: false, error: "Busy: Lokkit is pulling new commits into this checkout. The checkout is still yours: go on once that call has answered." });
+	assert.equal(sessions.holdFor(a, "commit"), "Busy: Lokkit is pulling new commits into this checkout.");
+	assert.deepEqual(checkout().waiting, []);
+	own();
+	own();
+	await Promise.resolve();
+	assert.equal((checkout().holder as { thread: string }).thread, a);
+	assert.equal(sessions.holds(a), true);
+	assert.deepEqual(released, [`${PROJECT} ${b}`], "the claim never ended");
+	status(a, "idle");
+	assert.deepEqual(checkout().holder, { lokkit: "merge" });
+	(await merge)!();
+	assert.equal(checkout().holder, undefined);
+});
+
+test("git, rule 5: a turn that ends during the move ends the claim, not the hold; what it changed is looked at after the move, and the merge that waited goes next", async (t) => {
+	for (const end of ["idle", "close", "exit"] as const) {
+		const { sessions, a, b, status, last, checkout, released } = await checkoutFixture(t);
+		assert.ok(sessions.claim(a).ok);
+		const merge = sessions.waitForCheckout(PROJECT, { build: "b-000000000001" }, 1);
+		const release = sessions.holdFor(a, "switch");
+		assert.ok(typeof release !== "string");
+		if (end === "idle") status(a, "idle");
+		else if (end === "close") await sessions.close(1, a);
+		else last(a).done = true; // The driver's exit code is there before anyone heard of it.
+		if (end !== "exit") assert.equal(sessions.holds(a), false);
+		if (end !== "exit") assert.deepEqual(checkout().holder, { lokkit: "switch" }, end);
+		assert.equal(sessions.claim(b).ok, false, "nobody gets the checkout before the move is over");
+		status(b, "idle");
+		await Promise.resolve();
+		assert.deepEqual(released, [], "never during the move");
+		release();
+		assert.deepEqual(checkout().holder, { lokkit: "merge" }, end);
+		await Promise.resolve();
+		assert.deepEqual(released, [`${PROJECT} ${a}`], end);
+		(await merge)!();
+		assert.equal(last(b).sent.at(-1), CHECKOUT_FREE);
+		await Promise.resolve();
+		assert.equal(released.length, 1, "once");
+	}
+});
