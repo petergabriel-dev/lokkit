@@ -2,7 +2,7 @@
 
 Which branch the project folder is on, what is uncommitted there, and what there is to push or pull: a small glass pane above Conversations in the window's left column, with a list of the branches. Frozen in the Git pane plan (`p-aa0bff567d78`), task 2 (2026-12-30), for tasks 8 and 9. From the approved handoff in [`reference/git/`](../reference/git/README.md), sections 3 and 10. No new token.
 
-Piece 1 of 5 only showed. Since piece 3 (2026-12-30, `p-4e3da30c771f`) the user picks and creates branches here: [Switch and create](#switch-and-create-2026-12-30) says how, and wins over what stands above it. Committing, pulling and pushing come with piece 4.
+Piece 1 of 5 only showed. Since piece 3 (2026-12-30, `p-4e3da30c771f`) the user picks and creates branches here: [Switch and create](#switch-and-create-2026-12-30) says how, and wins over what stands above it. Since piece 4 (2026-12-30, `p-b18624a0c75c`) the user commits, pushes and pulls here too: [The second row's buttons](#the-second-rows-buttons-2026-12-30) says how, and wins over what stands above it. The panels they open are [GitPanels](GitPanels.md).
 
 - **File path:** `src/app/renderer/GitPane.tsx` (`GitPane`, `BranchList`), with its rules in `src/app/renderer/app.css` and two icons in [Icon](Icon.md); mounted by `App.tsx` before [ThreadList](ThreadList.md).
 - **Base component:** `GitPane` is new, on Clear Glass's column pane; its branch button restyles `.button-quiet`. `BranchList` is new, on the [AgentPicker](AgentPicker.md)'s native `popover="auto"` float pane, with `.dialog-input` for the field and `.pane-fold` for the fold.
@@ -44,7 +44,7 @@ Two rows: the branch, then what is uncommitted and what there is to push or pull
 | Under way | only "Merge in progress", "Rebase in progress", "Cherry-pick in progress" or "Revert in progress" | nothing |
 | No commits yet | only "No commits yet" | nothing |
 
-All of it is plain text. Piece 4 turns "3 uncommitted", "3 to pull", "2 to push" and "Not on GitHub" into buttons, and adds the files panel. While a switch waits or runs, [its own words](#the-second-row-while-a-switch-waits-or-runs) take this row's place.
+Since piece 4 "3 uncommitted", "3 to pull", "2 to push" and "Not on GitHub" are [buttons](#the-second-rows-buttons-2026-12-30); on no branch and while something is under way the counts stay plain text. While a switch waits or runs, [its own words](#the-second-row-while-a-switch-waits-or-runs) take this row's place.
 
 ### States
 
@@ -146,7 +146,7 @@ The current branch has `check` at its end and `--float-selected`. Since piece 3 
 
 ## Where this differs from the drawing
 
-- **Plain text, not buttons:** "3 uncommitted", "2 to push" and "3 to pull" (the drawing's "Push 2" and "Pull 3"), and "Not on GitHub" (the drawing's "Push"). Piece 4 turns them into buttons.
+- **Until piece 4** the counts were plain text: "3 uncommitted", "2 to push", "3 to pull" and "Not on GitHub". Since then they are the drawing's buttons.
 - **"On GitHub only" rows** also say how many commits they have that the default branch doesn't.
 - **The project, branches and numbers** in the pictures are samples.
 
@@ -226,6 +226,65 @@ Under the second row, when a switch was refused or stopped, or when files or ope
 - **Keyboard:** the rows are native buttons outside the Tab order. Down goes from the field to the first row and on, and Up goes back to the field. Tab goes field, fold, foot, as before. Enter in the field picks the first match that can be picked, or creates; never with an empty field or during text composition.
 - **Screen readers:** the waiting block and "Switching to …" are `role="status"`; the alert and a refused name are `role="alert"`.
 - **While Conversations is hidden** a dialog still opens, and a refusal is shown by the button that asked.
+
+## The second row's buttons (2026-12-30)
+
+Frozen in the plan "Git pane, piece 4" (`p-b18624a0c75c`), task 2 (2026-12-30), for its tasks 11 and 12. From sections 3.2, 6 and 7 of the handoff and its pictures [`08`](../reference/git/images/08-commit.png) and [`09`](../reference/git/images/09-push.png). No new token and no new icon. What the buttons open is [GitPanels](GitPanels.md).
+
+- **File path:** `src/app/renderer/GitPane.tsx` (`Folder`), with its words in `labels.ts` and its rules in `app.css`.
+- **Base component:** restyle the quiet and the default Button, small.
+- **Design delta (redesign):** "3 uncommitted" plain text → a small quiet button; "2 to push", "3 to pull" and "Not on GitHub" plain text → the small buttons "Push 2", "Pull 3" and "Push", with their arrow. The branch row, the list and the pane's size are unchanged, because the drawing leaves them as they are.
+
+### Variants
+
+| State | Left | Right |
+|---|---|---|
+| Files uncommitted | button "3 uncommitted"; above 5000, "5000+ uncommitted" | |
+| Only agent settings files | the text "Nothing to commit" | |
+| None | the text "Nothing to commit" | |
+| Commits to pull, also with some to push | | `arrow-down` "Pull 3" |
+| Commits to push | | `arrow-up` "Push 2" |
+| The branch isn't on the remote | | `arrow-up` "Push" |
+| A push or a pull runs | | `loader-circle`, turning, "Pushing…" or "Pulling…": a button that opens the panel again |
+| Nothing to send or get, no remote, or no branch | | nothing |
+
+**While one waits,** a block takes the row's place, as for a switch, with Cancel:
+
+- "**Committing 3 files** when Launch 2.4 stops editing."
+- "**Pulling 3 commits** when Launch 2.4 stops editing."; before Commit and pull's commit, "**Committing, then pulling** when …".
+- What else it can wait for: "… when Lokkit has merged a Build.", "… has set up the docs.", "… has committed.", "… has switched branches." or "… has pulled."
+
+**While a commit runs:** "Committing 3 files…" in the row's place.
+
+**"Show files" on an order line** also opens the panel when only agent settings files are uncommitted, though the row has no button for it then. The focus goes to the pane when it closes.
+
+### The alert
+
+Also what a commit, a push or a pull came to when its panel was closed. The words and the buttons, "Show files" or "Try again", are in [GitPanels](GitPanels.md#after-a-wait-or-with-the-panel-closed). It goes when a new git action starts.
+
+### States
+
+- **Default:** "3 uncommitted" has no fill; the button at the end has Button's.
+- **Hover and active:** Button's own. **Focus-visible:** the 2 px `--focus` ring.
+- **Open:** `--glass-fill-strong` while its panel is open.
+- **Disabled:** plain text on no branch, and while something is under way elsewhere.
+- **Loading:** the turning loader and its word.
+- **Empty:** "Nothing to commit" and nothing at the end. **Error:** the alert.
+
+### Look
+
+- Both buttons are `--size-button` high in `--type-caption`, `--radius-md`. The left one is `--ink-muted`, and its words start under the branch's icon. The arrow and the loader are line size, `--space-1` before their words.
+- "5000+ uncommitted" and "Pull 1200" fit side by side in the pane, uncut. The loader and its word are never cut.
+- **Tokens (by name):** `--glass-fill`, `--glass-fill-strong`, `--glass-stroke`, `--ink`, `--ink-muted`, `--attention`, `--attention-tint`, `--danger`, `--focus`, `--radius-md`, `--type-caption`, `--space-1` to `--space-3`, `--size-button`, `--size-icon-line`, `--surface-solid`, `--surface-solid-raised`, `--duration-fade`, `--duration-spin` and `--ease-out`.
+- **Reduce transparency:** the button at the end → `--surface-solid`; an open or hovered one → `--surface-solid-raised`.
+
+### Layout, motion, accessibility
+
+- **Layout per breakpoint:** the pane stays `--size-sidebar` wide and two rows high at every window size. The waiting block and the alert wrap, as for a switch.
+- **Motion:** the hover fill over `--duration-fade` with `--ease-out`; the loader turns once per `--duration-spin`. Under `prefers-reduced-motion` neither moves, and the word carries the meaning.
+- **Names:** "3 uncommitted files", "Push 2 commits to GitHub", "Push tide-chart to GitHub" for a new branch, "Pull 3 commits from GitHub", "Pushing to GitHub" and "Pulling from GitHub". Each has `aria-haspopup="dialog"` and `aria-expanded`.
+- **Announced** (`role="status"`): the wait, "Committing 3 files…", "Pushing…", "Pulling…", and what worked: "Committed 3 files", "Pushed 2 commits to GitHub", "Pulled 3 commits from GitHub". A refusal is `role="alert"`.
+- Tab goes branch, "3 uncommitted", the button at the end, then Conversations.
 
 ## Verification viewports
 

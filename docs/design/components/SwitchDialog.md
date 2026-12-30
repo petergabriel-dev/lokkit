@@ -117,6 +117,28 @@ The shell's fade and lift over `--duration-modal`. Under `prefers-reduced-motion
 - **Planners at work** are listed too (handoff D3), and so is ordered work with no Build yet.
 - **The project, branches, files and titles** in the pictures are samples.
 
+## The pull (2026-12-30)
+
+Frozen in the plan "Git pane, piece 4" (`p-b18624a0c75c`), task 2 (2026-12-30), for its task 12. From section 7.2 of the handoff, which uses this dialog with "pull" for "switch". Not drawn on its own.
+
+- **File path:** `src/app/renderer/SwitchDialog.tsx`, opened by `useGitWork` ([GitPanels](GitPanels.md)) as the answer to a pull that was answered at once. After a wait it is the pane's alert.
+- **Base component:** reuse SwitchDialog.
+- **Design delta (redesign):** the title, the words and the main button → the pull's. The look is unchanged, because the handoff uses the same dialog.
+- **Props/types:** `ask` also takes the pull's files. There is no open-work face: a pull leaves the branch where it is.
+
+| Part | Words |
+|---|---|
+| Title | "Commit before you pull" |
+| Files that can be committed | "GitHub has its own version of a file you haven't committed, so pulling would overwrite your changes. Nothing has changed yet." With more than one, "2 files" in place of "a file" |
+| git ignores it | "GitHub has its own .env, which git ignores here, so pulling would overwrite yours. Move or rename it first." |
+| An agent settings file | "GitHub has its own .claude/settings.json, which Lokkit never commits, so pulling would overwrite yours. Commit or move it with git first." |
+| Buttons | Cancel and "Commit and pull" (primary), or only Close |
+| Files changed meanwhile | "Nothing was committed: files changed since you opened this. Check them, then press Commit and pull again." |
+| After a wait, in the pane | "Nothing was pulled: files on main are in the way." |
+
+- After a commit the words begin with "Committed on main."
+- The field, "Your other 2 uncommitted files…", the rows, the states, the look, the tokens, the layout, the motion and the rest of the accessibility are as above. **On closing** the focus goes back to the pane's button.
+
 ## Verification viewports
 
 900×600, 1280×800 and 1440×900 (a desktop app, at least 900×600), in light, dark and Reduce transparency.
