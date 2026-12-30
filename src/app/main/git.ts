@@ -645,13 +645,18 @@ export class Git {
 		if (await this.#top(project) === undefined) return undefined;
 		const [branch, head] = [await this.branch(project), await this.#revParse(project, "HEAD")];
 		if (head === null) return { branch, head, files: [], total: 0 };
-		const entries = (await this.#statusEntries(project, ["--untracked-files=all"], { cap: WHOLE_LIST_CAP })).filter(committable);
-		const settings = [...new Set(entries.filter((entry) => entry.agentSettings).map((entry) => entry.path))].sort();
-		const paths = [...new Set(entries.filter((entry) => !entry.agentSettings).map((entry) => entry.path))].sort();
+		const { paths, settings } = await this.uncommittedPaths(project);
 		const listed = paths.slice(0, MAX_LISTED).map((path) => ({ path }));
 		const prints = await atMost(FILES_AT_ONCE, listed, ({ path }) => this.printOf(project, [path]));
 		const files = (await this.changesOf(project, listed, LISTED_DIFF_CAP)).map((file, i) => ({ ...file, print: prints[i]! }));
 		return { branch, head, files, total: paths.length, ...(settings[0] !== undefined ? { settings: { path: settings[0], count: settings.length } } : {}) };
+	}
+
+	/** The path of every uncommitted file, sorted, and of every agent settings file apart. */
+	async uncommittedPaths(project: string): Promise<{ paths: string[]; settings: string[] }> {
+		const entries = (await this.#statusEntries(project, ["--untracked-files=all"], { cap: WHOLE_LIST_CAP })).filter(committable);
+		const [paths, settings] = [false, true].map((agents) => [...new Set(entries.filter((entry) => entry.agentSettings === agents).map((entry) => entry.path))].sort());
+		return { paths: paths!, settings: settings! };
 	}
 
 	/** What each of these files changed since the last commit, for the page. Reads nothing of a kept one, and at most `most` of diffs in all. */

@@ -2208,12 +2208,15 @@ test("ADR-0054: git:commit, git:pull, git:push and git:commits take what the pag
 	for (const method of ["git:files", "git:commits", "git:commit", "git:pull", "git:push"] as const) assert.deepEqual(refused(method), { ok: false, error: REFUSED });
 });
 
-test("invariant 1: no tool reaches the user's git actions: the tools' part of the server never names them", () => {
+test("invariant 1: the tools' part of the server reaches git actions only through git's read and its gated act, never the window's own requests", () => {
 	const source = (name: string) => readFileSync(fileURLToPath(new URL(name, import.meta.url)), "utf8");
 	const api = source("./api.ts");
 	const sinks = api.slice(api.indexOf("new Channel<TokenSession>("), api.indexOf("ready = { store,"));
 	assert.ok(sinks.length > 1000);
-	for (const text of [sinks, source("./channel.ts"), source("./tools.ts")]) assert.doesNotMatch(text, /gitActions|GitActions|repos\b/);
+	assert.deepEqual(sinks.match(/\bgitActions\S*\(/g), ["gitActions.look(", "gitActions.act("]);
+	for (const text of [sinks, source("./channel.ts"), source("./tools.ts")]) assert.doesNotMatch(text, /\brepos\b|takeGit|GitActions\b(?! checks)/);
+	// The act checks the user's message before anything else (rule 1).
+	assert.match(source("./gitActions.ts"), /async act\([^\n]*\n\t\tconst from = this\.#o\.sessions\.takeGit\(id, act\.action\);\n\t\tif \(typeof from === "string"\) return refuse\(from\);/);
 });
 
 test("M11a T2: imageInfo reads the type and pixel size from the bytes' own header, and nothing from a name", () => {

@@ -11,7 +11,8 @@
 // does the committing (invariant 4). read_conversation reads the calling session's own conversation;
 // only Home may name another thread of its project, read-only (M9c). get_work only reads.
 // propose only shows a card: the user's click on it is a window request, checked again (ADR-0026). connections reads, or
-// shows one card that the same holds for (ADR-0046).
+// shows one card that the same holds for (ADR-0046). git reads the project folder's git, and has Lokkit switch, commit, pull
+// or push there only in the turn of a message the user sent in the window, each once for one message (ADR-0055).
 
 export interface ToolDefinition {
 	name: string;
@@ -216,6 +217,15 @@ export const TOOLS: readonly ToolDefinition[] = [
 				},
 			},
 		}, ["reason", "question"]),
+	tool("git",
+		"Conversations only. The project folder's git. Without action: the branch and commit, what there is to push and pull, the uncommitted files with who changed them, the branches, and what Lokkit is doing there. With action, Lokkit does it, only in the turn of a user's message that asks for exactly that, each action once for one message: switch to a branch (one that only the remote has is made here), create a branch at the current commit and switch to it, commit exactly the files you name, pull or push the current branch. The user's uncommitted files come along. Refused, nothing has changed, and the answer says why. If another conversation is editing, the answer is Busy: tell the user, and don't wait. When the answer says that Lokkit is still at it, end your turn. Lokkit puts a line in the chat for what it did, so don't repeat it at length.",
+		{
+			action: { type: "string", enum: ["switch", "create", "commit", "pull", "push", "fixed"], description: "What the user's message asks for. Leave it out to read." },
+			branch: { type: "string", minLength: 1, maxLength: 255, description: "Only with switch and create: the branch's name." },
+			files: { type: "array", minItems: 1, maxItems: 1000, items: { type: "string", minLength: 1, maxLength: 4096 }, description: "With commit: the uncommitted files the message is about, each by its path from the project folder. With fixed: the files that stay as git left them, because one side is right as it is." },
+			message: { type: "string", minLength: 1, maxLength: 2000, description: "Only with commit: the commit message." },
+			fix: { type: "boolean", enum: [true], description: "Only with pull, when the user asks you to merge two versions that clash: Lokkit makes a folder for it." },
+		}),
 	tool("stop_order",
 		"Conversations only. End this conversation's open order for a plan or planner: why \"user\" when the user takes it back, \"problem\" when you found a reason not to go on. Then tell the user why. Of an order for several pieces, only the user takes something back: group ends all of it, group with piece leaves that one out, and so does the piece's plan or planner. Pass exactly one of plan, planner and group.",
 		{

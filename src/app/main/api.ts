@@ -343,6 +343,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 						orders?.exited(id);
 						peer.emit("session:exit", { owner, id, exitCode });
 					},
+					halted: (id) => ready?.gitActions.halt(id),
 					// The same for one the user closed, or whose window was closed or reloaded.
 					closed: (id) => orders?.exited(id),
 					thread: (_owner, project, thread) => {
@@ -483,6 +484,10 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					// connections' sink (ADR-0046), for the calling session's own project: a read, and one card that saves nothing.
 					read: () => actions.readConnections(session.project, session.cli),
 					propose: (id, changes) => actions.proposeConnections(session.project, id, changes),
+				}, {
+					// git's sink (ADR-0055), for the calling session's own project: a read, and one action that the user's message must ask for.
+					look: (id) => gitActions.look(id, session.project),
+					act: (id, act, late) => gitActions.act(id, session.project, act, late),
 				}),
 			});
 			// Before any window: a session started without the channel would have tools that can't save.

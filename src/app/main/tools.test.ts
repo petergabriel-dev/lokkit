@@ -11,7 +11,7 @@ import { TOOL_NAMES, TOOLS } from "../../mcp/tools.ts";
 import { ALL_DONE, Builds } from "./builds.ts";
 import { Git } from "./git.ts";
 import { WORK_TURN, worktreesRoot, type Mode, type SessionResult } from "./policy.ts";
-import { callTool, handlers, MAX_EDITS, NOT_OWN_WORKER, OTHER_CONVERSATION, WORK_CAP, WORK_TEXT, type ConnectionSink, type LiveConversation, type OrderSink, type PlanSink, type ProposalSink, type ToolResult, type ToolSession, type WorkSink } from "./tools.ts";
+import { callTool, GIT_ANSWER_MS, GIT_STILL, handlers, MAX_EDITS, NOT_OWN_WORKER, OTHER_CONVERSATION, WORK_CAP, WORK_TEXT, type ConnectionSink, type GitSink, type LiveConversation, type OrderSink, type PlanSink, type ProposalSink, type ToolResult, type ToolSession, type WorkSink } from "./tools.ts";
 import type { ProposalContext } from "./proposals.ts";
 import { MAX_PLAN_CHANGE_PROPOSAL, PLAN_CHANGE_WAITING, Store, StoreError, workEvents } from "./store.ts";
 
@@ -39,10 +39,10 @@ const error = (result: ToolResult) => {
 	return result.content[0]!.text;
 };
 
-test("invariant 1: agents get exactly these twenty-nine tools, each with a handler, and none that discards, switches or commits; only approve_build and merge_build approve or merge, on the user's order", () => {
-	assert.deepEqual([...TOOL_NAMES].sort(), ["add_notes", "approve_build", "ask_about_piece", "changes_done", "check_plan", "claim_checkout", "clear_plan", "connections", "diff_plans", "docs_check", "get_build", "get_notes", "get_plan", "get_work", "list_plans",
+test("invariant 1: agents get exactly these thirty tools, each with a handler, and none that discards or activates; only approve_build and merge_build approve or merge, on the user's order, and only git takes a branch", () => {
+	assert.deepEqual([...TOOL_NAMES].sort(), ["add_notes", "approve_build", "ask_about_piece", "changes_done", "check_plan", "claim_checkout", "clear_plan", "connections", "diff_plans", "docs_check", "get_build", "get_notes", "get_plan", "get_work", "git", "list_plans",
 		"merge_build", "needs_user", "order_several", "propose", "propose_plan_change", "read_conversation", "request_build", "restore_plan", "save_plan", "send_back", "start_plan", "stop_order", "take_order", "task_done"]);
-	assert.equal(TOOL_NAMES.length, 29);
+	assert.equal(TOOL_NAMES.length, 30);
 	assert.deepEqual(Object.keys(handlers).sort(), [...TOOL_NAMES].sort());
 	for (const tool of TOOLS) {
 		// M9a: start_plan is the one tool that starts anything, and only a Plan from its own Home (tested below).
@@ -51,14 +51,15 @@ test("invariant 1: agents get exactly these twenty-nine tools, each with a handl
 		assert.equal(tool.inputSchema.additionalProperties, false);
 		assert.ok(tool.description.length > 20);
 		// No tool takes a Build's id, a commit, a branch or a path: a Build agent acts on its own Build only.
-		assert.deepEqual(Object.keys(tool.inputSchema.properties).filter((key) => /build|commit|branch|worktree|path|thread_id|session/i.test(key)), [], tool.name);
+		// ADR-0055: git's branch is exempt by name: a conversation switches to it only when the user's message asks (tested below).
+		assert.deepEqual(Object.keys(tool.inputSchema.properties).filter((key) => /build|commit|branch|worktree|path|thread_id|session/i.test(key)), tool.name === "git" ? ["branch"] : [], tool.name);
 	}
 	const props = (name: string) => Object.keys(TOOLS.find((tool) => tool.name === name)!.inputSchema.properties).sort();
 	assert.deepEqual([props("request_build"), props("get_build"), props("task_done"), props("changes_done"), props("needs_user"), props("propose_plan_change"), props("propose"), props("start_plan"), props("get_work"), props("read_conversation"),
-		props("take_order"), props("approve_build"), props("merge_build"), props("send_back"), props("stop_order"), props("connections"), props("order_several"), props("ask_about_piece")],
+		props("take_order"), props("approve_build"), props("merge_build"), props("send_back"), props("stop_order"), props("connections"), props("order_several"), props("ask_about_piece"), props("git")],
 		[["cli", "effort", "model", "plan"], [], ["summary", "task"], ["summary"], ["reason"], ["proposal", "reason"], ["ui"], ["cli", "effort", "model"], ["plan"], ["offset", "row", "thread"],
-			["plan", "planner", "what"], ["plan"], ["checked", "group", "note", "plan", "tests"], ["note", "plan"], ["group", "piece", "plan", "planner", "reason", "why"], ["changes"], ["feature", "group", "pieces", "what"], ["group", "options", "plan", "question", "reason"]]);
-	for (const name of ["take_order", "approve_build", "merge_build", "send_back", "stop_order", "connections", "order_several", "ask_about_piece"]) assert.match(TOOLS.find((tool) => tool.name === name)!.description, /^Conversations only\./, name);
+			["plan", "planner", "what"], ["plan"], ["checked", "group", "note", "plan", "tests"], ["note", "plan"], ["group", "piece", "plan", "planner", "reason", "why"], ["changes"], ["feature", "group", "pieces", "what"], ["group", "options", "plan", "question", "reason"], ["action", "branch", "files", "fix", "message"]]);
+	for (const name of ["take_order", "approve_build", "merge_build", "send_back", "stop_order", "connections", "order_several", "ask_about_piece", "git"]) assert.match(TOOLS.find((tool) => tool.name === name)!.description, /^Conversations only\./, name);
 });
 
 test("invariant 1: no tool call can make a plan active or completed, or change another thread's plan", async (t) => {
@@ -1464,6 +1465,76 @@ test("rule 1: connections is refused in Plan and Build, checks every argument be
 	assert.deepEqual(calls, [["read", A], ["propose", A, [on]]]);
 });
 
+/** git, with a sink that logs what reaches it. */
+function gitTool(t: TestContext, act: GitSink["act"] = async () => ({ ok: true, text: "done" })) {
+	const { store, project } = setup(t);
+	const calls: unknown[][] = [];
+	const sink: GitSink = { look: async (...args) => (calls.push(["look", ...args]), { ok: true, text: "the folder" }), act: (id, what, late) => (calls.push(["act", id, what]), act(id, what, late)) };
+	const call = (args: unknown, mode: Mode = "home", given: GitSink | undefined = sink, changed?: ToolSession["changed"]) =>
+		callTool(store, { id: A, project, mode, cwd: project, ...(changed ? { changed } : {}) }, "git", args, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, given);
+	return { calls, call };
+}
+
+test("rule 1: git is refused in Plan and Build, its read too; each action takes exactly its own arguments, and only the checked ones reach the sink, for the calling session", async (t) => {
+	const { calls, call } = gitTool(t);
+	for (const mode of ["plan", "build"] as const) for (const args of [{}, { action: "push" }, { bogus: 1 }]) assert.equal(error(await call(args, mode)), `git is for conversations only. This is a ${mode} session.`);
+	assert.equal(error(await callTool(setup(t).store, { id: A, project: "/x", mode: "home", cwd: "/x" }, "git", {})), "Lokkit can't reach git now.");
+	const commit = { action: "commit", files: ["a.txt"], message: "m" }, FILES = "files must be a list of 1 to 1000 paths from the project folder.", BRANCH = "branch must be one line of 1 to 255 characters.";
+	for (const [args, message] of [
+		[{ session: B }, "Unknown argument: session."], [{ thread: B, action: "push" }, "Unknown argument: thread."], [[], "Arguments must be an object."],
+		[{ branch: "x" }, "Unknown argument: branch."], [{ files: ["a"] }, "Unknown argument: files."],
+		...["merge", "Push", "", 3, null, ["push"], "constructor", "force"].map((action) => [{ action }, "action must be one of switch, create, commit, pull, push, fixed."] as const),
+		[{ action: "switch" }, "Missing argument: branch."], [{ action: "create" }, "Missing argument: branch."], [{ action: "switch", branch: "x", files: ["a"] }, "Unknown argument: files."],
+		...["", " ", "a\nb", "a\0b", "x".repeat(256), 3, null].map((branch) => [{ action: "switch", branch }, BRANCH] as const),
+		[{ action: "commit", message: "m" }, "Missing argument: files."], [{ action: "commit", files: ["a"] }, "Missing argument: message."], [{ ...commit, branch: "x" }, "Unknown argument: branch."], [{ ...commit, message: 3 }, "message must be text."],
+		...[[], "a.txt", [""], [3], ["a\0b"], ["x".repeat(4097)], Array(1001).fill("a"), { 0: "a" }].map((files) => [{ ...commit, files }, FILES] as const),
+		[{ action: "push", branch: "main" }, "Unknown argument: branch."], [{ action: "push", force: true }, "Unknown argument: force."], [{ action: "pull", files: ["a"] }, "Unknown argument: files."],
+		[{ action: "pull", fix: false }, "fix must be true, or left out."], [{ action: "pull", fix: "yes" }, "fix must be true, or left out."], [{ action: "push", fix: true }, "Unknown argument: fix."],
+		[{ action: "fixed", files: [] }, FILES], [{ action: "fixed", message: "m" }, "Unknown argument: message."],
+	] as const) assert.equal(error(await call(args)), message, JSON.stringify(args).slice(0, 80));
+	// In the turn that says what changed, only the read stays (ADR-0047).
+	for (const args of [{ action: "push" }, { action: null }]) assert.equal(error(await call(args, "home", undefined, [])), WORK_TURN);
+	assert.deepEqual(calls, [], "a refused argument reaches nothing");
+	assert.equal((await call({})).content[0]!.text, "the folder");
+	for (const args of [{ action: "switch", branch: "map-tiles" }, { action: "create", branch: "tide" }, commit, { action: "pull" }, { action: "pull", fix: true }, { action: "push" }, { action: "fixed" }, { action: "fixed", files: ["logo.png"] }]) assert.equal((await call(args)).content[0]!.text, "done");
+	assert.deepEqual(calls, [["look", A], ...[{ action: "switch", branch: "map-tiles" }, { action: "create", branch: "tide" }, commit, { action: "pull" }, { action: "pull", fix: true }, { action: "push" }, { action: "fixed", kept: [] }, { action: "fixed", kept: ["logo.png"] }].map((act) => ["act", A, act])]);
+	assert.equal(error(await gitTool(t, async () => ({ ok: false, error: "Busy: X is editing." })).call({ action: "push" })), "Busy: X is editing.");
+});
+
+test("git answers within 45 seconds: done before it, it says so; after it, that Lokkit is still at it, and the action goes on and knows that it's late", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const end = Promise.withResolvers<{ ok: true; text: string } | { ok: false; error: string }>();
+	const seen: boolean[] = [];
+	const slow = gitTool(t, async (_id, _act, late) => {
+		seen.push(late());
+		const answer = await end.promise;
+		seen.push(late());
+		return answer;
+	});
+	let answered: ToolResult | undefined;
+	const call = slow.call({ action: "push" }).then((result) => (answered = result));
+	const settle = () => new Promise((resolve) => setImmediate(resolve));
+	await settle();
+	t.mock.timers.tick(GIT_ANSWER_MS - 1);
+	await settle();
+	assert.equal(answered, undefined);
+	t.mock.timers.tick(1);
+	assert.deepEqual(await call, { content: [{ type: "text", text: GIT_STILL }] });
+	assert.ok(GIT_ANSWER_MS <= 45_000);
+	end.resolve({ ok: false, error: "refused after it" });
+	await settle();
+	assert.deepEqual(seen, [false, true], "it wasn't ended, and it was told");
+
+	// In time: its own answer, also a refusal, and no timer is left to call it late.
+	for (const answer of [{ ok: true, text: "Pushed." }, { ok: false, error: "origin refused the push." }] as const) {
+		let late: (() => boolean) | undefined;
+		const result = await gitTool(t, async (_id, _act, is) => (late = is, answer)).call({ action: "push" });
+		assert.equal(result.content[0]!.text, answer.ok ? answer.text : answer.error);
+		t.mock.timers.tick(GIT_ANSWER_MS * 2);
+		assert.equal(late!(), false);
+	}
+});
+
 test("get_work with a plan: from is the last commit merged in, and conflicts lists each update that had one, with its files and the titles on the other side", async (t) => {
 	const { store, project, session } = setup(t);
 	conversations(store, project);
@@ -1588,7 +1659,7 @@ test("told: in the turn that tells the user what changed, no tool claims, takes 
 		["claim_checkout", {}], ["take_order", { what: "build", plan: planId }], ["order_several", { what: "plan", pieces: [{ title: "a", line: "b" }, { title: "c", line: "d" }] }], ["start_plan", {}], ["propose", {}],
 		["propose", { ui: 'root = ProposalCard("Done", [CommitOffer(["a.txt"], "Fix a")])' }],
 		["ask_about_piece", { plan: planId, reason: "x", question: "y" }],
-		["connections", { changes: [{ action: "turn_on", name: "github", where: "this_project" }] }], ["connections", { changes: null }],
+		["connections", { changes: [{ action: "turn_on", name: "github", where: "this_project" }] }], ["connections", { changes: null }], ["git", { action: "push" }],
 	] as const) assert.equal(error(await call(name, args)), WORK_TURN, name);
 	assert.deepEqual(reached, []);
 	assert.equal(JSON.stringify(store.snapshot(project)), before);

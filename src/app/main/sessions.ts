@@ -91,6 +91,8 @@ export interface SessionEvents {
 	exit(owner: number, id: string, exitCode: number | null): void;
 	/** A conversation's session was closed, by the user or with its window, once its processes are gone. */
 	closed?(id: string): void;
+	/** ADR-0055: the user pressed Stop, or closed the session, before its processes end: what it had Lokkit do with git ends too. */
+	halted?(id: string): void;
 	/** Save this thread: at each of the user's messages, each turn's end, when Codex names its thread, and at exit. */
 	thread(owner: number, project: string, thread: ThreadInfo): void;
 	/** A Build session's process started (start or resume), and live() is already true for it (row 64). */
@@ -1339,6 +1341,7 @@ export class Sessions {
 		const driver = session?.driver;
 		if (!session || !driver) return false;
 		if (session.status === "working" || session.status === "waiting") session.stopping = true;
+		this.#options.events.halted?.(id);
 		void driver.stop().catch(() => {});
 		return true;
 	}
@@ -1828,6 +1831,7 @@ export class Sessions {
 		this.#dropConnections(session);
 		this.#dropSplit(session);
 		this.#sessions.delete(id);
+		this.#options.events.halted?.(id);
 		this.#advance(session.project, session);
 		const done = this.#terminate(session);
 		this.#closing.set(id, done);
