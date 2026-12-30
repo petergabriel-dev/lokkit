@@ -22,6 +22,12 @@ test("Orders T13: every phase's icon, words, the text beside them and its button
 		[{ ...planner, build: true, merge: false }, ["git-merge", "Builds when the plan is saved", "“merge it”", ["Cancel order"]]],
 		[{ ...planner, build: true, merge: true }, ["git-merge", "Builds when the plan is saved, then merges when it&#x27;s done", "“merge it”", ["Cancel order"]]],
 		[{}, ["git-merge", "Merges when it&#x27;s done", "“merge it”", ["Cancel order"]]],
+		// ADR-0051: a single order that waits for its branch.
+		[{ branch: "main" }, ["git-merge", "Merges when it&#x27;s done and you&#x27;re back on main", "“merge it”", ["Cancel order"]]],
+		[{ phase: "away", branch: "main" }, ["clock", "Waits until you&#x27;re back on main", "“merge it”", ["Cancel order"]]],
+		[{ phase: "away", branch: "<b>fix</b>/#12", buildId: undefined, build: true }, ["clock", "Waits until you&#x27;re back on &lt;b&gt;fix&lt;/b&gt;/#12", "“merge it”", ["Cancel order"]]],
+		[{ phase: "away", branch: "main", ...planner, build: true }, ["clock", "Waits until you&#x27;re back on main", "“merge it”", ["Cancel order"]]],
+		[{ phase: "dirty", branch: "main" }, ["clock", "Waits until the files on main are committed", "“merge it”", ["Cancel order"]]],
 		[{ phase: "next" }, ["git-merge", "Tide alerts checks it next", "“merge it”", ["Cancel order"]]],
 		[{ phase: "checks" }, ["loader-circle", "Tide alerts is checking it before it merges", "“merge it”", ["Cancel order"]]],
 		[{ phase: "checks", buildId: undefined, build: true }, ["loader-circle", "Tide alerts is checking the plan before it builds", "“merge it”", ["Cancel order"]]],
@@ -46,7 +52,7 @@ test("Orders T13: every phase's icon, words, the text beside them and its button
 	];
 	for (const [extra, expected] of cases) assert.deepEqual(parts(render(OrderLine, { ...props, order: order(extra) })), expected, JSON.stringify(extra));
 	// Waits and stopped take the attention colours; the others don't.
-	for (const phase of ["waits", "stopped", "held"] as const) assert.equal(orderWords(order({ phase })).attention, true);
+	for (const phase of ["waits", "away", "dirty", "stopped", "held"] as const) assert.equal(orderWords(order({ phase })).attention, true);
 	for (const phase of ["open", "place", "line", "behind", "update", "conflict", "next", "checks", "tests"] as const) assert.equal(orderWords(order({ phase })).attention, undefined);
 });
 
@@ -69,7 +75,7 @@ test("the line (ADR-0048): beside a conflict by what is known, the same on a row
 
 test("Orders T13: no Cancel order once stopped; a row leaves the message out but keeps waits' and stopped's own text", () => {
 	assert.deepEqual(buttons(render(OrderLine, { ...props, order: order({ phase: "stopped", reason: "x" }) })), []);
-	assert.doesNotMatch(render(OrderLine, { ...props, withSaid: false, order: order() }), /order-beside/);
+	for (const phase of ["open", "away", "dirty"] as const) assert.doesNotMatch(render(OrderLine, { ...props, withSaid: false, order: order({ phase, branch: "main" }) }), /order-beside/, phase);
 	assert.match(render(OrderLine, { ...props, withSaid: false, order: order({ phase: "waits" }) }), /<span class="order-beside">It checks the Build there, then merges it\.<\/span>/);
 	assert.match(render(OrderLine, { ...props, withSaid: false, order: order({ phase: "stopped", reason: "Gone" }) }), /<span class="order-beside">Gone\. Nothing was merged\.<\/span>/);
 });

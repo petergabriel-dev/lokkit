@@ -1570,7 +1570,8 @@ export class Orders {
 	 * Lokkit woke it for it, or with its approve or merge in flight), "tests" while Lokkit runs the test command, "waits" when it's due and the conversation
 	 * isn't live (D10), "next" when it's due and the live conversation hasn't been woken for it yet (D11), else
 	 * "open". A finished Build ordered ahead has its place in the line instead while its conversation is open (#place). A
-	 * piece (ADR-0049) is "held" while it waits for the user, and "place" while its saved plan waits for a free place.
+	 * piece (ADR-0049) is "held" while it waits for the user, and "place" while its saved plan waits for a free place. A single
+	 * order whose plan or Build is ready is "away" or "dirty" while the project folder isn't ready for it (ADR-0051).
 	 * Ended otherwise, an order isn't sent.
 	 */
 	views(project: string, state: ProjectState): OrderView[] {
@@ -1588,11 +1589,13 @@ export class Orders {
 			const at = pieceOf(state, order);
 			const hold = at && isHeld(at.piece) ? at.piece.hold : undefined;
 			// A piece's saved plan that isn't due waits for a place, or else for the project folder: it's checked next.
+			const folder = this.#waitsForFolder(state, order, status);
 			const saved = at && !due && order.buildId === undefined && this.#saved(state, order, status) !== undefined;
 			const phase: OrderPhase = order.state === "stopped" ? "stopped"
 				: this.#tests.has(order.id) ? "tests"
 				: this.#flying.has(order.id) || (ready && (woken.has(order.id) || (taken.has(order.id) && !givenAhead(order)))) ? "checks"
 				: hold ? "held"
+				: folder && status.has(order.conversation) ? (folder.branch ? "away" : "dirty")
 				: place.phase ? place.phase
 				: saved && this.#full(project, state) ? "place"
 				: !due && !saved ? "open"
@@ -1605,6 +1608,7 @@ export class Orders {
 				...(order.reason !== undefined ? { reason: order.reason } : {}),
 				...(order.state === "stopped" && order.build && order.buildId !== undefined ? { built: true as const } : {}),
 				...(phase === place.phase ? place : {}),
+				...(phase === "away" || phase === "dirty" || (phase === "open" && order.buildId !== undefined && order.group === undefined && this.#away(state, order)?.branch) ? { branch: this.#folders.get(order.id)!.branch } : {}),
 				...(at ? { group: at.group.id, branch: at.group.feature?.branch ?? at.group.baseBranch } : {}), ...(phase === "held" ? { reason: hold!.question ?? hold!.reason } : {}),
 			});
 		}

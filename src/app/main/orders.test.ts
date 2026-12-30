@@ -1862,7 +1862,7 @@ test("waiting for the folder: a Build with a conflict isn't held back, and marks
 	const two = f.draft(P2, "Fix login");
 	const second = f.order("build", { plan: two.id });
 	await f.ends();
-	assert.equal(f.phase(second), "open");
+	assert.equal(f.phase(second), "away");
 	f.live.delete(H);
 	f.orders.exited(H);
 	assert.equal(f.phase(second), "waits");
@@ -1873,4 +1873,80 @@ test("waiting for the folder: a Build with a conflict isn't held back, and marks
 	assert.ok(f.orders.cancel(f.project, second).ok);
 	await f.see();
 	assert.deepEqual([f.wakes, f.state(second).state], [[], "canceled"]);
+});
+
+test("waiting for the folder: which phase a window gets, with its branch: stopped, tests and checks first, then a conflict, an update and a closed conversation, then away or dirty, then the rest", async (t) => {
+	const f = yarded(t);
+	const plan = f.draft(P1, "Add search");
+	const id = f.order("build_and_merge", { plan: plan.id });
+	const view = () => {
+		const { phase, branch, after } = f.orders.views(f.project, f.store.snapshot(f.project)).find((v) => v.id === id)!;
+		return [phase, branch, after].filter((x) => x !== undefined);
+	};
+	await f.see(AWAY);
+	assert.deepEqual(view(), ["checks"], "in the turn that took it");
+	await f.ends();
+	assert.deepEqual(view(), ["away", "main"], "its plan is saved");
+	const { thread: agent } = f.build(plan, "b-000000000001", false);
+	f.live.add(agent);
+	f.status.set(agent, "working");
+	await f.settle();
+	assert.deepEqual(view(), ["open", "main"], "its Build is at work");
+	await f.see(DIRTY);
+	assert.deepEqual(view(), ["open"], "uncommitted files say nothing yet");
+	f.finish("b-000000000001");
+	await f.settle();
+	assert.deepEqual(view(), ["dirty", "main"]);
+	await f.see(AWAY);
+	assert.deepEqual(view(), ["away", "main"]);
+
+	// Another one in the line goes ahead: this one's words stay its own.
+	f.live.add(G);
+	const tiles = f.draft(Q, "Tiles");
+	const other = f.order("build_and_merge", { plan: tiles.id }, "map-tiles", G);
+	f.later();
+	f.store.createBuild(f.project, { id: "b-000000000002", plan: tiles.id, cli: "claude", baseBranch: "map-tiles", baseSha: "a".repeat(40), worktree: "/w/2", gitDir: "/g/2" });
+	f.finish("b-000000000002");
+	await f.ends(G);
+	assert.deepEqual([f.phase(other), view()], ["checks", ["away", "main"]]);
+
+	// Its tests, its merge and its conflict are said first.
+	assert.ok(f.orders.fly(id));
+	assert.deepEqual(view(), ["checks"]);
+	f.orders.testing(f.project, id, "b-000000000001", "2".repeat(40));
+	assert.deepEqual(view(), ["tests"]);
+	f.orders.landed(id);
+	assert.deepEqual(view(), ["away", "main"]);
+	f.live.delete(H);
+	f.orders.exited(H);
+	assert.deepEqual(view(), ["waits"]);
+	f.live.add(H);
+	f.status.set(H, "working");
+	await f.see(AWAY);
+	assert.deepEqual(view(), ["away", "main"]);
+	f.store.startUpdate(f.project, "b-000000000001", "f".repeat(40));
+	f.store.setUpdateConflict(f.project, "b-000000000001", { files: ["a.ts"], with: [] });
+	assert.equal(f.phase(id), "line", "a Build that is fixed stands in the line, not in the folder's way");
+	assert.ok(f.orders.stop(f.project, id, "x").ok);
+	assert.deepEqual(view(), ["stopped"]);
+});
+
+test("waiting for the folder: a planner at work keeps its words, and a piece of a larger order keeps the card's", async (t) => {
+	const f = yarded(t);
+	f.live.add(P1);
+	f.status.set(P1, "working");
+	const id = f.order("build_and_merge", { planner: P1 });
+	await f.ends();
+	await f.see(AWAY);
+	const view = f.orders.views(f.project, f.store.snapshot(f.project)).find((v) => v.id === id)!;
+	assert.deepEqual([view.phase, "branch" in view], ["open", false]);
+	const plan = f.draft(P2, "Fix login");
+	const group = f.store.takeGroup(f.project, { conversation: H, said: "both", build: true, merge: true, baseBranch: "main", pieces: [{ title: "Fix login", line: "x", plan: plan.id }, { title: "Zoom", line: "x" }] });
+	const piece = f.store.snapshot(f.project).orders!.find((o) => o.plan === plan.id)!;
+	assert.equal(piece.group, group.id);
+	f.orders.later(f.project, piece, AWAY);
+	f.orders.landed(piece.id);
+	const now = f.store.snapshot(f.project);
+	const views = f.orders.views(f.project, now);
+	assert.deepEqual([views.find((v) => v.id === piece.id)!.phase, f.orders.groups(f.project, now, views)[0]!.folder], ["next", AWAY.reason]);
 });

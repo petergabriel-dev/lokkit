@@ -165,10 +165,10 @@ test("noteWhen: Today or Yesterday with the locale's clock, then when()'s day an
 	assert.equal(at("not a date"), "");
 });
 
-test("Orders T14: a finished Build's words with its order: Done (open, next, checks), Waiting for you (waits), Ready to review (stopped); planStatus says the same", () => {
+test("Orders T14: a finished Build's words with its order: Done (open, next, checks), Waiting for you (waits, away, dirty), Ready to review (stopped); planStatus says the same", () => {
 	const ready = { done: 3, total: 3, ready: true, status: "active" as const };
 	const active = { status: "active" as const };
-	const words = { open: "Done", next: "Done", checks: "Done", waits: "Waiting for you", stopped: "Ready to review" } as const;
+	const words = { open: "Done", next: "Done", checks: "Done", waits: "Waiting for you", away: "Waiting for you", dirty: "Waiting for you", stopped: "Ready to review" } as const;
 	for (const [phase, word] of Object.entries(words) as [keyof typeof words, string][]) {
 		assert.equal(buildWords("ready to review", phase), word, phase);
 		assert.equal(planStatus(active, { ...ready, order: phase }, false), `${word} · 3/3`, phase);
