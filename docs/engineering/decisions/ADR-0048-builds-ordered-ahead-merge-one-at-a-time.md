@@ -24,7 +24,7 @@ readWhen: touching line.ts, Orders.look, the order phases, actions.ts' advance, 
 
 - **Amended on 2026-12-29 by [ADR-0049](ADR-0049-one-order-can-cover-several-pieces-of-work.md):** a problem holds one piece in place of stopping its order, a held piece has no place in the line, and the user's answer allows two more corrections.
 - **Amended on 2026-12-30 by [ADR-0050](ADR-0050-a-large-feature-has-its-own-branch.md):** a whole large feature has one place in the line, after its last piece.
-- **Amended on 2026-12-30 by [ADR-0051](ADR-0051-single-orders-wait-for-their-branch.md):** uncommitted files and the wrong branch no longer stop the order, which replaces that part of what the user decided on 2026-12-29. The order waits and goes on by itself, and while it waits it stands last in the line.
+- **Amended on 2026-12-30 by [ADR-0052](ADR-0052-single-orders-wait-for-their-branch.md):** uncommitted files and the wrong branch no longer stop the order, which replaces that part of what the user decided on 2026-12-29. The order waits and goes on by itself, and while it waits it stands last in the line.
 
 ## Why
 

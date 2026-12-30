@@ -497,7 +497,7 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		return answered(await connections.propose(id, asked.changes));
 	},
 
-	// ADR-0042: the user's order, from their message in this turn. actions.ts reads the branch (ADR-0051), and Orders.take makes every check of §3.2.
+	// ADR-0042: the user's order, from their message in this turn. actions.ts reads the branch (ADR-0052), and Orders.take makes every check of §3.2.
 	async take_order(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, orders) {
 		const args = parse(raw, ["what"], ["plan", "planner"]);
 		if (mode !== "home") throw new ArgumentError(`take_order is for conversations only. This is a ${mode} session.`);

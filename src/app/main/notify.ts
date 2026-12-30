@@ -20,7 +20,7 @@ export const NOTIFY_WORDS: Readonly<Record<NotifyKind, string>> = {
 	orderStopped: "order stopped",
 	// An order is due and its conversation is closed: it can't go on by itself (D10).
 	orderWaits: "is waiting for you to open its conversation",
-	// An order's plan or Build is ready, but the project folder is on another branch or has uncommitted files (ADR-0051).
+	// An order's plan or Build is ready, but the project folder is on another branch or has uncommitted files (ADR-0052).
 	orderFolder: "is waiting for the project folder",
 };
 

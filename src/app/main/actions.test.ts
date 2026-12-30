@@ -1502,7 +1502,7 @@ test("Orders T8: an ahead order with a wrong commit only refuses; a conflict goe
 	assert.deepEqual(fx.notices.at(-1), { id: H, text: "main moved, so Lokkit is bringing “Build it” up to date again." });
 	assert.equal(fx.orders.flying(order.id), false);
 	writeFileSync(join(project, "tracked.txt"), "changed\n");
-	// ADR-0051: it waits until they are committed.
+	// ADR-0052: it waits until they are committed.
 	assert.deepEqual(await actions.mergeOrdered(9, project, H, saved.id, { checked: head, tests: "passed", note: "" }), { ok: true, text: "Nothing was merged: the project folder has changes on main that aren't committed. The order stays open, and Lokkit asks you about it again once the folder is ready. Leave the folder as it is, tell the user in a line, then end your turn." });
 	assert.equal(store.snapshot(project).orders!.find((o) => o.id === order.id)!.state, "open");
 	assert.equal(fx.orders.flying(order.id), false);
@@ -2281,7 +2281,7 @@ test("a piece of a large feature: the user's own Approve Build and Merge, and an
 	assert.deepEqual([count("sessions.waitForCheckout"), await raw(project, "rev-parse", "trip-planner"), await raw(project, "rev-parse", "main"), await raw(project, "symbolic-ref", "--short", "HEAD")], [0, done, main, "elsewhere"]);
 });
 
-// ── Single orders wait for their branch (ADR-0051) ──
+// ── Single orders wait for their branch (ADR-0052) ──
 
 /** The fixture with a planner of H's own and its draft; `take` is take_order in a new message of the user's. */
 async function ordering(t: TestContext) {

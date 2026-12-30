@@ -31,7 +31,7 @@ import { chatEvent, EFFORT, FEATURE_BRANCH, GROUP_ID, isAfter, isAppSetting, isS
  * adds a Build's updates and what the conversation sent back; an older file is read as 10 with none. Version 11
  * (ADR-0049) adds the groups, orders for several pieces of work; an older file is read as 11 with none. Version 12
  * (ADR-0050) adds large features: a group with a branch of its own; an older file is read as 12 with none. Version 13
- * (ADR-0051) adds the branch a single order was given on; an older file is read as 13 with none.
+ * (ADR-0052) adds the branch a single order was given on; an older file is read as 13 with none.
  */
 export const STATE_VERSION = 13;
 /** models.json's version. */
@@ -264,7 +264,7 @@ export interface OrderRecord {
 	sentBack?: 1 | 2;
 	/** ADR-0049: the group this order is one piece of. Trouble holds that piece; only a merge, Discard or a cancel ends this order. */
 	group?: string;
-	/** ADR-0051: the branch the project folder was on when it was given, only on a single order that builds. `homeBranch` says which branch counts. */
+	/** ADR-0052: the branch the project folder was on when it was given, only on a single order that builds. `homeBranch` says which branch counts. */
 	branch?: string;
 }
 
@@ -2511,7 +2511,7 @@ export const intoBranch = (state: ProjectState, group: GroupRecord, order: Work)
 	state.builds.find((b) => b.id === order.buildId)?.baseBranch ?? (order.plan === undefined ? undefined : featureOf(state, order.plan)?.feature.branch) ?? (notInMain(group) ? group.feature.branch : group.baseBranch);
 
 /**
- * ADR-0051: the branch a single order waits for the project folder to be on: its Build's, else the one it was given on. None for
+ * ADR-0052: the branch a single order waits for the project folder to be on: its Build's, else the one it was given on. None for
  * a piece of a group, for work of a large feature that isn't in main, whose own branch and folder decide, or when none is known.
  */
 export function homeBranch(state: ProjectState, order: OrderRecord): string | undefined {

@@ -16,7 +16,7 @@ export interface LineContext {
 	started: { has(key: string): boolean };
 	/** The order that holds the line. It keeps its place until it ends, or until nothing can go on with it. */
 	holder?: string;
-	/** Whether the project folder isn't ready for it (ADR-0051): it stands last, so it never holds the line. Not asked about what is busy. */
+	/** Whether the project folder isn't ready for it (ADR-0052): it stands last, so it never holds the line. Not asked about what is busy. */
 	away?(place: Place): boolean;
 }
 
@@ -45,7 +45,7 @@ const latest = (...times: readonly (string | undefined)[]): string => times.map(
  * closed conversation lets the next one go ahead. After the holder: what Lokkit is at work on, then a Build with an
  * update or a correction still open, then the one that finished first. A piece that can't go on has no place, and joins
  * again at the end (ADR-0049). A large feature stands in it as one Build does, from the moment its last piece is in (ADR-0050).
- * What waits for the project folder lets everything else go ahead, and has its place again once the folder is ready (ADR-0051).
+ * What waits for the project folder lets everything else go ahead, and has its place again once the folder is ready (ADR-0052).
  */
 export function line(state: ProjectState, { live, busy, started, holder, away }: LineContext): Place[] {
 	const places: { place: Place; rank: number; finished: string }[] = [];

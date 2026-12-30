@@ -859,7 +859,7 @@ test("invariant 4: each refusal leaves the main checkout's HEAD, index and files
 	const { builds, project, build, wt, store, raw } = fx;
 	writeFileSync(join(project, "untracked.txt"), "the user's own\n");
 	const reviewed = fx.b;
-	/** `folder`: what an order would wait for, said of every refusal that is only about the folder (ADR-0051). */
+	/** `folder`: what an order would wait for, said of every refusal that is only about the folder (ADR-0052). */
 	const refusedBoth = async (pattern: RegExp, files?: string[], head = reviewed, folder?: { reason: string; branch?: true }) => {
 		const before = await fx.snapshot();
 		for (const call of [builds.mergePreflight(project, build.id, head), builds.merge(project, build.id, head)]) {

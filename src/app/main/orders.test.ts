@@ -1599,7 +1599,7 @@ test("the card hears once of all that changes at once with nothing saved: a sess
 	orders.quit();
 });
 
-// ── Single orders wait for their branch (ADR-0051) ──
+// ── Single orders wait for their branch (ADR-0052) ──
 
 test("rule 1: take checks that the message is still the one the branch was read in, and keeps a branch only for an order to build", (t) => {
 	const { orders, say, draft, read, refused, build } = fixture(t);
@@ -1616,7 +1616,7 @@ test("rule 1: take checks that the message is still the one the branch was read 
 	assert.ok(merge.ok && !("branch" in merge.order));
 });
 
-// ── A single order waits for its branch (ADR-0051) ──
+// ── A single order waits for its branch (ADR-0052) ──
 
 const AWAY: FolderTrouble = { reason: "The project is on map-tiles, not main. Check out main, then try again.", branch: true };
 const DIRTY: FolderTrouble = { reason: "The project folder has changes that aren't committed. Commit them, then try again." };

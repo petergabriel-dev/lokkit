@@ -3679,7 +3679,7 @@ test("version 12 round-trips; a damaged feature, a wrong order of pieces, or two
 	}
 });
 
-// ── The branch an order was given on (ADR-0051): version 13 ──
+// ── The branch an order was given on (ADR-0052): version 13 ──
 
 test("version 13: an order to build keeps the branch it was given on, across a restart; any other order or form is refused", (t) => {
 	const { root, project, store, draft, take, refused, buildOf } = ordering(t);

@@ -22,7 +22,7 @@ test("Orders T13: every phase's icon, words, the text beside them and its button
 		[{ ...planner, build: true, merge: false }, ["git-merge", "Builds when the plan is saved", "“merge it”", ["Cancel order"]]],
 		[{ ...planner, build: true, merge: true }, ["git-merge", "Builds when the plan is saved, then merges when it&#x27;s done", "“merge it”", ["Cancel order"]]],
 		[{}, ["git-merge", "Merges when it&#x27;s done", "“merge it”", ["Cancel order"]]],
-		// ADR-0051: a single order that waits for its branch.
+		// ADR-0052: a single order that waits for its branch.
 		[{ branch: "main" }, ["git-merge", "Merges when it&#x27;s done and you&#x27;re back on main", "“merge it”", ["Cancel order"]]],
 		[{ phase: "away", branch: "main" }, ["clock", "Waits until you&#x27;re back on main", "“merge it”", ["Cancel order"]]],
 		[{ phase: "away", branch: "<b>fix</b>/#12", buildId: undefined, build: true }, ["clock", "Waits until you&#x27;re back on &lt;b&gt;fix&lt;/b&gt;/#12", "“merge it”", ["Cancel order"]]],

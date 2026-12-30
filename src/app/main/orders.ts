@@ -266,7 +266,7 @@ export class Orders {
 	readonly #started = new Set<string>();
 	/** What each running conversation left undecided once (its due keys): it is asked about a piece once more, then the piece is held. */
 	readonly #undecided = new Map<string, Set<string>>();
-	/** Groups, and single orders (ADR-0051), the project folder isn't ready for, with why: `#away` says what that holds back. A changed mark is a new one. */
+	/** Groups, and single orders (ADR-0052), the project folder isn't ready for, with why: `#away` says what that holds back. A changed mark is a new one. */
 	readonly #folders = new Map<string, { readonly project: string; readonly conversation: string; readonly branch: string; readonly why: FolderTrouble }>();
 	/** Projects whose folder is being looked at. `again`: something changed since that began, so what it says isn't used. */
 	readonly #looks = new Map<string, { again: boolean }>();
@@ -300,7 +300,7 @@ export class Orders {
 	 * planners or Builds. Synchronous from the first check to the store write. Immediate: building a saved draft, and
 	 * merging a finished Build at the commit it's at. Given ahead: building (and merging) what a running planner will
 	 * save, building and merging a saved draft, and merging a Build when it's done. build_and_merge only before a Build.
-	 * `given`: actions.ts read the project's branch first, in message `turn` (ADR-0051), so the message is checked again here.
+	 * `given`: actions.ts read the project's branch first, in message `turn` (ADR-0052), so the message is checked again here.
 	 */
 	take(sessionId: string, input: { what: OrderWhat; plan?: string; planner?: string }, given?: { turn: number; branch?: string }): OrderAnswer {
 		const { store, sessions } = this.#o;
@@ -752,7 +752,7 @@ export class Orders {
 
 	/**
 	 * ADR-0049: nothing is wrong with this piece, but it can't start or merge now: every place for a Build is taken, or the
-	 * project folder isn't ready (`why`), as a single order's may not be (ADR-0051). Nothing is held or stopped: the
+	 * project folder isn't ready (`why`), as a single order's may not be (ADR-0052). Nothing is held or stopped: the
 	 * conversation is asked again once that has passed.
 	 */
 	later(project: string, order: OrderRecord, why?: FolderTrouble): void {
@@ -810,7 +810,7 @@ export class Orders {
 	/**
 	 * Something changed in the project, a turn ended, Lokkit made a commit, or the user pressed Try again or came back to its window:
 	 * the folder is looked at once more, for each group that waits for it and each open single order with a branch of its own
-	 * whose conversation is open (ADR-0051). One look at a time, with one read for each branch; without any of these, none.
+	 * whose conversation is open (ADR-0052). One look at a time, with one read for each branch; without any of these, none.
 	 */
 	recheck(project: string): void {
 		if (this.#quitting) return;
@@ -1115,7 +1115,7 @@ export class Orders {
 			const due = asked && (order.group !== undefined || !this.#away(state, order)) ? this.#ready(project, state, order, status) : undefined;
 			if (!due) continue;
 			if (order.group === undefined) {
-				// ADR-0051: it may have left the order because the folder isn't ready, so that is looked at before the order stops.
+				// ADR-0052: it may have left the order because the folder isn't ready, so that is looked at before the order stops.
 				if (this.#o.folder && homeBranch(state, order) !== undefined) this.#left.set(order.id, { conversation: sessionId, key: due.key });
 				else this.#end(project, order, "stopped", UNDECIDED);
 				continue;
@@ -1461,7 +1461,7 @@ export class Orders {
 	 * draft: named, at once; else its planner's current draft once the planner's turn has ended (not live, or idle,
 	 * so no question waits). Build ready: it may merge and its Build is finished; given ahead, with its conversation open,
 	 * once the line says it's up to date. Nothing in flight is due, and a paused Build that isn't finished keeps its order open.
-	 * What the project folder holds back isn't due (ADR-0051): `#ready` says it all the same.
+	 * What the project folder holds back isn't due (ADR-0052): `#ready` says it all the same.
 	 */
 	#due(project: string, state: ProjectState, order: OrderRecord, status: ReadonlyMap<string, string>): Due | undefined {
 		return this.#away(state, order) ? undefined : this.#ready(project, state, order, status);
@@ -1571,7 +1571,7 @@ export class Orders {
 	 * isn't live (D10), "next" when it's due and the live conversation hasn't been woken for it yet (D11), else
 	 * "open". A finished Build ordered ahead has its place in the line instead while its conversation is open (#place). A
 	 * piece (ADR-0049) is "held" while it waits for the user, and "place" while its saved plan waits for a free place. A single
-	 * order whose plan or Build is ready is "away" or "dirty" while the project folder isn't ready for it (ADR-0051).
+	 * order whose plan or Build is ready is "away" or "dirty" while the project folder isn't ready for it (ADR-0052).
 	 * Ended otherwise, an order isn't sent.
 	 */
 	views(project: string, state: ProjectState): OrderView[] {

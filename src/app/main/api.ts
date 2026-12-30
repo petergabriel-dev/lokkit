@@ -1125,7 +1125,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		if (!ready || typeof path !== "string") return { ok: false, error: REFUSED };
 		try {
 			ready.store.setLastProject(path);
-			// The user is back in this project, perhaps from a terminal: what waits for its folder is looked at again (ADR-0051).
+			// The user is back in this project, perhaps from a terminal: what waits for its folder is looked at again (ADR-0052).
 			ready.orders.recheck(path);
 			return { ok: true };
 		} catch (error) {

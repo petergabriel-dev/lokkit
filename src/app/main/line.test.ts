@@ -414,7 +414,7 @@ test("Builds ordered ahead merge in the order they finished, each a fast-forward
 	assert.deepEqual(await l.lokkit.actions.mergeOrdered(OWNER, l.project, H, a.plan, { checked: lastRecorded(l.record(a)), tests: "passed", note: "" }), { ok: false, error: NOT_ITS_TURN });
 	const untouched = await l.raw(a.build.worktree, "rev-parse", "HEAD");
 
-	// The look at the project folder that Gamma's end began is over first (ADR-0051).
+	// The look at the project folder that Gamma's end began is over first (ADR-0052).
 	await new Promise((r) => setTimeout(r, 200));
 	const quiet = l.gits.length;
 	await new Promise((r) => setTimeout(r, 50));
@@ -2339,7 +2339,7 @@ test("a feature ordered as plans, then as Builds, then to merge goes on with wha
 	await takenToMain(f, ["trips.txt", "map.txt"]);
 });
 
-// ── A single order waits for its branch (ADR-0051) ──
+// ── A single order waits for its branch (ADR-0052) ──
 
 test("a single order given ahead: nothing is brought up to date or asked while the project is on another branch, the next one for that branch goes ahead, and it goes on after the switch back", async (t) => {
 	const l = await harness(t);

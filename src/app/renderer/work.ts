@@ -82,7 +82,7 @@ export type WorkItem = WorkerItem | PieceItem;
 /** The worker's own item: a piece's, or the item itself. */
 export const workerOf = (item: WorkItem): WorkerItem | undefined => (item.kind === "piece" ? item.worker : item);
 
-/** Orders: an order that waits for the user: its conversation is closed, or the project folder isn't ready (ADR-0051). */
+/** Orders: an order that waits for the user: its conversation is closed, or the project folder isn't ready (ADR-0052). */
 const orderWaits = (order: WorkOrder | undefined): boolean => order?.phase === "waits" || order?.phase === "away" || order?.phase === "dirty";
 /** Orders: an order that waits for the user or `stopped` asks for them. */
 export const orderAsks = (order: WorkOrder | undefined): boolean => orderWaits(order) || order?.phase === "stopped";

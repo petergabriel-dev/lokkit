@@ -329,7 +329,7 @@ function fixture() {
 				ticks: [], conversation: HEADER,
 				// The line: Lokkit's own update closes its session; a conflict has its agent at work.
 				...(phase === "update" ? { ready: false, live: false, update: { files: [], with: [] } } : phase === "conflict" ? { ready: false, live: true }
-					// ADR-0051: a single order's `open` names its branch only while the Build is still at work.
+					// ADR-0052: a single order's `open` names its branch only while the Build is still at work.
 					: phase === "open" && extra.branch !== undefined && extra.group === undefined ? { done: 1, ready: false, live: true } : { ready: true, live: false }) }];
 			const order = (id: string, more: Partial<OrderView>): OrderView => ({ id, phase, build: false, merge: true, conversation: "Fix the header", conversationId: HEADER, said: "merge it when it's done", reason: "The Build needs you",
 				...(phase === "away" || phase === "dirty" ? { branch: "main" } : phase === "line" || phase === "behind" ? { branch: "main", after: "Day view" } : phase === "update" ? { branch: "main" } : phase === "conflict" ? { branch: "main", files: ["src/search/index.ts"], with: ["Day view"] } : {}), ...more, ...extra });

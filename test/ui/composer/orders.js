@@ -137,7 +137,7 @@ async page => {
   await page.keyboard.press("Escape");
   await wait(250);
 
-  // ── A single order waits for its branch (ADR-0051): the attention look, the message in the window only, a branch name of
+  // ── A single order waits for its branch (ADR-0052): the attention look, the message in the window only, a branch name of
   // 255 characters whole on nothing wider than the card, one announcement for the whole wait, Cancel order by keyboard. ──
   await orders("open", { branch: "main" });
   await wait();

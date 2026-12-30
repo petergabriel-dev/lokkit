@@ -921,7 +921,7 @@ test("Orders T14: an answered row asks again when its order waits or stops; anno
 	assert.equal(workAnnouncement(finished, placeWork(finished, "C", checks, 4)), undefined);
 	const waiting = placeWork(finished, "C", waits, 5);
 	assert.deepEqual([workAnnouncement(finished, waiting), waiting.placed.map((p) => p.at)], ["An order is waiting for you", [5]]);
-	// The project folder isn't ready (ADR-0051): said once, and back on the branch with uncommitted files is the same wait.
+	// The project folder isn't ready (ADR-0052): said once, and back on the branch with uncommitted files is the same wait.
 	const folder = (phase: string) => at([build("x", { done: 3, total: 3, ready: true, live: false })], phase);
 	const away = placeWork(finished, "C", folder("away"), 5);
 	assert.deepEqual([workAnnouncement(finished, away), away.placed.map((p) => p.at)], ["An order is waiting for you", [5]]);

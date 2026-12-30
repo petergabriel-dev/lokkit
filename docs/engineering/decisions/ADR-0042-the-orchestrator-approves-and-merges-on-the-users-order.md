@@ -50,7 +50,7 @@ readWhen: touching orders.ts, the four order tools (take_order, approve_build, m
 - **Amended on 2026-12-29 by [ADR-0048](ADR-0048-builds-ordered-ahead-merge-one-at-a-time.md):** orders given ahead merge one at a time, a conflict goes to the Build in place of stopping the order, and `send_back` returns a wrong fix.
 - **Amended on 2026-12-29 by [ADR-0049](ADR-0049-one-order-can-cover-several-pieces-of-work.md):** one order can cover several pieces, each with an order of its own that a problem holds and doesn't stop. A conversation closed and opened again in one run is asked again.
 - **Amended on 2026-12-30 by [ADR-0050](ADR-0050-a-large-feature-has-its-own-branch.md):** `merge_build`, `ask_about_piece` and `send_back` also work on a whole large feature, and a feature that was canceled, or ordered for less, goes on after a new message.
-- **Amended on 2026-12-30 by [ADR-0051](ADR-0051-single-orders-wait-for-their-branch.md):** a wrong branch or uncommitted files in the project folder no longer stop a single order. It remembers its branch and waits, and a turn that decides nothing meanwhile doesn't stop it (D7).
+- **Amended on 2026-12-30 by [ADR-0052](ADR-0052-single-orders-wait-for-their-branch.md):** a wrong branch or uncommitted files in the project folder no longer stop a single order. It remembers its branch and waits, and a turn that decides nothing meanwhile doesn't stop it (D7).
 
 ## Why
 
