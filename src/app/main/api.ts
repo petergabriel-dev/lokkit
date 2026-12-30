@@ -9,12 +9,13 @@ import { basename, join } from "node:path";
 import { buildState, conversationName } from "../renderer/labels.ts";
 import { BuildActions } from "./actions.ts";
 import { FILE_LIST_MS, LIST_FAILED, NOT_A_REPOSITORY, saveImage, searchFiles } from "./attachments.ts";
+import { Fixes } from "./fixes.ts";
 import { GitActions, switchNotice } from "./gitActions.ts";
 import { Offers } from "./offers.ts";
 import { mergeOrdered, Orders } from "./orders.ts";
 import { Builds } from "./builds.ts";
 import { Channel } from "./channel.ts";
-import { Git, GitError, type BranchGroup, type Where, type Wrap } from "./git.ts";
+import { Git, GitError, MAX_LISTED, type BranchGroup, type Where, type Wrap } from "./git.ts";
 import { notificationBody, plannerBody, type NotifyEvent, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
@@ -22,7 +23,7 @@ import {
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
 	KEY_NOT_SAVED, KEY_UNREADABLE, showsEmail, parseCancelWait, parseOfferCommit, parseOfferDecline, parseGroupAnswer, parseGroupRetry, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseSignIn, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, sandboxProfile, worktreesRoot, wrapCommand,
 	type AppSettingsResult, type AppSettingsView, type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
-	type FileSearchResult, type BranchViews, type GitAnswerResult, type GitBranchesResult, type GitCheckResult, type CommitResult, type GitCommitsResult, type GitFilesResult, type PullResult, type PushResult, type GitDoneResult, type ConnectionCardResult, type ConnectionResult, type ConnectorsResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SplitResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
+	type FileSearchResult, type BranchViews, type GitAnswerResult, type GitBranchesResult, type GitCheckResult, type CommitResult, type GitCommitsResult, type GitFilesResult, type PullResult, type PushResult, type GitDoneResult, type GitFixResult, type PullFixView, type ConnectionCardResult, type ConnectionResult, type ConnectorsResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SplitResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
 	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type GroupResult, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SignInResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type SwitchResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Repos } from "./repos.ts";
@@ -33,7 +34,7 @@ import { codexSignIn } from "./codex.ts";
 import { SignIns, type SignInsOptions } from "./signins.ts";
 import { findSkills, skillHit } from "./skills.ts";
 import { Snippets } from "./snippets.ts";
-import { buildViews, conversationOf, foreignRef, objectSnapshot, planView, projectKey, shownPath, Store, StoreError, type ProjectState } from "./store.ts";
+import { buildViews, conversationOf, foreignRef, objectSnapshot, planView, projectKey, shownPath, Store, StoreError, type FixRecord, type ProjectState } from "./store.ts";
 import { callTool } from "./tools.ts";
 
 export interface ServeOptions {
@@ -96,6 +97,8 @@ interface Ready {
 	repos: Repos;
 	/** ADR-0053: the switch of a project folder to another branch. The window's request only (invariant 1). */
 	gitActions: GitActions;
+	/** ADR-0055: the clashing pulls that conversations merge. */
+	fixes: Fixes;
 	/** Lokkit's own worktrees: the page never gets a folder in it. */
 	worktrees: string;
 	/** M11b: Lokkit's app data folder, real path: no skill is read from it. */
@@ -244,7 +247,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const work = ready.gitActions.view(project);
 			return {
 				checkout: ready.sessions.checkout(project), threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(defaults !== undefined ? { defaults } : {}), ...(docsMissing ? { docsMissing } : {}),
-				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}), ...(orders.length ? { orders } : {}), ...(groups.length ? { groups } : {}), ...(folder ? { git: work && !("unread" in folder) ? { ...folder, ...("to" in work ? { switching: work } : { working: work }) } : folder } : {}),
+				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}), ...(orders.length ? { orders } : {}), ...(groups.length ? { groups } : {}), ...(state.fixes ? { fixes: state.fixes.map(fixView) } : {}), ...(folder ? { git: work && !("unread" in folder) ? { ...folder, ...("to" in work ? { switching: work } : { working: work }) } : folder } : {}),
 			};
 		} catch (error) {
 			return { ...EMPTY_PROJECT_STATE, error: errorText(error) };
@@ -345,7 +348,10 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					},
 					halted: (id, what) => ready?.gitActions.halt(id, what),
 					// The same for one the user closed, or whose window was closed or reloaded.
-					closed: (id) => orders?.exited(id),
+					closed: (id) => {
+						orders?.exited(id);
+						ready?.fixes.closed(id);
+					},
 					thread: (_owner, project, thread) => {
 						try {
 							store.upsertThread(project, thread);
@@ -432,7 +438,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				if (folder && "branch" in folder) sessions.onBranch(project, folder.branch);
 				pushState(project);
 			}, orders, offers });
-			const gitActions = new GitActions({ store, git, sessions, offers, repos, changed: pushState });
+			const fixes = new Fixes({ store, git, sessions, root: worktrees.root, ...(worktrees.temps ? { temps: worktrees.temps } : {}) });
+			const gitActions = new GitActions({ store, git, sessions, offers, repos, fixes, changed: pushState });
 			const offered = offers;
 			const ordering = orders;
 			const channel = new Channel<TokenSession>({
@@ -492,7 +499,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			});
 			// Before any window: a session started without the channel would have tools that can't save.
 			await channel.listen(SOCKET);
-			ready = { store, sessions, builds, actions, offers, orders, channel, git, repos, gitActions, worktrees: worktrees.root, dataDir, snippets: new Snippets(join(dataDir, "snippets")), signIns };
+			ready = { store, sessions, builds, actions, offers, orders, channel, git, repos, gitActions, fixes, worktrees: worktrees.root, dataDir, snippets: new Snippets(join(dataDir, "snippets")), signIns };
 			// Main needs them before the first window: its theme.
 			return { ok: true, settings: store.appSettings() };
 		} catch (error) {
@@ -507,6 +514,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const { sessions, builds, channel } = ready;
 			// What closes now asks no other conversation and starts nothing.
 			ready.orders.quit();
+			ready.fixes.quit();
 			const checks = Promise.all([ready.gitActions.close(), ready.repos.close()]);
 			// No orphan agents or test commands: end every session and test run, then close the socket.
 			await Promise.all([sessions.closeAll(), builds.closeTests(), ready.signIns.closeAll(), checks]).finally(() => channel.close());
@@ -730,9 +738,15 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	}));
 
 	// The one click on a card about git (rules 1 and 10): the card's id and yes or no, for exactly what this process holds.
-	window("git:answer", ({ gitActions }, { owner, payload }) => guard<GitAnswerResult>((error) => ({ ok: false, error }), () => {
+	window("git:answer", ({ gitActions }, { owner, project, payload }) => guard<GitAnswerResult>((error) => ({ ok: false, error }), () => {
 		const request = parseGitAnswer(payload);
-		return request ? gitActions.answer(owner, request.id, request.yes) : refused("git:answer") as GitAnswerResult;
+		return request ? gitActions.answer(owner, project, request.id, request.yes) : refused("git:answer") as GitAnswerResult;
+	}));
+	// What a merged clash's card shows, by the card's id: a read.
+	window("git:fix", ({ fixes }, { project, payload }) => guard<GitFixResult>((error) => ({ ok: false, error }), () => {
+		const card = parseCardId(payload);
+		if (card === null) return refused("git:fix") as GitFixResult;
+		return project === undefined ? { ok: false, error: OPEN_FIRST } : fixes.files(project, card);
 	}));
 
 	window("files:search", ({ sessions, store, git }, { owner, project, payload }) => guard<FileSearchResult>((error) => ({ ok: false, error }), async () => {
@@ -925,8 +939,11 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	}));
 
 	// Read once when a window opens a project. L25: its commit offers are then checked against the checkout, behind the answer; a change is pushed.
-	window("state:get", ({ offers }, { project }) => guard((error) => ({ ...EMPTY_PROJECT_STATE, error }), () => {
-		if (project !== undefined) void offers.reconcile(project);
+	window("state:get", ({ offers, fixes }, { project }) => guard((error) => ({ ...EMPTY_PROJECT_STATE, error }), () => {
+		if (project !== undefined) {
+			void offers.reconcile(project);
+			void fixes.opened(project);
+		}
 		return projectState(project);
 	}));
 
@@ -1312,6 +1329,9 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	peer.onClose(() => void shutdown());
 	return { peer, shutdown };
 }
+
+/** A clashing pull for the page, without its folder, its commits or its git directory. */
+const fixView = ({ id, conversation, branch, remote, state, card, files = [], total = files.length }: FixRecord): PullFixView => ({ id, conversation, branch, remote, state, ...(card ? { card } : {}), files: files.slice(0, MAX_LISTED), total });
 
 /** M10c: a project's commit offers as a window draws them, each named by its conversation. */
 function offerViews(state: ProjectState): OfferView[] {

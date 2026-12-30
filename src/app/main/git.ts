@@ -172,7 +172,7 @@ export interface BranchTarget {
 export type Pull =
 	| { kind: "none" }
 	| { kind: "forward"; from: string; commit: string; behind: number; ahead: number }
-	| { kind: "conflict"; files: string[]; from: string; theirs: string }
+	| { kind: "conflict"; files: string[]; from: string; theirs: string; /** What git makes of the two, with markers. */ tree: string }
 	/** In words, without what was or wasn't changed. */
 	| { kind: "refused"; error: string };
 
@@ -800,7 +800,7 @@ export class Git {
 		if (ahead === 0) return { kind: "forward", from, commit: theirs, behind, ahead };
 		const merged = await this.#tryMerge(project, from, theirs);
 		if ("error" in merged) return { kind: "refused", error: merged.error };
-		if ("files" in merged) return { kind: "conflict", files: merged.files, from, theirs };
+		if ("files" in merged) return { kind: "conflict", files: merged.files, from, theirs, tree: merged.tree };
 		if (!await this.#canCommit(project)) return { kind: "refused", error: NO_IDENTITY };
 		return { kind: "forward", from, commit: await this.#commitTree(project, merged.tree, [from, theirs], `Merge ${branch} from ${remote.word}\n`), behind, ahead };
 	}

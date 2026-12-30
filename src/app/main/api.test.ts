@@ -12,7 +12,7 @@ import { applyInit, planInit } from "../../docs/docs.ts";
 import { confirmOver, secretsOver, serve } from "./api.ts";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
-import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, FEATURE_READY, FEATURE_READY_TESTED, FEATURE_STUCK, FIRST_MESSAGES, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PLANNER_FIRST_MESSAGES, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WORK_CHANGED, WORK_TURN, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type CommitResult, type GitCommitsResult, type GitFilesResult, type GitBranchesResult, type GitState, type GroupView, type ProjectStateView, type SecretStorage, type SignInInput, type SwitchResult, type WindowMethod } from "./policy.ts";
+import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, FEATURE_READY, FEATURE_READY_TESTED, FEATURE_STUCK, FIRST_MESSAGES, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PLANNER_FIRST_MESSAGES, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WORK_CHANGED, WORK_TURN, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type CommitResult, type GitCommitsResult, type GitFilesResult, type GitFixResult, type GitBranchesResult, type GitState, type GroupView, type ProjectStateView, type SecretStorage, type SignInInput, type SwitchResult, type WindowMethod } from "./policy.ts";
 import type { AgentSignIn } from "./signins.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
@@ -2922,6 +2922,58 @@ test("ADR-0055, invariants 1, 5 and 10: a switch the user asked for shows its op
 	assert.deepEqual(s.store.snapshot(path).builds, work.builds, "nothing merged and nothing stopped");
 	assert.deepEqual(s.store.readConversation(path, id).flatMap((e) => e.type === "switchAsk" || e.type === "switchEnded" ? [e.type] : []), ["switchAsk", "switchEnded", "switchAsk", "switchEnded"]);
 	assert.equal(await s.says("Thanks"), s.told("map-tiles", main, "Thanks"));
+});
+
+test("ADR-0055, invariants 1, 4 and 10: a clash merged by the conversation: its card, the files by the card's id, no folder in the page, a correction, the click, and nothing left", async (t) => {
+	const s = await asking(t);
+	const { path, git } = s;
+	const click = (card: string, yes = true, more: object = {}) => s.call("git:answer", 1, { id: card, yes, ...more }, path) as Promise<{ ok: boolean; error?: string }>;
+	const files = (card: string, more: object = {}) => s.call("git:fix", 1, { id: card, ...more }, path) as Promise<GitFixResult>;
+	const cards = () => s.chat().filter((e) => e.type === "pullFix") as unknown as { id: string; fix: string }[];
+	const state = () => s.events.findLast((e) => e.event === "state:changed" && e.payload.project === path)!.payload.state as ProjectStateView;
+	const branches = async () => (await git("for-each-ref", "--format=%(refname:short)", "refs/heads")).split("\n");
+	await s.theirs({ "tracked.txt": "theirs\n" });
+	writeFileSync(join(path, "tracked.txt"), "mine\n");
+	await git("commit", "-qam", "mine");
+	const head = await git("rev-parse", "HEAD");
+	await s.says("Pull main and merge the two versions of tracked.txt. Show me the result before you commit.");
+	assert.equal((await s.asks({ action: "pull" })).text, "Nothing was changed: the user and origin both changed tracked.txt.");
+	const started = await s.asks({ action: "pull", fix: true });
+	assert.equal(started.isError, undefined, started.text);
+	const folder = /in a folder of their own: (.*)$/m.exec(started.text)![1]!;
+	assert.deepEqual(state().fixes, [{ id: basename(folder), conversation: s.id, branch: "main", remote: "origin", state: "merging", files: ["tracked.txt"], total: 1 }]);
+	assert.match((await s.asks({ action: "fixed" })).text, /tracked\.txt still has conflict markers/);
+	writeFileSync(join(folder, "tracked.txt"), "both\n");
+	assert.equal((await s.asks({ action: "fixed" })).isError, undefined);
+	assert.match((await s.asks({ action: "fixed" })).text, /^This message already gave /);
+	const [first] = cards();
+	assert.deepEqual([state().fixes![0]!.state, state().fixes![0]!.card], ["ready", first!.id]);
+	const shown = await files(first!.id);
+	assert.ok(shown.ok && shown.total === 1 && shown.files[0]!.diff!.endsWith("+both"), JSON.stringify(shown));
+	// The user asks for a change in their next message.
+	await s.says("Keep a third line too");
+	writeFileSync(join(folder, "tracked.txt"), "both\nand more\n");
+	assert.equal((await s.asks({ action: "fixed" })).isError, undefined);
+	const second = cards()[1]!;
+	assert.deepEqual([second.fix, state().fixes![0]!.card], [first!.fix, second.id]);
+	assert.deepEqual([(await click(first!.id)).ok, (await files(first!.id)).ok, await click(second.id, true, { commit: head }), await files(second.id, { path: "x" })], [false, false, refused("git:answer"), refused("git:fix")]);
+	assert.equal((await s.call("git:answer", 1, { id: second.id, yes: true }, s.other) as { ok: boolean }).ok, false, "another project's window");
+	assert.equal(await git("rev-parse", "HEAD"), head, "nothing before the click");
+	assert.deepEqual(await click(second.id), { ok: true });
+	assert.equal(await git("log", "-1", "--format=%P|%s|%b"), `${head} ${await git("rev-parse", "origin/main")}|Merge main from origin|Lokkit-Conversation: ${s.id}`);
+	assert.deepEqual([readFileSync(join(path, "tracked.txt"), "utf8"), existsSync(folder), await branches(), state().fixes![0]!.state], ["both\nand more\n", false, ["main"], "committed"]);
+	assert.deepEqual([(await click(second.id)).ok, s.lines()], [false, []], "no line: the card says it");
+	assert.ok(!JSON.stringify(s.events.filter((e) => e.event === "state:changed" || (e.event === "session:event" && (e.payload.event as ChatEvent).type === "pullFix"))).includes(folder), "the page never gets the folder");
+	// One that isn't finished goes with its conversation.
+	await s.theirs({ "tracked.txt": "theirs again\n" });
+	writeFileSync(join(path, "tracked.txt"), "mine again\n");
+	await git("commit", "-qam", "mine again");
+	await s.says("Pull and merge them");
+	assert.equal((await s.asks({ action: "pull", fix: true })).isError, undefined);
+	assert.equal((await branches()).length, 2);
+	assert.equal(await s.call("session:close", 1, { id: s.id }, path), true);
+	await s.until(() => state().fixes?.length === 1, "it is thrown away");
+	assert.deepEqual([await branches(), state().fixes![0]!.state], [["main"], "committed"]);
 });
 
 /** `switching`, with the files panel and Commit as its window uses them. */

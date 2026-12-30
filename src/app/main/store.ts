@@ -5,7 +5,7 @@
 //
 // <root>/<first 32 hex of sha256(project path)>/
 //   project.json   { version, path }
-//   state.json     { version, threads, plans, notes, builds, setupCommand?, testCommand?, mcpAllowlist?, connectors?, defaults?, offers?, orders?, groups? }, replaced atomically
+//   state.json     { version, threads, plans, notes, builds, setupCommand?, testCommand?, mcpAllowlist?, connectors?, defaults?, offers?, orders?, groups?, fixes? }, replaced atomically
 //   plans/<id>.md  each plan body, written once and never changed (invariant 9)
 //   conversations/<thread>.jsonl   each conversation's log, one chat event per line, appended (M8b)
 // <root>/models.json   { version, claude?, codex? }: each agent's last reported model list (M8b)
@@ -17,7 +17,8 @@ import { basename, isAbsolute, join } from "node:path";
 import { applyEdits, carryOver, checkPlan, type PlanEdit, type PlanTask } from "./plans.ts";
 import type { NotifyKind } from "./notify.ts";
 import { AWAY_MINUTES, conversationName, isAwayMinutes } from "../renderer/labels.ts";
-import { chatEvent, EFFORT, FEATURE_BRANCH, GROUP_ID, isAfter, isAppSetting, isServerList, isConnectorList, isLogged, isMcpAllowlist, isModelList, MAX_FEATURE_TITLE, MAX_PIECE_LINE, MAX_PIECE_TITLE, MIN_PIECES, MAX_HOLD_ANSWER, MAX_MCP_ALLOWLIST, MAX_PIECES, MODEL_ID, ORDER_ID, PART_LIMITS, START_SETTINGS, type AddedServer, type AppSetting, type AppSettings, type AppSettingsView, type BuildView, type ChatEvent, type Connector, type LoggedEvent, type MessagePart, type ModelOption, type ObjectKind, type ObjectSnapshot } from "./policy.ts";
+import { MAX_LISTED } from "./git.ts";
+import { chatEvent, EFFORT, FEATURE_BRANCH, FIX_CARD, FIX_ID, GROUP_ID, isAfter, isAppSetting, isServerList, isConnectorList, isLogged, isMcpAllowlist, isModelList, MAX_FEATURE_TITLE, MAX_PIECE_LINE, MAX_PIECE_TITLE, MIN_PIECES, MAX_HOLD_ANSWER, MAX_MCP_ALLOWLIST, MAX_PIECES, MODEL_ID, ORDER_ID, PART_LIMITS, START_SETTINGS, type AddedServer, type AppSetting, type AppSettings, type AppSettingsView, type BuildView, type ChatEvent, type Connector, type LoggedEvent, type MessagePart, type ModelOption, type ObjectKind, type ObjectSnapshot } from "./policy.ts";
 
 /**
  * state.json's version. Version 1 (M3) had no Builds; version 2 had no Code threads and no
@@ -32,9 +33,10 @@ import { chatEvent, EFFORT, FEATURE_BRANCH, GROUP_ID, isAfter, isAppSetting, isS
  * (ADR-0049) adds the groups, orders for several pieces of work; an older file is read as 11 with none. Version 12
  * (ADR-0050) adds large features: a group with a branch of its own; an older file is read as 12 with none. Version 13
  * (ADR-0052) adds the branch a single order was given on; an older file is read as 13 with none. Version 14
- * (ADR-0053) adds the branch the project folder was on at a thread's last message; an older file is read as 14 with none.
+ * (ADR-0053) adds the branch the project folder was on at a thread's last message; an older file is read as 14 with none. Version 15
+ * (ADR-0055) adds the clashing pulls that conversations merge; an older file is read as 15 with none.
  */
-export const STATE_VERSION = 14;
+export const STATE_VERSION = 15;
 /** models.json's version. */
 const MODELS_VERSION = 1;
 /** settings.json's version. */
@@ -72,6 +74,9 @@ export const MAX_OFFER_FILES = 100;
 export const MAX_OFFER_PATH_BYTES = 4096;
 export const MAX_OFFER_MESSAGE = 2000;
 export const MAX_OFFERS = 500;
+/** Clashing pulls (ADR-0055): the ended ones kept per project, and the files of one. */
+export const MAX_FIXES = 20;
+export const MAX_FIX_FILES = 2000;
 /** Orders (ADR-0042): open orders per project (D9), orders kept per project, and the characters of `said` and `reason`. */
 export const MAX_OPEN_ORDERS = 50;
 export const MAX_ORDERS = 500;
@@ -236,6 +241,36 @@ export interface ProjectState {
 	orders?: OrderRecord[];
 	/** Groups (ADR-0049): orders for several pieces of work, oldest first. Absent means none. */
 	groups?: GroupRecord[];
+	/** ADR-0055: clashing pulls that conversations merge, oldest first: at most one that isn't over, and the last MAX_FIXES that are. Absent means none. */
+	fixes?: FixRecord[];
+}
+
+/**
+ * ADR-0055: a clashing pull that a conversation merges in a folder of its own. `ours` and `theirs`: the branch's commit and the
+ * remote's, which the merge began from. "merging" until the conversation is done, "ready" while its card waits for the click.
+ */
+export interface FixRecord {
+	/** `pull-<12 hex>`: also the last part of its folder and of its branch. */
+	id: string;
+	/** The conversation (a home thread) whose message asked for it. */
+	conversation: string;
+	branch: string;
+	/** The remote's word, such as "GitHub". */
+	remote: string;
+	ours: string;
+	theirs: string;
+	at: string;
+	state: "merging" | "ready" | "committed" | "thrownAway";
+	/** Its folder: from before it is made until nothing is left of it. */
+	worktree?: string;
+	/** Once the folder is made: its git directory, the tree as git left it, and the files that clash. Of one that is over only the first MAX_LISTED of `total` files. */
+	gitDir?: string;
+	start?: string;
+	files?: string[];
+	total?: number;
+	/** Once the conversation was done the first time: the merge commit, and the newest card, the only one that takes a click. */
+	commit?: string;
+	card?: string;
 }
 
 export type OrderState = "open" | "done" | "stopped" | "canceled";
@@ -1599,6 +1634,8 @@ export class Store {
 		};
 		const offers = merge(state.offers ?? [], old.offers ?? []);
 		if (offers.length) merged.offers = offers;
+		// A merge's folder doesn't survive a move either, so the old folder's aren't kept.
+		if (state.fixes) merged.fixes = state.fixes;
 		// A Build doesn't survive a move, so no order from the old folder goes on.
 		for (const group of old.groups ?? []) if (group.state === "open") cancelGroup(old, group, this.#now());
 		const groups = merge(state.groups ?? [], old.groups ?? []);
@@ -1749,6 +1786,51 @@ export class Store {
 		if (offer.state !== "offered" && offer.state !== "declined") throw new StoreError(offer.state === "committed" ? "That offer is already committed." : "That offer has nothing left to commit.");
 		if (change(offer, state) !== false) this.#write(project, state);
 		return offer;
+	}
+
+	// ── Clashing pulls that conversations merge (ADR-0055) ──
+
+	/** Saves one before its folder is made. One at a time for each project. */
+	addFix(project: string, fix: Omit<FixRecord, "at" | "state">): FixRecord {
+		const state = this.#read(project);
+		if (state.fixes?.some((one) => !isEndedFix(one))) throw new StoreError("The two versions are being merged already.");
+		if (!state.threads.some((t) => t.id === fix.conversation && t.mode === "home")) throw new StoreError("Only a conversation of this project can merge the two versions.");
+		const record: FixRecord = { ...fix, at: this.#now(), state: "merging" };
+		if (!isFix(record)) throw new StoreError("Lokkit can't save this merge.");
+		state.fixes = [...(state.fixes ?? []), record];
+		this.#write(project, state);
+		return record;
+	}
+
+	/** Its next step. One that is over never changes again, and keeps only what its card shows. */
+	changeFix(project: string, id: string, change: Partial<Pick<FixRecord, "state" | "gitDir" | "start" | "files" | "commit" | "card">>): void {
+		const state = this.#read(project);
+		const at = (state.fixes ?? []).findIndex((one) => one.id === id);
+		const fix = state.fixes?.[at];
+		if (!fix || isEndedFix(fix)) throw new StoreError("That merge is no longer kept.");
+		const next: FixRecord = { ...fix, ...change };
+		if (isEndedFix(next)) {
+			delete next.gitDir;
+			delete next.start;
+			if (next.files) Object.assign(next, { files: next.files.slice(0, MAX_LISTED), total: next.files.length });
+		}
+		if (!isFix(next)) throw new StoreError("Lokkit can't save this merge.");
+		state.fixes![at] = next;
+		this.#write(project, state);
+	}
+
+	/** Nothing is left of an ended one's folder. Without a card nobody can see it, so it goes too; so does the oldest past MAX_FIXES. */
+	forgetFix(project: string, id: string): void {
+		const state = this.#read(project);
+		const fix = state.fixes?.find((one) => one.id === id);
+		if (!fix || !isEndedFix(fix)) return;
+		delete fix.worktree;
+		const kept = state.fixes!.filter((one) => one !== fix || fix.card !== undefined);
+		const over = kept.filter((one) => isEndedFix(one) && one.worktree === undefined);
+		const old = new Set(over.slice(0, Math.max(0, over.length - MAX_FIXES)));
+		state.fixes = kept.filter((one) => !old.has(one));
+		if (!state.fixes.length) delete state.fixes;
+		this.#write(project, state);
 	}
 
 	// ── Orders (ADR-0042) ──
@@ -2266,6 +2348,13 @@ function parseState(text: string): ProjectState {
 	if (version < 13 && Array.isArray(data.orders) && data.orders.some((o) => isObject(o) && o.branch !== undefined)) throw new Error("unknown state.json");
 	// The branch of a thread's last message came with version 14.
 	if (version < 14 && data.threads.some((t) => isObject(t) && t.branch !== undefined)) throw new Error("unknown state.json");
+	// Clashing pulls came with version 15: each names a conversation of this file, ids are unique, and at most one isn't over.
+	if (data.fixes !== undefined) {
+		const homes = new Set(data.threads.filter((t) => isObject(t) && t.mode === "home").map((t) => t.id));
+		if (version < 15) throw new Error("unknown state.json");
+		if (!Array.isArray(data.fixes) || !data.fixes.every((f) => isFix(f) && homes.has(f.conversation)) || new Set(data.fixes.map((f) => f.id)).size !== data.fixes.length
+			|| data.fixes.filter((f) => !isEndedFix(f)).length > 1) throw new Error("bad merge in state.json");
+	}
 	const builds = old ? [] : data.builds;
 	if (!Array.isArray(builds) || !data.threads.every(isThread) || !data.plans.every(isPlan) || !data.notes.every(isNote) || !builds.every(isBuild)
 		|| !optional(data.setupCommand, isSetupCommand) || !optional(data.testCommand, isSetupCommand) || !optional(data.connectors, isConnectorList) || !optional(data.mcpAllowlist, isMcpAllowlist) || !optional(data.defaults, isDefaults)) throw new Error("bad record in state.json");
@@ -2598,7 +2687,7 @@ function findOrder(state: ProjectState, id: string): OrderRecord {
 type Fields = Record<string, unknown>;
 const isObject = (value: unknown): value is Fields => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown) => typeof value === "string";
-const isCount = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
+const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const optional = (value: unknown, check: (v: unknown) => boolean) => value === undefined || check(value);
 const matches = (pattern: RegExp) => (value: unknown) => typeof value === "string" && pattern.test(value);
 
@@ -2717,6 +2806,23 @@ function isOffer(o: unknown): o is OfferRecord {
 		&& Array.isArray(o.taken) && o.taken.every((t) => isObject(t) && (o.files as unknown[]).includes(t.path) && matches(OFFER_ID)(t.offer) && matches(COMMIT)(t.sha))
 		&& optional(o.changed, (c) => areOfferFiles(o.files as unknown[], c)) && optional(o.clean, (c) => areOfferFiles(o.files as unknown[], c))
 		&& optional(o.prints, (p) => Array.isArray(p) && p.every((x) => isObject(x) && optional(x.offered, isContent) && optional(x.checked, isContent)) && areOfferFiles(o.files as unknown[], p.map((x: Fields) => x.path)));
+}
+
+const FIX_KEYS: readonly string[] = ["id", "conversation", "branch", "remote", "ours", "theirs", "at", "state", "worktree", "gitDir", "start", "files", "total", "commit", "card"];
+const FIX_STATES: readonly string[] = ["merging", "ready", "committed", "thrownAway"];
+const isEndedFix = (fix: FixRecord): boolean => fix.state === "committed" || fix.state === "thrownAway";
+
+/** A clashing pull as saved: exactly its keys, each in its form, and what each state needs. Its folder's last part is its id. */
+function isFix(f: unknown): f is FixRecord {
+	if (!isObject(f) || !Object.keys(f).every((key) => FIX_KEYS.includes(key) && f[key] !== undefined) || !FIX_STATES.includes(f.state as string)) return false;
+	const over = isEndedFix(f as unknown as FixRecord), made = f.gitDir !== undefined;
+	return matches(FIX_ID)(f.id) && matches(UUID)(f.conversation) && isBranch(f.branch) && isLine(f.remote, 255) && matches(COMMIT)(f.ours) && matches(COMMIT)(f.theirs) && isText(f.at)
+		&& (over ? optional(f.worktree, isPath) : isPath(f.worktree)) && (f.worktree === undefined || basename(f.worktree as string) === f.id)
+		&& optional(f.gitDir, isPath) && optional(f.start, matches(COMMIT)) && made === (f.start !== undefined) && (over ? !made : made === (f.files !== undefined))
+		&& optional(f.files, (files) => Array.isArray(files) && files.length >= 1 && files.length <= MAX_FIX_FILES && files.every(isOfferPath) && new Set(files).size === files.length)
+		&& (f.total !== undefined) === (over && f.files !== undefined) && optional(f.total, (total) => isCount(total) && total >= (f.files as unknown[]).length)
+		&& optional(f.commit, matches(COMMIT)) && optional(f.card, matches(FIX_CARD)) && (f.commit === undefined) === (f.card === undefined)
+		&& (f.state !== "ready" || (made && f.commit !== undefined)) && (f.state !== "merging" || f.commit === undefined) && (f.state !== "committed" || f.commit !== undefined);
 }
 
 /**

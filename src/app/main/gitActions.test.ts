@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
+import { NO_FIX } from "./fixes.ts";
 import { Git, GitError } from "./git.ts";
 import { GitActions, openWork, switchNotice, type ActAnswer, type CommitRequest, type CommitResult, type GitAct, type PullRequest, type PushRequest, type PullResult, type PushResult, type SwitchRequest, type SwitchResult } from "./gitActions.ts";
 import type { AgentStatus, CheckoutView, CheckoutWait, Mode } from "./policy.ts";
@@ -129,7 +130,7 @@ async function fixture(t: TestContext) {
 	const editing: { now?: { conversation: string; files: Set<string> } } = {};
 	/** The gate of a conversation's action, as Sessions keeps it: `says` refuses. The chat's lines. */
 	const gate: { says?: string; said: string; taken: string[]; lines: string[]; card?: HeldSwitch; shows: string[] } = { said: "Push it", taken: [], lines: [], shows: [] };
-	const actions = new GitActions({ store, git, repos, changed: () => { heard.push(actions.view(project)); }, offers: { whose: async () => ({ changed: new Map(), ...(editing.now ? { editing: editing.now } : {}) }), moved: async (_project, id, move) => {
+	const actions = new GitActions({ store, git, repos, changed: () => { heard.push(actions.view(project)); }, fixes: { current: () => undefined, start: async () => assert.fail(), finish: async () => ({ ok: false, error: NO_FIX }), take: async () => undefined, release: () => assert.fail(), end: async () => assert.fail() }, offers: { whose: async () => ({ changed: new Map(), ...(editing.now ? { editing: editing.now } : {}) }), moved: async (_project, id, move) => {
 		queue.log.push(`moves for ${id === H ? "H" : id}`);
 		return move();
 	} }, sessions: {
@@ -1414,7 +1415,7 @@ test("invariant 1: a switch that leaves open work waiting shows a card and chang
 	const fx = await asked(t);
 	const from = { owner: 1, project: fx.project };
 	const act = (value: GitAct) => fx.actions.act(H, fx.project, value, () => false);
-	const click = (yes = true, owner = from.owner, card = "card") => fx.actions.answer(owner, card, yes);
+	const click = (yes = true, owner = from.owner, card = "card") => fx.actions.answer(owner, fx.project, card, yes);
 	const shows = () => fx.gate.shows.splice(0);
 	fx.gate.said = "Switch to other";
 	const first = fx.build(fx.savePlan(P, "One").id, 1);
@@ -1455,7 +1456,7 @@ test("invariant 1: a switch that leaves open work waiting shows a card and chang
 	// The folder is on another branch than the card's.
 	fx.gate.card = held;
 	const moved = await fx.look();
-	assert.equal((await fx.actions.answer(1, "card", true)).ok, true, "it is there already");
+	assert.equal((await fx.actions.answer(1, undefined, "card", true)).ok, true, "it is there already");
 	assert.deepEqual([shows(), fx.gate.lines.length, await fx.look()], [["switched"], 1, moved]);
 	fx.gate.card = { ...held, request: { ...held.request, to: "third" } };
 	const answer = await click();

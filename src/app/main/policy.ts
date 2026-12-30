@@ -12,7 +12,7 @@ import { basename, delimiter, isAbsolute, join, normalize, sep } from "node:path
 import type { BuildReview, MergePreflight, RevisionPreflight, StartPreflight, TaskNames } from "./builds.ts";
 import type { PlanTask, SectionDiff } from "./plans.ts";
 import type { CommandInfo } from "./commands.ts";
-import type { BranchList, BranchRow, BranchTarget, CommitList, Pushable, Said, Uncommitted, WayChange } from "./git.ts";
+import type { BranchList, BranchRow, BranchTarget, CommitList, FixFile, Pushable, Said, Uncommitted, WayChange } from "./git.ts";
 import type { CommitRequest, CommitResult, KeptFiles, OpenWork, PullRequest, PullResult, PushRequest, PushResult, SwitchAsk, SwitchRequest, SwitchResult, Switching, WayFiles, Working } from "./gitActions.ts";
 import type { BuildState } from "../renderer/labels.ts";
 import type { GitState } from "./repos.ts";
@@ -145,6 +145,8 @@ export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 export const BUILD_ID = /^b-[0-9a-f]{12}$/;
 /** A clashing pull that a conversation merges (ADR-0055): also the last part of its folder, and of its branch after `lokkit/`. */
 export const FIX_ID = /^pull-[0-9a-f]{12}$/;
+/** One of its cards in the chat. */
+export const FIX_CARD = /^fix-[0-9a-f-]{36}$/;
 // Control characters other than tab and newline, and DEL: TOML basic strings can't hold them raw.
 const UNSAFE_PROMPT_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F]/;
 
@@ -431,14 +433,14 @@ export function checkProject(path: string): { ok: true; path: string } | Project
 	return { ok: true, path: real };
 }
 
-/** Where Lokkit keeps its worktrees: `<root>/<project key>/<build id>` (ADR-0004), or `<group id>` for a large feature's (ADR-0050). */
+/** Where Lokkit keeps its worktrees: `<root>/<project key>/<build id>` (ADR-0004), `<group id>` for a large feature's (ADR-0050), or `<fix id>` for a clashing pull's (ADR-0055). */
 export function worktreesRoot(home: string): string {
 	return join(home, ".lokkit", "worktrees");
 }
 
 /**
  * Resolves a Build's worktree to its realpath, or explains why Lokkit won't use it. It must be the
- * folder `<root>/<32 hex>/b-<12 hex>` itself, or a large feature's `g-<12 hex>`, outside every temp folder (a planner session
+ * folder `<root>/<32 hex>/b-<12 hex>` itself, a large feature's `g-<12 hex>` or a clashing pull's `pull-<12 hex>`, outside every temp folder (a planner session
  * could write it there), with no pattern characters. `temps` is a parameter for tests only.
  */
 export function checkWorktree(path: string, root: string, temps: readonly string[] = tempRoots()): ProjectCheck {
@@ -457,7 +459,7 @@ export function checkWorktree(path: string, root: string, temps: readonly string
 		// no worktrees folder yet, so nothing is under it
 	}
 	const parts = real.startsWith(realRoot + sep) ? real.slice(realRoot.length + 1).split(sep) : [];
-	if (parts.length !== 2 || !/^[0-9a-f]{32}$/.test(parts[0]!) || !(BUILD_ID.test(parts[1]!) || GROUP_ID.test(parts[1]!))) {
+	if (parts.length !== 2 || !/^[0-9a-f]{32}$/.test(parts[0]!) || ![BUILD_ID, GROUP_ID, FIX_ID].some((id) => id.test(parts[1]!))) {
 		return { ok: false, message: `Lokkit can't use ${real} as a Build worktree: it isn't one of Lokkit's own, under ${realRoot}.` };
 	}
 	if (GLOB_CHARS.test(real)) {
@@ -700,10 +702,30 @@ export interface ProjectStateView {
 	orders?: OrderView[];
 	/** ADR-0049: the project's open orders for several pieces, oldest first; absent when none. */
 	groups?: GroupView[];
+	/** ADR-0055: the clashing pulls that conversations merge or merged, oldest first; absent when none. */
+	fixes?: PullFixView[];
 	/** ADR-0051: the project folder for the Git pane; `unread` when it couldn't be read. Absent until the first read and where there is no pane. */
 	git?: GitState | { unread: true };
 	error?: string;
 }
+
+/**
+ * ADR-0055: a clashing pull as the window sees it: never its folder or a commit. `card`: the newest one, the only one that takes a
+ * click, and only while "ready". `files`: the first of the `total` that clash, repository paths.
+ */
+export interface PullFixView {
+	id: string;
+	conversation: string;
+	branch: string;
+	remote: string;
+	state: "merging" | "ready" | "committed" | "thrownAway";
+	card?: string;
+	files: string[];
+	total: number;
+}
+
+/** `git:fix`: the files on a card, with what was changed by hand, at most MAX_LISTED of `total`. */
+export type GitFixResult = { ok: true; files: FixFile[]; total: number } | { ok: false; error: string };
 
 /** Orders: where an order stands, as the order line draws it (OrderLine.md). The window never works one out. */
 /**
@@ -940,7 +962,7 @@ export const REFUSED = "Lokkit refused that request.";
  * channels. The Electron process checks the sender; the server checks the payload (`api.ts`).
  */
 export const WINDOW_METHODS = [
-	"session:start", "session:close", "session:send", "session:stop", "session:answer", "email:answer", "connections:approve", "connections:decline", "split:approve", "git:answer", "session:history", "session:set-model", "session:switch", "session:plan-handoff", "session:what-now",
+	"session:start", "session:close", "session:send", "session:stop", "session:answer", "email:answer", "connections:approve", "connections:decline", "split:approve", "git:answer", "git:fix", "session:history", "session:set-model", "session:switch", "session:plan-handoff", "session:what-now",
 	"auth:status", "auth:login", "auth:cancel", "state:get",
 	// How much of an agent's plan limits is left. A read, and no tool reaches it.
 	"usage:get",
@@ -2565,6 +2587,8 @@ export type ChatEvent =
 	| ({ type: "switchAsk"; id: string } & AskedSwitch)
 	/** How the card `id` ended: only "switched" says that the folder is on the other branch. */
 	| { type: "switchEnded"; id: string; state: "switched" | "notSwitched" }
+	/** ADR-0055: a conversation merged a pull that clashed. The card `id` is drawn from the state's fix of that id, which says how it ended. */
+	| { type: "pullFix"; id: string; fix: string }
 	/** Lokkit's word that the server `name`, on here, needs the user's sign-in for this agent, or has it now: one row, by id. */
 	| { type: "signIn"; id: string; name: string; state: "needed" | "signedIn" }
 	/** `turnEnded` (L20): waiting for an answer to a question whose turn is over, so no turn runs. */
@@ -2836,6 +2860,8 @@ export function chatEvent(value: unknown): ChatEvent | null {
 				? { type: "switchAsk", id, from: e.from as string | null, to: e.to as string, isNew: e.isNew, work: e.work, along: e.along } : null;
 		case "switchEnded":
 			return id && (e.state === "switched" || e.state === "notSwitched") ? { type: "switchEnded", id, state: e.state } : null;
+		case "pullFix":
+			return id && FIX_CARD.test(id) && str(e.fix) && FIX_ID.test(e.fix) ? { type: "pullFix", id, fix: e.fix } : null;
 		case "signIn":
 			return id && (e.state === "needed" || e.state === "signedIn") && shownServer(e.name) ? { type: "signIn", id, name: e.name, state: e.state } : null;
 		case "status":
@@ -2881,7 +2907,7 @@ function isOpenWork(value: unknown): value is OpenWork {
 }
 
 /** The kinds of chat event a conversation's log keeps: deltas, status and conversation ids are never logged. */
-export const LOGGED_EVENTS = ["user", "text", "tool", "question", "settled", "email", "emailed", "notice", "proposal", "connections", "connectionsEnded", "connectionsRefused", "split", "splitEnded", "switchAsk", "switchEnded", "signIn", "command"] as const satisfies readonly ChatEvent["type"][];
+export const LOGGED_EVENTS = ["user", "text", "tool", "question", "settled", "email", "emailed", "notice", "proposal", "connections", "connectionsEnded", "connectionsRefused", "split", "splitEnded", "switchAsk", "switchEnded", "pullFix", "signIn", "command"] as const satisfies readonly ChatEvent["type"][];
 /** An event a conversation's log keeps. */
 export type LoggedEvent = Extract<ChatEvent, { type: (typeof LOGGED_EVENTS)[number] }>;
 export const isLogged = (event: ChatEvent): event is LoggedEvent => (LOGGED_EVENTS as readonly string[]).includes(event.type);
@@ -3397,7 +3423,7 @@ export function parseEmailAnswer(value: unknown): { id: string; emailId: string;
 	return { id: r.id, emailId: r.emailId, send: r.send };
 }
 
-/** `connections:approve`, `connections:decline` and `split:approve`: `{ id }` exactly, the card's. Never a change, a split, a name or a session. */
+/** `connections:approve`, `connections:decline`, `split:approve` and `git:fix`: `{ id }` exactly, the card's. Never a change, a split, a name or a session. */
 export function parseCardId(value: unknown): string | null {
 	const r = record(value, ["id"]);
 	return r && str(r.id) && CHAT_ID.test(r.id) ? r.id : null;

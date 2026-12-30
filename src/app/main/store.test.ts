@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { AWAY_MINUTES } from "../renderer/labels.ts";
 import { buildCap, PART_LIMITS } from "./policy.ts";
-import { BUILD_AGAIN, BUILD_DISCARDED, buildViews, conversationOf, featureOf, featureOn, FINISH_WITHOUT, homeBranch, IN_GROUP, lastRecorded, pieceFinished, startOf, isHeld, MAX_GROUPS, MAX_ORDERS, planView, workEvents, type BuildRecord, DEFAULT_ROLES, fitBytes, foreignRef, objectSnapshot, STATE_VERSION, type GroupInput, type ProjectState, MAX_OFFER_MESSAGE, MAX_OFFERS, MAX_CONVERSATION_BYTES, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, MAX_PLAN_CHANGE_PROPOSAL, MAX_SETUP_COMMAND, PLAN_CHANGE_WAITING, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
+import { BUILD_AGAIN, BUILD_DISCARDED, buildViews, conversationOf, featureOf, featureOn, FINISH_WITHOUT, homeBranch, IN_GROUP, lastRecorded, pieceFinished, startOf, isHeld, MAX_GROUPS, MAX_ORDERS, planView, workEvents, type BuildRecord, DEFAULT_ROLES, fitBytes, foreignRef, objectSnapshot, STATE_VERSION, type GroupInput, type FixRecord, type ProjectState, MAX_OFFER_MESSAGE, MAX_OFFERS, MAX_CONVERSATION_BYTES, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, MAX_PLAN_CHANGE_PROPOSAL, MAX_SETUP_COMMAND, PLAN_CHANGE_WAITING, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -3780,7 +3780,7 @@ test("version 13: relink carries an order's branch", (t) => {
 
 // ── The branch at a thread's last message (ADR-0053): version 14 ──
 
-test("version 14: a thread keeps the branch of its last message; files of version 7 to 13 read as 14 without it and refuse it; a wrong one refuses the file", (t) => {
+test("version 14: a thread keeps the branch of its last message; files of version 7 to 13 read as the current one without it and refuse it; a wrong one refuses the file", (t) => {
 	const { root, project, store, path } = ordering(t);
 	const full = JSON.parse(readFileSync(path, "utf8")) as ProjectState;
 	const home = full.threads.find((x) => x.id === H)!;
@@ -3796,14 +3796,14 @@ test("version 14: a thread keeps the branch of its last message; files of versio
 	assert.equal("branch" in at(), false);
 	store.upsertThread(project, { ...home, branch: "main" });
 	const now = JSON.parse(readFileSync(path, "utf8")) as ProjectState;
-	assert.equal(now.version, 14);
+	assert.equal(now.version, STATE_VERSION);
 
 	for (const version of [7, 8, 9, 10, 11, 12, 13]) {
 		const old = JSON.parse(JSON.stringify({ ...full, version }), (key, value) => key === "told" && version < 9 ? undefined : value);
 		const text = JSON.stringify(old);
 		writeFileSync(path, text);
 		const read = store.snapshot(project);
-		assert.deepEqual({ ...read, plans: old.plans }, { ...old, version: 14 }, `version ${version}`);
+		assert.deepEqual({ ...read, plans: old.plans }, { ...old, version: STATE_VERSION }, `version ${version}`);
 		assert.equal(readFileSync(path, "utf8"), text, "a read writes nothing");
 		const held = JSON.stringify({ ...old, threads: old.threads.map((x: ThreadRecord) => x.id === H ? { ...x, branch: "main" } : x) });
 		writeFileSync(path, held);
@@ -3827,4 +3827,101 @@ test("version 14: a thread keeps the branch of its last message; files of versio
 	const file = JSON.parse(readFileSync(build.path, "utf8"));
 	writeFileSync(build.path, JSON.stringify({ ...file, threads: file.threads.map((x: ThreadRecord) => x.id === made.thread ? { ...x, branch: "main" } : x) }));
 	assert.throws(() => build.store.snapshot(build.project), /isn't in a form Lokkit knows/);
+});
+
+// ── Clashing pulls that conversations merge (ADR-0055) ──
+
+const fixId = (n: number) => `pull-${String(n).padStart(12, "0")}`;
+const fixCard = (n: number) => `fix-${String(n).padStart(8, "0")}-0000-4000-8000-000000000000`;
+const C1 = "1".repeat(40), C2 = "2".repeat(40), C3 = "3".repeat(40);
+
+function merging(t: TestContext) {
+	const s = setup(t);
+	const { store, project, dir } = s;
+	store.upsertThread(project, thread(A, { mode: "home" }));
+	store.upsertThread(project, thread(B, { mode: "plan" }));
+	const path = join(dir, "state.json");
+	const begin = (n: number, conversation = A) => store.addFix(project, { id: fixId(n), conversation, branch: "main", remote: "GitHub", ours: C1, theirs: C2, worktree: `/worktrees/key/${fixId(n)}` });
+	const made = { gitDir: "/work/.git/worktrees/x", start: C3, files: ["a.txt", "src/b.ts"] };
+	const finished = (n: number) => {
+		begin(n);
+		store.changeFix(project, fixId(n), made);
+		store.changeFix(project, fixId(n), { state: "ready", commit: C3, card: fixCard(n) });
+	};
+	return { ...s, path, begin, made, finished, fixes: () => store.snapshot(project).fixes };
+}
+
+test("fixes: each step is saved, one at a time; an ended one keeps only what its card shows, and the last 20 stay", (t) => {
+	const { store, project, begin, made, finished, fixes } = merging(t);
+	assert.throws(() => begin(1, B), /Only a conversation/);
+	assert.throws(() => store.addFix(project, { id: "b-000000000001", conversation: A, branch: "main", remote: "GitHub", ours: C1, theirs: C2, worktree: "/worktrees/key/b-000000000001" }), StoreError);
+	const first = begin(1);
+	assert.deepEqual(fixes(), [{ id: fixId(1), conversation: A, branch: "main", remote: "GitHub", ours: C1, theirs: C2, worktree: `/worktrees/key/${fixId(1)}`, at: first.at, state: "merging" }]);
+	assert.throws(() => begin(2), /being merged already/);
+	for (const bad of [{ state: "ready" as const }, { state: "committed" as const }, { gitDir: "/x" }, { ...made, files: [] }, { ...made, files: ["../a"] }, { ...made, files: ["a\nb"] }, { ...made, files: Array.from({ length: 2001 }, (_, i) => `f${i}`) }, { commit: C3 }]) assert.throws(() => store.changeFix(project, fixId(1), bad), StoreError, JSON.stringify(bad).slice(0, 80));
+	store.changeFix(project, fixId(1), { ...made, files: Array.from({ length: 250 }, (_, i) => `f${i}`) });
+	store.changeFix(project, fixId(1), { state: "ready", commit: C3, card: fixCard(1) });
+	assert.throws(() => begin(2), /being merged already/, "a card that waits counts too");
+	store.forgetFix(project, fixId(1));
+	assert.ok(fixes()![0]!.worktree, "not one that waits");
+	store.changeFix(project, fixId(1), { state: "committed" });
+	const { worktree: _, ...over } = fixes()![0]!;
+	assert.deepEqual([Object.keys(over).sort(), over.files!.length, over.total], [["at", "branch", "card", "commit", "conversation", "files", "id", "ours", "remote", "state", "theirs", "total"], 200, 250]);
+	for (const state of ["thrownAway", "ready", "merging"] as const) assert.throws(() => store.changeFix(project, fixId(1), { state }), /no longer kept/);
+	store.forgetFix(project, fixId(1));
+	assert.deepEqual(fixes(), [over]);
+	// One that never had a card leaves nothing.
+	begin(2);
+	store.changeFix(project, fixId(2), { state: "thrownAway" });
+	store.forgetFix(project, fixId(2));
+	assert.deepEqual(fixes(), [over]);
+	for (let n = 3; n <= 23; n++) {
+		finished(n);
+		store.changeFix(project, fixId(n), { state: n % 2 ? "committed" : "thrownAway" });
+		store.forgetFix(project, fixId(n));
+	}
+	assert.deepEqual(fixes()!.map((fix) => fix.id), Array.from({ length: 20 }, (_, i) => fixId(i + 4)), "the 21st ended one puts the oldest out");
+});
+
+test("version 15 round-trips; an older file is read with no merges and refused with one; a bad record refuses the whole file, which is never overwritten", (t) => {
+	const { store, project, path, finished, fixes } = merging(t);
+	finished(1);
+	store.changeFix(project, fixId(1), { state: "thrownAway" });
+	store.forgetFix(project, fixId(1));
+	finished(2);
+	const good = JSON.parse(readFileSync(path, "utf8")) as ProjectState;
+	assert.equal(good.version, 15);
+	assert.deepEqual(store.snapshot(project), good);
+	const { fixes: _, ...none } = good;
+	const older = JSON.stringify({ ...none, version: 14 });
+	writeFileSync(path, older);
+	assert.deepEqual([store.snapshot(project), readFileSync(path, "utf8")], [none, older], "a version 14 file opens as before");
+	store.addNotes(project, A, [{ type: "decision", text: "x" }]);
+	assert.equal(JSON.parse(readFileSync(path, "utf8")).version, 15);
+	const [ended, open] = good.fixes as [FixRecord, FixRecord];
+	const without = (key: keyof FixRecord, from: FixRecord = open) => Object.fromEntries(Object.entries(from).filter(([name]) => name !== key));
+	const alone = [
+		{ ...open, id: "pull-1" }, { ...open, id: fixId(3) }, { ...open, conversation: B }, { ...open, conversation: "x" }, { ...open, branch: "" }, { ...open, branch: "a\nb" }, { ...open, remote: 7 }, { ...open, ours: "main" }, { ...open, theirs: undefined }, { ...open, at: 1 },
+		{ ...open, state: "open" }, { ...open, state: "merging" }, { ...open, worktree: "relative/x" }, { ...open, worktree: "/worktrees/key/other" }, { ...open, gitDir: "x" }, { ...open, start: "x" }, { ...open, files: ["/etc/passwd"] }, { ...open, files: ["a", "a"] }, { ...open, total: 2 },
+		{ ...open, commit: "x" }, { ...open, card: "x" }, { ...open, extra: 1 }, without("worktree"), without("gitDir"), without("start"), without("files"), without("commit"), without("card"), "x", null,
+		{ ...ended, gitDir: "/x", start: C3 }, { ...ended, total: 1 }, without("total", ended), { ...without("commit", ended), state: "committed" },
+	].map((fix) => [fix]);
+	for (const list of [...alone, [open, { ...open, id: fixId(4), worktree: `/worktrees/key/${fixId(4)}` }], [ended, ended], "x", {}]) {
+		const text = JSON.stringify({ ...good, fixes: list });
+		writeFileSync(path, text);
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, text.slice(-400));
+		assert.throws(() => store.changeFix(project, fixId(2), { state: "thrownAway" }), StoreError);
+		assert.equal(readFileSync(path, "utf8"), text);
+	}
+	writeFileSync(path, JSON.stringify({ ...good, version: 14 }));
+	assert.throws(() => fixes(), /isn't in a form Lokkit knows/, "one that an older Lokkit can't have written");
+});
+
+test("relink drops the merges of the folder that moved: their folders don't survive it", (t) => {
+	const { base, store, project, finished } = merging(t);
+	finished(1);
+	const moved = join(base, "work", "moved");
+	renameSync(project, moved);
+	assert.equal(store.relink(projectKey(project), moved).fixes, undefined);
+	assert.deepEqual(store.snapshot(moved).threads.length, 2);
 });

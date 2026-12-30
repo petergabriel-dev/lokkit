@@ -1420,6 +1420,16 @@ export class Sessions {
 		return { owner, project, userTurns, said, giveBack: () => void (gitTurns.get(action) === userTurns && gitTurns.delete(action)) };
 	}
 
+	/** Logs, then shows, the card of a clashing pull that this conversation merged. The project's state says what is on it and how it ends. Undefined when the conversation isn't open any more. */
+	postFix(id: string, fix: string): string | undefined {
+		const s = this.#sessions.get(id);
+		if (!s || s.mode !== "home") return undefined;
+		const card = `fix-${randomUUID()}`;
+		this.#deliver(s, { type: "pullFix", id: card, fix });
+		if (![...s.emails.values()].includes("waiting")) this.#approval(s);
+		return card;
+	}
+
 	/** Logs, then shows, the switch gitActions.ts holds: only the user's click makes it (rule 1). False when it can't be shown as it is, or the user has written since. */
 	postSwitch(id: string, held: HeldSwitch, { userTurns, said }: Pick<GitMessage, "userTurns" | "said">): boolean {
 		const s = this.#sessions.get(id);
@@ -2761,6 +2771,7 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 		case "connections":
 		case "connectionsRefused":
 		case "split":
+		case "pullFix":
 		case "user":
 		case "notice":
 		case "proposal":

@@ -189,6 +189,11 @@ test("a switch card's row holds the branches, the open work and how the card end
 	]);
 });
 
+test("a merged clash is one row, whatever number of cards it had", () => {
+	const card = (n: number): LoggedEvent => ({ type: "pullFix", id: `fix-0000000${n}-0000-4000-8000-000000000000`, fix: "pull-00000000000a" });
+	assert.deepEqual(conversationRows([card(1), card(2)]).map((r) => [r.kind, r.text]), [["merge", "Merge of a pull that clashed, shown to the user to commit or to throw away. The git tool's read says whether it still waits."]]);
+});
+
 test("what still needs the user's sign-in is said until they have signed in", () => {
 	const card: LoggedEvent = { type: "connections", id: "c", changes: [{ what: "Turn on notes", where: "tidepool", note: "All its tools." }] };
 	const end = (signIn?: string[]): LoggedEvent => ({ type: "connectionsEnded", id: "c", state: "approved", needs: ["KEY"], ...(signIn ? { signIn } : {}) });

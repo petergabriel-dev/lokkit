@@ -16,7 +16,7 @@ export const HANDOFF_END = "--- end of Lokkit's record ---";
 /** One row of a conversation, as the handoff and read_conversation number it: from 1, in log order. */
 export interface ConversationRow {
 	n: number;
-	kind: "user" | "agent" | "tool" | "question" | "email" | "connections" | "split" | "switch" | "notice" | "proposal";
+	kind: "user" | "agent" | "tool" | "question" | "email" | "connections" | "split" | "switch" | "merge" | "notice" | "proposal";
 	/** The row's whole text, one row per id: a tool row is its latest state. */
 	text: string;
 	/** A tool row's output and diff, kept apart so the handoff can keep a part of them. */
@@ -112,6 +112,10 @@ export function conversationRows(events: readonly LoggedEvent[]): ConversationRo
 				if (row) row.text = row.text.replace(`(${SWITCH_WORDS.waiting})`, () => `(${SWITCH_WORDS[event.state]})`);
 				break;
 			}
+			case "pullFix":
+				// A correction shows another card of the same merge.
+				put(`fix:${event.fix}`, { kind: "merge", text: "Merge of a pull that clashed, shown to the user to commit or to throw away. The git tool's read says whether it still waits." });
+				break;
 			case "signIn":
 				put(`notice:${event.id}`, { kind: "notice", text: event.state === "needed" ? `${event.name} needs the user to sign in. It didn't work here until then.` : `The user signed in to ${event.name}.` });
 				break;
@@ -133,7 +137,7 @@ export function conversationRows(events: readonly LoggedEvent[]): ConversationRo
 }
 
 /** The kinds of row a reply can be placed before: those `Sessions` names in a text's `before`. */
-const PLACED = ["user", "notice", "question", "email", "connections", "split", "switch", "proposal"] as const;
+const PLACED = ["user", "notice", "question", "email", "connections", "split", "switch", "merge", "proposal"] as const;
 /** An email's state in the record: only Lokkit's own "sent" says that one went out. */
 const EMAIL_WORDS = { waiting: "not sent: the user hadn't answered", sending: "the user chose Send; whether it went out isn't known", sent: "sent", notSent: "not sent", unknown: "the user chose Send; whether it went out isn't known" } as const;
 /** A connection change's state in the record: only "approved" says that one was made. */

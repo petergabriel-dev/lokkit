@@ -6,7 +6,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "ele
 import type {
 	AppSetting, AppSettingsResult, AppSettingsView, ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	CommandListResult, CommandRunResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved,
-	FileSearchResult, CommitRequest, CommitResult, GitCommitsResult, GitFilesResult, GitWay, PullRequest, PullResult, PushRequest, PushResult, GitAnswerResult, GitBranchesResult, GitCheckResult, GitDoneResult, GitSwitchRequest, GroupResult, ConnectionCardResult, SplitResult, ConnectionResult, ConnectorsResult, McpServersResult, ServerInput, ServerRemoveResult, ServerSaveResult, SignInResult, OfferResult, OrderCancelResult, OutsideLink, ConnectionScope, ProjectSettingsResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, TestCommandResult, SkillListResult, SnapshotResult, SwitchResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
+	FileSearchResult, CommitRequest, CommitResult, GitCommitsResult, GitFilesResult, GitWay, PullRequest, PullResult, PushRequest, PushResult, GitAnswerResult, GitBranchesResult, GitCheckResult, GitDoneResult, GitFixResult, GitSwitchRequest, GroupResult, ConnectionCardResult, SplitResult, ConnectionResult, ConnectorsResult, McpServersResult, ServerInput, ServerRemoveResult, ServerSaveResult, SignInResult, OfferResult, OrderCancelResult, OutsideLink, ConnectionScope, ProjectSettingsResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, TestCommandResult, SkillListResult, SnapshotResult, SwitchResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { CommandName } from "../main/copy.ts";
 import type { RecentProjects } from "../main/opening.ts";
@@ -87,6 +87,8 @@ const api = {
 	approveSplit: (id: string): Promise<SplitResult> => ipcRenderer.invoke("split:approve", { id }),
 	/** The two buttons of a card about git: the card's id, and yes or no. */
 	answerGit: (id: string, yes: boolean): Promise<GitAnswerResult> => ipcRenderer.invoke("git:answer", { id, yes }),
+	/** What a merged clash's card shows: the files, with what was changed by hand. */
+	gitFix: (id: string): Promise<GitFixResult> => ipcRenderer.invoke("git:fix", { id }),
 	declineConnections: (id: string): Promise<ConnectionCardResult> => ipcRenderer.invoke("connections:decline", { id }),
 	answerEmail: (id: string, emailId: string, send: boolean): Promise<boolean> => ipcRenderer.invoke("email:answer", { id, emailId, send }),
 	/** M9c: asks this tab's Home what's next, after the user came back. A skip is a refusal saying why. */

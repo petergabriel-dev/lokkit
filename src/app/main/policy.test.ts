@@ -112,6 +112,11 @@ test("invariant 3: checkWorktree refuses temp, glob and out-of-root paths", (t) 
 	assert.deepEqual(checkWorktree(feature, root, []), { ok: true, path: feature });
 	for (const name of ["g-0123456789xy", "g-0123456789ab-x", "g-0123456789a", "g-0123456789abc", "h-0123456789ab", "gb-0123456789ab"]) assert.equal(checkWorktree(make(root, key, name), root, []).ok, false, name);
 	assert.equal(checkWorktree(make(feature, "sub"), root, []).ok, false);
+	// The folder of a clash that a conversation merges (ADR-0055).
+	const fix = make(root, key, "pull-0123456789ab");
+	assert.deepEqual(checkWorktree(fix, root, []), { ok: true, path: fix });
+	for (const name of ["pull-0123456789xy", "pull-0123456789a", "pull-0123456789abc", "pull-ABCDEFABCDEF", "pull-0123456789ab-x", "pull_0123456789ab"]) assert.equal(checkWorktree(make(root, key, name), root, []).ok, false, name);
+	assert.equal(checkWorktree(make(fix, "sub"), root, []).ok, false);
 	assert.ok(BUILD_ID.test("b-0123456789ab") && !BUILD_ID.test("b-0123456789AB") && !BUILD_ID.test("b-0123456789ab\n"));
 
 	const outOfRoot = [
@@ -1014,7 +1019,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		const at = api.indexOf('window("git:answer"');
 		assert.ok(at > 0 && api.indexOf('window("git:answer"', at + 1) === -1, "handled once");
 		const body = api.slice(at, api.indexOf("\n\t}));", at));
-		assert.ok(body.includes("parseGitAnswer(payload)") && body.includes("gitActions.answer(owner, request.id, request.yes)"), body);
+		assert.ok(body.includes("parseGitAnswer(payload)") && body.includes("gitActions.answer(owner, project, request.id, request.yes)"), body);
 		assert.equal(api.split("gitActions.answer(").length, 2, "from the window's request only");
 		for (const file of ["main/main.ts", "main/tools.ts", "main/orders.ts", "main/sessions.ts", "main/store.ts", "main/builds.ts", "main/actions.ts"]) assert.doesNotMatch(read(file), /gitActions\.answer|"git:answer"|\.takeSwitch\(/, file);
 		assert.equal(read("main/gitActions.ts").split(".takeSwitch(").length, 2);
@@ -1022,6 +1027,13 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		assert.deepEqual(parseGitAnswer({ id: "switch-1", yes: true }), { id: "switch-1", yes: true });
 		assert.deepEqual(parseGitAnswer({ id: "switch-1", yes: false }), { id: "switch-1", yes: false });
 		for (const payload of [undefined, null, "switch-1", [], {}, { id: "switch-1" }, { yes: true }, { id: "a b", yes: true }, { id: 7, yes: true }, { id: ["switch-1"], yes: true }, { id: "switch-1", yes: 1 }, { id: "switch-1", yes: "true" }, ...["branch", "to", "project", "commit", "work", "conversation"].map((key) => ({ id: "switch-1", yes: true, [key]: "x" }))]) assert.equal(parseGitAnswer(payload), null, JSON.stringify(payload));
+	}
+	// A merged clash's files (ADR-0055): a read, by the card's id alone.
+	{
+		const body = api.slice(api.indexOf('window("git:fix"'), api.indexOf("\n\t}));", api.indexOf('window("git:fix"')));
+		assert.ok(body.includes("parseCardId(payload)") && body.includes("fixes.files(project, card)"), body);
+		for (const file of ["main/main.ts", "main/tools.ts", "main/sessions.ts"]) assert.doesNotMatch(read(file), /"git:fix"|\bfixes\.(files|take|end)\(/, file);
+		assert.ok(read("preload/preload.ts").includes('gitFix: (id: string): Promise<GitFixResult> => ipcRenderer.invoke("git:fix", { id }),'));
 	}
 	// ADR-0042: order:cancel checks its payload, and cancels only an order of the window's own project; main names it only through WINDOW_METHODS.
 	{
@@ -1624,9 +1636,9 @@ test("M8a: refused(method) is each window request's refusal from before the serv
 	// Settings (ADR-0043): five settings:* requests, in place of defaults:set, setup-command:set, mcp-servers:get and mcp-servers:set.
 	// settings.json: settings:get and settings:set. The test command: settings:test-command.
 	// A server's browser sign-in: five signin:* requests.
-	// ADR-0049: group:answer and group:retry. ADR-0050: split:approve. ADR-0051: git:view, git:branches, git:fetch and git:cancel. ADR-0053: git:switch. ADR-0054: git:files, git:commits, git:commit, git:pull and git:push. ADR-0055: git:answer.
-	assert.equal(WINDOW_METHODS.length, 81);
-	assert.equal(new Set(WINDOW_METHODS).size, 81);
+	// ADR-0049: group:answer and group:retry. ADR-0050: split:approve. ADR-0051: git:view, git:branches, git:fetch and git:cancel. ADR-0053: git:switch. ADR-0054: git:files, git:commits, git:commit, git:pull and git:push. ADR-0055: git:answer and git:fix.
+	assert.equal(WINDOW_METHODS.length, 82);
+	assert.equal(new Set(WINDOW_METHODS).size, 82);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1893,8 +1905,8 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	assert.deepEqual(Object.keys(ALLOWED).sort(), ["build", "home", "plan"]);
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
 	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list and T3 object:snapshot, reads;
-	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; the Usage panel usage:get, a read; settings:*, by a project's key, and the whole app's settings:get and settings:set; the Git pane's git:view, git:branches, git:fetch, git:cancel, git:switch, git:files, git:commits, git:commit, git:pull and git:push, and git:answer; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 81);
+	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; the Usage panel usage:get, a read; settings:*, by a project's key, and the whole app's settings:get and settings:set; the Git pane's git:view, git:branches, git:fetch, git:cancel, git:switch, git:files, git:commits, git:commit, git:pull and git:push, and git:answer and git:fix; still no mode switch.
+	assert.equal(WINDOW_METHODS.length, 82);
 	assert.ok(!WINDOW_METHODS.some((m) => /(^|[:-])mode($|[:-])|switch-to/.test(m)), "no mode request (set-model is the model picker)");
 });
 
@@ -2917,6 +2929,13 @@ test("ADR-0055, invariant 10: a switch card's events are logged, and refused rat
 	for (const state of ["switched", "notSwitched"]) assert.deepEqual(chatEvent({ type: "switchEnded", id: "switch-1", state, by: "x" }), { type: "switchEnded", id: "switch-1", state });
 	for (const more of [{ state: "waiting" }, { state: "approved" }, { state: undefined }, { id: "a b" }]) assert.equal(chatEvent({ type: "switchEnded", id: "switch-1", state: "switched", ...more }), null);
 	assert.ok(LOGGED_EVENTS.includes("switchAsk") && LOGGED_EVENTS.includes("switchEnded"));
+});
+
+test("ADR-0055, invariant 10: a merged clash's event names a card and a merge, and nothing else", () => {
+	const event = { type: "pullFix", id: "fix-00000001-0000-4000-8000-000000000000", fix: "pull-00000000000a" };
+	assert.deepEqual(chatEvent({ ...event, folder: "/x", commit: "x" }), event);
+	for (const bad of [{ id: "fix-1" }, { id: undefined }, { fix: undefined }, { fix: "b-00000000000a" }, { fix: "pull-00000000000A" }, { fix: "../pull-00000000000a" }, { fix: ["pull-00000000000a"] }]) assert.equal(chatEvent({ ...event, ...bad }), null, JSON.stringify(bad));
+	assert.ok(LOGGED_EVENTS.includes("pullFix"));
 });
 
 test("a connection card's end: its state, the names of what it needs, and requests that carry the card's id alone", () => {
