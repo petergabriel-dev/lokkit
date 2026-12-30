@@ -743,7 +743,7 @@ export class BuildActions {
 			}
 			sessions.postNotice(order.conversation, startedNotice(store.snapshot(project).plans.find((p) => p.id === planId)?.title ?? planId));
 			// A session that can't launch leaves the Build paused, and a paused Build keeps its order (Resume tries again).
-			await sessions.startBuild(owner, project, this.#target(project, started.build.id).target, "start");
+			await sessions.startBuild(owner, project, this.#target(project, started.build.id).target, "start", true);
 			// createBuild already named the Build on the order in its own write; this writes only if it didn't.
 			store.orderBuilt(project, order.id, planId, started.build.id);
 		} catch (error) {

@@ -1412,6 +1412,7 @@ test("Orders T8: approve_build starts the plan's Build on the order with no dial
 	assert.equal(fx.count("confirm"), 0, "no dialog on the ordered path");
 	const started = calls.find((c) => c.name === "startBuild")!;
 	assert.equal(started.args[0], 9, "the conversation's own window owns the Build's session");
+	assert.equal(started.args[4], true, "the window didn't ask for it, so it is told");
 	const build = store.snapshot(project).builds.find((b) => b.plan === saved.id)!;
 	const after = store.snapshot(project).orders!.find((o) => o.id === order.id)!;
 	assert.deepEqual([after.state, after.plan, after.buildId], ["done", saved.id, build.id]);
