@@ -196,7 +196,7 @@ export interface FolderTrouble {
 	reason: string;
 	branch?: true;
 }
-/** Why a piece's Build can't start yet: every place for a Build is taken, or the project folder isn't ready. */
+/** Why an ordered Build can't start yet: every place for a Build is taken, or the project folder isn't ready. */
 export interface StartWait {
 	full?: true;
 	folder?: FolderTrouble;
@@ -946,12 +946,13 @@ export class Builds {
 	/**
 	 * Whether the Build the user reviewed can be merged now, and what the Merge confirmation shows. Changes nothing.
 	 * `forward`: only as a fast-forward, for an order given ahead (ADR-0048); `moved` says that the base branch has moved.
+	 * `folder`: the folder it merges into isn't ready, which is all that is in the way.
 	 */
 	mergePreflight(project: string, buildId: string, reviewedHead: string, forward = false): Promise<StoreResult<{ preflight: MergePreflight }> & { files?: string[]; uncommitted?: true; moved?: true; folder?: FolderTrouble }> {
 		return this.#serial(project, buildId, async () => {
 			try {
 				const { tracker, tree, state } = await this.#mergeable(project, buildId, reviewedHead, forward);
-				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}), ...(state.uncommitted ? { uncommitted: true as const } : {}), ...(state.moved ? { moved: true as const } : {}), ...(forward && state.folder ? { folder: state.folder } : {}) };
+				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}), ...(state.uncommitted ? { uncommitted: true as const } : {}), ...(state.moved ? { moved: true as const } : {}), ...(state.folder ? { folder: state.folder } : {}) };
 				const commits = (await this.#o.git.commits(tree, startOf(tracker.build))).length;
 				return {
 					ok: true,
@@ -994,11 +995,11 @@ export class Builds {
 		const { store, git } = this.#o;
 		try {
 			const { tracker, tree, state } = await this.#mergeable(project, buildId, reviewedHead, forward);
-			if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}), ...(state.uncommitted ? { uncommitted: true as const } : {}), ...(state.moved ? { moved: true as const } : {}), ...(forward && state.folder ? { folder: state.folder } : {}) };
+			if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}), ...(state.uncommitted ? { uncommitted: true as const } : {}), ...(state.moved ? { moved: true as const } : {}), ...(state.folder ? { folder: state.folder } : {}) };
 			const { build, plan } = tracker;
 			const title = line(plan.title, 200) || plan.id;
 			const ready = await this.#ready(project, build.baseBranch);
-			if ("trouble" in ready) return { ok: false, error: ready.trouble.reason, ...(forward ? { folder: ready.trouble } : {}) };
+			if ("trouble" in ready) return { ok: false, error: ready.trouble.reason, folder: ready.trouble };
 			const { at, folder, group } = ready.target;
 			putAside.push(...ready.putAside);
 			const stray = state.regenerate && group ? await git.untracked(at, DECISIONS) : [];

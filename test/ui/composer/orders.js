@@ -1,6 +1,6 @@
 // Orders (OrderLine.md): the order line in the whole window on fixtures (app.tsx's window.lk.orders): every phase's
 // icon, words and buttons on each row kind and on each worker-window tab, Cancel order's focus, no Cancel order once
-// stopped, a piece of a larger order in its window, a long reason wrapping and a long message cut, the turning icon stopping under reduced motion, and the
+// stopped, an order that waits for its branch, a piece of a larger order in its window, a long reason wrapping and a long message cut, the turning icon stopping under reduced motion, and the
 // screenshots at 900×600 and 1440×900, light and dark, glass and Reduce transparency, in out/ui-composer/shots. Run by
 // run.sh; returns one PASS or FAIL line per check.
 async page => {
@@ -35,10 +35,12 @@ async page => {
     behind: { build: ["clock", "Waits to merge into main", "After Day view", ["Cancel order"]] },
     update: { build: ["loader-circle", "Bringing it up to date", "With main", ["Cancel order"]] },
     conflict: { build: ["loader-circle", "Fixing a conflict before it merges", `With Day view, in src/search/index.ts. Then ${C} checks it.`, ["Cancel order"]] },
+    away: { build: ["clock", "Waits until you're back on main", null, ["Cancel order"]], request: ["clock", "Waits until you're back on main", null, ["Cancel order"]], planner: ["clock", "Waits until you're back on main", null, ["Cancel order"]] },
+    dirty: { build: ["clock", "Waits until the files on main are committed", null, ["Cancel order"]] },
     waits: { build: ["clock", `Waits until you open ${C}`, "It checks the Build there, then merges it.", ["Open conversation", "Cancel order"]], request: ["clock", `Waits until you open ${C}`, PLAN, ["Open conversation", "Cancel order"]], planner: ["clock", `Waits until you open ${C}`, PLAN, ["Open conversation", "Cancel order"]] },
     stopped: { build: ["circle-alert", "Order stopped", "The Build needs you. Nothing was merged.", []], request: ["circle-alert", "Order stopped", "The Build needs you. Nothing was built.", []], planner: ["circle-alert", "Order stopped", "The Build needs you. Nothing was merged.", []] },
   };
-  const words = { open: "Done · 3/3", next: "Done · 3/3", checks: "Done · 3/3", tests: "Done · 3/3", line: "Next to merge · 3/3", behind: "Waits to merge · 3/3", update: "Done · 3/3", conflict: "Fixing a conflict · 3/3", waits: "Waiting for you · 3/3", stopped: "Ready to review · 3/3" };
+  const words = { open: "Done · 3/3", next: "Done · 3/3", checks: "Done · 3/3", tests: "Done · 3/3", line: "Next to merge · 3/3", behind: "Waits to merge · 3/3", update: "Done · 3/3", conflict: "Fixing a conflict · 3/3", away: "Waiting for you · 3/3", dirty: "Waiting for you · 3/3", waits: "Waiting for you · 3/3", stopped: "Ready to review · 3/3" };
   for (const phase of Object.keys(expected)) {
     await orders(phase);
     await wait();
@@ -135,6 +137,64 @@ async page => {
   await page.keyboard.press("Escape");
   await wait(250);
 
+  // ── A single order waits for its branch (ADR-0052): the attention look, the message in the window only, a branch name of
+  // 255 characters whole on nothing wider than the card, one announcement for the whole wait, Cancel order by keyboard. ──
+  await orders("open", { branch: "main" });
+  await wait();
+  check("away while the Build is at work: its words, and the row's", [await line(row("build")), await row("build").locator(".work-state").textContent()], [["git-merge", "Merges when it's done and you're back on main", null, ["Cancel order"]], "Building · 1/3"]);
+  const look = (scope) => scope.locator(".order-line").evaluate((el) => {
+    const probe = el.appendChild(document.createElement("i")), color = (e) => getComputedStyle(e).color;
+    probe.style.color = "var(--attention)";
+    const attention = color(probe);
+    probe.style.color = "var(--ink)";
+    const ink = color(probe);
+    probe.remove();
+    return [color(el.querySelector(".order-words")) === attention, color(el.querySelector(".icon")) === attention, getComputedStyle(el).borderTopColor === attention, color(el.querySelector(".order-words")) === ink, getComputedStyle(el.querySelector(".icon")).animationName];
+  });
+  check("away while the Build is at work: the plain look", await look(row("build")), [false, false, false, true, "none"]);
+  const NAME = `fix/${"tiles-".repeat(42)}`.slice(0, 255);
+  for (const [w, h] of [[900, 600], [1440, 900]]) {
+    await page.setViewportSize({ width: w, height: h });
+    for (const [phase, words] of [["away", `Waits until you're back on ${NAME}`], ["dirty", `Waits until the files on ${NAME} are committed`], ["open", `Merges when it's done and you're back on ${NAME}`]]) {
+      const whole = (scope) => scope.locator(".order-line").evaluate((el) => {
+        const words = el.querySelector(".order-words"), button = el.querySelector("button"), box = (e) => e.getBoundingClientRect(), card = el.closest(".work-card, dialog");
+        return [words.textContent, words.scrollWidth <= words.clientWidth, words.scrollHeight <= words.clientHeight + 1, el.scrollWidth <= el.clientWidth, box(el).right <= box(card).right, button.scrollWidth <= button.clientWidth + 1 && box(button).right <= box(el).right && box(button).left >= box(words).right];
+      });
+      await orders(phase, { branch: NAME });
+      await wait();
+      check(`${phase}, a branch of 255 characters on a row at ${w}`, await whole(row("build")), [words, true, true, true, true, true]);
+      if (phase === "open") continue;
+      check(`${phase}: the attention look`, await look(row("build")), [true, true, true, false, "none"]);
+      await row("build").getByRole("button", { name: "Open", exact: true }).click();
+      await wait(250);
+      check(`${phase}, a branch of 255 characters in the window at ${w}`, await whole(modal), [words, true, true, true, true, true]);
+      await page.keyboard.press("Escape");
+      await wait(250);
+    }
+  }
+  for (const phase of ["away", "dirty"]) {
+    await orders(phase);
+    await wait();
+    await row("build").getByRole("button", { name: "Open", exact: true }).click();
+    await wait(250);
+    check(`${phase}, window: with the message, read as a status`, [await line(modal), await modal.locator(".order-line").getAttribute("role"), await modal.locator(".order-line").evaluate((el) => document.getElementById(el.getAttribute("aria-describedby")).textContent)],
+      [["clock", phase === "away" ? "Waits until you're back on main" : "Waits until the files on main are committed", "“merge it when it's done”", ["Cancel order"]], "status", "From your message: “merge it when it's done”"]);
+    if (phase === "dirty") {
+      await modal.locator(".order").getByRole("button", { name: "Cancel order" }).focus();
+      await page.keyboard.press("Enter");
+      await wait(250);
+      check("dirty, window: Cancel order by keyboard, focus on the selected tab", [await modal.locator(".order").count(), await page.evaluate(() => document.activeElement?.getAttribute("role"))], [0, "tab"]);
+    }
+    await page.keyboard.press("Escape");
+    await wait(250);
+  }
+  await orders("away");
+  await wait();
+  await row("request").locator(".order").getByRole("button", { name: "Cancel order" }).focus();
+  await page.keyboard.press("Enter");
+  await wait(300);
+  check("away, row: Cancel order by keyboard, focus on the row's Open", [await row("request").locator(".order").count(), await focus()], [0, "Open"]);
+
   // ── A piece of an order for several (ADR-0049): its words in its own window, and no Cancel order there. ──
   const PIECE = { group: "g-0123456789ab", branch: "main" };
   const why = `Which clock should both use? ${"The two plans read the time in different ways. ".repeat(5)}`.trim();
@@ -206,7 +266,7 @@ async page => {
       for (const rt of ["no-preference", "reduce"]) {
         await media([{ name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-transparency", value: rt }]);
         const tag = `${w}x${h}-${scheme}-${rt === "reduce" ? "solid" : "glass"}`;
-        for (const phase of ["open", "checks", "tests", "line", "behind", "update", "conflict", "waits", "stopped"]) {
+        for (const phase of ["open", "checks", "tests", "line", "behind", "update", "conflict", "away", "dirty", "waits", "stopped"]) {
           await orders(phase);
           await wait(200);
           await row("planner").scrollIntoViewIfNeeded();
@@ -216,12 +276,25 @@ async page => {
         await failed.scrollIntoViewIfNeeded();
         await page.screenshot({ path: `shots/orders-${tag}-tests-failed.png` });
         shots += 1;
-        for (const phase of ["tests", "line", "conflict", "waits"]) {
-          await orders(phase);
+        await orders("open", { branch: "main" });
+        await wait(200);
+        await row("build").scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `shots/orders-${tag}-rows-open-away.png` });
+        shots += 1;
+        // Nothing of a waiting order moves, so Reduce motion shows the same.
+        await orders("away");
+        await media([{ name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-transparency", value: rt }, { name: "prefers-reduced-motion", value: "reduce" }]);
+        await wait(200);
+        await row("planner").scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `shots/orders-${tag}-still-rows-away.png` });
+        shots += 1;
+        await media([{ name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-transparency", value: rt }]);
+        for (const [phase, name, extra] of [["tests", "tests"], ["line", "line"], ["conflict", "conflict"], ["waits", "waits"], ["away", "away"], ["dirty", "dirty"], ["open", "open-away", { branch: "main" }]]) {
+          await orders(phase, extra);
           await wait();
           await row("build").getByRole("button", { name: "Open", exact: true }).click();
           await wait(300);
-          await page.screenshot({ path: `shots/orders-${tag}-window-${phase}.png` });
+          await page.screenshot({ path: `shots/orders-${tag}-window-${name}.png` });
           shots += 1;
           await page.keyboard.press("Escape");
           await wait(250);
@@ -239,6 +312,6 @@ async page => {
     }
   }
   await media([]);
-  check("screenshots taken", shots, 136);
+  check("screenshots taken", shots, 192);
   return out.join("\n");
 }

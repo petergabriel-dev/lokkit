@@ -253,3 +253,13 @@ Frozen in the Part 4 plan (`p-68f5f6ae6495`), task 2 (2026-12-30). For the task 
 - **Tokens, motion:** unchanged.
 - **Accessibility:** the row is a term and its value in the same `dl`.
 - **Verification viewports:** 900 × 600 and 1440 × 900.
+
+## A single order waits for its branch (2026-12-30)
+
+Frozen in the plan "Git pane, piece 2" (`p-4000c2c089f0`), task 2 (2026-12-30). Everything not named here stays as above.
+
+- **The order line** has two more phases, `away` and `dirty`, and a longer `open`, each with “‹said›” beside the words ([OrderLine](OrderLine.md#a-single-order-waits-for-its-branch-2026-12-30)).
+- **The header's state word:** a Build that is ready to review reads "Waiting for you" with an order in `away` or `dirty`, as with one in `waits`; the window's item needs the user, and ranks and is announced as `waits` is.
+- **Focus:** after Cancel order removes the line, focus goes to the selected tab, as before.
+- **Tokens, layout, motion:** unchanged.
+- **Verification viewports:** 900 × 600 and 1440 × 900, dark and light, Reduce transparency and Reduce motion.

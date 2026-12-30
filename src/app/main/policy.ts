@@ -703,14 +703,16 @@ export interface ProjectStateView {
  * or further back; Lokkit brings it up to date; its agent fixes a conflict or a correction. `held` and `place` (ADR-0049):
  * a piece waits for the user, or its saved plan for a free place.
  */
-export type OrderPhase = "held" | "place" | "open" | "line" | "behind" | "update" | "conflict" | "next" | "checks" | "tests" | "waits" | "stopped";
+export type OrderPhase = "held" | "place" | "open" | "away" | "dirty" | "line" | "behind" | "update" | "conflict" | "next" | "checks" | "tests" | "waits" | "stopped";
 
 /**
  * ADR-0042: an order as a window draws it. `conversation` is the conversation's name, `conversationId` its thread;
  * `said` is the user's own message line; `reason` is Lokkit's, or a one-line stop_order reason, plain text. `built`:
  * a stopped order's Build was started. In the line: `branch`, the branch it merges into; `after`, the title just before it;
  * and what conflicts: `files`, repository paths, and `with`, the titles of the Builds on the other side. `group`: it is one
- * piece of an order for several, which always has its `branch`; while it is `held`, `reason` is its question or why.
+ * piece of an order for several, which always has its `branch`; while it is `held`, `reason` is its question or why. ADR-0052:
+ * a single order that waits for the project folder is `away` (on another branch than `branch`) or `dirty` (uncommitted files
+ * there); one that is `open` has its `branch` only while its Build is at work and the folder is on another one.
  */
 export interface OrderView {
 	id: string;

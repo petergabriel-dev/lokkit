@@ -25,13 +25,17 @@ function conflictWith({ with: others = [], files = [], conversation }: OrderView
 	return `${place ? `${place[0]!.toUpperCase()}${place.slice(1)}. ` : ""}Then ${conversation} checks it.`;
 }
 
-/** A phase's icon, words and the text of its own beside them, if it has one; `attention` for waits, held and stopped. A piece of an order for several names its branch. */
+/** A phase's icon, words and the text of its own beside them, if it has one; `attention` for waits, away, dirty, held and stopped. A piece of an order for several names its branch. */
 export function orderWords(order: OrderView): { icon: IconName; words: string; beside?: string; attention?: true } {
 	const onBuild = order.buildId !== undefined;
 	switch (order.phase) {
 		case "open":
-			if (onBuild) return { icon: "git-merge", words: order.group ? `Merges into ${order.branch} when it's done` : "Merges when it's done" };
+			if (onBuild) return { icon: "git-merge", words: order.group ? `Merges into ${order.branch} when it's done` : `Merges when it's done${order.branch !== undefined ? ` and you're back on ${order.branch}` : ""}` };
 			return { icon: "git-merge", words: `Builds when the plan is saved${!order.merge ? "" : order.group ? `, then merges into ${order.branch}` : ", then merges when it's done"}` };
+		case "away":
+			return { icon: "clock", words: `Waits until you're back on ${order.branch}`, attention: true };
+		case "dirty":
+			return { icon: "clock", words: `Waits until the files on ${order.branch} are committed`, attention: true };
 		case "place":
 			return { icon: "clock", words: "Builds when another is done" };
 		case "held":

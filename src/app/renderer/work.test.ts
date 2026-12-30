@@ -852,6 +852,8 @@ test("Orders T14: needsYou, workRank, attention and the state word for each phas
 		next: ["Done · 3/3", false, 7, ""],
 		checks: ["Done · 3/3", false, 7, ""],
 		waits: ["Waiting for you · 3/3", true, 3, "order:r-0123456789ab:waits"],
+		away: ["Waiting for you · 3/3", true, 3, "order:r-0123456789ab:away"],
+		dirty: ["Waiting for you · 3/3", true, 3, "order:r-0123456789ab:away"],
 		stopped: ["Ready to review · 3/3", true, 3, "order:r-0123456789ab:stopped"],
 	};
 	for (const [phase, expected] of Object.entries(rows)) {
@@ -877,7 +879,7 @@ test("Orders T14: needsYou, workRank, attention and the state word for each phas
 
 	// A Build request with an order to build it.
 	const asked = plan("p-ask", { status: "draft", buildRequest: { cli: "claude", at: "t1" } });
-	for (const [phase, needs, rank, attention] of [["open", false, 4, ""], ["checks", false, 4, ""], ["waits", true, 3, "order:r-0123456789ab:waits"], ["stopped", true, 3, "order:r-0123456789ab:stopped"]] as const) {
+	for (const [phase, needs, rank, attention] of [["open", false, 4, ""], ["checks", false, 4, ""], ["waits", true, 3, "order:r-0123456789ab:waits"], ["away", true, 3, "order:r-0123456789ab:away"], ["stopped", true, 3, "order:r-0123456789ab:stopped"]] as const) {
 		const item = only(withOrder(phase, { build: true, merge: false, plan: "p-ask" }, [], [asked]), "approve:p-ask");
 		assert.deepEqual([needsYou(item), workRank(item), item.attention], [needs, rank, attention], `request ${phase}`);
 	}
@@ -888,7 +890,7 @@ test("Orders T14: needsYou, workRank, attention and the state word for each phas
 	const saved: ChatRow = { kind: "notice", id: "plan-p-1", level: "info", text: "Plan saved", plan: "p-1" };
 	const draft = plan("p-1", { thread: "a", status: "draft" });
 	for (const target of [{ planner: "a" }, { plan: "p-1" }]) {
-		for (const [phase, needs, attention] of [["open", false, ""], ["next", false, ""], ["waits", true, "order:r-0123456789ab:waits"], ["stopped", true, "order:r-0123456789ab:stopped"]] as const) {
+		for (const [phase, needs, attention] of [["open", false, ""], ["next", false, ""], ["waits", true, "order:r-0123456789ab:waits"], ["away", true, "order:r-0123456789ab:away"], ["stopped", true, "order:r-0123456789ab:stopped"]] as const) {
 			const item = only(withOrder(phase, { build: true, merge: false, ...target }, [], [draft], [planner("a", "idle")], { a: chat(user("u"), saved) }), "planner:a");
 			assert.deepEqual([item.kind === "planner" && item.state, needsYou(item), item.attention], ["plan ready", needs, attention], `${JSON.stringify(target)} ${phase}`);
 		}
@@ -919,6 +921,13 @@ test("Orders T14: an answered row asks again when its order waits or stops; anno
 	assert.equal(workAnnouncement(finished, placeWork(finished, "C", checks, 4)), undefined);
 	const waiting = placeWork(finished, "C", waits, 5);
 	assert.deepEqual([workAnnouncement(finished, waiting), waiting.placed.map((p) => p.at)], ["An order is waiting for you", [5]]);
+	// The project folder isn't ready (ADR-0052): said once, and back on the branch with uncommitted files is the same wait.
+	const folder = (phase: string) => at([build("x", { done: 3, total: 3, ready: true, live: false })], phase);
+	const away = placeWork(finished, "C", folder("away"), 5);
+	assert.deepEqual([workAnnouncement(finished, away), away.placed.map((p) => p.at)], ["An order is waiting for you", [5]]);
+	assert.equal(workAnnouncement(away, placeWork(away, "C", folder("dirty"), 6)), undefined);
+	assert.equal(needsCount(folder("dirty"), new Map([["build:x", only(folder("away"), "build:x").attention]])), 0);
+	assert.equal(workAnnouncement(finished, placeWork(finished, "C", folder("dirty"), 5)), "An order is waiting for you");
 	const stop = placeWork(waiting, "C", stopped, 7);
 	assert.deepEqual([workAnnouncement(waiting, stop), stop.placed.map((p) => p.at)], ["An order stopped", [7]]);
 });

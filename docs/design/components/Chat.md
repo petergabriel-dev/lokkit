@@ -1152,3 +1152,15 @@ Frozen in the Part 4 plan (`p-68f5f6ae6495`), task 2 (2026-12-30), from the hand
 - **Notifications:** a held piece and the held feature say that they need the user. The merge of the whole says it once. A piece that merges into the feature's branch sends none.
 - **States, tokens, layout, motion, accessibility:** as "Several features" above. No new token.
 - **Verification viewports:** 900 × 600 and 1440 × 900, in light, dark and Reduce transparency.
+
+## A single order waits for its branch (2026-12-30)
+
+Frozen in the plan "Git pane, piece 2" (`p-4000c2c089f0`), task 2 (2026-12-30). Everything not named here stays as above.
+
+- **The order line** on a row has two more phases, `away` and `dirty`, and a longer `open` ([OrderLine](OrderLine.md#a-single-order-waits-for-its-branch-2026-12-30)).
+- **The state word:** a Build that is ready to review reads "Waiting for you" with an order in `away` or `dirty`, as with one in `waits`. With the longer `open` nothing changes.
+- **Needs you:** yes for `away` and `dirty`, each with an attention of its own that holds the order's id, as `waits` does.
+- **Rank:** both rank with `waits`.
+- **Announcements:** the status region says once "An order is waiting for you".
+- **Tokens, layout, motion:** unchanged.
+- **Verification viewports:** 900 × 600 and 1440 × 900, dark and light, Reduce transparency and Reduce motion.

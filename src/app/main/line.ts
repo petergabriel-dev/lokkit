@@ -16,6 +16,8 @@ export interface LineContext {
 	started: { has(key: string): boolean };
 	/** The order that holds the line. It keeps its place until it ends, or until nothing can go on with it. */
 	holder?: string;
+	/** Whether the project folder isn't ready for it (ADR-0052): it stands last, so it never holds the line. Not asked about what is busy. */
+	away?(place: Place): boolean;
 }
 
 /** An order to merge a Build that was given before the Build was finished: only these stand in the line. */
@@ -43,9 +45,11 @@ const latest = (...times: readonly (string | undefined)[]): string => times.map(
  * closed conversation lets the next one go ahead. After the holder: what Lokkit is at work on, then a Build with an
  * update or a correction still open, then the one that finished first. A piece that can't go on has no place, and joins
  * again at the end (ADR-0049). A large feature stands in it as one Build does, from the moment its last piece is in (ADR-0050).
+ * What waits for the project folder lets everything else go ahead, and has its place again once the folder is ready (ADR-0052).
  */
-export function line(state: ProjectState, { live, busy, started, holder }: LineContext): Place[] {
+export function line(state: ProjectState, { live, busy, started, holder, away }: LineContext): Place[] {
 	const places: { place: Place; rank: number; finished: string }[] = [];
+	const rankOf = (place: Place, open: boolean) => !busy.has(place.id) && away?.(place) ? 4 : place.id === holder ? 0 : busy.has(place.id) ? 1 : open ? 2 : 3;
 	for (const order of state.orders ?? []) {
 		// Its order has just ended, but Lokkit isn't done with the merge: nothing else moves until then.
 		const build = finishedBuild(state, order) ?? (order.id === holder && busy.has(order.id) ? state.builds.find((b) => b.id === order.buildId) : undefined);
@@ -55,13 +59,15 @@ export function line(state: ProjectState, { live, busy, started, holder }: LineC
 		if (!stands) continue;
 		const last = build.ticks.at(-1)?.at ?? "";
 		const finished = order.group === undefined ? last : latest(last, build.followUps.findLast((f) => f.update === undefined)?.at, pieceOf(state, order)?.piece.hold?.answeredAt);
-		places.push({ place: { id: order.id, order, build }, rank: order.id === holder ? 0 : busy.has(order.id) ? 1 : key !== undefined || build.pendingUpdate ? 2 : 3, finished });
+		const place = { id: order.id, order, build };
+		places.push({ place, rank: rankOf(place, key !== undefined || build.pendingUpdate !== undefined), finished });
 	}
 	for (const group of state.groups ?? []) {
 		const { id } = group;
 		if (group.feature === undefined || !(busy.has(id) || (isWhole(state, group) && live.has(group.conversation)))) continue;
 		const merged = state.builds.filter((b) => b.baseBranch === group.feature!.branch).map((b) => b.mergedAt);
-		places.push({ place: { id, group: group as FeatureGroup }, rank: id === holder ? 0 : busy.has(id) ? 1 : 3, finished: latest(...merged, group.hold?.answeredAt) });
+		const place = { id, group: group as FeatureGroup };
+		places.push({ place, rank: rankOf(place, false), finished: latest(...merged, group.hold?.answeredAt) });
 	}
 	return places.sort((a, b) => a.rank - b.rank || (a.finished < b.finished ? -1 : a.finished > b.finished ? 1 : 0)).map(({ place }) => place);
 }

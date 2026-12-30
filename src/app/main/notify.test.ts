@@ -15,6 +15,7 @@ test("each kind's text: the folder name, the plan title in quotes, and Lokkit's 
 		orderMerged: "app: “Add the cap” was merged on your order",
 		orderStopped: "app: “Add the cap” order stopped",
 		orderWaits: "app: “Add the cap” is waiting for you to open its conversation",
+		orderFolder: "app: “Add the cap” is waiting for the project folder",
 	};
 	for (const [kind, text] of Object.entries(words)) assert.equal(notificationBody("app", "Add the cap", kind as NotifyKind), text);
 });
@@ -79,7 +80,7 @@ test("every kind has a switch: what needs the user, a ready Build, a planner's r
 	assert.deepEqual(Object.keys(SWITCH_OF).sort(), [...Object.keys(NOTIFY_WORDS), ...Object.keys(PLANNER_WORDS), ...Object.keys(CONVERSATION_WORDS)].sort());
 	const covers = (name: string) => Object.entries(SWITCH_OF).filter(([, of]) => of === name).map(([kind]) => kind).sort();
 	assert.deepEqual(Object.fromEntries(NOTIFY_SWITCHES.map((name) => [name, covers(name)])), {
-		needs: ["approval", "asks", "needsUser", "orderStopped", "orderWaits", "planChange", "revision", "stopped"], ready: ["ready"], plan: ["replied"], merged: ["orderMerged"],
+		needs: ["approval", "asks", "needsUser", "orderFolder", "orderStopped", "orderWaits", "planChange", "revision", "stopped"], ready: ["ready"], plan: ["replied"], merged: ["orderMerged"],
 	});
 });
 

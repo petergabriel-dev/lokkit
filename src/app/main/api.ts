@@ -453,7 +453,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				}, {
 					// The order tools' sink (ADR-0042), for the calling session only: each path checks its own order,
 					// and a Build it starts belongs to the conversation's own window.
-					take: (id, input) => ordering.take(id, input),
+					take: (id, input) => actions.takeOrder(id, input),
 					several: (id, input) => actions.orderSeveral(id, input),
 					approvePlan: async (id, plan) => {
 						const owner = sessions.ownerOf(id);
@@ -1180,6 +1180,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		if (!ready || typeof path !== "string") return { ok: false, error: REFUSED };
 		try {
 			ready.store.setLastProject(path);
+			// The user is back in this project, perhaps from a terminal: what waits for its folder is looked at again (ADR-0052).
+			ready.orders.recheck(path);
 			return { ok: true };
 		} catch (error) {
 			return { ok: false, error: errorText(error) };

@@ -82,13 +82,15 @@ export type WorkItem = WorkerItem | PieceItem;
 /** The worker's own item: a piece's, or the item itself. */
 export const workerOf = (item: WorkItem): WorkerItem | undefined => (item.kind === "piece" ? item.worker : item);
 
-/** Orders: an order in any other phase than `waits` and `stopped` takes the user's step for them, so its row doesn't ask. */
-export const orderCovers = (order: WorkOrder | undefined): boolean => order !== undefined && order.phase !== "waits" && order.phase !== "stopped";
-/** Orders: an order in `waits` or `stopped` asks for the user. */
-export const orderAsks = (order: WorkOrder | undefined): boolean => order?.phase === "waits" || order?.phase === "stopped";
-/** Orders: what a row with an order wants: `waits` and `stopped` ask again under the order's own attention; a covering order takes the step `attention` asks for when `covered`. */
+/** Orders: an order that waits for the user: its conversation is closed, or the project folder isn't ready (ADR-0052). */
+const orderWaits = (order: WorkOrder | undefined): boolean => order?.phase === "waits" || order?.phase === "away" || order?.phase === "dirty";
+/** Orders: an order that waits for the user or `stopped` asks for them. */
+export const orderAsks = (order: WorkOrder | undefined): boolean => orderWaits(order) || order?.phase === "stopped";
+/** Orders: an order in any other phase takes the user's step for them, so its row doesn't ask. */
+export const orderCovers = (order: WorkOrder | undefined): boolean => order !== undefined && !orderAsks(order);
+/** Orders: what a row with an order wants: one that asks does so again under the order's own attention (`away` and `dirty` are one wait); a covering order takes the step `attention` asks for when `covered`. */
 const orderAttention = (order: WorkOrder | undefined, attention: string, covered: boolean): string =>
-	order && orderAsks(order) ? `order:${order.id}:${order.phase}` : covered && orderCovers(order) ? "" : attention;
+	order && orderAsks(order) ? `order:${order.id}:${order.phase === "dirty" ? "away" : order.phase}` : covered && orderCovers(order) ? "" : attention;
 type Orders = ProjectStateView["orders"];
 const workOrder = (orders: Orders, match: (o: NonNullable<Orders>[number]) => boolean): WorkOrder | undefined => {
 	const order = orders?.findLast(match);
@@ -399,7 +401,7 @@ export function workItems(
  * M10b: what needs the user, and so moves its row and counts on its conversation: a planner asking, or with
  * a draft the user hasn't replied to; a Build that needs you, has a plan change (a revision waiting included)
  * or is ready to review; and a Build request. Replied and paused update in place and count nothing. Orders: an
- * order in `waits` or `stopped` needs the user; one in any other phase takes a draft's, a Build
+ * order that waits for the user or `stopped` needs them; one in any other phase takes a draft's, a Build
  * request's or a finished Build's step for them. ADR-0049: a piece that waits for the user, or is ready for their review.
  */
 export function needsYou(item: WorkItem): boolean {
@@ -737,7 +739,7 @@ export function workAnnouncement(previous: WorkPlacement, next: WorkPlacement): 
 	let said: string | undefined;
 	for (const { item } of next.placed) {
 		if (item.attention === "" || before.get(item.key) === item.attention) continue;
-		const words = item.order?.phase === "waits" ? "An order is waiting for you" : item.order?.phase === "stopped" ? "An order stopped"
+		const words = orderWaits(item.order) ? "An order is waiting for you" : item.order?.phase === "stopped" ? "An order stopped"
 			: item.kind === "approve" ? "Build requested"
 			: item.kind === "planner" ? (item.state === "asking" ? "A planner is asking you something" : needsYou(item) ? "A plan is ready for you" : "A planner replied")
 			: item.state === "needs you" ? "Build needs you" : item.state === "ready to review" ? "Build ready to review" : undefined;
