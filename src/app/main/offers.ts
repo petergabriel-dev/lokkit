@@ -112,6 +112,33 @@ export class Offers {
 		}
 	}
 
+	/**
+	 * Who these uncommitted files come from, for the files panel. `changed`: the conversations that have the file in an
+	 * open offer, or whose last claim left it exactly as it is now; nobody is guessed. `editing`: the conversation that
+	 * holds the checkout, with the files that changed since its claim began, or all of them where Lokkit couldn't read the
+	 * folder then.
+	 */
+	async whose(project: string, paths: readonly string[]): Promise<{ changed: Map<string, string[]>; editing?: { conversation: string; files: Set<string> } }> {
+		const now = await this.#o.git.fingerprint(project, paths);
+		const contents = contentsOf(now);
+		const changed = new Map<string, string[]>();
+		const add = (path: string, id: string) => {
+			if (!changed.get(path)?.includes(id)) changed.set(path, [...(changed.get(path) ?? []), id]);
+		};
+		const offers = (this.#o.store.snapshot(project).offers ?? []).filter(isOpenOffer).map((offer) => ({ by: offer.conversation, left: new Set(offerLeft(offer)) }));
+		for (const path of paths) {
+			for (const { by, left } of offers) if (left.has(path)) add(path, by);
+			for (const [id, last] of this.#last) {
+				const print = last.project === project ? last.changed.get(path) : undefined;
+				if (print !== undefined && contentOfPrint(print) === contents.get(path)) add(path, id);
+			}
+		}
+		const holder = this.#o.sessions.checkout(project).holder;
+		if (!holder || !("thread" in holder)) return { changed };
+		const before = this.#claims.get(holder.thread)?.before;
+		return { changed, editing: { conversation: holder.thread, files: new Set(before ? changedFiles(before, now).keys() : paths) } };
+	}
+
 	/** The claim ended: keep what changed during it, and say so when no offer was made. */
 	async released(project: string, id: string): Promise<void> {
 		const claim = this.#claims.get(id);

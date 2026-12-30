@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { DIFF_CAP, Git, GitError, isAgentSettings, MAX_BRANCH_ROWS, MAX_FILES, MAX_FINGERPRINT, MAX_UNCOMMITTED, SWITCH_TIMEOUT_MS, type BranchList, type BuildTree, type BranchTarget } from "./git.ts";
+import { DIFF_CAP, Git, GitError, isAgentSettings, LISTED_DIFF_CAP, MAX_BRANCH_ROWS, MAX_FILES, MAX_FINGERPRINT, MAX_LISTED, MAX_UNCOMMITTED, SWITCH_TIMEOUT_MS, type BranchList, type BuildTree, type BranchTarget } from "./git.ts";
 import { ATTACHMENT_LIMITS } from "./policy.ts";
 
 const run = promisify(execFile);
@@ -1732,6 +1732,124 @@ test("in the way: 10,000 paths that differ and 5,000 uncommitted files take unde
 	}
 	t.diagnostic(`${times.map(Math.round).join(", ")} ms`);
 	assert.ok(Math.min(...times) < 500, `${times.join(", ")} ms`);
+});
+
+// --- the files panel (GitPanels.md) ---
+
+/** What there is to commit, after checking that listing it changed nothing. */
+async function listOf(fx: Awaited<ReturnType<typeof ready>>) {
+	const before = untouched(fx.project);
+	const found = await fx.git.uncommitted(fx.project);
+	assert.deepEqual(untouched(fx.project), before, "the list changed something");
+	return found!;
+}
+
+test("to commit, invariant 4: edited, staged, half staged, new and deleted files with their changes; not ignored ones, settings counted apart, and nothing is changed", async (t) => {
+	const fx = await ready(t);
+	assert.deepEqual(await listOf(fx), { branch: "main", head: await fx.raw(fx.project, "rev-parse", "HEAD"), files: [], total: 0 });
+	for (const name of ["edited.txt", "staged.txt", "half.txt", "deleted.txt", "gone.txt", "out.txt", "folder/x.txt", "clean.txt"]) fx.write(fx.project, name, `${name}\n`);
+	fx.write(fx.project, ".gitignore", ".env\n");
+	symlinkSync("clean.txt", join(fx.project, "link"));
+	await fx.raw(fx.project, "add", "-A");
+	await fx.raw(fx.project, "commit", "-q", "-m", "files");
+	fx.write(fx.project, "edited.txt", "mine\n");
+	fx.write(fx.project, "staged.txt", "mine\n");
+	fx.write(fx.project, "half.txt", "half\n");
+	await fx.raw(fx.project, "add", "staged.txt", "half.txt");
+	fx.write(fx.project, "half.txt", "whole\n");
+	rmSync(join(fx.project, "deleted.txt"));
+	await fx.raw(fx.project, "rm", "-q", "gone.txt");
+	// Out of the index and still here: git lists it twice, and it was only edited.
+	await fx.raw(fx.project, "rm", "-q", "--cached", "out.txt");
+	fx.write(fx.project, "out.txt", "mine\n");
+	// Staged as new and gone again: nothing to commit.
+	fx.write(fx.project, "never.txt", "x\n");
+	await fx.raw(fx.project, "add", "never.txt");
+	rmSync(join(fx.project, "never.txt"));
+	rmSync(join(fx.project, "folder"), { recursive: true });
+	fx.write(fx.project, "folder", "a file now\n");
+	rmSync(join(fx.project, "link"));
+	symlinkSync("nowhere", join(fx.project, "link"));
+	mkdirSync(join(fx.project, "real"));
+	symlinkSync("real", join(fx.project, "to-folder"));
+	for (const name of ["new.txt", "-", "-rf", "deep/größe #1.txt", "two\nlines.txt", ".env", ".claude/settings.json", ".codex/config.toml"]) fx.write(fx.project, name, "new\n");
+	// A repository of its own is no file.
+	mkdirSync(join(fx.project, "inner"));
+	await fx.raw(join(fx.project, "inner"), "init", "-q");
+	fx.write(fx.project, "inner/i.txt", "i\n");
+	await fx.raw(join(fx.project, "inner"), "add", "-A");
+	await fx.raw(join(fx.project, "inner"), "commit", "-q", "-m", "inner");
+
+	const { files, total, settings, branch, head } = await listOf(fx);
+	assert.deepEqual([branch, head], ["main", await fx.raw(fx.project, "rev-parse", "HEAD")]);
+	assert.deepEqual(settings, { path: ".claude/settings.json", count: 2 });
+	const one = (from: string, to: string) => `@@ -1 +1 @@\n-${from}\n+${to}`;
+	const added = (text: string) => `@@ -0,0 +1 @@\n+${text}`;
+	const gone = (text: string) => `@@ -1 +0,0 @@\n-${text}`;
+	const end = "\n\\ No newline at end of file";
+	assert.deepEqual(Object.fromEntries(files.map(({ path, diff, word }) => [path, word ?? diff])), {
+		"-": added("new"), "-rf": added("new"), "deep/größe #1.txt": added("new"), "deleted.txt": gone("deleted.txt"), "edited.txt": one("edited.txt", "mine"), "folder": added("a file now"), "folder/x.txt": gone("folder/x.txt"),
+		"gone.txt": gone("gone.txt"), "half.txt": one("half.txt", "whole"), "link": `@@ -1 +1 @@\n-clean.txt${end}\n+nowhere${end}`, "new.txt": added("new"), "out.txt": one("out.txt", "mine"),
+		"staged.txt": one("staged.txt", "mine"), "to-folder": `${added("real")}${end}`, "two\nlines.txt": added("new"),
+	});
+	assert.deepEqual(files.map((file) => file.path), files.map((file) => file.path).sort());
+	assert.equal(total, files.length);
+	assert.equal((await fx.git.summary(fx.project))!.files, total, "the pane counts the same files");
+	// Each print is of that one file as it is now: staging it changes nothing, an edit does.
+	for (const { path, print } of files) assert.equal(print, await fx.git.printOf(fx.project, [path]));
+	await fx.raw(fx.project, "add", "edited.txt");
+	fx.write(fx.project, "new.txt", "edited\n");
+	const later = new Map((await listOf(fx)).files.map((file) => [file.path, file.print]));
+	assert.deepEqual(files.filter(({ path, print }) => later.get(path) !== print).map((file) => file.path), ["new.txt"]);
+});
+
+test("to commit: a binary, empty or too long file has a word, all changes together stop at 1 MiB, and 201 files list 200", async (t) => {
+	const fx = await ready(t);
+	writeFileSync(join(fx.project, "binary.bin"), Buffer.from([0, 1, 2, 0]));
+	fx.write(fx.project, "empty.txt", "");
+	fx.write(fx.project, "long.txt", "0123456789abcde\n".repeat(DIFF_CAP / 16 + 1));
+	// Five of just under a quarter of the whole: four fit.
+	const quarter = "0123456789abcde\n".repeat(Math.floor(DIFF_CAP / 17) - 100);
+	for (let i = 1; i <= 5; i++) fx.write(fx.project, `quarter-${i}.txt`, quarter);
+	const { files } = await listOf(fx);
+	assert.deepEqual(files.map(({ path, word, diff }) => [path, word ?? (diff === undefined ? "nothing" : "diff")]), [
+		["binary.bin", "binary"], ["empty.txt", "empty"], ["long.txt", "long"], ["quarter-1.txt", "diff"], ["quarter-2.txt", "diff"], ["quarter-3.txt", "diff"], ["quarter-4.txt", "diff"], ["quarter-5.txt", "long"],
+	]);
+	assert.ok(files.reduce((sum, { diff = "" }) => sum + Buffer.byteLength(diff), 0) <= LISTED_DIFF_CAP);
+	for (let i = files.length; i < MAX_LISTED + 1; i++) fx.write(fx.project, `z-${String(i).padStart(3, "0")}.txt`, "z\n");
+	const more = await listOf(fx);
+	assert.deepEqual([more.files.length, more.total, more.files.at(-1)!.path], [MAX_LISTED, MAX_LISTED + 1, "z-199.txt"]);
+});
+
+test("to commit: no list outside a repository, no file before the first commit, and on no branch the list is still there", async (t) => {
+	const fx = await ready(t);
+	fx.write(fx.project, "a.txt", "mine\n");
+	await fx.raw(fx.project, "checkout", "-q", "--detach");
+	assert.deepEqual([(await listOf(fx)).branch, (await listOf(fx)).total], [null, 1]);
+	assert.equal(await fx.git.uncommitted(fx.home), undefined);
+	const fresh = join(fx.root, "fresh");
+	mkdirSync(fresh);
+	await fx.raw(fresh, "init", "-q");
+	fx.write(fresh, "a.txt", "a\n");
+	assert.deepEqual(await fx.git.uncommitted(fresh), { branch: "main", head: null, files: [], total: 0 });
+});
+
+test("to commit: 200 rows of 5,000 files under 1.5 seconds", async (t) => {
+	const fx = await ready(t);
+	for (let i = 0; i < 2500; i++) fx.write(fx.project, `src/part-${i % 50}/file-${i}.txt`, "base\n");
+	await fx.raw(fx.project, "add", "-A");
+	await fx.raw(fx.project, "commit", "-q", "-m", "many");
+	for (let i = 0; i < 2500; i++) fx.write(fx.project, `src/part-${i % 50}/file-${i}.txt`, "mine\n");
+	for (let i = 0; i < 2500; i++) fx.write(fx.project, `src/part-${i % 50}/new-${i}.txt`, "mine\n");
+	const times: number[] = [];
+	for (let i = 0; i < 3; i++) {
+		const at = performance.now();
+		const { files, total } = (await fx.git.uncommitted(fx.project))!;
+		times.push(performance.now() - at);
+		assert.deepEqual([files.length, total, files.every((file) => file.diff)], [MAX_LISTED, 5000, true]);
+	}
+	t.diagnostic(`${times.map(Math.round).join(", ")} ms`);
+	assert.ok(Math.min(...times) < 1500, `${times.join(", ")} ms`);
 });
 
 /** Switches, and checks that a refusal left every ref, the index's entries and every file as they were. */

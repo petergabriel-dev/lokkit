@@ -147,6 +147,17 @@ export interface WayChange extends InTheWay {
 	word?: "binary" | "empty" | "long";
 }
 
+/** What there is to commit in the project folder: the first MAX_LISTED files by path, of `total`. */
+export interface Uncommitted {
+	branch: string | null;
+	head: string | null;
+	/** Each with its changes, and a print of what it holds, taken before the changes were read. */
+	files: (WayChange & { print: string })[];
+	total: number;
+	/** Uncommitted agent settings files, which Lokkit never commits: the first one, and how many. */
+	settings?: { path: string; count: number };
+}
+
 /** A branch to switch the project folder to: one that is here, one that only the remote has, or a new one at the current commit. */
 export interface BranchTarget {
 	to: string;
@@ -199,6 +210,9 @@ export const MAX_FINGERPRINT = 5000;
 export const MAX_BRANCH_ROWS = 50;
 /** Above this many uncommitted files a summary's number may be too low, but never this low. */
 export const MAX_UNCOMMITTED = 5000;
+/** The most files the files panel lists, and the most diff text for all of them. */
+export const MAX_LISTED = 200;
+export const LISTED_DIFF_CAP = 1024 * 1024;
 const COUNTS_AT_ONCE = 16;
 const FILES_AT_ONCE = 16;
 
@@ -229,6 +243,9 @@ const AGENT_SETTINGS = /(^|\/)(\.claude(\/settings(\.local)?\.json)?|\.codex(\/.
 export function isAgentSettings(path: string): boolean {
 	return AGENT_SETTINGS.test(path);
 }
+
+/** Not a repository inside the project, nor a new file that was staged and is gone again: git has nothing to commit for either. */
+const committable = ({ xy, path }: { xy: string; path: string }): boolean => xy !== "AD" && !path.endsWith("/");
 
 interface RunOptions {
 	stdin?: string;
@@ -317,8 +334,8 @@ export class Git {
 		fields.pop();
 		const header = (name: string) => fields.find((field) => field.startsWith(`# ${name} `))?.slice(name.length + 3);
 		// The path comes after 8 fields, 10 for a conflicted file, or only the mark of a new one.
-		const paths = fields.filter((field) => !field.startsWith("#")).map((field) => field.split(" ").slice(field[0] === "?" ? 1 : field[0] === "u" ? 10 : 8).join(" "));
-		const files = paths.filter((path) => !isAgentSettings(path)).length;
+		const entries = fields.filter((field) => !field.startsWith("#")).map((field) => ({ xy: field[0] === "?" ? "??" : field.slice(2, 4), path: field.split(" ").slice(field[0] === "?" ? 1 : field[0] === "u" ? 10 : 8).join(" ") }));
+		const files = new Set(entries.filter(committable).map(({ path }) => path).filter((path) => !isAgentSettings(path))).size;
 		const { busy, rebasing } = await underWay(gitDir);
 		const [oid, on] = [header("branch.oid"), header("branch.head")];
 		// "(detached)" can also be a branch's name.
@@ -524,6 +541,10 @@ export class Git {
 		return paths;
 	}
 
+	async #inHead(project: string, path: string): Promise<boolean> {
+		return (await this.#run(project, ["cat-file", "-e", `HEAD:${path}`], { ok: [0, 1, 128] })).code === 0;
+	}
+
 	/** The commit the project folder would be at after a switch; null when that branch isn't there. */
 	async switchTip(project: string, { to, how }: BranchTarget): Promise<string | null> {
 		if (how === "new") return this.head(project);
@@ -552,16 +573,42 @@ export class Git {
 		return createHash("sha256").update(held.join("")).digest("hex");
 	}
 
-	/** What each of these files changed since the last commit, for the page. Reads nothing of a kept one, and at most DIFF_CAP of diffs in all. */
-	async changesOf(project: string, files: readonly InTheWay[]): Promise<WayChange[]> {
-		const known = new Set((await this.#statusEntries(project, ["--untracked-files=all"], { cap: WHOLE_LIST_CAP })).filter((entry) => entry.xy !== "??").map((entry) => entry.path));
+	/**
+	 * What there is to commit, for the files panel; undefined where `summary` is, and no file before the first commit. The
+	 * print comes before the changes: what is written in between refuses the commit, and is never committed unseen.
+	 */
+	async uncommitted(project: string): Promise<Uncommitted | undefined> {
+		if (await this.#top(project) === undefined) return undefined;
+		const [branch, head] = [await this.branch(project), await this.#revParse(project, "HEAD")];
+		if (head === null) return { branch, head, files: [], total: 0 };
+		const entries = (await this.#statusEntries(project, ["--untracked-files=all"], { cap: WHOLE_LIST_CAP })).filter(committable);
+		const settings = [...new Set(entries.filter((entry) => entry.agentSettings).map((entry) => entry.path))].sort();
+		const paths = [...new Set(entries.filter((entry) => !entry.agentSettings).map((entry) => entry.path))].sort();
+		const listed = paths.slice(0, MAX_LISTED).map((path) => ({ path }));
+		const prints = await atMost(FILES_AT_ONCE, listed, ({ path }) => this.printOf(project, [path]));
+		const files = (await this.changesOf(project, listed, LISTED_DIFF_CAP)).map((file, i) => ({ ...file, print: prints[i]! }));
+		return { branch, head, files, total: paths.length, ...(settings[0] !== undefined ? { settings: { path: settings[0], count: settings.length } } : {}) };
+	}
+
+	/** What each of these files changed since the last commit, for the page. Reads nothing of a kept one, and at most `most` of diffs in all. */
+	async changesOf(project: string, files: readonly InTheWay[], most = DIFF_CAP): Promise<WayChange[]> {
+		const entries = await this.#statusEntries(project, ["--untracked-files=all"], { cap: WHOLE_LIST_CAP });
+		const [fresh, known] = [true, false].map((isNew) => new Set(entries.filter((entry) => (entry.xy === "??") === isNew).map((entry) => entry.path)));
 		const read = await atMost(FILES_AT_ONCE, files, async (file) => {
 			if (file.kept) return undefined;
+			const cut = { ok: [0, 1], truncateAt: DIFF_CAP };
+			if (known!.has(file.path)) {
+				// Out of the index and still on the disk: git's diff with HEAD would call it deleted.
+				if (fresh!.has(file.path) && await this.#inHead(project, file.path)) return this.#run(project, ["diff", ...NO_DRIVERS, `HEAD:${file.path}`, "--", literal(file.path)], cut);
+				return this.#run(project, ["diff", ...NO_DRIVERS, "HEAD", "--", literal(file.path)], cut);
+			}
+			// git follows a new link to a folder and finds nothing there.
+			const target = await readlink(join(project, file.path)).catch(() => undefined);
+			if (target !== undefined && !target.includes("\n")) return { stdout: `diff --git a/link b/link\n@@ -0,0 +1 @@\n+${target}\n\\ No newline at end of file\n`, truncated: false };
 			// "./" keeps a file named "-" from being read as the standard input.
-			const args = known.has(file.path) ? ["diff", ...NO_DRIVERS, "HEAD", "--", literal(file.path)] : ["diff", "--no-index", ...NO_DRIVERS, "--", "/dev/null", `./${file.path}`];
-			return this.#run(project, args, { ok: [0, 1], truncateAt: DIFF_CAP });
+			return this.#run(project, ["diff", "--no-index", ...NO_DRIVERS, "--", "/dev/null", `./${file.path}`], cut);
 		});
-		let left = DIFF_CAP;
+		let left = most;
 		return files.map((file, i) => {
 			const out = read[i];
 			if (!out) return { ...file };

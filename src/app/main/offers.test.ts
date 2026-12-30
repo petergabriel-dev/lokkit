@@ -74,7 +74,7 @@ async function fixture(t: TestContext) {
 		held.delete(id);
 		await offers.released(project, id);
 	};
-	return { project, raw, write, store, restarted, saved, commit, offers, notices, held, waits, grant, log, claim, release };
+	return { project, raw, write, git, sessions, store, restarted, saved, commit, offers, notices, held, waits, grant, log, claim, release };
 }
 
 async function until(check: () => boolean): Promise<void> {
@@ -392,4 +392,62 @@ test("L25: a double click makes one commit; a file that became a folder is never
 	assert.deepEqual(await fx.commit(b.id), { ok: false, error: OFFER_CHANGED });
 	assert.deepEqual(await fx.commit(b.id), { ok: false, error: "One of these files is a folder now, so Lokkit won't commit it. Commit it with git." });
 	assert.equal(await fx.raw("rev-list", "--count", "HEAD"), "2");
+});
+
+test("whose, the files panel: an open offer and a last claim name their conversations, an edit since names nobody, and a restart keeps only the offers", async (t) => {
+	const fx = await fixture(t);
+	const who = async (paths: string[], by = fx.offers) => Object.fromEntries((await by.whose(fx.project, paths)).changed);
+	fx.write("before.txt", "by hand\n");
+	await fx.claim(A);
+	for (const name of ["a.txt", "b.txt", "shared.md", "new.txt"]) fx.write(name, "A's\n");
+	await fx.offers.offer(fx.project, A, ["a.txt", "shared.md"], "m");
+	await fx.release(A);
+	await fx.claim(B);
+	fx.write("shared.md", "B's\n");
+	rmSync(join(fx.project, "new.txt"));
+	await fx.release(B);
+	const all = ["a.txt", "b.txt", "before.txt", "shared.md"];
+	// shared.md is in A's offer, and as B left it. before.txt was edited by hand: nobody is named.
+	assert.deepEqual(await who(all), { "a.txt": [A], "b.txt": [A], "shared.md": [A, B] });
+	// Staging isn't an edit.
+	await fx.raw("add", "b.txt");
+	assert.deepEqual((await who(all))["b.txt"], [A]);
+	// Edited since: not as the claim left it any more. An open offer still has its file.
+	fx.write("b.txt", "by hand\n");
+	fx.write("a.txt", "by hand\n");
+	assert.deepEqual(await who(all), { "a.txt": [A], "shared.md": [A, B] });
+	// A file that was offered and is left out by a commit isn't the offer's any more.
+	const offer = fx.store.snapshot(fx.project).offers![0]!;
+	assert.deepEqual(await who(all, fx.restarted()), { "a.txt": [A], "shared.md": [A] });
+	await fx.raw("commit", "-qm", "by hand", "--", "a.txt");
+	await fx.offers.reconcile(fx.project);
+	fx.write("a.txt", "new edit\n");
+	assert.deepEqual(await who(["a.txt"]), {});
+	assert.equal(fx.saved(offer.id)!.state, "offered");
+	assert.deepEqual(await fx.offers.whose(fx.project, []), { changed: new Map() });
+});
+
+test("whose, the files panel: what a conversation is editing is what changed since its claim began, and every file where Lokkit couldn't read the folder then", async (t) => {
+	const fx = await fixture(t);
+	fx.write("before.txt", "by hand\n");
+	fx.write("b.txt", "by hand\n");
+	const editing = async (by = fx.offers) => {
+		const { editing } = await by.whose(fx.project, ["a.txt", "b.txt", "before.txt"]);
+		return editing && [editing.conversation, ...editing.files];
+	};
+	assert.equal(await editing(), undefined);
+	await fx.claim(A);
+	assert.deepEqual(await editing(), [A]);
+	fx.write("a.txt", "A's\n");
+	fx.write("b.txt", "A's too\n");
+	assert.deepEqual(await editing(), [A, "a.txt", "b.txt"]);
+	await fx.release(A);
+	assert.equal(await editing(), undefined);
+	// Lokkit couldn't read the folder when it granted the claim.
+	const blind = new Offers({ store: fx.store, sessions: fx.sessions, git: { fingerprint: (project, paths) => paths ? fx.git.fingerprint(project, paths) : Promise.reject(new Error("too many files")), commitOffer: fx.git.commitOffer.bind(fx.git) } });
+	fx.held.add(B);
+	await blind.claimed(fx.project, B);
+	assert.deepEqual(await editing(blind), [B, "a.txt", "b.txt", "before.txt"]);
+	// Nor does it know of a claim it wasn't told about.
+	assert.deepEqual(await editing(fx.restarted()), [B, "a.txt", "b.txt", "before.txt"]);
 });
