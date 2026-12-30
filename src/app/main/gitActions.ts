@@ -1,12 +1,14 @@
-// The user's actions on the project folder's git, from the Git pane: the switch to another branch (ADR-0053), the
-// commit of the files the user ticked, the pull and the push (ADR-0054). Every way to do one goes through its one sequence of checks, and one
-// runs at a time for each project. Runs no git itself: git.ts does.
+// The user's actions on the project folder's git: the switch to another branch (ADR-0053), the commit of the files the
+// user ticked, the pull and the push (ADR-0054), from the Git pane, or from a conversation that the user's message asked
+// for one (ADR-0055). Every way to do one goes through its one sequence of checks, and one runs at a time for each
+// project. Runs no git itself: git.ts does.
 //
 // Invariant 5: it changes the folder only while it holds the checkout, and looks at everything again once it does, since the
 // folder can change while it waits. Invariant 4: it commits only on the user's press, only the files that the
-// page showed, and only while they hold what it showed. Invariant 10: the page names a branch and what it has
-// seen; the files, the work and the commits are found here. No tool reaches it (invariant 1).
-import { buildState, planThreadName, type BuildState } from "../renderer/labels.ts";
+// page showed, and only while they hold what it showed; for a conversation, only the files it names. Invariant 10: the
+// page names a branch and what it has seen; the files, the work and the commits are found here. Invariant 1: whether a
+// conversation may ask is decided before it gets here (Sessions.takeGit).
+import { buildState, planThreadName, pushCommand, signInWords, wayWords, type BuildState } from "../renderer/labels.ts";
 import { GitError, gitSays, isAgentSettings, MAX_UNCOMMITTED, type BranchTarget, type Busy, type Git, type Pull, type RepoSummary, type Said, type WayChange } from "./git.ts";
 import { currentDraft } from "./groups.ts";
 import type { Offers } from "./offers.ts";
@@ -126,14 +128,25 @@ export interface Working {
 	waits: boolean;
 }
 
+/** What a conversation asks for, in the turn of the user's message. Its texts are the agent's. */
+export type GitAct = { action: "switch" | "create"; branch: string } | { action: "commit"; files: readonly string[]; message: string } | { action: "pull" | "push" };
+
+/** `text`: what happened, for the agent; with `did`, also the line in the chat. `held`: only the user can say yes to this switch. */
+export type ActAnswer =
+	| { ok: true; text: string; did?: true }
+	| { ok: false; error: string; held?: { request: SwitchRequest; work: OpenWork[]; along: number } };
+
+/** Whom an action is for: the window that asked, or a conversation, which never waits for the checkout. `held`: Lokkit's hold for it, taken already. */
+type By = number | { conversation: string; held?: () => void };
+
 export interface GitActionsOptions {
 	store: Pick<Store, "snapshot">;
-	git: Pick<Git, "summary" | "branches" | "branchTip" | "switchTip" | "cantSwitch" | "inTheWay" | "changesOf" | "printOf" | "fingerprint" | "commitOffer" | "switchTo" | "pull" | "pullTo" | "pushable" | "commitList" | "push" | "arrived">;
-	offers: Pick<Offers, "whose">;
+	git: Pick<Git, "summary" | "branches" | "branchTip" | "switchTip" | "cantSwitch" | "inTheWay" | "changesOf" | "printOf" | "fingerprint" | "commitOffer" | "switchTo" | "pull" | "pullTo" | "pushable" | "commitList" | "push" | "arrived" | "branchNames">;
+	offers: Pick<Offers, "whose" | "moved">;
 	repos: Pick<Repos, "check" | "cancel" | "read">;
 	/** `view` answers something else now. */
 	changed(project: string): void;
-	sessions: Pick<Sessions, "liveSessions" | "onBranch"> & {
+	sessions: Pick<Sessions, "liveSessions" | "onBranch" | "holdFor"> & {
 		waitForCheckout(project: string, what: CheckoutWait, owner: number): Promise<(() => void) | undefined>;
 		cancelWait(project: string, what: CheckoutWait): boolean;
 		checkout(project: string): Pick<CheckoutView, "holder">;
@@ -144,6 +157,7 @@ export const MAX_WAY_FILES = 50;
 const WAIT = { switch: { switch: true }, commit: { commit: true }, pull: { pull: true } } as const;
 const filesChanged = (button: string) => `Nothing was committed: files changed since you opened this. Check them, then press ${button} again.`;
 const DOING = { switch: "switching", commit: "committing", pull: "pulling", push: "pushing" } as const;
+const DID = { switch: "switched", create: "switched", commit: "committed", pull: "changed", push: "sent" } as const;
 const CANCELED = { ok: false, error: "Canceled.", canceled: true } as const;
 const UNSURE = "Lokkit couldn't tell whether the commit was made. Check the project folder with git log.";
 const noRemote = (did: "changed" | "sent") => `Nothing was ${did}: this project has no remote to ${did === "sent" ? "push to" : "pull from"}.`;
@@ -194,42 +208,124 @@ export class GitActions {
 		return now && refuse(this.#waits(project, now) ? `Lokkit is waiting to ${now.kind}. Cancel that first.` : `Lokkit is ${DOING[now.kind]} already.`);
 	}
 
-	/** Waits for the checkout and answers how to let go of it, or undefined when that was canceled. */
-	async #hold(owner: number, project: string, mine: Running & { kind: Kind }): Promise<(() => void) | undefined> {
+	/** Waits for the checkout and answers how to let go of it, or why not: that was canceled, or a conversation asks and it isn't free. */
+	async #hold(by: By, project: string, mine: Running & { kind: Kind }): Promise<(() => void) | Stopped> {
+		if (typeof by === "object") {
+			mine.asked = true;
+			const release = by.held ?? this.#o.sessions.holdFor(by.conversation, mine.kind);
+			return typeof release === "string" ? refuse(release) : release;
+		}
 		mine.waits = this.#o.sessions.checkout(project).holder !== undefined;
 		mine.asked = true;
-		const release = await this.#o.sessions.waitForCheckout(project, WAIT[mine.kind], owner);
+		const release = await this.#o.sessions.waitForCheckout(project, WAIT[mine.kind], by);
 		mine.waits = false;
-		return release;
+		return release ?? CANCELED;
+	}
+
+	/**
+	 * ADR-0055: what the user's message asked this conversation for, by the window's own way, and how it went in words. It
+	 * waits for nobody: the caller has checked that the conversation may ask.
+	 */
+	async ask(id: string, project: string, act: GitAct): Promise<ActAnswer> {
+		const did = DID[act.action];
+		let held: (() => void) | undefined;
+		try {
+			const taken = this.#taken(project);
+			if (taken) return refuse(`Nothing was ${did}: ${taken.error}`);
+			// A pull asks the remote first and a push changes no file, so neither has the folder to itself here.
+			if (act.action !== "pull" && act.action !== "push") {
+				const release = this.#o.sessions.holdFor(id, act.action === "commit" ? "commit" : "switch");
+				if (typeof release === "string") return refuse(release);
+				held = release;
+			}
+			const now = await this.#o.git.summary(project);
+			const by = { conversation: id, ...(held ? { held } : {}) };
+			// No branch has an empty name, so without one each refuses as the pane does.
+			const branch = now?.branch ?? "", head = now?.head ?? "", remote = now?.remote?.word ?? "the remote";
+			switch (act.action) {
+				case "switch": case "create": {
+					const target = act.action === "create" ? { to: act.branch, how: "new" as const } : await this.#named(project, now, act.branch);
+					if (typeof target === "string") return refuse(target);
+					const request: SwitchRequest = { ...target, from: now?.branch ?? null };
+					const done = await this.switch(by, project, request);
+					if (done.ok) return done.switched ? { ok: true, did: true, text: switchedLine(request, done.switched.along) } : { ok: true, text: `The project folder is on ${target.to} already.` };
+					if (!("ask" in done)) return refuse(done.error);
+					if ("work" in done.ask) return { ...refuse(`Nothing was switched: open work would have to wait until the folder is back on ${request.from ?? "its commit"}.`), held: { request, work: done.ask.work, along: done.ask.along } };
+					return refuse(wayText("switched", done.ask, target.to, request.from));
+				}
+				case "commit": {
+					const files = [...new Set(act.files)];
+					const stop = stopped(now, branch, "committed");
+					const cant = stop ? [] : await this.#cantTake(by, project, files);
+					if (stop) return stop;
+					if (cant.length) return refuse(`Nothing was committed: ${cant.slice(0, 10).join("; ")}${cant.length > 10 ? `; and ${cant.length - 10} more` : ""}.`);
+					const prints = await Promise.all(files.map(async (path) => ({ path, print: await this.#o.git.printOf(project, [path]) })));
+					const done = await this.commit(by, project, { branch, head, files: prints, message: act.message });
+					return done.ok ? { ok: true, did: true, text: `Committed ${counted(done.committed, "file")} on ${branch}.` } : refuse(done.error);
+				}
+				case "pull": {
+					const done = await this.pull(by, project, { branch });
+					if (done.ok) return done.pulled ? { ok: true, did: true, text: `Pulled ${counted(done.pulled, "commit")} from ${remote} into ${branch}.` } : { ok: true, text: `Nothing to pull: ${branch} has every commit that ${remote} has.` };
+					if ("clash" in done) return refuse(`Nothing was changed: the user and ${remote} both changed ${filesText(done.clash.files, done.clash.total)}.`);
+					return refuse("ask" in done ? wayText("changed", done.ask, remote, branch) : done.error + saidText(done.said, remote));
+				}
+				default: {
+					const done = await this.push(project, { branch, head });
+					// A branch that the remote didn't have can go there with no commit of its own.
+					if (done.ok) return done.pushed || now?.ahead === undefined ? { ok: true, did: true, text: `Pushed ${done.pushed ? `${counted(done.pushed, "commit")} from ${branch}` : branch} to ${remote}.` } : { ok: true, text: `Nothing to push: ${remote} has every commit of ${branch}.` };
+					if ("behind" in done) return refuse(`Nothing was sent: ${remote} has new commits on ${branch}. They have to be pulled first.`);
+					if ("cannot" in done) return refuse(`Nothing was sent: Lokkit can't push this project. ${done.cannot === "lfs" ? "It keeps large files in Git LFS" : `git is set up to send ${branch} somewhere else, or to more than one place`}. The user can push it in Terminal: ${pushCommand(now?.ahead === undefined, now?.remote?.name)}`);
+					return refuse(done.error + saidText(done.said, remote));
+				}
+			}
+		} catch (error) {
+			console.error(`lokkit: couldn't use git for a conversation: ${describe(error)}`);
+			return refuse(unread(did));
+		} finally {
+			held?.();
+		}
+	}
+
+	/** The branch an agent named: the one here, else the one on the remote that the pane's list shows. Otherwise why not, with the names closest to it. Only a name that exists goes on to git. */
+	async #named(project: string, now: RepoSummary | undefined, name: string): Promise<BranchTarget | string> {
+		if (!now || name === now.branch || name.startsWith("lokkit/")) return { to: name, how: "here" };
+		const { here, away } = await this.#o.git.branchNames(project);
+		if (here.includes(name)) return { to: name, how: "here" };
+		const on = away.filter((branch) => branch.name === name).map((branch) => branch.remote);
+		if (on.length > 1) return `Nothing was switched: ${name} isn't here, and ${on.join(" and ")} each have a branch of that name. The user can make the one they mean with git.`;
+		if (on.length && on[0] === now.remote?.name) return { to: name, how: "remote" };
+		const known = [...new Set([...here, ...away.filter((branch) => branch.remote === now.remote?.name).map((branch) => branch.name)])].filter((other) => !other.startsWith("lokkit/"));
+		const near = closest(name, known);
+		return `Nothing was switched: there is no branch named ${name}${now.remote ? ` here or on ${now.remote.word}` : ""}.${near.length ? ` The closest names: ${near.join(", ")}.` : ""}`;
 	}
 
 	/** Commits the files the user ticked, then lets go of the checkout and pushes that commit if that was asked. */
-	async commit(owner: number, project: string, request: CommitRequest): Promise<CommitResult> {
-		const done = await this.#commitTicked(owner, project, request);
+	async commit(by: By, project: string, request: CommitRequest): Promise<CommitResult> {
+		const done = await this.#commitTicked(by, project, request);
 		if (!done.ok) return done;
 		const { sha, ...answer } = done;
 		return request.push ? { ...answer, push: await this.push(project, { branch: request.branch, head: sha }) } : answer;
 	}
 
 	/** While they hold what the panel showed on that very commit. */
-	async #commitTicked(owner: number, project: string, request: CommitRequest): Promise<{ ok: true; committed: number; sha: string; waited?: true } | Stopped> {
+	async #commitTicked(by: By, project: string, request: CommitRequest): Promise<{ ok: true; committed: number; sha: string; waited?: true } | Stopped> {
 		const taken = this.#taken(project);
 		if (taken) return taken;
 		const mine: Running = { kind: "commit", count: request.files.length };
 		this.#running.set(project, mine);
-		let release: (() => void) | undefined;
+		let release: (() => void) | Stopped | undefined;
 		let waited = {};
 		try {
 			offerMessage(request.message);
-			const first = await this.#cantCommit(project, request);
+			const first = await this.#cantCommit(by, project, request);
 			if (first) return first;
-			const hold = this.#hold(owner, project, mine);
+			const hold = this.#hold(by, project, mine);
 			if (mine.waits) waited = { waited: true };
 			release = await hold;
-			if (!release) return CANCELED;
-			const stop = await this.#cantCommit(project, request);
+			if (typeof release !== "function") return release;
+			const stop = await this.#cantCommit(by, project, request);
 			if (stop) return { ...stop, ...waited };
-			const done = await this.#commitNow(project, request.files.map((file) => file.path), request.message);
+			const done = await this.#commitNow(project, request.files.map((file) => file.path), request.message, by);
 			if (done === null) return { ...refuse(filesChanged("Commit")), moved: true, ...waited };
 			// git can fail, or be ended for taking too long, after it made the commit.
 			if ("refused" in done) return { ...refuse((await this.#o.git.summary(project))?.head === request.head ? `Nothing was committed. ${done.refused}` : UNSURE), ...waited };
@@ -242,29 +338,37 @@ export class GitActions {
 			// Before the release, which tells the page: by then the commit is over.
 			this.#running.delete(project);
 			this.#o.changed(project);
-			release?.();
+			if (typeof release === "function") release();
 		}
 	}
 
 	/** Why these files can't be committed as the panel showed them. */
-	async #cantCommit(project: string, { branch, head, files }: CommitRequest): Promise<Stopped | undefined> {
-		const { git, offers } = this.#o;
+	async #cantCommit(by: By, project: string, { branch, head, files }: CommitRequest): Promise<Stopped | undefined> {
+		const { git } = this.#o;
 		const now = await git.summary(project);
 		const stop = stopped(now, branch, "committed");
 		if (stop) return stop;
 		if (now!.head !== head) return { ...refuse(`Nothing was committed: ${branch} has moved since you opened this. Check the files, then press Commit again.`), moved: true };
-		const paths = files.map((file) => file.path);
-		const [held, { editing }] = await Promise.all([git.fingerprint(project, paths), offers.whose(project, paths)]);
-		const prints = await Promise.all(files.map(async ({ path, print }) => held.has(path) && !isAgentSettings(path) && !editing?.files.has(path) && await git.printOf(project, [path]) === print));
-		return prints.every(Boolean) ? undefined : { ...refuse(filesChanged("Commit")), moved: true };
+		const same = (await this.#cantTake(by, project, files.map((file) => file.path))).length === 0 && (await Promise.all(files.map(async ({ path, print }) => await git.printOf(project, [path]) === print))).every(Boolean);
+		return same ? undefined : { ...refuse(filesChanged("Commit")), moved: true };
 	}
 
-	/** Makes the user's commit of exactly these files, which the caller has checked. `null`: none is uncommitted any more. */
-	async #commitNow(project: string, paths: readonly string[], message: string): Promise<{ refused: string } | { files: string[]; sha: string } | null> {
+	/** Which of these files Lokkit can't commit, each with why. A conversation's own edits are no reason. */
+	async #cantTake(by: By, project: string, paths: readonly string[]): Promise<string[]> {
+		const [held, { editing }] = await Promise.all([this.#o.git.fingerprint(project, paths), this.#o.offers.whose(project, paths)]);
+		const others = typeof by === "object" && editing?.conversation === by.conversation ? undefined : editing?.files;
+		return paths.flatMap((path) => {
+			const why = !held.has(path) ? "isn't an uncommitted file here" : isAgentSettings(path) ? "is an agent settings file, which Lokkit never commits" : others?.has(path) ? "is being edited by another conversation" : undefined;
+			return why ? [`${path} ${why}`] : [];
+		});
+	}
+
+	/** Makes the commit of exactly these files, which the caller has checked. `null`: none is uncommitted any more. */
+	async #commitNow(project: string, paths: readonly string[], message: string, by?: By): Promise<{ refused: string } | { files: string[]; sha: string } | null> {
 		try {
-			// No conversation made this commit, so it names none.
+			// It names the conversation that asked for it. One that the user pressed names none.
 			// ponytail: git gets the paths as arguments, so many thousands at once are refused by the system. Upgrade path: --pathspec-from-file.
-			return await this.#o.git.commitOffer(project, paths, `${offerMessage(message)}\n`);
+			return await this.#o.git.commitOffer(project, paths, `${offerMessage(message)}\n${typeof by === "object" ? `\nLokkit-Conversation: ${by.conversation}\n` : ""}`);
 		} catch (error) {
 			console.error(`lokkit: couldn't commit in the project folder: ${describe(error)}`);
 			return { refused: `Lokkit couldn't commit.${error instanceof GitError ? ` git says: ${gitSays(error)}` : ""}` };
@@ -349,13 +453,13 @@ export class GitActions {
 	}
 
 	/** Checks the remote, then brings what is new into the branch, or says what stands in the way. */
-	async pull(owner: number, project: string, request: PullRequest): Promise<PullResult> {
+	async pull(by: By, project: string, request: PullRequest): Promise<PullResult> {
 		const taken = this.#taken(project);
 		if (taken) return taken;
 		const mine: Running = { kind: "pull", asked: true, cancel: new AbortController() };
 		this.#running.set(project, mine);
 		this.#o.changed(project);
-		let release: (() => void) | undefined;
+		let release: (() => void) | Stopped | undefined;
 		let waited = {};
 		try {
 			if (request.commit) offerMessage(request.commit.message);
@@ -369,10 +473,10 @@ export class GitActions {
 			if ("ok" in first) return first;
 			if (mine.cancel.signal.aborted) return CANCELED;
 			mine.count = first.behind;
-			const hold = this.#hold(owner, project, mine);
+			const hold = this.#hold(by, project, mine);
 			if (mine.waits) waited = { waited: true };
 			release = await hold;
-			return release ? { ...await this.#pullHeld(project, request), ...waited } : CANCELED;
+			return typeof release === "function" ? { ...await this.#pullHeld(by, project, request), ...waited } : release;
 		} catch (error) {
 			if (error instanceof StoreError) return refuse(error.message);
 			console.error(`lokkit: couldn't pull into the project folder: ${describe(error)}`);
@@ -380,7 +484,7 @@ export class GitActions {
 		} finally {
 			this.#running.delete(project);
 			this.#o.changed(project);
-			release?.();
+			if (typeof release === "function") release();
 		}
 	}
 
@@ -395,7 +499,7 @@ export class GitActions {
 	}
 
 	/** Under Lokkit's hold: the commit, if one was asked for, then everything but the check of the remote again, then the move. */
-	async #pullHeld(project: string, { branch, commit }: PullRequest): Promise<PullResult> {
+	async #pullHeld(by: By, project: string, { branch, commit }: PullRequest): Promise<PullResult> {
 		const { git } = this.#o;
 		let committed = 0;
 		if (commit) {
@@ -422,7 +526,8 @@ export class GitActions {
 			return plan.ok || "clash" in plan ? { ...plan, ...first } : { ...plan, ...words(plan.error) };
 		}
 		try {
-			const done = await git.pullTo(project, branch, plan);
+			const forward = plan;
+			const done = await this.#move(by, project, () => git.pullTo(project, branch, forward));
 			return done.ok ? { ok: true, pulled: plan.behind, ...first } : words(done.error);
 		} catch (error) {
 			console.error(`lokkit: couldn't pull into the project folder: ${describe(error)}`);
@@ -444,26 +549,26 @@ export class GitActions {
 	}
 
 	/** Switches the project folder, or says what stands in the way. A pick takes the place of one that waits. */
-	async switch(owner: number, project: string, request: SwitchRequest): Promise<SwitchResult> {
+	async switch(by: By, project: string, request: SwitchRequest): Promise<SwitchResult> {
 		// Only a switch that waits can be ended: one in its first checks, or under way, goes on, and so does anything else.
-		if (!(this.#running.get(project)?.kind === "switch" && this.#o.sessions.cancelWait(project, WAIT.switch))) {
+		if (typeof by === "object" || !(this.#running.get(project)?.kind === "switch" && this.#o.sessions.cancelWait(project, WAIT.switch))) {
 			const taken = this.#taken(project);
 			if (taken) return taken;
 		}
 		const mine: Running = { kind: "switch", request };
 		this.#running.set(project, mine);
-		let release: (() => void) | undefined;
+		let release: (() => void) | Stopped | undefined;
 		let waited = false;
 		try {
 			if (request.commit) offerMessage(request.commit.message);
 			// The files of a commit are looked at under the hold alone: the user has just seen them.
 			const first = request.commit ? await this.#refusal(project, request) : await this.#check(project, request);
 			if (first && "ok" in first) return first;
-			const hold = this.#hold(owner, project, mine);
+			const hold = this.#hold(by, project, mine);
 			waited = mine.waits === true;
 			release = await hold;
-			if (!release) return CANCELED;
-			const done = await this.#held(project, request);
+			if (typeof release !== "function") return release;
+			const done = await this.#held(by, project, request);
 			return waited && !done.ok ? { ...done, waited } : done;
 		} catch (error) {
 			if (error instanceof StoreError) return refuse(error.message);
@@ -472,12 +577,12 @@ export class GitActions {
 		} finally {
 			// Before the release, which tells the page: by then the switch is over.
 			if (this.#running.get(project) === mine) this.#running.delete(project);
-			release?.();
+			if (typeof release === "function") release();
 		}
 	}
 
 	/** Under Lokkit's hold: the commit, if one was asked for, then every check again, then the switch. */
-	async #held(project: string, request: SwitchRequest): Promise<SwitchResult> {
+	async #held(by: By, project: string, request: SwitchRequest): Promise<SwitchResult> {
 		const committed = request.commit ? await this.#commit(project, request, request.commit) : 0;
 		if (typeof committed === "object") return committed;
 		const { from } = request;
@@ -492,7 +597,7 @@ export class GitActions {
 		}
 		if ("ok" in look) return look.ok || "ask" in look ? look : refuse(before + look.error);
 		try {
-			const done = await this.#o.git.switchTo(project, { to: request.to, how: request.how });
+			const done = await this.#move(by, project, () => this.#o.git.switchTo(project, { to: request.to, how: request.how }));
 			if (!done.ok) return refuse(before + done.error);
 		} catch (error) {
 			console.error(`lokkit: couldn't switch the project folder: ${describe(error)}`);
@@ -501,6 +606,11 @@ export class GitActions {
 		// Before the hold is let go: a conversation that claims the checkout next is told.
 		this.#o.sessions.onBranch(project, request.to);
 		return { ok: true, switched: { along: look.along, ...(committed ? { committed } : {}) } };
+	}
+
+	/** Moves the folder. Under a conversation's own claim, its offer must still know its edits from the move's (ADR-0055). */
+	#move<T>(by: By, project: string, move: () => Promise<T>): Promise<T> {
+		return typeof by === "object" ? this.#o.offers.moved(project, by.conversation, move) : move();
 	}
 
 	/** The switch's own commit. Answers how many files, or why it didn't. */
@@ -535,7 +645,7 @@ export class GitActions {
 		if (how === "new") {
 			const create = (await git.branches(project, to))?.create;
 			if (create && "refused" in create) return refuse(create.refused);
-			if (create && create.name !== to) return refuse("That isn't a name git accepts.");
+			if (create ? create.name !== to : to === "") return refuse("That isn't a name git accepts.");
 		} else if (to.startsWith("lokkit/")) return refuse("Lokkit keeps names that start with lokkit/ for itself.");
 		if (how !== "here" && await git.branchTip(project, to) !== null) return refuse(`There is already a branch named ${to}.`);
 		const cant = await git.cantSwitch(project, { to, how });
@@ -583,7 +693,40 @@ export class GitActions {
 /** The line in the chat of the conversation in view: "You switched to map-tiles. Your 3 uncommitted changes came along." */
 export function switchNotice({ to, how, from }: Pick<SwitchRequest, "to" | "how" | "from">, { along, committed }: NonNullable<Extract<SwitchResult, { ok: true }>["switched"]>): string {
 	const did = committed ? `You committed ${counted(committed, "file")} on ${from} and switched to ${to}.` : how === "new" ? `You created ${to} and switched to it.` : `You switched to ${to}.`;
-	return along === 0 ? did : `${did} Your ${along === 1 ? "uncommitted change" : `${along > MAX_UNCOMMITTED ? `${MAX_UNCOMMITTED}+` : along} uncommitted changes`} came along.`;
+	return did + cameAlong(along);
+}
+
+const cameAlong = (along: number): string => along === 0 ? "" : ` Your ${along === 1 ? "uncommitted change" : `${along > MAX_UNCOMMITTED ? `${MAX_UNCOMMITTED}+` : along} uncommitted changes`} came along.`;
+
+/** The same for a conversation that the user asked, before the user's own words. */
+export function switchedLine({ to, how }: Pick<SwitchRequest, "to" | "how">, along: number): string {
+	return `${how === "new" ? `Created ${to} and switched to it.` : `Switched to ${to}.`}${cameAlong(along)}`;
+}
+
+const filesText = (files: readonly string[], total: number): string => files.length < total || total > 10 ? `${files.slice(0, 10).join(", ")} and ${counted(total - Math.min(files.length, 10), "more file")}` : files.length > 1 ? `${files.slice(0, -1).join(", ")} and ${files.at(-1)}` : `${files[0]}`;
+
+/** Files in the way, for a conversation: which, why, and that the user decides. */
+function wayText(did: "switched" | "changed", { files, total, ignored, settings, print }: WayFiles, to: string, from: string | null): string {
+	const names = files.map((file) => file.path);
+	return `Nothing was ${did}: ${filesText(names, total)} ${total === 1 ? "is" : "are"} in the way. ${wayWords({ to, total, ...(ignored ? { ignored } : {}), ...(settings ? { settings } : {}) }, from, did === "switched" ? "switching" : "pulling").join(" ")}${print === undefined ? "" : " Ask the user whether to commit them first."}`;
+}
+
+const saidText = (said: Said | undefined, remote: string): string => said ? `${said.text ? ` It said: ${said.text}` : ""}${said.signIn ? ` ${signInWords(remote)}` : ""}` : "";
+
+/** Up to three of these names that `name` can be a slip for: one holds the other, or few letters differ. */
+function closest(name: string, names: readonly string[]): string[] {
+	const wanted = name.toLowerCase();
+	const far = (other: string): number => {
+		let row = Array.from({ length: other.length + 1 }, (_, i) => i);
+		for (let i = 1; i <= wanted.length; i++) {
+			const next = [i];
+			for (let j = 1; j <= other.length; j++) next.push(Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (wanted[i - 1] === other[j - 1] ? 0 : 1)));
+			row = next;
+		}
+		return row[other.length]!;
+	};
+	return names.map((other) => ({ other, by: far(other.toLowerCase()), part: other.toLowerCase().includes(wanted) || wanted.includes(other.toLowerCase()) }))
+		.filter(({ by, part }) => part || by <= Math.max(2, wanted.length / 3)).sort((a, b) => a.by - b.by || (a.other < b.other ? -1 : 1)).slice(0, 3).map(({ other }) => other);
 }
 
 /** What stands in the way of anything Lokkit could do here, whatever it is: `did` says what it hasn't done. */

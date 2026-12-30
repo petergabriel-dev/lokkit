@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { Git, GitError } from "./git.ts";
-import { GitActions, openWork, switchNotice, type CommitRequest, type CommitResult, type PullRequest, type PushRequest, type PullResult, type PushResult, type SwitchRequest, type SwitchResult } from "./gitActions.ts";
+import { GitActions, openWork, switchNotice, type ActAnswer, type CommitRequest, type CommitResult, type GitAct, type PullRequest, type PushRequest, type PullResult, type PushResult, type SwitchRequest, type SwitchResult } from "./gitActions.ts";
 import type { AgentStatus, CheckoutView, CheckoutWait, Mode } from "./policy.ts";
 import { Repos } from "./repos.ts";
 import { Store, type GroupInput, type ThreadRecord } from "./store.ts";
@@ -52,6 +52,21 @@ function line() {
 		edits: (thread: string) => void (holder = { thread, name: "Launch 2.4" }),
 		free: () => { holder = undefined; next(); },
 		sessions: {
+			// As Sessions.holdFor: at once when it's free or the conversation's own, whose claim stays under it; else Busy, with no wait.
+			holdFor: (id: string, kind: Kind) => {
+				const own = holder && "thread" in holder && holder.thread === id ? holder : undefined;
+				if (holder && !own) return "Busy: Launch 2.4 is editing.";
+				holder = { lokkit: kind };
+				log.push(`for ${id === H ? "H" : id}: ${kind}`);
+				let over = false;
+				return () => {
+					if (over) return;
+					over = true;
+					holder = own;
+					log.push("release");
+					next();
+				};
+			},
 			waitForCheckout: (_project: string, what: CheckoutWait) => new Promise<(() => void) | undefined>((resolve) => {
 				const [[kind, yes]] = Object.entries(what) as [[Kind, unknown]];
 				assert.ok(yes === true && ["switch", "commit", "pull"].includes(kind));
@@ -111,7 +126,10 @@ async function fixture(t: TestContext) {
 	const heard: unknown[] = [];
 	/** What a conversation edits, as Offers finds it. */
 	const editing: { now?: { conversation: string; files: Set<string> } } = {};
-	const actions = new GitActions({ store, git, repos, changed: () => { heard.push(actions.view(project)); }, offers: { whose: async () => ({ changed: new Map(), ...(editing.now ? { editing: editing.now } : {}) }) }, sessions: {
+	const actions = new GitActions({ store, git, repos, changed: () => { heard.push(actions.view(project)); }, offers: { whose: async () => ({ changed: new Map(), ...(editing.now ? { editing: editing.now } : {}) }), moved: async (_project, id, move) => {
+		queue.log.push(`moves for ${id === H ? "H" : id}`);
+		return move();
+	} }, sessions: {
 		...queue.sessions, liveSessions: () => live.map((s) => ({ cli: "claude" as const, ...s })),
 		onBranch: (_project, branch) => { queue.log.push(`told ${branch}`); told.push(branch); },
 	} });
@@ -1173,6 +1191,218 @@ test("commit and push: the hold is let go before the push, and the answer has bo
 	fx.write("c.txt", "six\n");
 	assert.equal((await fx.commit({ ...stale, push: true })).ok, false);
 	assert.equal(await fx.heads(), heads);
+});
+
+// --- for a conversation, when the user's message asked for it (ADR-0055) ---
+
+/** H asks, and what a refusal may not change is checked: the folder, and what the remote has. */
+async function asked(t: TestContext) {
+	const fx = await remoted(t);
+	const ask = (act: GitAct) => fx.actions.ask(H, fx.project, act);
+	const no = async (act: GitAct): Promise<Extract<ActAnswer, { ok: false }>> => {
+		const before = [await fx.heads(), await fx.same()];
+		const answer = await ask(act);
+		assert.ok(!answer.ok, JSON.stringify(answer));
+		assert.deepEqual([await fx.heads(), await fx.same()], before, answer.error);
+		assert.equal(fx.actions.view(fx.project), undefined);
+		return answer;
+	};
+	return { ...fx, ask, no };
+}
+/** Each way the checkout can stand for H: free, or under its own claim, which is there again after. */
+const STANDS = [["free", false], ["its own claim", true]] as const;
+
+for (const [name, own] of STANDS) test(`a conversation, ${name}: each action runs under the hold, by the window's way, and says what it did`, async (t) => {
+	const fx = await asked(t);
+	if (own) fx.queue.edits(H);
+	const holder = fx.queue.sessions.checkout();
+	const did = async (act: GitAct, text: string, log: string[]) => {
+		fx.queue.log.length = 0;
+		assert.deepEqual(await fx.ask(act), { ok: true, did: true, text });
+		assert.deepEqual(fx.queue.log, log);
+		assert.deepEqual(fx.queue.sessions.checkout(), holder);
+		assert.equal(fx.actions.view(fx.project), undefined);
+	};
+	fx.write("c.txt", "mine\n");
+	fx.write("new.txt", "mine\n");
+	fx.write("staged.txt", "the user's\n");
+	await fx.raw("add", "staged.txt");
+	await did({ action: "commit", files: ["c.txt", "new.txt", "c.txt"], message: "Say it\n\nWith why" }, "Committed 2 files on main.", ["for H: commit", "release"]);
+	assert.equal(await fx.raw("log", "-1", "--format=%B"), `Say it\n\nWith why\n\nLokkit-Conversation: ${H}`);
+	assert.deepEqual([await fx.raw("show", "--name-only", "--format=", "HEAD"), await fx.raw("status", "--porcelain")], ["c.txt\nnew.txt", "A  staged.txt"], "nothing that wasn't named, staged or not");
+	await did({ action: "push" }, "Pushed 1 commit from main to origin.", []);
+	assert.equal(await fx.heads(), `heads/main ${await fx.raw("rev-parse", "HEAD")}`);
+	await fx.at(fx.other, "pull", "-q", "origin", "main");
+	await fx.theirs({ "a.txt": "theirs\n" });
+	const tip = await fx.theirs({ "b.txt": "theirs\n" });
+	await did({ action: "pull" }, "Pulled 2 commits from origin into main.", ["for H: pull", "moves for H", "release"]);
+	assert.equal(await fx.raw("rev-parse", "HEAD"), tip);
+	await did({ action: "create", branch: "tide-chart" }, "Created tide-chart and switched to it. Your uncommitted change came along.", ["for H: switch", "moves for H", "told tide-chart", "release"]);
+	await did({ action: "push" }, "Pushed tide-chart to origin.", []);
+	await did({ action: "switch", branch: "main" }, "Switched to main. Your uncommitted change came along.", ["for H: switch", "moves for H", "told main", "release"]);
+	// Nothing to do is no refusal, and there is nothing to say in the chat.
+	for (const [act, text] of [[{ action: "switch", branch: "main" }, "The project folder is on main already."], [{ action: "push" }, "Nothing to push: origin has every commit of main."], [{ action: "pull" }, "Nothing to pull: main has every commit that origin has."]] as const) assert.deepEqual(await fx.ask(act), { ok: true, text });
+});
+
+test("a conversation: under another's claim each gets Busy at once, joins no line, and nothing changes; a push needs no claim", async (t) => {
+	const fx = await asked(t);
+	await fx.mine("a.txt", "mine\n");
+	await fx.theirs({ "c.txt": "theirs\n" });
+	fx.write("b.txt", "edited\n");
+	fx.queue.edits(P);
+	for (const act of [{ action: "switch", branch: "other" }, { action: "create", branch: "new" }, { action: "commit", files: ["b.txt"], message: "m" }, { action: "pull" }] as const) assert.deepEqual(await fx.no(act), { ok: false, error: "Busy: Launch 2.4 is editing." });
+	assert.deepEqual([fx.queue.log, fx.queue.waits.size], [[], 0]);
+	assert.equal((await fx.no({ action: "push" })).error, "Nothing was sent: origin has new commits on main. They have to be pulled first.");
+	await fx.raw("branch", "-q", "side");
+	fx.queue.free();
+	assert.ok((await fx.ask({ action: "switch", branch: "side" })).ok);
+	fx.queue.edits(P);
+	assert.deepEqual(await fx.ask({ action: "push" }), { ok: true, did: true, text: "Pushed 1 commit from side to origin." });
+});
+
+test("a conversation, invariant 4: a commit names each file it can't take, and takes none; its own edits are fine", async (t) => {
+	const fx = await asked(t);
+	fx.write("a.txt", "mine\n");
+	fx.write("b.txt", "mine\n");
+	fx.write("dir/one.txt", "mine\n");
+	fx.write(".claude/settings.json", "{}\n");
+	fx.write("x.log", "ignored\n");
+	fx.editing.now = { conversation: P, files: new Set(["b.txt"]) };
+	const commit = (...files: string[]) => fx.no({ action: "commit", files, message: "m" });
+	assert.equal((await commit("a.txt", "c.txt", ".claude/settings.json", "b.txt")).error, "Nothing was committed: c.txt isn't an uncommitted file here; .claude/settings.json is an agent settings file, which Lokkit never commits; b.txt is being edited by another conversation.");
+	for (const path of ["gone.txt", "x.log", "dir", "dir/", "./a.txt", "*.txt", ":(glob)**", "../home/.gitconfig", "/etc/hosts", "-A", ""]) assert.equal((await commit("a.txt", path)).error, `Nothing was committed: ${path} isn't an uncommitted file here.`);
+	assert.match((await commit(...Array.from({ length: 13 }, (_, i) => `no${i}`))).error, /; no9 isn't an uncommitted file here; and 3 more\.$/);
+	assert.match((await fx.no({ action: "commit", files: ["a.txt"], message: "  " })).error, /message/i);
+	assert.match((await fx.no({ action: "commit", files: ["a.txt"], message: "x".repeat(20_000) })).error, /message/i);
+	fx.editing.now = { conversation: H, files: new Set(["b.txt"]) };
+	assert.equal((await fx.ask({ action: "commit", files: ["b.txt"], message: "m" })).ok, true);
+	// Edited while git was asked: what it holds then isn't what was looked at.
+	const printOf = fx.git.printOf.bind(fx.git);
+	const race = t.mock.method(fx.git, "printOf", async (...args: Parameters<typeof printOf>) => {
+		const print = await printOf(...args);
+		fx.write("a.txt", "again\n");
+		return print;
+	});
+	const head = await fx.raw("rev-parse", "HEAD");
+	assert.equal((await fx.ask({ action: "commit", files: ["a.txt"], message: "m" })).ok, false);
+	race.mock.restore();
+	assert.equal(await fx.raw("rev-parse", "HEAD"), head);
+});
+
+test("a conversation: a name that is only on the remote is made here; on two remotes, or nowhere, it's said with the closest names, and git never gets it", async (t) => {
+	const fx = await asked(t);
+	for (const name of ["map-tiles", "tide", "both"]) {
+		await fx.branch(name, { "n.txt": `${name}\n` });
+		await fx.raw("push", "-q", "origin", name);
+	}
+	await fx.raw("push", "-q", "origin", "main:lone");
+	const fork = join(fx.root, "fork.git");
+	await fx.at(fx.root, "init", "-q", "--bare", fork);
+	await fx.raw("remote", "add", "team/fork", fork);
+	await fx.raw("push", "-q", "team/fork", "both", "main:theirs-only");
+	await fx.raw("branch", "-qD", "map-tiles", "both");
+	await fx.raw("remote", "set-head", "origin", "main");
+	const to = async (branch: string) => (await fx.no({ action: "switch", branch })).error;
+	assert.equal(await to("both"), "Nothing was switched: both isn't here, and origin and team/fork each have a branch of that name. The user can make the one they mean with git.");
+	assert.equal(await to("map-tile"), "Nothing was switched: there is no branch named map-tile here or on origin. The closest names: map-tiles.");
+	assert.equal(await to("Tide"), "Nothing was switched: there is no branch named Tide here or on origin. The closest names: tide.");
+	assert.match(await to("tid"), /The closest names: tide\.$/);
+	assert.equal(await to("theirs-only"), "Nothing was switched: there is no branch named theirs-only here or on origin.", "the pane doesn't list it either");
+	for (const name of ["HEAD", "-f", "--detach", "origin/map-tiles", "main~1", "@{-1}", "refs/heads/main", "a b", "x".repeat(300)]) assert.match(await to(name), /^Nothing was switched: there is no branch named /, name);
+	assert.equal(await to("lokkit/b-1"), "Lokkit keeps names that start with lokkit/ for itself.");
+	for (const [branch, why] of [["main", /already/], ["a..b", /isn't a name git accepts/], ["-x", /isn't a name git accepts/], ["lokkit/x", /Lokkit keeps names/], ["", /isn't a name git accepts/]] as const) assert.match((await fx.no({ action: "create", branch })).error, why, branch);
+	assert.deepEqual(await fx.ask({ action: "switch", branch: "map-tiles" }), { ok: true, did: true, text: "Switched to map-tiles." });
+	assert.deepEqual([await fx.on(), await fx.raw("rev-parse", "--abbrev-ref", "map-tiles@{upstream}")], ["map-tiles", "origin/map-tiles"]);
+});
+
+test("a conversation: open work stops the switch with the window's rows, and files in the way come first and are named", async (t) => {
+	const fx = await asked(t);
+	fx.build(fx.savePlan(P, "Harbor lights").id, 1);
+	fx.write("c.txt", "mine\n");
+	const answer = await fx.no({ action: "switch", branch: "other" });
+	assert.deepEqual(answer, { ok: false, error: "Nothing was switched: open work would have to wait until the folder is back on main.", held: { request: { to: "other", how: "here", from: "main" }, work: workOf(await fx.go()).work, along: 1 } });
+	assert.equal((await fx.no({ action: "create", branch: "new" })).held!.request.how, "new");
+	fx.write("a.txt", "mine\n");
+	fx.write("b.txt", "mine\n");
+	const way = await fx.no({ action: "switch", branch: "other" });
+	assert.equal(way.error, "Nothing was switched: a.txt and b.txt are in the way. other has its own version of 2 files you haven't committed, so switching would overwrite your changes. Nothing has changed yet. Ask the user whether to commit them first.");
+	assert.equal(way.held, undefined);
+});
+
+test("a conversation: a pull with files in the way, or with a clash, changes nothing and names the files", async (t) => {
+	const fx = await asked(t);
+	await fx.theirs({ "a.txt": "theirs\n", "x.log": "theirs\n" });
+	fx.write("a.txt", "mine\n");
+	fx.write("x.log", "SECRET\n");
+	const way = (await fx.no({ action: "pull" })).error;
+	assert.match(way, /^Nothing was changed: x\.log and a\.txt are in the way\. origin has its own x\.log, which git ignores here/);
+	assert.doesNotMatch(way, /SECRET|commit them first/);
+	unlinkSync(join(fx.project, "x.log"));
+	await fx.mine("a.txt", "mine\n");
+	assert.equal((await fx.no({ action: "pull" })).error, "Nothing was changed: the user and origin both changed a.txt.");
+	const names = Array.from({ length: 60 }, (_, i) => `many/${String(i).padStart(2, "0")}.txt`);
+	await fx.theirs(Object.fromEntries(names.map((name) => [name, "theirs\n"])));
+	for (const name of names) fx.write(name, "mine\n");
+	await fx.raw("add", "-A");
+	await fx.raw("commit", "-qm", "many");
+	assert.match((await fx.no({ action: "pull" })).error, /both changed a\.txt, many\/00\.txt.*many\/08\.txt and 51 more files\.$/);
+	assert.deepEqual(fx.queue.log, []);
+});
+
+test("a conversation: what can't be pushed or reached, a merge under way, no branch and no repository are refused in words", async (t) => {
+	const fx = await asked(t);
+	await fx.mine("c.txt", "mine\n");
+	await fx.raw("config", "remote.pushDefault", "fork");
+	assert.equal((await fx.no({ action: "push" })).error, "Nothing was sent: Lokkit can't push this project. git is set up to send main somewhere else, or to more than one place. The user can push it in Terminal: git push");
+	await fx.raw("config", "--unset", "remote.pushDefault");
+	fx.hook("pre-receive", "echo 'main is protected' >&2; exit 1");
+	assert.equal((await fx.no({ action: "push" })).error, "origin refused the push. Nothing was sent. It said: main is protected\npre-receive hook declined");
+	await fx.raw("config", "remote.origin.url", join(fx.root, "gone.git"));
+	for (const [action, did] of [["push", "sent"], ["pull", "changed"]] as const) {
+		const { error } = await fx.no({ action });
+		assert.match(error, new RegExp(`^Lokkit couldn't reach origin\\. Nothing was ${did}\\. It said: `));
+		assert.ok(!error.includes(fx.root));
+	}
+	const acts = [{ action: "commit", files: ["c.txt"], message: "m" }, { action: "pull" }, { action: "push" }] as const;
+	await fx.raw("switch", "-q", "--detach");
+	for (const act of acts) assert.match((await fx.no(act)).error, /^Nothing was \w+: no branch is checked out/);
+	await fx.raw("switch", "-q", "main");
+	await fx.branch("clash", { "a.txt": "clash\n" });
+	await fx.raw("switch", "-q", "other");
+	await assert.rejects(fx.raw("merge", "clash"));
+	for (const act of [...acts, { action: "switch", branch: "main" }, { action: "create", branch: "new" }] as const) assert.match((await fx.no(act)).error, /^Nothing was \w+: a merge is in progress/);
+	const errors = t.mock.method(console, "error", () => {});
+	t.mock.method(fx.git, "summary", async () => { throw new Error("EMFILE"); });
+	for (const act of acts) assert.match((await fx.ask(act)).ok ? "" : (await fx.ask(act) as { error: string }).error, /couldn't read the project folder with git\.$/);
+	assert.ok(errors.mock.callCount() > 0);
+	assert.equal(fx.queue.sessions.checkout().holder, undefined, "the hold is let go");
+});
+
+test("one action at a time: the window's during a conversation's, and the other way round", async (t) => {
+	const fx = await asked(t);
+	await fx.mine("c.txt", "mine\n");
+	fx.write("b.txt", "edited\n");
+	const remote = hangs(fx, "pre-receive");
+	const theirs = fx.ask({ action: "push" });
+	await remote.up();
+	assert.deepEqual(fx.actions.view(fx.project), { doing: "push", count: 1, waits: false });
+	assert.deepEqual(await fx.go(), { ok: false, error: "Lokkit is pushing already." });
+	assert.equal((await fx.commit(await fx.panel("b.txt"))).ok, false);
+	fx.actions.cancel(fx.project);
+	assert.equal((await theirs).ok, false);
+	const window = fx.push();
+	await until(() => fx.actions.view(fx.project) !== undefined);
+	for (const [act, did] of [[{ action: "push" }, "sent"], [{ action: "pull" }, "changed"], [{ action: "switch", branch: "other" }, "switched"], [{ action: "commit", files: ["b.txt"], message: "m" }, "committed"]] as const) assert.deepEqual(await fx.ask(act), { ok: false, error: `Nothing was ${did}: Lokkit is pushing already.` });
+	fx.actions.cancel(fx.project);
+	await window;
+	// A switch of the user's that waits is theirs to end: no conversation takes its place.
+	fx.queue.edits(P);
+	const waits = fx.go({ to: "tide", how: "new" });
+	await until(() => fx.queue.waits.size === 1);
+	assert.deepEqual(await fx.ask({ action: "switch", branch: "other" }), { ok: false, error: "Nothing was switched: Lokkit is waiting to switch. Cancel that first." });
+	assert.equal(fx.queue.waits.size, 1);
+	fx.queue.free();
+	assert.equal((await waits).ok, true);
 });
 
 // --- the open work on the branch being left ---

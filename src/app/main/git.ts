@@ -447,6 +447,24 @@ export class Git {
 		};
 	}
 
+	/** Every branch's name: those here, and those of each remote. For a name that no list of rows is needed for. */
+	async branchNames(project: string): Promise<{ here: string[]; away: { remote: string; name: string }[] }> {
+		// "%(refname:lstrip=…)" can't split a remote whose name holds a slash, so the longest that fits is its remote.
+		const [refs, remotes] = await Promise.all([this.#run(project, ["for-each-ref", "--format=%(refname)%00%(symref)%00", "refs/heads", "refs/remotes"]), this.#run(project, ["remote"])]);
+		const known = remotes.stdout.split("\n").filter(Boolean).sort((a, b) => b.length - a.length);
+		const fields = refs.stdout.split("\0");
+		const here: string[] = [], away: { remote: string; name: string }[] = [];
+		for (let i = 0; i + 1 < fields.length; i += 2) {
+			const ref = fields[i]!.replace(/^\n/, "");
+			// Another name for a branch, not a branch.
+			if (fields[i + 1]) continue;
+			if (ref.startsWith("refs/heads/")) here.push(ref.slice("refs/heads/".length));
+			const remote = known.find((name) => ref.startsWith(`refs/remotes/${name}/`));
+			if (remote !== undefined) away.push({ remote, name: ref.slice(`refs/remotes/${remote}/`.length) });
+		}
+		return { here, away };
+	}
+
 	/** The git directory of a project that is a repository's top folder; undefined for any other folder and without git's tools. */
 	async #top(project: string): Promise<string | undefined> {
 		if (await this.#tool() === undefined) return undefined;
