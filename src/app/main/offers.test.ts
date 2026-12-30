@@ -433,7 +433,7 @@ test("whose, the files panel: what a conversation is editing is what changed sin
 	fx.write("b.txt", "by hand\n");
 	const editing = async (by = fx.offers) => {
 		const { editing } = await by.whose(fx.project, ["a.txt", "b.txt", "before.txt"]);
-		return editing && [editing.conversation, ...editing.files];
+		return editing && [editing.conversation, ...[...editing.files].sort()];
 	};
 	assert.equal(await editing(), undefined);
 	await fx.claim(A);

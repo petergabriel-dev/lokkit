@@ -7,14 +7,15 @@
 // - hooks and fsmonitor are off for every call, whatever the repository's config or a tracked hook
 //   folder says, and no diff runs an external driver or a textconv program;
 // - every call is one execFile with an argument list: no shell, GIT_* removed from the environment,
-//   no terminal prompt, a time limit and an output cap. The one other start is `fetch`: it runs programs the
-//   project's own config names, so it goes under the agents' sandbox rule, in a process group of its own;
+//   no terminal prompt, a time limit and an output cap. The one other start is `#talk`, for a fetch and a push: they
+//   run programs the project's own config names, so they go under the agents' sandbox rule, in a process group of their own;
 // - a commit goes only to the branch the caller names, and a merge that would conflict changes nothing.
 import { execFile, spawn, type ExecFileException } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { access, lstat, readdir, readFile, readlink, rmdir, unlink } from "node:fs/promises";
-import { delimiter, isAbsolute, join, sep } from "node:path";
+import { access, lstat, readdir, readFile, readlink, rmdir, stat, unlink } from "node:fs/promises";
+import { delimiter, dirname, isAbsolute, join, resolve as absolute, sep } from "node:path";
+import type { Readable } from "node:stream";
 import { endGroup } from "./codex.ts";
 import { childEnv } from "./policy.ts";
 
@@ -175,6 +176,31 @@ export type Pull =
 	/** In words, without what was or wasn't changed. */
 	| { kind: "refused"; error: string };
 
+/** What git and the server said when a check or a push failed, cleaned for the page: no name or secret of an address, and no path on this Mac. */
+export interface Said {
+	/** At most SAID_LINES lines and SAID_CHARS characters; "" when nothing was said. */
+	text: string;
+	/** It looks as if signing in to the remote failed. */
+	signIn?: true;
+}
+
+/** How a push that git started has ended. `behind`: the remote has commits this side lacks. `unknown`: git never said, so the remote may have it. */
+export type Pushed = { kind: "sent" } | { kind: "behind" } | { kind: "refused" | "unknown"; said: Said };
+
+/** Whether Lokkit can push a branch to the one place it shows: not with Git LFS, and not where git itself would send it elsewhere or to more places. */
+export interface Pushable {
+	cannot?: "lfs" | "elsewhere";
+	/** The project has a pre-push hook of its own that can run. Lokkit runs none. */
+	hook?: true;
+}
+
+/** The newest MAX_COMMITS commits that a push would send or a pull bring in, and how many there are. `tip` is the commit they lead to. */
+export interface CommitList {
+	tip: string;
+	commits: { id: string; title: string }[];
+	total: number;
+}
+
 export type MergeCheck = { kind: "ff" } | { kind: "merge" } | { kind: "conflict"; files: string[] };
 export type MergeResult = { kind: "ff" | "merge"; commit: string; regenerated?: true } | { kind: "conflict"; files: string[] };
 
@@ -191,16 +217,19 @@ export interface Regenerate {
 export class GitError extends Error {
 	readonly code: number | null;
 	readonly stderr: string;
-	constructor(message: string, code: number | null, stderr: string) {
+	/** Set only when a check of the remote ran and failed. */
+	readonly said?: Said;
+	constructor(message: string, code: number | null, stderr: string, said?: Said) {
 		super(message);
 		this.name = "GitError";
 		this.code = code;
 		this.stderr = stderr;
+		if (said) this.said = said;
 	}
 }
 
 export const GIT_TIMEOUT_MS = 120_000;
-/** A fetch may bring in a lot over a slow line. */
+/** A fetch or a push may move a lot over a slow line. */
 export const FETCH_TIMEOUT_MS = 10 * 60_000;
 /** A switch may wait for a filter that downloads the files. */
 export const SWITCH_TIMEOUT_MS = 10 * 60_000;
@@ -224,6 +253,12 @@ export const MAX_UNCOMMITTED = 5000;
 /** The most files the files panel lists, and the most diff text for all of them. */
 export const MAX_LISTED = 200;
 export const LISTED_DIFF_CAP = 1024 * 1024;
+/** The most commits a push's or a pull's list names. */
+export const MAX_COMMITS = 20;
+/** The most that is read of what a fetch or a push prints, and the most of it that reaches the page. */
+const TALK_CAP = 64 * 1024;
+const SAID_LINES = 4;
+const SAID_CHARS = 500;
 const COUNTS_AT_ONCE = 16;
 const FILES_AT_ONCE = 16;
 
@@ -290,7 +325,7 @@ export class Git {
 	readonly #fetchTimeoutMs: number;
 	readonly #switchTimeoutMs: number;
 
-	/** `env` is the app's environment: PATH finds git, HOME finds the user's own git config. Read on each call: its PATH may change. Without `wrap` it never fetches. `apple` is for tests. */
+	/** `env` is the app's environment: PATH finds git, HOME finds the user's own git config. Read on each call: its PATH may change. Without `wrap` it never fetches or pushes. `apple` is for tests. */
 	constructor(env: Readonly<Record<string, string | undefined>>, options: { timeoutMs?: number; fetchTimeoutMs?: number; switchTimeoutMs?: number; wrap?: Wrap; apple?: typeof APPLE } = {}) {
 		this.#parent = env;
 		this.#timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
@@ -805,48 +840,139 @@ export class Git {
 		return [...new Set(out.stdout.split(/[\0\x1e]/).map((id) => id.trim()).filter(Boolean))];
 	}
 
-	// --- checking a remote -----------------------------------------------------------------------
+	// --- talking to a remote ---------------------------------------------------------------------
 
 	/**
 	 * Asks `remote` for its branches as they are now. Only refs under refs/remotes/ change: a remote whose settings write
-	 * anywhere else is refused before git starts, since with `--prune` those delete local branches. git runs programs that
-	 * the project's config names, which an agent can edit, so it starts under the agents' sandbox rule or not at all
-	 * (invariant 2). Nothing here can ask the user anything, and an error never holds git's own words: they can name an
-	 * address with a token in it. However it ends, everything it started has ended too.
+	 * anywhere else is refused before git starts, since with `--prune` those delete local branches. An error's message holds
+	 * nothing git printed, which can name an address with a token in it; `said` has the words, cleaned.
 	 */
 	async fetch(project: string, remote: string, signal?: AbortSignal): Promise<void> {
-		const wrap = this.#wrap;
-		if (!wrap) throw new GitError("git fetch needs Lokkit's sandbox rule", null, "");
-		const bin = await this.#tool();
-		if (bin === undefined) throw new GitError("git fetch: there is no git to run", null, "");
-		if (!(await this.#run(project, ["remote"])).stdout.split("\n").filter(Boolean).includes(remote)) throw new GitError("git fetch: there is no such remote", null, "");
-		// With a group of that name, git fetches every remote in it instead, each with settings of its own.
-		if ((await this.#settings(project, `remotes.${remote}`)).length) throw new GitError("git fetch: this remote's name is also a group's", null, "");
 		const writes = (await this.#settings(project, `remote.${remote}.fetch`)).filter((spec) => !spec.startsWith("^"));
-		if (!writes.length || !writes.every((spec) => /^[^:]*:refs\/remotes\//.test(spec))) throw new GitError("git fetch: this remote's settings write outside refs/remotes", null, "");
+		const { code, err, ended } = await this.#talk(project, remote, ["fetch", "--quiet", "--prune", "--no-prune-tags", "--no-tags", "--no-auto-maintenance", "--no-write-fetch-head", "--recurse-submodules=no", "--", remote], signal, () => {
+			if (!writes.length || !writes.every((spec) => /^[^:]*:refs\/remotes\//.test(spec))) throw new GitError("git fetch: this remote's settings write outside refs/remotes", null, "");
+		});
+		if (ended !== undefined) throw new GitError(ended, null, "");
+		if (code !== 0) throw new GitError(`git fetch failed: exit ${code}`, code, "", this.#said(project, err));
+	}
+
+	/**
+	 * Sends `commit` to the branch of the same name on `remote`: never forced, and no tag or other branch with it. The
+	 * project's hooks stay off. Throws only when git never started, so nothing was sent; after that it says how it ended.
+	 */
+	async push(project: string, remote: string, branch: string, commit: string, signal?: AbortSignal): Promise<Pushed> {
+		checkSha(commit);
+		const to = `refs/heads/${plain(branch)}`;
+		const { out, err } = await this.#talk(project, remote, ["push", "--porcelain", "--no-follow-tags", "--no-signed", "--recurse-submodules=check", "--", remote, `${commit}:${to}`], signal);
+		// "<flag>\t<from>:<to>\t<summary> (<reason>)", even when git was ended after the server answered.
+		const [flag, , summary = ""] = out.split("\n").map((line) => line.split("\t")).find((fields) => fields.length > 2 && fields[1]!.endsWith(`:${to}`)) ?? [];
+		if (flag === undefined || summary.startsWith("[remote failure]")) return { kind: "unknown", said: this.#said(project, err) };
+		if (flag === "!") {
+			if (/^\[rejected\] \((fetch first|non-fast-forward)\)/.test(summary)) return { kind: "behind" };
+			return { kind: "refused", said: this.#said(project, err, summary.match(/\((.*)\)$/)?.[1]) };
+		}
+		// A new branch follows its own from now on. The commit is there whether or not this works.
+		if (!(await this.#settings(project, `branch.${branch}.merge`)).length) await this.#run(project, ["branch", `--set-upstream-to=refs/remotes/${remote}/${branch}`, "--", branch]).catch(() => {});
+		return { kind: "sent" };
+	}
+
+	/**
+	 * Runs git with one of the project's remotes. git runs programs that the project's config names, which an agent can edit,
+	 * so it starts under the agents' sandbox rule or not at all (invariant 2). Nothing here can ask the user anything. It
+	 * throws before git starts, and never after: `ended` says why Lokkit stopped it. However it ends, everything it started
+	 * has ended before a word is read.
+	 */
+	async #talk(project: string, remote: string, args: readonly string[], signal?: AbortSignal, check = () => {}): Promise<{ code: number | null; out: string; err: string; ended?: string }> {
+		const what = `git ${args[0]}`;
+		const wrap = this.#wrap;
+		if (!wrap) throw new GitError(`${what} needs Lokkit's sandbox rule`, null, "");
+		const bin = await this.#tool();
+		if (bin === undefined) throw new GitError(`${what}: there is no git to run`, null, "");
+		if (!(await this.#run(project, ["remote"])).stdout.split("\n").filter(Boolean).includes(remote)) throw new GitError(`${what}: there is no such remote`, null, "");
+		// With a group of that name, git takes every remote in it instead, each with settings of its own.
+		if ((await this.#settings(project, `remotes.${remote}`)).length) throw new GitError(`${what}: this remote's name is also a group's`, null, "");
+		check();
 		const ssh = (await this.#settings(project, "core.sshCommand")).at(-1) || "ssh";
-		const { command, args } = wrap(bin, [
-			...SAFE, "-c", "credential.interactive=false", "-c", `core.sshCommand=${ssh} -o BatchMode=yes`,
-			"fetch", "--quiet", "--prune", "--no-prune-tags", "--no-tags", "--no-auto-maintenance", "--no-write-fetch-head", "--recurse-submodules=no", "--", remote,
-		]);
-		if (signal?.aborted) throw new GitError("git fetch was canceled", null, "");
-		// Nothing it prints is read, so there is nothing to cap and nothing to leak.
-		const child = spawn(command, args, { cwd: project, env: { ...childEnv(this.#env()), GIT_ASKPASS: "" }, stdio: ["ignore", "ignore", "ignore"], detached: true });
+		const { command, args: full } = wrap(bin, [...SAFE, "-c", "credential.interactive=false", "-c", `core.sshCommand=${ssh} -o BatchMode=yes`, ...args]);
+		if (signal?.aborted) throw new GitError(`${what} was canceled`, null, "");
+		const child = spawn(command, full, { cwd: project, env: { ...childEnv(this.#env()), GIT_ASKPASS: "" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+		const [out, err] = [child.stdout, child.stderr].map(firstOf) as [ReturnType<typeof firstOf>, ReturnType<typeof firstOf>];
 		let stop = () => {};
 		let timer: NodeJS.Timeout | undefined;
+		let end: { code: number | null; ended?: string };
 		try {
-			await new Promise<void>((resolve, reject) => {
-				stop = () => reject(new GitError("git fetch was canceled", null, ""));
-				timer = setTimeout(() => reject(new GitError(`git fetch took longer than ${this.#fetchTimeoutMs / 1000} seconds`, null, "")), this.#fetchTimeoutMs);
+			end = await new Promise((resolve, reject) => {
+				stop = () => resolve({ code: null, ended: `${what} was canceled` });
+				timer = setTimeout(() => resolve({ code: null, ended: `${what} took longer than ${this.#fetchTimeoutMs / 1000} seconds` }), this.#fetchTimeoutMs);
 				signal?.addEventListener("abort", stop, { once: true });
-				child.once("error", () => reject(new GitError("git fetch couldn't run", null, "")));
-				child.once("exit", (code) => (code === 0 ? resolve() : reject(new GitError(`git fetch failed: exit ${code}`, code, ""))));
+				child.once("error", () => reject(new GitError(`${what} couldn't run`, null, "")));
+				child.once("exit", (code) => resolve({ code }));
 			});
 		} finally {
 			clearTimeout(timer);
 			signal?.removeEventListener("abort", stop);
 			await endGroup(child);
 		}
+		return { ...end, out: await out(), err: await err() };
+	}
+
+	/** The words for the page: a line about signing in, then the server's own and `reason`, else git's own line. */
+	#said(project: string, printed: string, reason?: string): Said {
+		let text = printed.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+		// Whole first: a folder's name can hold a space, where the look for a path below ends.
+		for (const place of [project, this.#parent.HOME]) if (place && place !== "/") text = text.replaceAll(place, "/…");
+		const lines = text.split(/[\r\n]+/).map((line) => line.trim()).filter((line) => /[\p{L}\p{N}]/u.test(line));
+		const signIn = lines.find((line) => SIGN_IN.test(line));
+		const server = lines.filter((line) => line.startsWith("remote:") && line !== signIn).map((line) => line.slice("remote:".length).trim()).filter((line) => line !== "" && !/^(Enumerating|Counting|Compressing|Resolving|Total) /.test(line));
+		const found = [...(signIn === undefined ? [] : [signIn.replace(/^(remote|fatal|error): */, "")]), ...server];
+		const own = lines.findIndex((line) => /^(fatal|error):/.test(line));
+		// SSH says what is wrong in the line before git's.
+		const last = lines[own > 0 && /^fatal: Could not read from remote repository/.test(lines[own]!) ? own - 1 : own] ?? lines.at(-1);
+		const shown = reason !== undefined ? [...found.slice(0, SAID_LINES - 1), reason] : found.length ? found.slice(0, SAID_LINES) : last === undefined ? [] : [last.replace(/^(fatal|error): /, "")];
+		const clean = shown.map(withoutPlaces).join("\n");
+		return { text: clean.length > SAID_CHARS ? `${clean.slice(0, SAID_CHARS - 1)}…` : clean, ...(signIn === undefined ? {} : { signIn: true as const }) };
+	}
+
+	/** Whether Lokkit can push `commit` as `branch` to `remote`, from the settings git itself would follow. */
+	async pushable(project: string, remote: string, branch: string, commit: string): Promise<Pushable> {
+		checkSha(commit);
+		const last = async (key: string) => (await this.#settings(project, key)).at(-1);
+		const [mirror, addresses, pushRemote, pushDefault, follows, merge, lfs, hook] = await Promise.all([
+			this.#run(project, ["config", "--type=bool", "--get", `remote.${remote}.mirror`], { ok: [0, 1] }),
+			this.#run(project, ["remote", "get-url", "--push", "--all", "--", remote]),
+			last(`branch.${plain(branch)}.pushRemote`), last("remote.pushDefault"), last(`branch.${branch}.remote`), last(`branch.${branch}.merge`),
+			this.#run(project, ["grep", "--quiet", "--no-recurse-submodules", "-E", "^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs([[:space:]]|$)", commit, "--", ":(top,glob)**/.gitattributes"], { ok: [0, 1] }),
+			this.#ownHook(project),
+		]);
+		const elsewhere = mirror.stdout.trim() === "true" || addresses.stdout.trim().split("\n").length > 1
+			|| (pushRemote ?? pushDefault ?? remote) !== remote || (follows !== undefined && follows !== remote) || (merge !== undefined && merge !== `refs/heads/${branch}`);
+		return { ...(lfs.code === 0 ? { cannot: "lfs" as const } : elsewhere ? { cannot: "elsewhere" as const } : {}), ...(hook ? { hook: true as const } : {}) };
+	}
+
+	/** Whether git would run a pre-push hook of the project's own, were hooks on. */
+	async #ownHook(project: string): Promise<boolean> {
+		// The last value is SAFE's.
+		const set = (await this.#run(project, ["config", "-z", "--type=path", "--get-all", "core.hooksPath"])).stdout.split("\0").slice(0, -2).at(-1);
+		const folder = absolute(project, set ?? join((await this.#run(project, ["rev-parse", "--git-common-dir"])).stdout.replace(/\n$/, ""), "hooks"));
+		// Husky has a file there for every hook, which runs the project's own beside it, if there is one.
+		const husky = folder.endsWith(`${sep}.husky${sep}_`);
+		const hook = join(husky ? dirname(folder) : folder, "pre-push");
+		return (await stat(hook).catch(() => undefined))?.isFile() === true && (husky || await access(hook, constants.X_OK).then(() => true, () => false));
+	}
+
+	/** The commits `branch` would send or bring in, from what the last check found; undefined when there is nothing to compare: no remote, or for a pull, no such branch on it. */
+	async commitList(project: string, branch: string, way: "push" | "pull"): Promise<CommitList | undefined> {
+		const { remote, ref } = await this.#remoteOf(project, branch);
+		const [mine, theirs] = [await this.branchTip(project, branch), ref === undefined ? null : await this.#revParse(project, ref)];
+		const tip = way === "push" ? mine : theirs;
+		if (!remote || mine === null || tip === null) return undefined;
+		const range = theirs === null ? [mine, "--not", `--remotes=${remote.name}`] : way === "push" ? [mine, `^${theirs}`] : [theirs, `^${mine}`];
+		const [log, count] = await Promise.all([
+			this.#run(project, ["log", "-z", "--no-show-signature", `--max-count=${MAX_COMMITS}`, "--format=%h %s", ...range, "--"]),
+			this.#run(project, ["rev-list", "--count", ...range, "--"]),
+		]);
+		const commits = log.stdout.split("\0").filter(Boolean).map((line) => ({ id: line.slice(0, line.indexOf(" ")), title: line.slice(line.indexOf(" ") + 1) }));
+		return { tip, commits, total: Number(count.stdout) };
 	}
 
 	/** Every value a setting has, from the user's own config and the project's, the one that counts last. */
@@ -1371,6 +1497,31 @@ function hostOf(address: string): string | undefined {
 	const place = address.match(/^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i)?.[1] ?? address.match(/^([^/:]+(?=:)|\[[^\]]*\](?=:))/)?.[1];
 	return place?.slice(place.lastIndexOf("@") + 1).replace(/:\d*$/, "").toLowerCase();
 }
+
+/** Collects the first TALK_CAP bytes of what a program prints, and lets the rest go by. The answer waits a second at most for the end: a program that left the group can hold it open. */
+function firstOf(stream: Readable): () => Promise<string> {
+	const parts: Buffer[] = [];
+	let size = 0;
+	stream.on("data", (part: Buffer) => {
+		if (size < TALK_CAP) parts.push(part.subarray(0, TALK_CAP - size));
+		size += part.length;
+	});
+	const closed = new Promise<void>((resolve) => stream.once("close", resolve));
+	return async () => {
+		const timer = setTimeout(() => stream.destroy(), 1000);
+		await closed;
+		clearTimeout(timer);
+		return Buffer.concat(parts).toString("utf8");
+	};
+}
+
+const SIGN_IN = /Permission denied \(|unable to get password from user|Authentication failed|could not read (Username|Password)|terminal prompts disabled|Host key verification failed|Invalid username or|HTTP Basic: Access denied|returned error: 40[13]|password authentication (was|is not)/i;
+
+/** A line without what an address or this Mac's folders give away: names, passwords and tokens in an address, what follows its "?" or "#", and every path that starts at "/". */
+const withoutPlaces = (line: string): string => line
+	.replace(/([a-z][a-z0-9+.-]*):\/\/([^\s'"]*)|(["'])\/.*?\3|(?<=^|[\s(=:])\/\S+/gi, (_, scheme?: string, rest?: string) =>
+		scheme === undefined || scheme.toLowerCase() === "file" ? "…" : `${scheme}://${rest!.replace(/^[^/]*@/, "").replace(/[?#].*$/, "")}`)
+	.replace(/(?<![/\w])[^\s'"/]+@(?=[\w.[-]+:)/g, "");
 
 /** git's own reason, which can follow progress lines such as "Preparing worktree". */
 function gitLine(output: string): string | undefined {

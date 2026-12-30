@@ -1,12 +1,14 @@
 import { strict as assert } from "node:assert";
 import { execFile } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { DIFF_CAP, Git, GitError, isAgentSettings, LISTED_DIFF_CAP, MAX_BRANCH_ROWS, MAX_FILES, MAX_FINGERPRINT, MAX_LISTED, MAX_UNCOMMITTED, SWITCH_TIMEOUT_MS, type BranchList, type BuildTree, type BranchTarget } from "./git.ts";
+import { DIFF_CAP, Git, GitError, isAgentSettings, LISTED_DIFF_CAP, MAX_BRANCH_ROWS, MAX_COMMITS, MAX_FILES, MAX_FINGERPRINT, MAX_LISTED, MAX_UNCOMMITTED, SWITCH_TIMEOUT_MS, type BranchList, type BuildTree, type BranchTarget } from "./git.ts";
 import { ATTACHMENT_LIMITS } from "./policy.ts";
 
 const run = promisify(execFile);
@@ -553,7 +555,7 @@ test("git.ts is the app's only way to run git: no shell, no synchronous call, no
 	assert.ok(!/from "electron"/.test(source));
 	assert.ok(!/execSync|execFileSync|spawnSync|shell:\s*true|\bexec\(/.test(source));
 	assert.deepEqual(source.match(/execFile\([^,]+,/g), ["execFile(this.#apple.select,", 'execFile("git",'], "one wrapper for git, and xcode-select");
-	assert.deepEqual(source.match(/\bspawn\(.*/g), ['spawn(command, args, { cwd: project, env: { ...childEnv(this.#env()), GIT_ASKPASS: "" }, stdio: ["ignore", "ignore", "ignore"], detached: true });'], "and the fetch, in a group of its own, with no fourth stdio entry");
+	assert.deepEqual(source.match(/\bspawn\(.*/g), ['spawn(command, full, { cwd: project, env: { ...childEnv(this.#env()), GIT_ASKPASS: "" }, stdio: ["ignore", "pipe", "pipe"], detached: true });'], "and one start for a fetch and a push, in a group of its own, with no fourth stdio entry");
 	assert.ok(source.includes('{ git: "/usr/bin/git", select: "/usr/bin/xcode-select" }'));
 	// git worktree move rewrites the moved worktree's .git file, which an agent may have made a link.
 	assert.ok(!/"worktree",\s*"move"/.test(source), "no git worktree move");
@@ -2270,4 +2272,272 @@ test("pull: no hook runs", async (t) => {
 	await fx.theirs({ "b.txt": "theirs\n" });
 	assert.deepEqual(await fx.git.pullTo(fx.project, "main", await fx.forward()), { ok: true });
 	assert.equal(existsSync(fx.marker), false);
+});
+
+// ── A push, and the words of a check or a push (ADR-0054) ──
+
+/** `fetching`, with a push of `branch` as it is here now, everything the remote has, and a commit of someone else's on its main. */
+async function pushing(t: TestContext, options: { fetchTimeoutMs?: number; path?: string } = {}) {
+	const fx = await fetching(t, options);
+	const remote = async () => (await fx.raw(fx.bare, "for-each-ref", "--format=%(refname) %(objectname)")).split("\n").filter(Boolean).sort();
+	const tip = (branch: string, dir = fx.project) => fx.raw(dir, "rev-parse", `refs/heads/${branch}`);
+	return {
+		...fx, remote, tip,
+		push: async (branch: string, signal?: AbortSignal) => fx.git.push(fx.project, "origin", branch, await tip(branch), signal),
+		theirs: async () => {
+			await fx.raw(fx.other, "pull", "-q", "origin", "main");
+			await fx.commit(fx.other);
+			await fx.raw(fx.other, "push", "-q", "origin", "HEAD:main");
+		},
+		/** What the bare repository runs at a push. */
+		hook: (name: string, script: string) => {
+			fx.write(join(fx.bare, "hooks"), name, `#!/bin/sh\n${script}\n`);
+			chmodSync(join(fx.bare, "hooks", name), 0o755);
+		},
+	};
+}
+
+test("push, invariant 4: exactly the given commit goes to the branch of its name, a new one then follows it, and nothing else on the remote moves", async (t) => {
+	const fx = await pushing(t);
+	const { project, raw, git, commit, remote, tip, push, started } = fx;
+	const main = await tip("main");
+	for (const [key, value] of [["push.followTags", "true"], ["push.default", "matching"], ["push.gpgSign", "true"], ["remote.origin.push", "+refs/heads/*:refs/heads/*"], ["push.recurseSubmodules", "on-demand"]]) await raw(project, "config", key!, value!);
+	await raw(project, "switch", "-q", "-c", "fix/#12", "--no-track");
+	await commit();
+	const sent = await tip("fix/#12");
+	await raw(project, "tag", "-a", "-m", "x", "v1");
+	await raw(project, "tag", "fix/#12", main);
+	fx.trap(join(project, ".git", "hooks", "pre-push"));
+	// Made after the panel was read: it stays here.
+	await commit();
+	const [head, before] = [await tip("fix/#12"), await fx.local()];
+	assert.deepEqual(await git.push(project, "origin", "fix/#12", sent), { kind: "sent" });
+	assert.deepEqual(await remote(), [`refs/heads/fix/#12 ${sent}`, `refs/heads/main ${main}`]);
+	assert.equal(await raw(project, "for-each-ref", "--format=%(upstream)", "refs/heads/fix/#12"), "refs/remotes/origin/fix/#12");
+	const after = await fx.local();
+	assert.deepEqual([after.refs, await tip("fix/#12")], [before.refs, head]);
+	assert.equal(existsSync(fx.marker), false, "the project's hook never ran");
+	const { bin, args } = started[0]!;
+	assert.ok(bin.startsWith("/") && bin.endsWith("/git"));
+	assert.equal(args.slice(args.indexOf("push")).join(" "), `push --porcelain --no-follow-tags --no-signed --recurse-submodules=check -- origin ${sent}:refs/heads/fix/#12`);
+	assert.ok(args.includes("core.hooksPath=/dev/null") && args.includes("credential.interactive=false"));
+	// One that is there already, then again with nothing new.
+	assert.deepEqual([await push("fix/#12"), await push("fix/#12")], [{ kind: "sent" }, { kind: "sent" }]);
+	assert.deepEqual(await remote(), [`refs/heads/fix/#12 ${head}`, `refs/heads/main ${main}`]);
+	assert.deepEqual([(await git.summary(project))?.ahead, (await git.summary(project))?.behind], [0, 0]);
+	// Deleted there meanwhile, and still followed here.
+	await raw(fx.bare, "update-ref", "-d", "refs/heads/fix/#12");
+	assert.deepEqual(await push("fix/#12"), { kind: "sent" });
+	assert.deepEqual(await remote(), [`refs/heads/fix/#12 ${head}`, `refs/heads/main ${main}`]);
+});
+
+test("push: from a clone of one branch, a new branch is sent though it can't follow anything", async (t) => {
+	const fx = await pushing(t);
+	await fx.raw(fx.project, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main");
+	await fx.raw(fx.project, "switch", "-q", "-c", "new");
+	await fx.commit();
+	assert.deepEqual(await fx.push("new"), { kind: "sent" });
+	assert.deepEqual(await fx.remote(), [`refs/heads/main ${await fx.tip("main")}`, `refs/heads/new ${await fx.tip("new")}`]);
+	assert.equal(await fx.raw(fx.project, "for-each-ref", "--format=%(upstream)", "refs/heads/new"), "");
+});
+
+test("push, invariant 4: behind is said, and never forced, whatever the settings", async (t) => {
+	const fx = await pushing(t);
+	await fx.theirs();
+	await fx.commit();
+	await fx.raw(fx.project, "config", "remote.origin.push", "+refs/heads/main:refs/heads/main");
+	const before = [await fx.remote(), await fx.local()];
+	assert.deepEqual(await fx.push("main"), { kind: "behind" }, "before a check");
+	await fx.git.fetch(fx.project, "origin");
+	assert.deepEqual(await fx.push("main"), { kind: "behind" }, "after one");
+	assert.deepEqual([await fx.remote(), await fx.local()], before);
+});
+
+test("push: one the remote refuses says why in the server's words, without an address's secrets or a path", async (t) => {
+	const fx = await pushing(t);
+	await fx.commit();
+	fx.hook("pre-receive", `echo 'error: GH006: Protected branch update failed.' >&2; echo '' >&2; echo '- See https://me:ghp_sEcReT@example.invalid/a/b?token=sEcReT for main' >&2; echo 'at ${fx.root}/sEcReT and git@example.invalid:x' >&2; echo 'one more' >&2; exit 1`);
+	const before = [await fx.remote(), await fx.local()];
+	assert.deepEqual(await fx.push("main"), { kind: "refused", said: { text: "error: GH006: Protected branch update failed.\n- See https://example.invalid/a/b for main\nat … and example.invalid:x\npre-receive hook declined" } });
+	assert.deepEqual([await fx.remote(), await fx.local()], before);
+	// More than is read, on one line.
+	fx.hook("pre-receive", "i=0; while [ $i -lt 3000 ]; do echo 'a long line of words that nobody needs to read, again and again' >&2; i=$((i+1)); done; exit 1");
+	const long = await fx.push("main");
+	assert.ok(long.kind === "refused" && long.said.text.split("\n").length === 4 && long.said.text.length <= 500);
+	fx.hook("pre-receive", "head -c 4000 /dev/zero | tr '\\0' x >&2; exit 1");
+	const wide = await fx.push("main");
+	assert.ok(wide.kind === "refused" && wide.said.text.length === 500 && wide.said.text.endsWith("…"));
+	assert.deepEqual(await fx.remote(), before[0]);
+});
+
+test("push: Cancel and the time limit leave no process, and never say that nothing arrived", async (t) => {
+	const hang = async (options: { fetchTimeoutMs?: number }) => {
+		const fx = await pushing(t, options);
+		const pids = join(fx.root, "pids");
+		// The remote has taken the commit when this runs.
+		fx.hook("post-receive", `(trap '' TERM HUP; while :; do sleep 0.1; done) &\necho $! >> '${pids}'\necho $$ >> '${pids}'\nwait`);
+		await fx.commit();
+		const read = () => (existsSync(pids) ? readFileSync(pids, "utf8").trim().split("\n").map(Number) : []);
+		return { ...fx, read, started: () => until(() => read().length === 2, "the helper") };
+	};
+	await Promise.all([(async () => {
+		const fx = await hang({});
+		const cancel = new AbortController();
+		const push = fx.push("main", cancel.signal);
+		await fx.started();
+		cancel.abort();
+		assert.equal((await push).kind, "unknown");
+		assert.deepEqual(fx.read().filter(running), []);
+		assert.deepEqual(await fx.remote(), [`refs/heads/main ${await fx.tip("main")}`], "it had arrived");
+		const count = fx.started.length;
+		await assert.rejects(fx.push("main", cancel.signal), /git push was canceled/, "canceled before it began: nothing was sent");
+		assert.equal(count, fx.started.length);
+	})(), (async () => {
+		const fx = await hang({ fetchTimeoutMs: 5000 });
+		const push = fx.push("main");
+		await fx.started();
+		assert.equal((await push).kind, "unknown");
+		assert.deepEqual(fx.read().filter(running), []);
+	})()]);
+});
+
+test("push, invariant 2: without the sandbox rule, to no such remote, to a group's name or not a full commit id, it refuses before git starts", async (t) => {
+	const fx = await pushing(t);
+	const [before, head] = [await fx.remote(), await fx.tip("main")];
+	await assert.rejects(new Git({ PATH: process.env.PATH, HOME: fx.home }).push(fx.project, "origin", "main", head), /git push needs Lokkit's sandbox rule/);
+	for (const name of ["nowhere", "", "--mirror", fx.bare]) await assert.rejects(fx.git.push(fx.project, name, "main", head), /no such remote/);
+	for (const [branch, commit] of [["main", "main"], ["main", head.slice(0, 12)], ["main", `+${head}`], ["-f", head], ["a:b", head]]) await assert.rejects(fx.git.push(fx.project, "origin", branch!, commit!), GitError);
+	await fx.raw(fx.project, "config", "remotes.origin", "origin");
+	await assert.rejects(fx.git.push(fx.project, "origin", "main", head), /also a group's/);
+	assert.deepEqual([fx.started, await fx.remote()], [[], before]);
+});
+
+test("a check or a push that can't sign in says so in git's words, over SSH and HTTPS; a gone remote is told without its place", async (t) => {
+	const bin = join(realpathSync(mkdtempSync(join(tmpdir(), "lokkit-ssh-"))), "bin");
+	t.after(() => rmSync(dirname(bin), { recursive: true, force: true }));
+	const fx = await pushing(t, { path: bin });
+	const { project, raw, git } = fx;
+	const said = async () => {
+		const failed = await git.fetch(project, "origin").then(() => assert.fail("it worked"), (error: GitError) => error);
+		assert.doesNotMatch(JSON.stringify([failed, failed.message, failed.stack]), /sEcReT/);
+		assert.equal(failed.stderr, "");
+		const pushed = await fx.push("main");
+		assert.ok(pushed.kind === "unknown");
+		assert.deepEqual(pushed.said, failed.said, "both say the same");
+		return failed.said;
+	};
+	const ssh = (line: string) => {
+		fx.write(bin, "ssh", `#!/bin/sh\necho '${line}' >&2\nexit 255\n`);
+		chmodSync(join(bin, "ssh"), 0o755);
+	};
+	await raw(project, "config", "ssh.variant", "ssh");
+	await raw(project, "config", "remote.origin.url", "sEcReT@example.invalid:x.git");
+	ssh("sEcReT@example.invalid: Permission denied (publickey).");
+	assert.deepEqual(await said(), { text: "example.invalid: Permission denied (publickey).", signIn: true });
+	ssh("ssh: Could not resolve hostname example.invalid: nodename nor servname provided, or not known");
+	assert.deepEqual(await said(), { text: "ssh: Could not resolve hostname example.invalid: nodename nor servname provided, or not known" });
+	// A server on this Mac that lets nobody in, and no helper that could know a password.
+	let status = 401;
+	const server = createServer((_, answer) => answer.writeHead(status, status === 401 ? { "WWW-Authenticate": 'Basic realm="x"' } : {}).end());
+	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+	t.after(() => server.close());
+	const at = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+	await raw(project, "config", "credential.helper", "");
+	await raw(project, "config", "remote.origin.url", `http://${at}/x.git`);
+	assert.deepEqual(await said(), { text: "unable to get password from user", signIn: true });
+	await raw(project, "config", "remote.origin.url", `http://me:sEcReT@${at}/x.git`);
+	assert.deepEqual(await said(), { text: `Authentication failed for 'http://${at}/x.git/'`, signIn: true });
+	status = 403;
+	const refused = await said();
+	assert.ok(refused?.signIn && refused.text.includes("403"), JSON.stringify(refused));
+	await raw(project, "config", "remote.origin.url", join(fx.root, "sEcReT folder", "gone.git"));
+	assert.deepEqual(await said(), { text: "… does not appear to be a git repository" });
+});
+
+test("pushable: not with Git LFS, nor where git would send the branch elsewhere or to more places; and whether a hook of the project's own would run", async (t) => {
+	const fx = await pushing(t);
+	const { project, raw, git } = fx;
+	const ask = async (branch = "main") => git.pushable(project, "origin", branch, await fx.tip("main"));
+	const within = async (settings: Record<string, string>, branch?: string) => {
+		for (const [key, value] of Object.entries(settings)) await raw(project, "config", "--add", key, value);
+		const found = await ask(branch);
+		for (const [key, value] of Object.entries(settings)) await raw(project, "config", "--unset", "--fixed-value", key, value);
+		return found;
+	};
+	const elsewhere = { cannot: "elsewhere" };
+	await raw(project, "config", "submodule.recurse", "true");
+	assert.deepEqual(await ask(), {});
+	assert.deepEqual(await ask("new"), {}, "a branch that follows nothing");
+	assert.deepEqual(await within({ "remote.origin.mirror": "yes" }), elsewhere);
+	assert.deepEqual(await within({ "remote.origin.pushurl": fx.bare }), {}, "one address of its own for a push");
+	assert.deepEqual(await within({ "remote.origin.url": fx.other }), elsewhere, "two addresses");
+	assert.deepEqual(await within({ "remote.pushDefault": "origin" }), {});
+	assert.deepEqual(await within({ "remote.pushDefault": "fork" }), elsewhere);
+	assert.deepEqual(await within({ "remote.pushDefault": "fork", "branch.main.pushRemote": "origin" }), {});
+	assert.deepEqual(await within({ "branch.main.pushRemote": "fork" }), elsewhere);
+	assert.deepEqual(await within({ "branch.new.remote": "origin", "branch.new.merge": "refs/heads/main" }, "new"), elsewhere, "it follows main");
+	assert.deepEqual(await within({ "branch.new.remote": ".", "branch.new.merge": "refs/heads/new" }, "new"), elsewhere, "it follows one that is here");
+	assert.deepEqual(await within({ "branch.new.remote": "origin", "branch.new.merge": "refs/heads/new" }, "new"), {});
+
+	const hook = async (...path: string[]) => {
+		fx.write(join(project, ...path.slice(0, -1)), path.at(-1)!, "#!/bin/sh\n");
+		const before = await ask();
+		chmodSync(join(project, ...path), 0o755);
+		return [before, await ask()];
+	};
+	assert.deepEqual(await hook(".git", "hooks", "pre-push"), [{}, { hook: true }], "only one that can run");
+	await raw(project, "config", "core.hooksPath", ".husky/_");
+	assert.deepEqual(await hook(".husky", "_", "pre-push"), [{}, {}], "Husky's own file for every hook says nothing");
+	assert.deepEqual(await hook(".husky", "pre-push"), [{ hook: true }, { hook: true }], "Husky runs it with sh");
+	await raw(project, "config", "core.hooksPath", "~/hooks");
+	assert.deepEqual(await ask(), {});
+	fx.trap(join(fx.home, "hooks", "pre-push"));
+	assert.deepEqual(await ask(), { hook: true });
+	assert.equal(existsSync(fx.marker), false, "none ran");
+
+	fx.write(project, "art/deep/.gitattributes", "# *.png filter=lfs\n*.png filter=lfs-not\n");
+	await raw(project, "add", "-A");
+	await raw(project, "commit", "-q", "-m", "none");
+	assert.deepEqual(await ask(), { hook: true });
+	fx.write(project, "art/deep/.gitattributes", "*.psd filter=lfs diff=lfs merge=lfs -text\n");
+	assert.deepEqual(await ask(), { hook: true }, "only what the commit holds");
+	await raw(project, "commit", "-qam", "lfs");
+	assert.deepEqual(await ask(), { cannot: "lfs", hook: true });
+});
+
+test("the commits to push and to pull: the newest 20 and how many; for a branch the remote doesn't have, those no branch of it has", async (t) => {
+	const fx = await pushing(t);
+	const { project, raw, git } = fx;
+	assert.deepEqual(await git.commitList(project, "main", "push"), { tip: await fx.tip("main"), commits: [], total: 0 });
+	for (let i = 0; i < MAX_COMMITS + 3; i++) await raw(project, "commit", "-q", "--allow-empty", "-m", `m ${i}`, "-m", "more");
+	await raw(project, "config", "log.showSignature", "true");
+	const list = (await git.commitList(project, "main", "push"))!;
+	assert.deepEqual([list.tip, list.total, list.commits.length, list.commits[0]!.title, list.commits.at(-1)!.title], [await fx.tip("main"), MAX_COMMITS + 3, MAX_COMMITS, `m ${MAX_COMMITS + 2}`, "m 3"]);
+	assert.ok(list.tip.startsWith(list.commits[0]!.id) && list.commits[0]!.id.length >= 7);
+	await fx.theirs();
+	await git.fetch(project, "origin");
+	const [theirs, pull] = [await fx.tip("main", fx.bare), (await git.commitList(project, "main", "pull"))!];
+	assert.deepEqual([pull.tip, pull.total, pull.commits.map(({ title }) => title)], [theirs, 1, ["c1"]]);
+	await raw(project, "switch", "-q", "--no-track", "-c", "new", "origin/main");
+	await raw(project, "commit", "-q", "--allow-empty", "--allow-empty-message", "-m", "");
+	assert.deepEqual((await git.commitList(project, "new", "push"))!.commits.map(({ title }) => title), [""]);
+	assert.equal(await git.commitList(project, "new", "pull"), undefined);
+	await raw(project, "remote", "remove", "origin");
+	assert.equal(await git.commitList(project, "main", "push"), undefined);
+});
+
+test("push: with 10,000 files, what can be pushed and the list of commits each take under 500 ms", async (t) => {
+	const fx = await pushing(t);
+	await manyFiles(fx, "many");
+	const at = await fx.tip("many");
+	const reads = { pushable: () => fx.git.pushable(fx.project, "origin", "many", at), commits: () => fx.git.commitList(fx.project, "many", "push") };
+	for (const [name, read] of Object.entries(reads)) {
+		const times: number[] = [];
+		for (let i = 0; i < 3; i++) {
+			const from = performance.now();
+			await read();
+			times.push(performance.now() - from);
+		}
+		assert.ok(Math.min(...times) < 500, `${name}: ${times.map(Math.round).join(", ")} ms`);
+	}
 });

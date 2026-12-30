@@ -82,7 +82,7 @@ test("invariant 2: a process under the rule can still connect to the relay's soc
 	}
 });
 
-test("invariant 2: a program the project's git config names can't write inside the protected folder when Lokkit checks a remote", { skip }, async () => {
+test("invariant 2: a program the project's git config names can't write inside the protected folder when Lokkit checks a remote or pushes", { skip }, async () => {
 	const project = join(work, "project"), target = join(data, "ssh.json"), ran = join(work, "ran");
 	mkdirSync(project);
 	const git = (...args: string[]) => assert.equal(spawnSync("git", args, { cwd: project, env: { PATH: process.env.PATH, HOME: work, GIT_CONFIG_NOSYSTEM: "1" } }).status, 0, args.join(" "));
@@ -93,5 +93,11 @@ test("invariant 2: a program the project's git config names can't write inside t
 	const checking = new Git({ PATH: process.env.PATH, HOME: work }, { wrap: (bin, args) => wrapCommand(profile, bin, args) });
 	await assert.rejects(checking.fetch(project, "origin"), /git fetch failed/);
 	assert.equal(readFileSync(ran, "utf8"), "ran\n", "the program ran");
+	assert.equal(existsSync(target), false, "and couldn't write there");
+	rmSync(ran);
+	git("-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x");
+	const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: project, encoding: "utf8" }).stdout.trim();
+	assert.equal((await checking.push(project, "origin", "main", head)).kind, "unknown");
+	assert.equal(readFileSync(ran, "utf8"), "ran\n", "it ran at a push too");
 	assert.equal(existsSync(target), false, "and couldn't write there");
 });
