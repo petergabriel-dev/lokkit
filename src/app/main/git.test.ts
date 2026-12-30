@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -1456,4 +1456,238 @@ test("fetch: Cancel, the time limit and a fetch that ends each leave no process 
 		await fx.git.fetch(fx.project, "origin");
 		assert.equal(running(Number(readFileSync(pid, "utf8"))), false);
 	})()]);
+});
+
+// --- a switch of the project folder (ADR-0053) ---
+
+/** Everything a look may not change: every ref, the index's own bytes, HEAD, and every file with its content, mode and time. */
+function untouched(dir: string) {
+	const git = join(dir, ".git");
+	const every = (folder: string): string[] => readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+		const path = join(folder, entry.name);
+		if (path === git) return [];
+		const stat = lstatSync(path);
+		return entry.isDirectory() ? [path, ...every(path)] : [`${path} ${stat.mode} ${stat.mtimeMs} ${entry.isSymbolicLink() ? readlinkSync(path) : readFileSync(path, "base64")}`];
+	});
+	const refs = (folder: string): string[] => readdirSync(folder, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? refs(join(folder, entry.name)) : [`${entry.name} ${readFileSync(join(folder, entry.name), "utf8")}`]);
+	return { files: every(dir), refs: refs(join(git, "refs")), packed: existsSync(join(git, "packed-refs")) && readFileSync(join(git, "packed-refs"), "utf8"), head: readFileSync(join(git, "HEAD"), "utf8"), index: readFileSync(join(git, "index"), "base64") };
+}
+
+/** A commit on a new branch `name` off main with these files, null for one it doesn't have. Leaves main checked out. */
+async function sideBranch(fx: Awaited<ReturnType<typeof ready>>, name: string, files: Record<string, string | null>): Promise<string> {
+	await fx.raw(fx.project, "switch", "-q", "-c", name, "main");
+	for (const [path, text] of Object.entries(files)) {
+		if (text === null) await fx.raw(fx.project, "rm", "-rqf", "--", path);
+		else {
+			fx.write(fx.project, path, text);
+			await fx.raw(fx.project, "add", "-f", "--", path);
+		}
+	}
+	await fx.raw(fx.project, "commit", "-q", "--allow-empty", "-m", name);
+	await fx.raw(fx.project, "switch", "-q", "main");
+	return fx.raw(fx.project, "rev-parse", name);
+}
+
+/** What is in the way, after checking that the look changed nothing. */
+async function wayOf(fx: Awaited<ReturnType<typeof ready>>, to: string) {
+	const before = untouched(fx.project);
+	const found = await fx.git.inTheWay(fx.project, to);
+	const changes = await fx.git.changesOf(fx.project, found.files);
+	assert.deepEqual(untouched(fx.project), before, "the look changed something");
+	return { ...found, changes };
+}
+
+test("in the way, invariant 4: edited, staged, new, deleted and ignored files the other branch would touch, also with its own content; the others come along", async (t) => {
+	const fx = await ready(t);
+	const base = Object.fromEntries(["edited.txt", "same.txt", "staged.txt", "deleted.txt", "gone.txt", "removed-there.txt", "clean.txt", "mine.txt"].map((name) => [name, `${name} base\n`]));
+	for (const [name, text] of Object.entries(base)) fx.write(fx.project, name, text);
+	fx.write(fx.project, ".gitignore", ".env\n*.log\n");
+	symlinkSync("clean.txt", join(fx.project, "link"));
+	await fx.raw(fx.project, "add", "-A");
+	await fx.raw(fx.project, "commit", "-q", "-m", "files");
+	await fx.raw(fx.project, "switch", "-q", "-c", "links");
+	rmSync(join(fx.project, "link"));
+	symlinkSync("theirs", join(fx.project, "link"));
+	await fx.raw(fx.project, "commit", "-qam", "link");
+	await fx.raw(fx.project, "switch", "-q", "main");
+	const to = await sideBranch(fx, "other", {
+		...Object.fromEntries(["edited.txt", "same.txt", "staged.txt", "deleted.txt", "gone.txt", "clean.txt"].map((name) => [name, "theirs\n"])),
+		"removed-there.txt": null, "new.txt": "theirs\n", "new-same.txt": "theirs\n", ".env": "THEIRS=1\n", "-dash": "theirs\n", "-": "theirs\n", "line\nbreak.txt": "theirs\n", ".claude/settings.json": "{}\n",
+	});
+	assert.deepEqual(await wayOf(fx, to), { files: [], others: 0, changes: [] }, "a clean folder has nothing in the way");
+
+	fx.write(fx.project, "edited.txt", "mine\n");
+	fx.write(fx.project, "same.txt", "theirs\n");
+	fx.write(fx.project, "staged.txt", "theirs\n");
+	await fx.raw(fx.project, "add", "staged.txt");
+	rmSync(join(fx.project, "deleted.txt"));
+	await fx.raw(fx.project, "rm", "-q", "gone.txt");
+	fx.write(fx.project, "removed-there.txt", "mine\n");
+	for (const name of ["new.txt", "-dash", "-", "line\nbreak.txt"]) fx.write(fx.project, name, "mine\n");
+	fx.write(fx.project, "new-same.txt", "theirs\n");
+	fx.write(fx.project, ".env", "SECRET=1\n");
+	fx.write(fx.project, ".claude/settings.json", "{\"mine\":1}\n");
+	// These come along: the other branch has them as main does, or not at all.
+	fx.write(fx.project, "mine.txt", "mine\n");
+	fx.write(fx.project, "only-here.txt", "mine\n");
+	fx.write(fx.project, "debug.log", "ignored, and not theirs\n");
+	const { files, others, changes } = await wayOf(fx, to);
+	assert.deepEqual(files, [
+		"-", "-dash", ".claude/settings.json", ".env", "deleted.txt", "edited.txt", "gone.txt", "line\nbreak.txt", "new-same.txt", "new.txt", "removed-there.txt", "same.txt", "staged.txt",
+	].map((path) => ({ path, ...(path === ".env" ? { kept: "ignored" } : path === ".claude/settings.json" ? { kept: "settings" } : {}) })));
+	assert.equal(others, 2);
+
+	const by = Object.fromEntries(changes.map((change) => [change.path, change]));
+	assert.deepEqual(by["edited.txt"], { path: "edited.txt", diff: "@@ -1 +1 @@\n-edited.txt base\n+mine" });
+	assert.deepEqual(by["deleted.txt"], { path: "deleted.txt", diff: "@@ -1 +0,0 @@\n-deleted.txt base" });
+	assert.deepEqual(by["staged.txt"], { path: "staged.txt", diff: "@@ -1 +1 @@\n-staged.txt base\n+theirs" });
+	for (const path of ["new.txt", "-dash", "-", "line\nbreak.txt"]) assert.deepEqual(by[path], { path, diff: "@@ -0,0 +1 @@\n+mine" }, path);
+	assert.ok(!JSON.stringify(changes).includes("SECRET") && !JSON.stringify(changes).includes("{\\\"mine"), "nothing of an ignored or settings file is read");
+
+	// A link: its target counts, never what it points at.
+	rmSync(join(fx.project, "link"));
+	symlinkSync("mine", join(fx.project, "link"));
+	const link = await wayOf(fx, await fx.raw(fx.project, "rev-parse", "links"));
+	assert.deepEqual(link.files, [{ path: "link" }]);
+	assert.match(link.changes[0]!.diff!, /^-clean\.txt$[^]*^\+mine$/m);
+});
+
+test("in the way: a folder where the other branch has a file, and a file or link where it has a folder, each by its own path", async (t) => {
+	const fx = await ready(t);
+	fx.write(fx.project, ".gitignore", "*.log\n");
+	fx.write(fx.project, "docs/kept.md", "base\n");
+	await fx.raw(fx.project, "add", "-A");
+	await fx.raw(fx.project, "commit", "-q", "-m", "docs");
+	const file = await sideBranch(fx, "as-file", { docs: null, notes: "a file\n" });
+	const folder = await sideBranch(fx, "as-folder", { "place/in/it.txt": "theirs\n", "linked/x.txt": "theirs\n", "locked/x.txt": "theirs\n", "app.log/x.txt": "theirs\n" });
+	const asDocs = await (async () => {
+		await fx.raw(fx.project, "switch", "-q", "as-file");
+		fx.write(fx.project, "docs", "a file\n");
+		await fx.raw(fx.project, "add", "-A");
+		await fx.raw(fx.project, "commit", "-q", "-m", "docs is a file");
+		await fx.raw(fx.project, "switch", "-q", "main");
+		return fx.raw(fx.project, "rev-parse", "as-file");
+	})();
+
+	for (const name of ["notes/new.txt", "notes/deep/a.log", "docs/new.md", "docs/staged.md", "docs/x.log", "elsewhere.txt"]) fx.write(fx.project, name, "mine\n");
+	await fx.raw(fx.project, "add", "docs/staged.md");
+	assert.deepEqual((await wayOf(fx, file)).files, [{ path: "notes/deep/a.log", kept: "ignored" }, { path: "notes/new.txt" }]);
+	const all = await wayOf(fx, asDocs);
+	assert.deepEqual(all.files, [
+		{ path: "docs/new.md" }, { path: "docs/staged.md" }, { path: "docs/x.log", kept: "ignored" }, { path: "notes/deep/a.log", kept: "ignored" }, { path: "notes/new.txt" },
+	], "a clean committed file in that folder isn't in the way");
+	assert.equal(all.others, 1);
+
+	fx.write(fx.project, "place", "mine\n");
+	fx.write(fx.project, "app.log", "mine\n");
+	mkdirSync(join(fx.root, "outside"));
+	fx.write(fx.root, "outside/x.txt", "outside\n");
+	symlinkSync(join(fx.root, "outside"), join(fx.project, "linked"));
+	mkdirSync(join(fx.project, "locked"));
+	assert.deepEqual((await wayOf(fx, folder)).files, [{ path: "app.log", kept: "ignored" }, { path: "linked" }, { path: "place" }], "an empty folder isn't in the way");
+});
+
+test("in the way: a committed file replaced by a folder counts with what is in it", async (t) => {
+	const fx = await ready(t);
+	const to = await sideBranch(fx, "other", { "a.txt": "theirs\n" });
+	rmSync(join(fx.project, "a.txt"));
+	fx.write(fx.project, "a.txt/inside.txt", "mine\n");
+	assert.deepEqual((await wayOf(fx, to)).files, [{ path: "a.txt" }, { path: "a.txt/inside.txt" }]);
+});
+
+test("in the way: not a leftover submodule folder, nor a name that differs only in case; an uncommitted one that does is", async (t) => {
+	const fx = await ready(t);
+	const lib = join(fx.root, "lib");
+	mkdirSync(lib);
+	await fx.raw(lib, "init", "-q");
+	fx.write(lib, "lib.txt", "lib\n");
+	await fx.raw(lib, "add", "-A");
+	await fx.raw(lib, "commit", "-q", "-m", "lib");
+	await fx.raw(fx.project, "switch", "-q", "-c", "with-lib");
+	await fx.raw(fx.project, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", lib, "vendor/lib");
+	await fx.raw(fx.project, "commit", "-q", "-m", "lib");
+	await fx.raw(fx.project, "switch", "-q", "main");
+	assert.ok(existsSync(join(fx.project, "vendor/lib/lib.txt")), "git leaves the submodule's folder behind");
+	assert.deepEqual((await wayOf(fx, await fx.raw(fx.project, "rev-parse", "with-lib"))).files, []);
+
+	// A disk that keeps both names apart has nothing to show here.
+	fx.write(fx.root, "case-Test", "");
+	if (!existsSync(join(fx.root, "CASE-test"))) return t.diagnostic("this disk keeps upper and lower case apart");
+	fx.write(fx.project, "README.md", "read me\n");
+	fx.write(fx.project, "Docs/guide.md", "guide\n");
+	await fx.raw(fx.project, "add", "README.md", "Docs");
+	await fx.raw(fx.project, "commit", "-q", "-m", "names");
+	await fx.raw(fx.project, "switch", "-q", "-c", "lower");
+	await fx.raw(fx.project, "mv", "README.md", "Readme.md");
+	await fx.raw(fx.project, "mv", "Docs", "docs-now");
+	await fx.raw(fx.project, "mv", "docs-now", "docs");
+	await fx.raw(fx.project, "commit", "-q", "-m", "lower");
+	await fx.raw(fx.project, "switch", "-q", "main");
+	const lower = await fx.raw(fx.project, "rev-parse", "lower");
+	assert.deepEqual((await wayOf(fx, lower)).files, []);
+	// The disk can also spell a committed folder in another way than git does.
+	renameSync(join(fx.project, "Docs"), join(fx.project, "between"));
+	renameSync(join(fx.project, "between"), join(fx.project, "docs"));
+	assert.deepEqual((await wayOf(fx, lower)).files, []);
+	fx.write(fx.project, "README.md", "mine\n");
+	assert.deepEqual((await wayOf(fx, lower)).files, [{ path: "README.md" }]);
+	await fx.raw(fx.project, "checkout", "-q", "--", "README.md");
+	// A new file here that only the case tells from the other branch's.
+	const upper = await sideBranch(fx, "upper", { "Notes.md": "theirs\n" });
+	fx.write(fx.project, "notes.md", "mine\n");
+	assert.deepEqual((await wayOf(fx, upper)).files, [{ path: "notes.md" }]);
+});
+
+test("in the way: a binary, empty or too long file has a word, a mode alone has nothing, and all diffs together stop at the cap", async (t) => {
+	const fx = await ready(t);
+	fx.write(fx.project, "run.sh", "#!/bin/sh\n");
+	await fx.raw(fx.project, "add", "-A");
+	await fx.raw(fx.project, "commit", "-q", "-m", "run");
+	const half = "0123456789abcde\n".repeat(DIFF_CAP / 16 / 2 - 300);
+	const to = await sideBranch(fx, "other", { "binary.bin": "theirs\n", "empty.txt": "theirs\n", "long.txt": "theirs\n", "half-1.txt": "theirs\n", "half-2.txt": "theirs\n", "half-3.txt": "theirs\n", "run.sh": "#!/bin/zsh\n" });
+	writeFileSync(join(fx.project, "binary.bin"), Buffer.from([0, 1, 2, 0]));
+	fx.write(fx.project, "empty.txt", "");
+	fx.write(fx.project, "long.txt", "0123456789abcde\n".repeat(DIFF_CAP / 16 + 1));
+	for (const n of [1, 2, 3]) fx.write(fx.project, `half-${n}.txt`, half);
+	chmodSync(join(fx.project, "run.sh"), 0o755);
+	const { changes } = await wayOf(fx, to);
+	assert.deepEqual(changes.map(({ path, word, diff }) => [path, word ?? (diff === undefined ? "nothing" : "diff")]), [
+		["binary.bin", "binary"], ["empty.txt", "empty"], ["half-1.txt", "diff"], ["half-2.txt", "long"], ["half-3.txt", "long"], ["long.txt", "long"], ["run.sh", "nothing"],
+	]);
+	assert.ok(changes.reduce((sum, { diff = "" }) => sum + Buffer.byteLength(diff), 0) <= DIFF_CAP);
+});
+
+test("in the way: no hook, filter's textconv or external diff runs, and a commit that isn't a full id is refused", async (t) => {
+	const fx = await ready(t);
+	const ran = fx.trap(join(fx.root, "bin", "ext"));
+	const to = await sideBranch(fx, "other", { "a.txt": "theirs\n", "n.txt": "theirs\n" });
+	await fx.raw(fx.project, "config", "diff.external", ran);
+	await fx.raw(fx.project, "config", "diff.x.textconv", ran);
+	fx.write(fx.project, ".git/info/attributes", "*.txt diff=x\n");
+	for (const name of ["a.txt", "n.txt"]) fx.write(fx.project, name, "mine\n");
+	assert.equal((await wayOf(fx, to)).changes.filter(({ diff }) => diff).length, 2);
+	assert.equal(existsSync(fx.marker), false);
+	for (const bad of ["other", "--output=x", to.slice(0, 12), ""]) await assert.rejects(fx.git.inTheWay(fx.project, bad), /full commit id/);
+});
+
+test("in the way: 10,000 paths that differ and 5,000 uncommitted files take under 500 ms", async (t) => {
+	const fx = await ready(t);
+	// git's own upkeep after a big commit would still be at work when the folder goes.
+	await fx.raw(fx.project, "config", "maintenance.auto", "false");
+	await fx.raw(fx.project, "switch", "-q", "-c", "other");
+	for (let i = 0; i < 10_000; i++) fx.write(fx.project, `src/part-${i % 200}/file-${i}.txt`, `${i}\n`);
+	await fx.raw(fx.project, "add", "-A");
+	await fx.raw(fx.project, "commit", "-q", "-m", "many");
+	await fx.raw(fx.project, "switch", "-q", "main");
+	for (let i = 0; i < 5000; i++) fx.write(fx.project, i < 100 ? `src/part-${i}/file-${i}.txt` : `new/part-${i % 100}/file-${i}.txt`, "mine\n");
+	const to = await fx.raw(fx.project, "rev-parse", "other");
+	const times: number[] = [];
+	for (let i = 0; i < 3; i++) {
+		const at = performance.now();
+		const { files, others } = await fx.git.inTheWay(fx.project, to);
+		times.push(performance.now() - at);
+		assert.deepEqual([files.length, others], [100, 4900]);
+	}
+	t.diagnostic(`${times.map(Math.round).join(", ")} ms`);
+	assert.ok(Math.min(...times) < 500, `${times.join(", ")} ms`);
 });

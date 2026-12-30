@@ -13,7 +13,7 @@
 import { execFile, spawn, type ExecFileException } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { access, lstat, readFile, readlink } from "node:fs/promises";
+import { access, lstat, readdir, readFile, readlink } from "node:fs/promises";
 import { delimiter, isAbsolute, join, sep } from "node:path";
 import { endGroup } from "./codex.ts";
 import { childEnv } from "./policy.ts";
@@ -132,6 +132,19 @@ export interface BranchList {
 	merged: BranchGroup;
 }
 
+/** A file that a switch would write, change or remove, and that isn't in a commit here. */
+export interface InTheWay {
+	path: string;
+	/** Why Lokkit can't commit it: git ignores it, or it is an agent settings file. */
+	kept?: "ignored" | "settings";
+}
+
+/** An InTheWay with its changes since the last commit: its diff from the first hunk on, or a word in place of one. A kept file has neither, nor has one of which only the mode changed. */
+export interface WayChange extends InTheWay {
+	diff?: string;
+	word?: "binary" | "empty" | "long";
+}
+
 export type MergeCheck = { kind: "ff" } | { kind: "merge" } | { kind: "conflict"; files: string[] };
 export type MergeResult = { kind: "ff" | "merge"; commit: string; regenerated?: true } | { kind: "conflict"; files: string[] };
 
@@ -163,6 +176,8 @@ export const FETCH_TIMEOUT_MS = 10 * 60_000;
 const APPLE = { git: "/usr/bin/git", select: "/usr/bin/xcode-select" };
 const SELECT_TIMEOUT_MS = 5000;
 export const GIT_OUTPUT_CAP = 4 * 1024 * 1024;
+/** The checks of a switch read their lists whole, or fail: a list that was cut could hide a file. */
+const WHOLE_LIST_CAP = 64 * 1024 * 1024;
 /** The most diff text kept for one commit; a longer diff is cut and marked truncated. */
 export const DIFF_CAP = 256 * 1024;
 /** M11a: the most paths `files` answers; a longer list is cut (ATTACHMENT_LIMITS.files in policy.ts). */
@@ -175,6 +190,7 @@ export const MAX_BRANCH_ROWS = 50;
 /** Above this many uncommitted files a summary's number may be too low, but never this low. */
 export const MAX_UNCOMMITTED = 5000;
 const COUNTS_AT_ONCE = 16;
+const FILES_AT_ONCE = 16;
 
 // Passed before the subcommand on every call. `-c` values also reach any git process git starts itself.
 const SAFE: readonly string[] = [
@@ -210,6 +226,8 @@ interface RunOptions {
 	ok?: readonly number[];
 	/** Cut the output at this many bytes and report `truncated`, instead of failing at the cap. */
 	truncateAt?: number;
+	/** Fail at this many bytes in place of GIT_OUTPUT_CAP. */
+	cap?: number;
 	/** `-c name=value` pairs of this call's own, after SAFE. */
 	config?: readonly string[];
 }
@@ -441,6 +459,74 @@ export class Git {
 		};
 		await Promise.all(Array.from({ length: Math.min(16, entries.length) }, worker));
 		return prints;
+	}
+
+	/**
+	 * The files in the way of switching the project folder to commit `to`: uncommitted or ignored here, and written, changed
+	 * or removed by the switch. `others` counts the uncommitted files that would come along. Stricter than git, which brings
+	 * a deleted file back without a word, and wider: a plain switch overwrites an ignored file. A repository inside the
+	 * project is left out, since git refuses to touch what it holds. Changes nothing.
+	 */
+	async inTheWay(project: string, to: string): Promise<{ files: InTheWay[]; others: number }> {
+		checkSha(to);
+		const from = await this.head(project);
+		const whole = { cap: WHOLE_LIST_CAP };
+		const [raw, entries] = await Promise.all([
+			this.#run(project, ["diff", "--raw", "-z", "--ignore-submodules=all", ...NO_DRIVERS, from, to, "--"], whole),
+			this.#statusEntries(project, ["--untracked-files=all"], whole),
+		]);
+		const uncommitted = new Set(entries.map((entry) => entry.path));
+		const fields = raw.stdout.split("\0");
+		const differ = new Set<string>(), look: string[] = [];
+		// ":<mode> <mode> <id> <id> <letter>", then the path.
+		for (let i = 0; i + 1 < fields.length; i += 2) {
+			const path = fields[i + 1]!, letter = fields[i]!.at(-1);
+			differ.add(path);
+			// What stands here where the switch writes: only a path the last commit has unchanged needs no look.
+			if (letter === "A" || (letter !== "D" && uncommitted.has(path))) look.push(path);
+		}
+		const found = new Set([...uncommitted].filter((path) => differ.has(path)));
+		const unknown: string[] = [], ignored = new Set<string>();
+		for (const path of await standing(project, look)) if (uncommitted.has(path)) found.add(path); else unknown.push(path);
+		if (unknown.length) {
+			// Neither uncommitted nor committed: git ignores it. The disk can spell git's own name in another case.
+			const names = new Set([...uncommitted, ...(await this.#run(project, ["ls-files", "-z", "--cached"], whole)).stdout.split("\0").filter(Boolean)]);
+			const strange = unknown.filter((path) => !names.has(path));
+			const folded = new Map(strange.length ? [...names].map((name) => [fold(name), name]) : []);
+			for (const path of strange) {
+				const name = folded.get(fold(path));
+				if (name !== undefined && await sameFile(join(project, path), join(project, name))) {
+					if (uncommitted.has(name)) found.add(name);
+				} else {
+					ignored.add(path);
+					found.add(path);
+				}
+			}
+		}
+		const files = [...found].sort().map((path): InTheWay => ({ path, ...(ignored.has(path) ? { kept: "ignored" as const } : isAgentSettings(path) ? { kept: "settings" as const } : {}) }));
+		return { files, others: entries.filter((entry) => !entry.agentSettings && !found.has(entry.path)).length };
+	}
+
+	/** What each of these files changed since the last commit, for the page. Reads nothing of a kept one, and at most DIFF_CAP of diffs in all. */
+	async changesOf(project: string, files: readonly InTheWay[]): Promise<WayChange[]> {
+		const known = new Set((await this.#statusEntries(project, ["--untracked-files=all"], { cap: WHOLE_LIST_CAP })).filter((entry) => entry.xy !== "??").map((entry) => entry.path));
+		const read = await atMost(FILES_AT_ONCE, files, async (file) => {
+			if (file.kept) return undefined;
+			// "./" keeps a file named "-" from being read as the standard input.
+			const args = known.has(file.path) ? ["diff", ...NO_DRIVERS, "HEAD", "--", literal(file.path)] : ["diff", "--no-index", ...NO_DRIVERS, "--", "/dev/null", `./${file.path}`];
+			return this.#run(project, args, { ok: [0, 1], truncateAt: DIFF_CAP });
+		});
+		let left = DIFF_CAP;
+		return files.map((file, i) => {
+			const out = read[i];
+			if (!out) return { ...file };
+			const parts = out.stdout.split(/^(?=diff --git )/m);
+			const diff = parts.map((part) => part.slice(part.search(/^@@ /m)).replace(/\n$/, "")).filter((part) => part.startsWith("@@ ")).join("\n");
+			if (out.truncated || Buffer.byteLength(diff) > left) return { ...file, word: "long" as const };
+			if (diff === "") return { ...file, ...(/^Binary files .* differ$/m.test(out.stdout) ? { word: "binary" as const } : /^old mode /m.test(out.stdout) ? {} : { word: "empty" as const }) };
+			left -= Buffer.byteLength(diff);
+			return { ...file, diff };
+		});
 	}
 
 	/**
@@ -893,8 +979,8 @@ export class Git {
 		return out.code === 0 ? out.stdout.trim() : null;
 	}
 
-	async #statusEntries(where: Where, more: readonly string[]): Promise<StatusEntry[]> {
-		const out = await this.#run(where, ["status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all", ...more]);
+	async #statusEntries(where: Where, more: readonly string[], options: RunOptions = {}): Promise<StatusEntry[]> {
+		const out = await this.#run(where, ["status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all", ...more], options);
 		return out.stdout.split("\0").filter(Boolean).map((entry) => {
 			const path = entry.slice(3);
 			return { xy: entry.slice(0, 2), path, agentSettings: isAgentSettings(path) };
@@ -914,7 +1000,7 @@ export class Git {
 		// A Build: the recorded git directory and the work tree, never discovery from the folder.
 		const [cwd, place] = typeof where === "string" ? [where, []] : [where.worktree, ["--git-dir", where.gitDir, "--work-tree", where.worktree]];
 		const ok = options.ok ?? [0];
-		const cap = options.truncateAt ?? GIT_OUTPUT_CAP;
+		const cap = options.truncateAt ?? options.cap ?? GIT_OUTPUT_CAP;
 		const what = `git ${args[0]}`;
 		return new Promise((resolve, reject) => {
 			const child = execFile("git", [...SAFE, ...options.config ?? [], ...place, ...args], { cwd, env: this.#env(), timeout: this.#timeoutMs, maxBuffer: cap, encoding: "utf8", windowsHide: true },
@@ -956,6 +1042,62 @@ async function atMost<T, R>(most: number, items: readonly T[], work: (item: T) =
 		}
 	}));
 	return results;
+}
+
+/** A name as a disk that ignores case, and how an accent is written, takes it. */
+const fold = (name: string): string => name.normalize("NFC").toLowerCase();
+
+async function sameFile(one: string, other: string): Promise<boolean> {
+	const [a, b] = await Promise.all([one, other].map((path) => lstat(path).catch(() => undefined)));
+	return a !== undefined && b !== undefined && a.ino === b.ino && a.dev === b.dev;
+}
+
+/**
+ * The files that stand in the project where another branch would write `paths`, by their own names: one at the path itself,
+ * whatever its case, a file where the path has a folder, or every file in a folder where the path is a file. Links count as
+ * files. Each folder is read once. A repository inside the project isn't looked into.
+ */
+async function standing(project: string, paths: readonly string[]): Promise<Set<string>> {
+	type Kind = "file" | "folder";
+	interface Folder {
+		entries: ReadonlyMap<string, Kind>;
+		/** The entries' own names by their folded ones. */
+		folded: ReadonlyMap<string, string>;
+	}
+	const folders = new Map<string, Promise<Folder>>();
+	/** `folder` is "" for the project itself, else it ends in "/". */
+	const read = (folder: string): Promise<Folder> => {
+		let known = folders.get(folder);
+		if (!known) folders.set(folder, known = (async () => {
+			const entries = new Map<string, Kind>((await readdir(join(project, folder), { withFileTypes: true })).map((entry) => [entry.name, entry.isDirectory() ? "folder" as const : "file" as const]));
+			// The project's own `.git`, or another repository.
+			if (entries.delete(".git") && folder !== "") entries.clear();
+			return { entries, folded: new Map([...entries.keys()].map((name) => [fold(name), name])) };
+		})());
+		return known;
+	};
+	const found = new Set<string>();
+	const walk = async (folder: string): Promise<void> => {
+		const { entries } = await read(folder);
+		for (const [name, kind] of entries) if (kind === "file") found.add(`${folder}${name}`); else await walk(`${folder}${name}/`);
+	};
+	await atMost(FILES_AT_ONCE, paths, async (path) => {
+		const names = path.split("/");
+		let folder = "";
+		for (const [i, name] of names.entries()) {
+			const { entries, folded } = await read(folder);
+			let own: string | undefined = name;
+			if (!entries.has(name)) {
+				own = folded.get(fold(name));
+				// Another name on this disk, unless the disk takes the two for one.
+				if (own === undefined || !await lstat(join(project, folder, name)).then(() => true, () => false)) return;
+			}
+			if (entries.get(own) === "file") return void found.add(`${folder}${own}`);
+			folder += `${own}/`;
+			if (i === names.length - 1) await walk(folder);
+		}
+	});
+	return found;
 }
 
 /**
