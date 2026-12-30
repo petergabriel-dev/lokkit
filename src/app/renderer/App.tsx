@@ -4,6 +4,7 @@ import type { AgentStatus, AppSettingsView, AuthStatus, BuildView, ChatEvent, Cl
 import type { RecentProjects } from "../main/opening.ts";
 import type { CommandName } from "../main/copy.ts";
 import { Agents, type AgentStatuses } from "./Agents.tsx";
+import type { MergeProps } from "./ApprovalCards.tsx";
 import type { OfferProps } from "./Offer.tsx";
 import { droppedFolder, OpenProject, PICKING } from "./OpenProject.tsx";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
@@ -12,15 +13,18 @@ import { addAttachments, attachedLine, collectFiles, draftOf, IMAGE_TYPES, LINK_
 import { dropZone, editStep, type ComposerAttachments, type ComposerMentions, type ComposerCommands, type ComposerObjects, type ComposerSkills, type ComposerSnippets, type FieldHandle } from "./Chat.tsx";
 import { draftHasContent, draftMessage, EMPTY_DRAFT, withoutSent, type Draft } from "./draft.ts";
 import { proposalAction, type ProposalAction } from "../main/proposals.ts";
-import { isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, type AgentChoice, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
+import { homeAlive, isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, type AgentChoice, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
 import { PlanCard } from "./PlanCard.tsx";
 import { focusPlans, PlansPane, PLANS_WIDE, plansVisible, type BuildChoice, type PlansChoice } from "./PlansPane.tsx";
 import { isSuggestion, planAlone, type GitView } from "./SessionPanel.tsx";
 import { lastSection, rememberSection, Settings, type SettingsHold, type SnippetsApi } from "./Settings.tsx";
 import type { AskedSignIn } from "./SettingsConnections.tsx";
-import { checkoutWait, CLI_LABELS, CLIS, conversationName, MODE_LIMITS, threadLabel } from "./labels.ts";
+import { checkoutWait, CLI_LABELS, CLIS, commitWait, conversationName, MODE_LIMITS, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
+import { GitPane, useGitReads } from "./GitPane.tsx";
+import { useGitWork } from "./GitPanels.tsx";
+import { SwitchDialog, useSwitch } from "./SwitchDialog.tsx";
 import {
 	gatherWork, mergesInto, needsCount, needsYou, NO_WORK, othersNeedingYou, placeWork, plansNeedingYou, pruneAnswered, returnAction, savedLabel, tabReport, withCards, workAnnouncement, workByConversation, workerOf, workItems,
 	isAnswered as isAnsweredIn, type Answered, type WorkerItem, type WorkerTab, type WorkItem, type WorkPlacement,
@@ -458,6 +462,12 @@ export function App() {
 		const result = await window.lokkit.approveSplit(card).catch(() => ({ ok: false as const, error: "Lokkit couldn't take your answer. Try again." }));
 		return result.ok ? undefined : result.error;
 	});
+	/** The one click on a card about git, a switch or a merged clash: its id, and yes or no. */
+	const clickGit = async (card: string, yes: boolean): Promise<string | undefined> => {
+		const result = await window.lokkit.answerGit(card, yes).catch(() => ({ ok: false as const, error: "Lokkit couldn't take your answer. Try again." }));
+		return result.ok ? undefined : result.error;
+	};
+	const answerGit = (id: string, card: string, yes: boolean) => answerCard(id, card, () => clickGit(card, yes));
 	const replySplit = async (id: string, text: string): Promise<string | undefined> => {
 		const sent = sentResult(await window.lokkit.send(id, text).catch(() => false as const), "Lokkit couldn't send your reply: the session isn't running.");
 		return sent.ok ? undefined : sent.error;
@@ -556,6 +566,11 @@ export function App() {
 		onCommit: (id, message) => void commitOffer(id, message), onDecline: (id) => void declineOffer(id),
 		onCancelWait: (id) => void window.lokkit.cancelOfferWait(id),
 	}), [state.offers, state.checkout, offerBusy, offerErrors]);
+
+	const mergeWaits = state.git && !("unread" in state.git) && state.git.working?.doing === "pull" && state.git.working.waits ? commitWait(state.checkout?.holder) : undefined;
+	const mergeProps = useMemo((): MergeProps => ({
+		fixes: state.fixes ?? [], ...(mergeWaits !== undefined ? { waits: mergeWaits } : {}), onAnswer: clickGit, onRead: (card) => window.lokkit.gitFix(card),
+	}), [state.fixes, mergeWaits]);
 
 	/**
 	 * A click on a proposal card (M8c): checked again by proposalAction, then the same handler as the
@@ -1272,6 +1287,8 @@ export function App() {
 		return off;
 	}, [project]);
 
+	// The Git pane's folder is read while the project is open, also with Conversations hidden.
+	useGitReads(project?.path);
 
 	const atStart = Boolean(project) && state !== EMPTY_STATE && activeKey === undefined;
 	useEffect(() => {
@@ -1290,6 +1307,30 @@ export function App() {
 	const host = sessions.find((s) => s.key === activeKey && s.mode === "home" && s.id !== null);
 	const pastConversation = host ? undefined : state.threads.find((t) => t.id === activeKey && t.mode === "home")?.id;
 	const conversation = host?.id ?? pastConversation;
+	const switches = useSwitch(state.git, host?.id ?? undefined);
+	// The pane says one thing at a time: what the last action came to goes when another begins.
+	const gitWork = useGitWork(state.git, state.checkout, threadsOpen, () => switches.alert?.onClose());
+	const goTo: typeof switches.go = (target, focusAfter) => {
+		gitWork.clear();
+		return switches.go(target, focusAfter);
+	};
+	/** Switch to ‹branch› on an order that waits for it: the same switch as the branch list's. */
+	const switchBack = (branch: string, focusAfter: () => void) => goTo({ to: branch, how: "here" }, focusAfter);
+	/** Ask the conversation on a pull that clashed: the request goes in the message box of the conversation in view, else of a new one. Only the user's Send sends it (invariant 1). */
+	const askConversation = (text: string) => {
+		const inView = sessions.some((session) => session.key === activeKey && homeAlive(session));
+		// An ended conversation takes no message: the box that starts a new one does.
+		if (!inView) flushSync(() => setActiveKey(undefined));
+		fieldOf(inView ? activeKey! : START_KEY)?.append(text);
+	};
+	const asking = state.fixes?.some((fix) => fix.state === "merging" || fix.state === "ready");
+	/** Show files on an order that waits for them: the pane's files panel, with nothing over it. */
+	const showFiles = () => {
+		// Closed first: a dialog gives the focus back to its opener, and holds it until then.
+		if (modal) flushSync(() => setModal(undefined));
+		setThreadsOpen(true);
+		gitWork.showFiles();
+	};
 	const pastLog = pastConversation === undefined ? undefined : logs[pastConversation];
 	const pastChat = useMemo(() => (pastLog ? savedChat(pastLog) : undefined), [pastLog]);
 	useEffect(() => {
@@ -1353,7 +1394,7 @@ export function App() {
 	// Project tabs: this page's tab state, sent once each time it changes, from this effect: never from a timer or a frame,
 	// which a hidden page slows or stops.
 	const [welcome, setWelcome] = useState(false);
-	const carded = Object.keys(withCards({}, chats)).join();
+	const carded = Object.keys(withCards({}, chats, state.fixes)).join();
 	const report = useMemo(() => tabReport(sessions, needs, state.builds, welcome, settings !== undefined, state.orders, carded.split(","), state.groups), [sessions, needs, state.builds, welcome, settings !== undefined, state.orders, carded, state.groups]);
 	const tabReported = useRef("");
 	useEffect(() => {
@@ -1487,8 +1528,8 @@ export function App() {
 			approveError={item.kind === "approve" && approveError?.plan === item.plan ? approveError.text : undefined}
 			{...asksOf(item)}
 			onApprove={(planId, choice) => void approveBuild(planId, choice, false)}
-			{...(orderFor(state.orders ?? [], item) ? { order: orderFor(state.orders ?? [], item)! } : {})} onCancelOrder={cancelOrder} onOpenConversation={openConversation} />
-	), [connected, state.models, state.buildCap, state.orders, approving, approveError, questionErrors, answered]);
+			{...(orderFor(state.orders ?? [], item) ? { order: orderFor(state.orders ?? [], item)! } : {})} onCancelOrder={cancelOrder} onSwitchBranch={switchBack} onShowFiles={showFiles} onOpenConversation={openConversation} />
+	), [connected, state.models, state.buildCap, state.orders, state.git, host?.id, approving, approveError, questionErrors, answered]);
 
 	// The stored plan a "Plan saved" notice names, in its planner's chat. Its key folds or opens it as it stops or starts being the draft.
 	const renderPlan = useCallback((planId: string, onSized: () => void) => {
@@ -1524,7 +1565,7 @@ export function App() {
 		onOpen={() => void openProject()} onOpenRecent={(key, conversation) => void openProject(conversation ?? key, () => window.lokkit.openRecent(key), conversation)}
 		onLocate={(key) => void openProject(key, () => window.lokkit.locateProject(key))} onDrop={dropProject} onWelcome={setWelcome} /></>;
 
-	const rows = threadRows(sessions, state, started.current, withCards(needs, chats));
+	const rows = threadRows(sessions, state, started.current, withCards(needs, chats, state.fixes));
 	const activeRow = rows.find((row) => row.id === activeKey);
 	const past = activeRow && !activeRow.live ? activeRow : undefined;
 	// What the Usage panel counts one model's limits for: the conversation in view, or the new one's choice.
@@ -1621,10 +1662,10 @@ export function App() {
 				onField={(handle) => (handle ? fields.current.set(session.key, handle) : fields.current.delete(session.key))}
 				attachments={attachmentsFor(session.key)} drop={dropFor(session.key)}
 				{...(session.id ? { mentions: mentionsFor(session.id) } : {})}
-				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)} onEmail={answerEmail} onConnections={answerConnections} onOpenConnections={() => openSettings("connections")} onSignInServer={signInServer} onApproveSplit={approveSplit} onReplySplit={replySplit}
+				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)} onEmail={answerEmail} onConnections={answerConnections} onOpenConnections={() => openSettings("connections")} onSignInServer={signInServer} onApproveSplit={approveSplit} onReplySplit={replySplit} onGit={answerGit}
 				onSetModel={(key, model, effort) => void setModel(key, model, effort)}
 				savedModels={state.models} connected={connected} missing={missing} {...(session.id && !build ? resumeFor(session, session.id) : {})} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
-				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps} plans={renderPlan}
+				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps} merges={mergeProps} plans={renderPlan}
 				onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}
 				build={build}
 				login={logins[session.cli]} checking={checking} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
@@ -1774,6 +1815,7 @@ export function App() {
 		<div className="app" hidden={settingUp || settings !== undefined} data-threads={threadsOpen || undefined} data-plans={(plansOpen && !plansOverlay) || undefined}>
 			{threadsOpen && (
 				<div className="left">
+					{state.git && <GitPane git={state.git} onRead={() => void window.lokkit.gitView()} onCheck={(asked) => void window.lokkit.gitFetch(asked)} onCancelCheck={() => void window.lokkit.gitCancel()} branches={window.lokkit.gitBranches} onSwitch={(target) => void goTo(target)} onCancelSwitch={() => void window.lokkit.cancelSwitchWait()} {...(state.checkout ? { checkout: state.checkout } : {})} work={{ ...gitWork, sync: { ...gitWork.sync, onAsk: askConversation, ...(asking ? { asking } : {}) } }} {...(gitWork.alert ?? switches.alert ? { alert: gitWork.alert ?? switches.alert } : {})} />}
 					<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey} onNew={newConversation}
 						onClose={(key) => void closeSession(key)} onRename={(id, title) => void renameThread(id, title)} />
 					<UsagePanel using={using} />
@@ -1799,7 +1841,7 @@ export function App() {
 				{/* M10b: the centre shows conversations only, live or ended; a worker's panel is the WorkerModal's Chat tab. */}
 				{past && (
 					<PastThreadPanel key={past.id} thread={past} label={conversationName(past)} busy={resuming[past.id]?.busy ?? false}
-						groups={groupsOf(past.id, past.id)}
+						groups={groupsOf(past.id, past.id)} merges={mergeProps}
 						log={pastLog} {...(homeWork ? { work: homeWork } : {})} offers={offerProps} thumbs={window.lokkit.thumb} plans={renderPlan}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
 						error={resuming[past.id]?.error} onResume={(id) => void resumeThread(id)} />
@@ -1809,7 +1851,7 @@ export function App() {
 			<WorkerModal open={workerModal !== undefined} kind={workerModal?.kind ?? "planner"} state={workerModal?.state ?? ""} attention={workerModal?.attention ?? false} title={workerModal?.title ?? ""}
 				tab={modal?.tab ?? "chat"} others={others} details={workerModal?.details ?? {}} menu={workerModal?.menu} resume={workerModal?.resume} status={workerModal?.status}
 				{...(workerModal?.error ? { error: workerModal.error } : {})}
-				{...(workerModal?.order ? { order: { order: workerModal.order, onCancel: cancelOrder, onOpen: openConversation } } : {})}
+				{...(workerModal?.order ? { order: { order: workerModal.order, onCancel: cancelOrder, onSwitch: switchBack, onShowFiles: showFiles, onOpen: openConversation } } : {})}
 				onTab={openWorkerTab} onClose={() => setModal(undefined)}>
 				{workerModal?.panel}
 			</WorkerModal>
@@ -1825,6 +1867,9 @@ export function App() {
 					docsWaiting={checkoutWait(state.checkout, { docs: true })} onCancelSetup={() => void window.lokkit.cancelDocsWait()} />
 			)}
 		</div>
+		{/* The files a switch of branch left for the commit, then the work it would leave: two dialogs, each with its own focus. */}
+		{switches.ask && <SwitchDialog key={"files" in switches.ask.ask ? "files" : "work"} {...switches.ask} />}
+		{gitWork.ask && <SwitchDialog {...gitWork.ask} />}
 		</UsageProvider>
 	);
 }

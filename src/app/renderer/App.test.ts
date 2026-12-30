@@ -94,7 +94,7 @@ test("M10d T4: the field, glass columns and Button, never frosted, with Reduce t
 	assert.doesNotMatch(rule("body"), /background|ambient/);
 	assert.doesNotMatch(read("./app.css").replace(/\/\*[\s\S]*?\*\//g, ""), /^\s*(html|body|#root)[^{]*\{[^}]*background/m);
 	assert.match(read("./strip.css"), /html,\nbody \{\n\tbackground:\n\t\tradial-gradient\([^;]*var\(--ambient-pool-cool\)[^;]*var\(--ambient-pool-glow\)[^;]*var\(--ambient-base\);/);
-	assert.match(rule(".threads,\n.usage,\n.centre,\n.pane"), /background: linear-gradient\(135deg, var\(--glass-sheen\), transparent 45%\), var\(--glass-fill\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-lg\);\s*box-shadow: var\(--shadow-glass\);/);
+	assert.match(rule(".git-pane,\n.threads,\n.usage,\n.centre,\n.pane"), /background: linear-gradient\(135deg, var\(--glass-sheen\), transparent 45%\), var\(--glass-fill\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-lg\);\s*box-shadow: var\(--shadow-glass\);/);
 	assert.match(rule(".button"), /min-height: var\(--size-button\);[\s\S]*font: var\(--type-body-strong\);[\s\S]*background: var\(--glass-fill\);[\s\S]*border-radius: var\(--radius-md\);/);
 	assert.match(rule(".button-small"), /min-height: var\(--size-control\);/, "24 px, the WCAG 2.2 minimum target");
 	assert.match(rule(".button:focus-visible"), /outline: 2px solid var\(--focus\);\s*outline-offset: 2px;/);
@@ -107,7 +107,7 @@ test("M10d T4: the field, glass columns and Button, never frosted, with Reduce t
 	// Reduce transparency: columns and buttons turn solid; what you act on is one step raised.
 	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
 	assert.ok(reduced.length > 0, "a Reduce transparency block");
-	assert.match(reduced, /\.threads,\s*\.usage,\s*\.centre,\s*\.pane,\s*\.button \{\s*background: var\(--surface-solid\);/);
+	assert.match(reduced, /\.git-pane,\s*\.threads,\s*\.usage,\s*\.centre,\s*\.pane,\s*\.button \{\s*background: var\(--surface-solid\);/);
 	assert.match(reduced, /\.button:hover:not\(:disabled\),\s*\.button:active:not\(:disabled\) \{\s*background: var\(--surface-solid-raised\);/);
 });
 
@@ -738,7 +738,7 @@ test("M10b T11: Reply sends to a running worker's own session, else resumes it w
 test("M10b T11: counts come from every conversation into the list and the modal's others; an ended conversation shows its log and its live rows", () => {
 	assert.ok(app.includes("const allWork = useMemo(() => (allWorkRef.current = workByConversation(sessions, chats, state, allWorkRef.current)), [sessions, chats, state]);"));
 	assert.ok(app.includes("const needs = useMemo(() => Object.fromEntries(Object.entries(allWork).map(([c, list]) => [c, needsCount(list, answered)])), [allWork, answered]);"));
-	assert.ok(app.includes("const rows = threadRows(sessions, state, started.current, withCards(needs, chats));"));
+	assert.ok(app.includes("const rows = threadRows(sessions, state, started.current, withCards(needs, chats, state.fixes));"));
 	assert.ok(app.includes("othersNeedingYou(allWork, answered, openKey)"));
 	// ADR-0050: a question about a whole feature has the card's badge as its kind, so a piece without a planner is a "Piece". Its answer names no piece.
 	assert.ok(app.includes('kind: !item ? (needing.kind === "piece" && needing.number === 0 ? "Feature" : "Piece") :'));
@@ -801,7 +801,7 @@ test("M9b T8 (M10b): a conversation's rows: answers reach the planner's own sess
 	assert.ok(app.includes("approveError={item.kind === \"approve\" && approveError?.plan === item.plan ? approveError.text : undefined}"), "a refusal shows under its own card");
 	assert.ok(app.includes("onOpen: openWork, onReply: replyTo,"));
 	// The render callback changes only with what a row shows (and what's answered), so a conversation's delta re-renders none.
-	assert.ok(app.includes("), [connected, state.models, state.buildCap, state.orders, approving, approveError, questionErrors, answered]);"));
+	assert.ok(app.includes("), [connected, state.models, state.buildCap, state.orders, state.git, host?.id, approving, approveError, questionErrors, answered]);"));
 	// Hooks before the window's early return.
 	assert.ok(app.indexOf("const renderWork = useCallback(") < app.indexOf("if (!project) return <>{settingsPage}<OpenProject"));
 });
@@ -937,6 +937,15 @@ test("invariant 1, first message: a suggestion only fills the field, and waits f
 	assert.ok(fill.includes("if (closed) return;") && fill.includes('apply({ draft: [...textDraft(text)], caret: text.length }, "other", lastCaret.current);'));
 	assert.doesNotMatch(fill, /send|onSend/i);
 	assert.ok(app.includes("suggestions={state !== EMPTY_STATE && !state.error && rows.length === 0 && isSuggestion(draft) && !attached[START_KEY]?.length}"));
+});
+
+test("invariant 1, a clash: Ask the conversation only adds to the message box in view, else to the one that starts a conversation", () => {
+	const ask = app.slice(app.indexOf("const askConversation ="), app.indexOf("const asking ="));
+	assert.ok(ask.includes("fieldOf(inView ? activeKey! : START_KEY)?.append(text);"));
+	const chatSource = read("./Chat.tsx");
+	const append = chatSource.slice(chatSource.indexOf("append.current = (text) => {"), chatSource.indexOf("useImperativeHandle(fieldRef"));
+	assert.ok(append.includes("apply(insertText("));
+	for (const code of [ask, append]) assert.doesNotMatch(code, /send|window\.lokkit/i);
 });
 
 test("first message: git is asked once, when the screen first shows, and again only on Check again; Not now lasts; the top folder opens by the window's own request", () => {
@@ -1766,15 +1775,22 @@ test("a \"Plan saved\" notice draws its plan's card live and from a saved log; a
 	assert.equal(render(Transcript, { rows: chatFrom(events).rows, mode: "plan" as const, status: "idle" as const, onAnswer: () => {} }).match(/chat-notice/g)!.length, 3, "without plans, plain lines");
 });
 
-test("usage: the left column holds Conversations over the Usage panel, and hides both; a turn's end counts for its agent", () => {
+test("usage: the left column holds the Git pane, Conversations and the Usage panel, and hides them all; a turn's end counts for its agent", () => {
 	const column = app.slice(app.indexOf("{threadsOpen && ("), app.indexOf('<div className="centre"'));
-	assert.match(column, /^\{threadsOpen && \(\s*<div className="left">\s*<ThreadList [\s\S]*?\/>\s*<UsagePanel using=\{using\} \/>\s*<\/div>\s*\)\}/);
+	assert.match(column, /^\{threadsOpen && \(\s*<div className="left">\s*\{state\.git && <GitPane git=\{state\.git\} [^\n]*\/>\}\s*<ThreadList [\s\S]*?\/>\s*<UsagePanel using=\{using\} \/>\s*<\/div>\s*\)\}/);
+	// One hook for every switch of the page, so the pane's alert stays while the column is hidden.
+	assert.match(column, /onSwitch=\{\(target\) => void goTo\(target\)\} onCancelSwitch=\{\(\) => void window\.lokkit\.cancelSwitchWait\(\)\} \{\.\.\.\(state\.checkout \? \{ checkout: state\.checkout \} : \{\}\)\} work=\{\{ \.\.\.gitWork, sync: \{ \.\.\.gitWork\.sync, onAsk: askConversation, \.\.\.\(asking \? \{ asking \} : \{\}\) \} \}\} \{\.\.\.\(gitWork\.alert \?\? switches\.alert \? \{ alert: gitWork\.alert \?\? switches\.alert \} : \{\}\)\}/);
+	assert.ok(app.includes("useGitWork(state.git, state.checkout, threadsOpen, () => switches.alert?.onClose())"), "one alert at a time, and no panel while the column is hidden");
 	// The reads are the window's: around all of it, so hiding the column doesn't stop them.
 	assert.match(app, /return \(\s*<UsageProvider connected=\{connected\} turns=\{turns\}>\s*\{settingUp && [\s\S]*\{threadsOpen && \([\s\S]*<WorkerModal [\s\S]*<\/UsageProvider>\s*\);\s*\}\s*$/);
 	assert.ok(app.includes("const { cli: usedCli, model: usedModel } = activeRow ?? choice;"), "the conversation in view, else the new one's choice");
 	const css = read("./app.css");
 	assert.match(css, /\n\.left \{\s*display: flex;\s*flex-direction: column;\s*gap: var\(--space-2\);\s*min-width: 0;\s*min-height: 0;/);
 	assert.match(css, /\n\.left > \.threads \{\s*flex: 1;/, "alone, it fills the column");
+	assert.match(rule(".usage"), /max-height: 50%;/);
+	assert.match(css, /\n\.left > \.git-pane ~ \.usage \{\s*max-height: 40%;/, "less with the Git pane above");
+	// Its reads are the page's too: a hook of App, never of the pane, which may not be there.
+	assert.ok(app.includes("\n\tuseGitReads(project?.path);"));
 	assert.ok(app.includes('if ((was === "working" || was === "waiting") && event.status !== "working" && event.status !== "waiting") {'));
 	assert.ok(app.includes("if (cli) setTurns((all) => ({ ...all, [cli]: (all[cli] ?? 0) + 1 }));"));
 });
@@ -1829,4 +1845,12 @@ test("a split card's click sends its id alone; a message in its place goes out a
 	const reply = app.slice(app.indexOf("const replySplit ="), app.indexOf("/** Reads the open screen's list"));
 	assert.ok(reply.includes("await window.lokkit.send(id, text)") && reply.includes("return sent.ok ? undefined : sent.error;"));
 	assert.equal(app.split("window.lokkit.approveSplit(").length - 1, 1, "nothing else approves one");
+});
+
+test("ADR-0054: Show files on an order closes the worker window, shows the left column, then opens the files panel, in that order", () => {
+	const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
+	const show = app.slice(app.indexOf("const showFiles = () => {"));
+	const order = ["if (modal) flushSync(() => setModal(undefined));", "setThreadsOpen(true);", "gitWork.showFiles();"].map((part) => show.indexOf(part));
+	assert.ok(order[0]! > 0 && order[0]! < order[1]! && order[1]! < order[2]! && order[2]! < 400, order.join());
+	assert.ok(app.includes("onShowFiles={showFiles}") && app.includes("onShowFiles: showFiles"));
 });

@@ -12,7 +12,7 @@ import { Builds } from "./builds.ts";
 import { Git } from "./git.ts";
 import { fixKey, line } from "./line.ts";
 import { type GoOnInput, answerNotice, NOT_ITS_TURN, Orders, UNDECIDED, type Advanced } from "./orders.ts";
-import { FEATURE_READY, FEATURE_READY_TESTED, FEATURE_STUCK, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, worktreesRoot, type SessionResult } from "./policy.ts";
+import { FEATURE_READY, FEATURE_READY_TESTED, FEATURE_STUCK, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, worktreesRoot, type SessionResult } from "./policy.ts";
 import type { OrderMessage } from "./sessions.ts";
 import { lastRecorded, Store, type BuildRecord, type GroupInput, type OrderRecord, type ProjectState, type ThreadRecord } from "./store.ts";
 import { callTool } from "./tools.ts";
@@ -67,6 +67,20 @@ test("the line's choice: the holder first, then an open update or correction, th
 	// A merge that has ended its order isn't over yet: the next one waits for it.
 	const ending = stateOf([{ id: "one", at: "1", order: { state: "done" }, build: { status: "merged" } }, { id: "two", at: "2" }]);
 	assert.deepEqual([names(ending, { holder: "one", busy: new Set(["one"]) }), names(ending, { holder: "one" })], [["one", "two"], ["two"]]);
+});
+
+test("the line's choice: what waits for the project folder stands last and never holds the line, unless Lokkit is at work on it", () => {
+	const none = new Set<string>();
+	const state = stateOf([{ id: "away", at: "1" }, { id: "piece", at: "2", order: { group: "g-2" } }, { id: "tiles", at: "4" }, { id: "in", at: "0", order: { group: "g-1", state: "done" }, build: { status: "merged", baseBranch: "trip", mergeCommit: "a", mergedAt: "3" } as never }]);
+	state.groups = [
+		{ id: "g-1", state: "open", build: true, merge: true, conversation: "talk", feature: { title: "trip", branch: "trip" }, pieces: [{ title: "x", line: "x", order: "in" }] },
+		{ id: "g-2", state: "open", pieces: [{ title: "x", line: "x", order: "piece" }] },
+	] as never;
+	const names = (away: string[], context: Partial<Parameters<typeof line>[1]> = {}) => line(state, { live: new Set(["talk"]), busy: none, started: none, away: ({ id }) => away.includes(id), ...context }).map((p) => p.id);
+	assert.deepEqual(names([]), ["away", "piece", "g-1", "tiles"]);
+	assert.deepEqual(names(["away"], { holder: "away" }), ["piece", "g-1", "tiles", "away"], "also the one that held the line");
+	assert.deepEqual(names(["away", "piece", "g-1"], { holder: "g-1" }), ["tiles", "away", "piece", "g-1"], "a group's piece and a whole feature too, among themselves as before");
+	assert.deepEqual(names(["away", "piece"], { holder: "away", busy: new Set(["away"]) }), ["away", "g-1", "tiles", "piece"], "what is under way finishes first");
 });
 
 test("a whole large feature stands in the line as one Build does, from its last merge or the user's answer, once every piece is in or left out", () => {
@@ -329,11 +343,12 @@ async function harness(t: TestContext) {
 		assert.ok(done.ok, JSON.stringify(done));
 		idle(work.build.thread);
 	};
-	/** A commit on main that isn't Lokkit's. */
+	/** A commit on main that isn't Lokkit's. A look at the folder may fall in the middle of it, so then the user comes back to Lokkit's window. */
 	const advance = async (files: Record<string, string>) => {
 		put(project, files);
 		await raw(project, "add", "-A");
 		await raw(project, "commit", "-q", "-m", "by hand");
+		orders!.recheck(project);
 		return raw(project, "rev-parse", "HEAD");
 	};
 	const phase = (work: Work) => orders!.views(project, store.snapshot(project)).find((v) => v.id === orderOf(work).id);
@@ -379,7 +394,7 @@ async function harness(t: TestContext) {
 		Object.assign(lokkit, make());
 	};
 	live.set(H, "idle");
-	return { base, project, raw, put, store, lokkit, gits, live, wakes, told, notices, kicks, planners, ended, pushed, wholes, notified, group, draft, pieceOf, control, idle, close, release, say, goOn, begin, record, orderOf, finish, resolve, advance, phase, phases, until, asked, approve, merged, why, card, stands, main, show, restart };
+	return { base, project, raw, put, store, lokkit, gits, live, messages, wakes, told, notices, kicks, planners, ended, pushed, wholes, notified, group, draft, pieceOf, control, idle, close, release, say, goOn, begin, record, orderOf, finish, resolve, advance, phase, phases, until, asked, approve, merged, why, card, stands, main, show, restart };
 }
 type Line = Awaited<ReturnType<typeof harness>>;
 const both = (own: string) => ({ "shared.txt": `one\n${own}\nthree\n` });
@@ -399,6 +414,8 @@ test("Builds ordered ahead merge in the order they finished, each a fast-forward
 	assert.deepEqual(await l.lokkit.actions.mergeOrdered(OWNER, l.project, H, a.plan, { checked: lastRecorded(l.record(a)), tests: "passed", note: "" }), { ok: false, error: NOT_ITS_TURN });
 	const untouched = await l.raw(a.build.worktree, "rev-parse", "HEAD");
 
+	// The look at the project folder that Gamma's end began is over first (ADR-0052).
+	await new Promise((r) => setTimeout(r, 200));
 	const quiet = l.gits.length;
 	await new Promise((r) => setTimeout(r, 50));
 	assert.equal(l.gits.length, quiet, "no git while nothing changes");
@@ -672,7 +689,9 @@ test("an order never hangs: a turn that decides nothing, an update that fails an
 	l.control.opens = { ok: false, error: "Codex isn't installed." };
 	writeFileSync(join(c.build.worktree, "loose.txt"), "x\n");
 	l.idle(H);
-	assert.deepEqual([l.orderOf(a).state, l.orderOf(a).reason], ["stopped", UNDECIDED]);
+	assert.equal(l.orderOf(a).state, "open", "the project folder is looked at first");
+	await l.until(() => l.orderOf(a).state === "stopped", "it stops");
+	assert.equal(l.orderOf(a).reason, UNDECIDED);
 	await l.until(() => l.orderOf(c).state === "stopped", "both stop");
 	assert.deepEqual([l.orderOf(b).reason, l.orderOf(c).reason], ["Codex isn't installed.", "The Build has changes that aren't committed: loose.txt"]);
 	assert.deepEqual(l.record(b).pendingUpdate?.files, ["shared.txt"], "the conflict stays, for the user's Resume");
@@ -2318,4 +2337,340 @@ test("a feature ordered as plans, then as Builds, then to merge goes on with wha
 		await f.merged(work);
 	}
 	await takenToMain(f, ["trips.txt", "map.txt"]);
+});
+
+// ── A single order waits for its branch (ADR-0052) ──
+
+test("a single order given ahead: nothing is brought up to date or asked while the project is on another branch, the next one for that branch goes ahead, and it goes on after the switch back", async (t) => {
+	const l = await harness(t);
+	const a = await l.begin("Alpha");
+	await l.advance({ "main.txt": "m\n" });
+	await l.raw(l.project, "checkout", "-q", "-b", "map-tiles");
+	const b = await l.begin("Beta");
+	l.lokkit.orders.recheck(l.project);
+	const main = await l.main();
+	const untouched = await l.raw(a.build.worktree, "rev-parse", "HEAD");
+	await l.finish(a, { "a.txt": "a\n" });
+	const finished = await l.raw(a.build.worktree, "rev-parse", "HEAD");
+	assert.notEqual(finished, untouched);
+	await l.finish(b, { "b.txt": "b\n" });
+	const head = await l.asked(b);
+	assert.deepEqual([l.record(b).baseBranch, l.wakes.length], ["map-tiles", 1]);
+	await l.approve(b);
+	await l.merged(b);
+	assert.deepEqual([await l.raw(l.project, "rev-parse", "map-tiles"), await l.main(), await l.raw(a.build.worktree, "rev-parse", "HEAD"), l.record(a).pendingUpdate, l.orderOf(a).state], [head, main, finished, undefined, "open"]);
+	assert.deepEqual([l.gits.includes("startUpdate"), l.wakes.length, l.notified], [false, 1, ["Alpha orderFolder", "Beta orderMerged"]]);
+	await l.raw(l.project, "checkout", "-q", "main");
+	l.lokkit.orders.recheck(l.project);
+	const updated = await l.asked(a);
+	assert.equal(readFileSync(join(a.build.worktree, "main.txt"), "utf8"), "m\n", "brought up to date first");
+	await l.approve(a);
+	assert.equal(await l.merged(a), updated);
+	assert.equal(await l.raw(l.project, "rev-parse", "map-tiles"), head);
+	assert.equal(l.wakes.length, 2, "one question for each");
+});
+
+const PLAN = "a plan is saved", BUILD = "a Build is finished", TESTED = "a Build is finished, Lokkit tests it";
+const NAMES = new Map([[ORDER_PLAN_READY, PLAN], [ORDER_BUILD_READY, BUILD], [ORDER_BUILD_READY_TESTED, TESTED], [PIECE_PLAN_READY, "a piece's plan"], [PIECE_READY, "a piece's Build"]]);
+const LATER = "The order stays open, and Lokkit asks you about it again once the folder is ready. Leave the folder as it is, tell the user in a line, then end your turn.";
+
+/** A project on main with a second branch, `map-tiles`, that has a commit of its own; its user's orders, and their coming and going between the two. */
+async function yard(t: TestContext, l?: Line) {
+	const y = l ?? await harness(t);
+	const { store, project, lokkit, raw, live, until, main, record } = y;
+	const tiles = () => raw(project, "rev-parse", "map-tiles");
+	await raw(project, "checkout", "-q", "-b", "map-tiles");
+	y.put(project, { "tiles.txt": "t\n" });
+	await raw(project, "add", "-A");
+	await raw(project, "commit", "-q", "-m", "tiles");
+	await raw(project, "checkout", "-q", "main");
+	const start = { main: await main(), tiles: await tiles() };
+	/** Time for a message that must not come. */
+	const settle = () => new Promise((r) => setTimeout(r, 80));
+	/** The user comes back to Lokkit's window. */
+	const focus = async () => {
+		lokkit.orders.recheck(project);
+		await settle();
+	};
+	const goes = async (branch: string) => {
+		await raw(project, "checkout", "-q", branch);
+		await focus();
+	};
+	const orderAt = (id: string) => store.snapshot(project).orders!.find((o) => o.id === id)!;
+	/** What the window draws of the order, once it is this. */
+	const shows = async (id: string, phase: string, branch?: string) => {
+		const view = () => lokkit.orders.views(project, store.snapshot(project)).find((v) => v.id === id);
+		await until(() => view()?.phase === phase && view()?.branch === branch, () => `${phase} ${branch}: ${JSON.stringify([view(), orderAt(id)])}`);
+		assert.equal(orderAt(id).state, "open");
+	};
+	const takes = async (conversation: string, what: "build" | "merge" | "build_and_merge", target: { plan: string } | { planner: string }) => {
+		live.set(conversation, "working");
+		const [[kind, id]] = Object.entries(target) as [["plan" | "planner", string]];
+		y.messages.set(conversation, { owner: OWNER, project, userTurns: 1, named: [{ kind, id }], text: "x", said: "do it" } as unknown as OrderMessage);
+		const taken = await lokkit.actions.takeOrder(conversation, { what, ...target });
+		y.messages.delete(conversation);
+		assert.ok(taken.ok, JSON.stringify(taken));
+		return store.snapshot(project).orders!.at(-1)!.id;
+	};
+	/** The user orders a plan that is still being written, built and merged when it's done; the turn ends. */
+	const given = async (title: string, conversation = H, what: "build" | "build_and_merge" = "build_and_merge") => {
+		const planner = `${String(store.snapshot(project).threads.length).padStart(8, "0")}-4444-4444-8444-444444444444`;
+		store.upsertThread(project, { id: planner, cli: "codex", mode: "plan", startedBy: conversation, createdAt: "2026-12-29T00:00:00.000Z", lastActiveAt: "x" });
+		live.set(planner, "working");
+		const order = await takes(conversation, what, { planner });
+		y.idle(conversation);
+		const saves = () => {
+			const { plan } = store.savePlan(project, planner, planText(title));
+			live.delete(planner);
+			lokkit.orders.exited(planner);
+			return plan.id;
+		};
+		return { title, conversation, planner, order, saves };
+	};
+	type Given = Awaited<ReturnType<typeof given>>;
+	/** The conversation is asked about the saved plan and approves it: the Build that starts. */
+	const built = async ({ title, conversation, planner, order }: Given): Promise<Work> => {
+		await shows(order, "checks");
+		await until(() => live.get(conversation) === "working", `asked about the plan of ${title}`);
+		const plan = store.snapshot(project).plans.find((p) => p.thread === planner)!.id;
+		assert.deepEqual(await lokkit.actions.approveOrdered(OWNER, project, conversation, plan), { ok: true, text: "Lokkit is starting it." });
+		await until(() => orderAt(order).buildId !== undefined && !lokkit.orders.flying(order), () => `the Build of ${title}: ${JSON.stringify(orderAt(order))}`);
+		y.idle(conversation);
+		return { plan, title, conversation, build: store.snapshot(project).builds.find((b) => b.plan === plan)! };
+	};
+	/** Ordered, planned and started on main; its agent is at work. */
+	const running = async (title: string, conversation = H) => {
+		const it = await given(title, conversation);
+		it.saves();
+		return { ...it, work: await built(it) };
+	};
+	/** Every message the agents got since the last call, in order: the conversations', their summaries, and the Builds'. */
+	const heard = () => [...y.wakes.splice(0).map((w) => `${w.id === H ? "" : "G: "}${NAMES.get(w.message) ?? w.message}`), ...y.told.splice(0), ...y.kicks.splice(0).map((k) => k.kick)];
+	/** Nothing reached either branch, and the user's folder is as they left it. */
+	const untouched = async (status = "") => assert.deepEqual([await main(), await tiles(), await raw(project, "status", "--porcelain")], [start.main, start.tiles, status]);
+	/** The Build merged at the commit that was checked, onto what main had; the other branch and the user's folder are as they were, and the order is over. */
+	const landed = async (work: Work, order: string, head: string, before = start.main) => {
+		assert.equal(await y.merged(work), head);
+		assert.deepEqual([await main(), await tiles(), await raw(project, "status", "--porcelain"), orderAt(order).state], [head, start.tiles, "", "done"]);
+		const log = (await raw(project, "log", "--format=%H", `${before}..main`)).split("\n");
+		const own = [...record(work).ticks.map((tick) => tick.commit), ...record(work).followUps.map((f) => f.commit)];
+		assert.deepEqual(log.sort(), own.sort(), "git log: the Build's own commits, once each");
+	};
+	/** Quits, starts again while the project is where it is, and the user opens the conversation; a Build's agent goes on if it was at work. */
+	const reopens = async (order: string, work?: Work) => {
+		await y.restart();
+		await settle();
+		assert.deepEqual([orderAt(order).state, heard()], ["open", []], "nobody is asked before the conversation is open");
+		if (work) live.set(work.build.thread, "working");
+		y.idle(H);
+		await settle();
+	};
+	return { ...y, start, tiles, settle, focus, goes, orderAt, shows, takes, given, built, running, heard, untouched, landed, reopens };
+}
+
+for (const again of [false, true]) {
+	const restarted = again ? ", with a restart while away" : "";
+
+	test(`waits for its branch: the switch before the plan is saved${restarted}: the Build starts from main, and only after the switch back`, async (t) => {
+		const y = await yard(t);
+		const it = await y.given("Alpha");
+		assert.equal(y.orderAt(it.order).branch, "main");
+		await y.goes("map-tiles");
+		await y.shows(it.order, "open");
+		it.saves();
+		await y.shows(it.order, "away", "main");
+		if (again) {
+			await y.reopens(it.order);
+			await y.shows(it.order, "away", "main");
+		}
+		await y.focus();
+		assert.deepEqual([y.heard(), y.store.snapshot(y.project).builds], [[], []]);
+		await y.untouched();
+
+		await y.goes("main");
+		const work = await y.built(it);
+		assert.deepEqual([work.build.baseBranch, work.build.baseSha], ["main", y.start.main]);
+		await y.finish(work, { "a.txt": "a\n" });
+		const head = await y.asked(work);
+		await y.untouched();
+		await y.approve(work);
+		await y.landed(work, it.order, head);
+		assert.deepEqual(y.heard(), [PLAN, BUILD, "start"], "one question for each check");
+	});
+
+	test(`waits for its branch: the switch while the Build is at work${restarted}: the line says so, then waits, and it merges after the switch back`, async (t) => {
+		const y = await yard(t);
+		const { order, work } = await y.running("Alpha");
+		assert.deepEqual(y.heard(), [PLAN, "start"]);
+		await y.shows(order, "open");
+		await y.goes("map-tiles");
+		await y.shows(order, "open", "main");
+		if (again) {
+			await y.reopens(order, work);
+			await y.shows(order, "open", "main");
+		}
+		await y.finish(work, { "a.txt": "a\n" });
+		await y.shows(order, "away", "main");
+		await y.focus();
+		assert.deepEqual([y.heard(), y.notified], [[], ["Alpha orderFolder"]]);
+		await y.untouched();
+		await y.goes("main");
+		const head = await y.asked(work);
+		await y.approve(work);
+		await y.landed(work, order, head);
+		assert.deepEqual(y.heard(), [BUILD]);
+	});
+
+	test(`waits for its branch: the switch once the Build is finished${restarted}: before the check, during it and during the tests`, async (t) => {
+		const y = await yard(t);
+		const [tested, pass] = [join(y.base, "tested"), join(y.base, "pass")];
+		const { order, work } = await y.running("Alpha");
+		y.heard();
+		const away = async () => {
+			await y.shows(order, "away", "main");
+			if (again) await y.reopens(order);
+			await y.focus();
+			await y.shows(order, "away", "main");
+			assert.deepEqual(y.heard(), []);
+			await y.untouched();
+			await y.goes("main");
+			const head = await y.asked(work);
+			assert.deepEqual([head, y.heard().length], [lastRecorded(y.record(work)), 1], "asked once, about the same commit");
+			return head;
+		};
+		// Before the check: the conversation is in a turn of the user's own.
+		y.live.set(H, "working");
+		await y.finish(work, { "a.txt": "a\n" });
+		await y.goes("map-tiles");
+		y.idle(H);
+		const head = await away();
+
+		// During the check. A switch there and back doesn't disturb it.
+		await y.goes("map-tiles");
+		await y.goes("main");
+		assert.deepEqual([y.heard(), y.phase(work)?.phase], [[], "checks"]);
+		await y.goes("map-tiles");
+		const refused = { ok: true, text: `Nothing was merged: the project folder isn't on main. ${LATER}` };
+		assert.deepEqual(await y.approve(work), refused);
+		assert.equal(await away(), head);
+
+		// During the tests, which Lokkit runs.
+		y.store.setTestCommand(y.project, `echo x >> '${tested}'; while ! test -f '${pass}'; do sleep 0.02; done`);
+		assert.equal((await y.approve(work)).ok, true);
+		await y.until(() => existsSync(tested), "the tests run");
+		await y.goes("map-tiles");
+		assert.equal(y.phase(work)?.phase, "tests");
+		writeFileSync(pass, "");
+		assert.equal(await away(), head);
+		await y.approve(work);
+		await y.landed(work, order, head);
+		assert.deepEqual([readFileSync(tested, "utf8"), y.heard()], ["x\nx\n", []], "tested again before it merged");
+	});
+
+	test(`waits for its branch: "merge it" on a finished Build while away${restarted}: it merges exactly its own commit after the switch back`, async (t) => {
+		const y = await yard(t);
+		const work = await y.begin("Alpha", H, false);
+		await y.finish(work, { "a.txt": "a\n" });
+		await y.until(() => y.told.length === 1, "the user hears of it");
+		const moved = await y.advance({ "main.txt": "m\n" });
+		await y.goes("map-tiles");
+		y.heard();
+		const order = await y.takes(H, "merge", { plan: work.plan });
+		const { head, branch } = y.orderAt(order);
+		assert.deepEqual([head, branch], [lastRecorded(y.record(work)), undefined], "its Build says where it goes");
+		assert.deepEqual(await y.approve(work), { ok: true, text: `Nothing was merged: the project folder isn't on main. ${LATER}` });
+		await y.shows(order, "away", "main");
+		if (again) await y.reopens(order);
+		await y.focus();
+		const vain = y.heard();
+		assert.ok(vain.length <= (again ? 1 : 0), vain.join());
+		assert.deepEqual([await y.main(), await y.tiles(), y.orderAt(order).state], [moved, y.start.tiles, "open"]);
+		await y.goes("main");
+		await y.asked(work);
+		assert.equal((await y.lokkit.actions.mergeOrdered(OWNER, y.project, H, work.plan, { checked: moved, tests: "passed", note: "" })).ok, false, "no other commit");
+		await y.approve(work);
+		const commit = await y.merged(work);
+		assert.deepEqual((await y.raw(y.project, "log", "-1", "--format=%P", commit)).split(" "), [moved, head]);
+		assert.deepEqual([await y.main(), await y.tiles(), y.heard()], [commit, y.start.tiles, [BUILD]]);
+	});
+
+	for (const how of ["committed", "put back"] as const) test(`waits for its branch: back on main with an uncommitted file${restarted}: it goes on once the file is ${how}`, async (t) => {
+		const y = await yard(t);
+		const { order, work } = await y.running("Alpha");
+		y.heard();
+		await y.goes("map-tiles");
+		await y.finish(work, { "a.txt": "a\n" });
+		await y.shows(order, "away", "main");
+		y.put(y.project, { "shared.txt": "mine\n" });
+		await y.goes("main");
+		await y.shows(order, "dirty", "main");
+		assert.deepEqual(y.notified, ["Alpha orderFolder"], "one wait, told once");
+		if (again) await y.reopens(order);
+		await y.focus();
+		await y.shows(order, "dirty", "main");
+		assert.deepEqual([y.heard(), y.record(work).followUps], [[], []]);
+		await y.untouched("M shared.txt");
+		const before = how === "committed" ? await y.advance({}) : y.start.main;
+		if (how === "put back") await y.raw(y.project, "checkout", "-q", "--", "shared.txt");
+		await y.focus();
+		const head = await y.asked(work);
+		await y.approve(work);
+		await y.landed(work, order, head, before);
+		assert.deepEqual([await y.show("shared.txt"), y.heard()], [how === "committed" ? "mine" : "one\ntwo\nthree", [BUILD]]);
+	});
+}
+
+test("while one order waits for main, an order for the other branch, another conversation's order and a large feature's piece each go ahead", async (t) => {
+	const f = await featured(t, [[], [1]]);
+	await f.started(1);
+	const y = await yard(t, f.l);
+	const { order, work } = await y.running("Alpha");
+	await y.goes("map-tiles");
+	await y.finish(work, { "a.txt": "a\n" });
+	await y.shows(order, "away", "main");
+	y.heard();
+	/** Ordered on map-tiles, built from it and merged into it. */
+	const goes = async (title: string, conversation: string) => {
+		const from = await y.tiles();
+		const other = await y.running(title, conversation);
+		assert.deepEqual([y.orderAt(other.order).branch, other.work.build.baseBranch, other.work.build.baseSha], ["map-tiles", "map-tiles", from]);
+		await y.finish(other.work, { [`${title}.txt`]: `${title}\n` });
+		const head = await y.asked(other.work);
+		await y.approve(other.work);
+		assert.deepEqual([await y.merged(other.work), await y.tiles()], [head, head]);
+	};
+	await goes("Beta", H);
+	y.live.set(G, "idle");
+	await goes("Gamma", G);
+	const trips = await f.build(1);
+	await f.lands(trips);
+	assert.deepEqual(await f.on(), ["trips.txt"]);
+	await y.shows(order, "away", "main");
+	assert.equal(await y.main(), y.start.main);
+	const tiles = await y.tiles();
+	const heard = y.heard().filter((m) => m !== "start");
+	assert.deepEqual(heard, [PLAN, BUILD, `G: ${PLAN}`, `G: ${BUILD}`, "a piece's plan", "a piece's Build"], "each about its own, and none about the one that waits");
+	await y.goes("main");
+	const head = await y.asked(work);
+	await y.approve(work);
+	assert.deepEqual([await y.merged(work), await y.tiles()], [head, tiles]);
+});
+
+test("invariant 1: Cancel order while it waits for its branch ends it; after the switch back nothing is asked, started or merged", async (t) => {
+	const y = await yard(t);
+	const alpha = await y.running("Alpha");
+	const beta = await y.given("Beta");
+	y.heard();
+	await y.goes("map-tiles");
+	await y.finish(alpha.work, { "a.txt": "a\n" });
+	beta.saves();
+	for (const { order } of [alpha, beta]) {
+		await y.shows(order, "away", "main");
+		assert.deepEqual(y.lokkit.orders.cancel(y.project, order), { ok: true });
+	}
+	await y.goes("main");
+	await y.settle();
+	await y.untouched();
+	assert.deepEqual([alpha, beta].map(({ order }) => y.orderAt(order).state), ["canceled", "canceled"]);
+	assert.deepEqual([y.store.snapshot(y.project).builds.map((b) => b.status), y.wakes], [["active"], []]);
 });

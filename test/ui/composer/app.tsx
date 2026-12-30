@@ -11,12 +11,14 @@
 // `previews` adds the chat previews' rows to "Fix the header" (PREVIEWS) and a saved plan with code to its planner.
 // `usage` is what each agent's limits are, Claude Code's then Codex's, of "ok", "near", "weekly", "low", "reached", "none", "failed" and "long"
 // ("ok,ok" without it); window.lk.usage is what the next read finds.
+// `pane` gives the project the Git pane's folder and branches (GitPane.md), "main" by default, or one of GIT_CASES by its
+// name; window.lk.branches is what the list finds, window.lk.files what there is to commit, window.lk.log what there is to push and to pull, and a script steers the rest with lk.state.git and lk.answers.
 // Orders: window.lk.orders(phase, extra) gives the header conversation a finished Build, a Build request and its closed
 // planner, each with an order in that phase (OrderLine.md's table), and sends them; extra changes each order.
 // Groups: window.lk.groups(views, builds) sends the header conversation's open orders for several (GroupCard.md), with a
 // saved planner or a Build behind each piece that names one; builds changes a Build by its id.
 import { snippetsApi } from "./store.ts";
-import type { AppSetting, AppSettingsView, ConnectorsResult, McpServerRow, McpServerView, ServerInput, AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
+import type { BranchView, CommitRequest, CommitResult, GitBranchesResult, GitCommitsResult, GitWay, PullResult, PushResult, GitFile, GitFilesResult, GitState, GitSwitchRequest, SwitchResult, AppSetting, AppSettingsView, ConnectorsResult, McpServerRow, McpServerView, ServerInput, AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
 import type { RecentProjects } from "../../../src/app/main/opening.ts";
 import type { ChatEvent, GroupView, OpenProjectResult, OrderPhase, OrderView, PieceView, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
 import type { SectionDiff } from "../../../src/app/main/plans.ts";
@@ -209,6 +211,48 @@ function windowFixture(state: ProjectStateView, logs: Record<string, ChatEvent[]
 		{ thread: PLANNER, status: "draft", conversation: HEADER, buildRequest: { cli: "claude", at: at(58) } });
 }
 
+const HEAD = "9f1c2ab".padEnd(40, "0");
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const MAIN: GitState = { branch: "main", head: HEAD, files: 3, remote: "GitHub", ahead: 2, behind: 0, check: { at: minutesAgo(2) } };
+const LONG = `feature/${"tide-alerts-for-every-station-".repeat(7)}`.slice(0, 200);
+/** The Git pane's variants. A name in `?pane=` that isn't here is "main". */
+export const GIT_CASES: Record<string, GitState | { unread: true }> = {
+	main: MAIN,
+	clean: { ...MAIN, files: 0, ahead: 0 },
+	pull: { ...MAIN, files: 1, behind: 3 },
+	most: { ...MAIN, files: 5001, behind: 1200 },
+	local: { branch: "fix/#12", head: HEAD, files: 0, remote: "GitHub", check: {} },
+	alone: { branch: "main", head: HEAD, files: 2 },
+	long: { ...MAIN, branch: LONG },
+	detached: { branch: null, head: HEAD, files: 0, remote: "GitHub", check: { at: minutesAgo(2) } },
+	merge: { ...MAIN, busy: "merge" }, rebase: { ...MAIN, busy: "rebase" }, pick: { ...MAIN, busy: "cherry-pick" }, revert: { ...MAIN, busy: "revert" },
+	waits: { ...MAIN, switching: { to: "map-tiles", isNew: false, commits: false, waits: true } },
+	runs: { ...MAIN, switching: { to: "map-tiles", isNew: false, commits: false, waits: false } },
+	waitslong: { ...MAIN, switching: { to: LONG, isNew: false, commits: true, waits: true } },
+	commits: { ...MAIN, working: { doing: "commit", count: 3, waits: true } },
+	committing: { ...MAIN, working: { doing: "commit", count: 3, waits: false } },
+	pushes: { ...MAIN, files: 5001, working: { doing: "push", waits: false } },
+	pulls: { ...MAIN, files: 5001, working: { doing: "pull", waits: false } },
+	pullwaits: { ...MAIN, working: { doing: "pull", count: 3, waits: true } },
+	runslong: { ...MAIN, switching: { to: LONG, isNew: false, commits: false, waits: false } },
+	empty: { branch: "main", head: null, files: 0, remote: "GitHub", check: {} },
+	unread: { unread: true },
+};
+
+const file = (path: string, more: Partial<GitFile>): GitFile => ({ path, print: "a".repeat(64), ...more });
+const commit = (id: string, title: string) => ({ id: id.padEnd(40, "0"), title });
+/** What there is to push, and to pull. */
+const LOG = {
+	push: [commit("a41c3f8", "Write the 2.4 changelog"), commit("7be90d2", "Show the town next to each station")],
+	pull: [commit("0b6f3c4", "Update the map library"), commit("58e07aa", "Add 14 stations in Palawan"), commit("c2d91be", "Keep the widget right at midnight")],
+};
+/** What there is to commit: a file for each kind of row. */
+const FILES: GitFile[] = [
+	file("docs/alerts.md", { diff: "@@ -3,0 +4 @@\n+Alerts are quiet at night." }),
+	file("src/alerts/copy.ts", { diff: '@@ -1,3 +1,3 @@\n export const TITLE = "Tides";\n-export const HIGH = "Tide is hihg";\n+export const HIGH = "Tide is high";\n export const LOW = "Tide is low";', by: ["Tide alerts"] }),
+	file("src/map/tiles.ts", { diff: "@@ -12,2 +12,2 @@\n export const TILE = 256;\n-const KEEP = 40;\n+const KEEP = 120;" }),
+];
+
 function fixture() {
 	const params = new URLSearchParams(location.search);
 	const state: ProjectStateView = {
@@ -218,6 +262,7 @@ function fixture() {
 			{ id: PLANNER, cli: "claude", mode: "plan", title: "Plan the header", createdAt: at(3), lastActiveAt: at(20), claudeSessionId: PLANNER, startedBy: HEADER },
 			{ id: OTHER, cli: "claude", mode: "plan", title: "Plan the login", createdAt: at(4), lastActiveAt: at(10), claudeSessionId: OTHER, startedBy: LOGIN },
 		],
+		...(params.has("pane") ? { git: structuredClone(GIT_CASES[params.get("pane")!] ?? MAIN) } : {}),
 		plans: [], notes: [], builds: [],
 		models: { claude: [{ id: "opus", label: "Opus", efforts: ["low", "high"] }], codex: [{ id: "gpt", label: "GPT", efforts: [] }] } as ProjectStateView["models"],
 	};
@@ -274,7 +319,16 @@ function fixture() {
 	const lk = {
 		state, logs, calls, answers, open, texts, diffs, tasks, reviews, delay: 30,
 		push: () => say("state", structuredClone(state)),
-		agents, usage, git: params.get("git"),
+		agents, usage, git: params.get("git"), gitCases: GIT_CASES,
+		branches: {
+			base: "main",
+			recent: [{ name: "main", at: minutesAgo(5), current: true }, { name: "map-tiles", at: minutesAgo(24 * 60), ahead: 4 }, { name: "harbor-notes", at: minutesAgo(6 * 24 * 60), ahead: 1 },
+				{ name: "pricing-page", at: minutesAgo(7 * 24 * 60), ahead: 2, worktree: "~/Projects/tidepool-pricing" }, { name: "station-search", at: minutesAgo(30), ahead: 3, lokkit: true }],
+			remote: [{ name: "tide-chart-ios", at: minutesAgo(8 * 24 * 60), ahead: 2 }, { name: "offline-maps", at: minutesAgo(11 * 24 * 60) }],
+			merged: ["old-header", "fix-login", "tide-icons", "new-footer", "first-map"].map((name, i) => ({ name, at: minutesAgo((20 + i) * 24 * 60) })),
+		} as { base?: string } & Record<"recent" | "remote" | "merged", BranchView[]>,
+		log: LOG as Record<GitWay, typeof LOG.push>, more: {} as Partial<Extract<GitCommitsResult, { ok: true }>>,
+		files: { files: FILES } as Partial<Extract<GitFilesResult, { ok: true }>> & { files: GitFile[] },
 		settings: { ["1".padStart(32, "0")]: { defaults: { home: { cli: "claude", model: "opus", effort: "high" } }, setupCommand: "npm ci", allowed: ["playwright", "tide-gauges"] } } as Record<string, { defaults?: object; setupCommand?: string; testCommand?: string; allowed?: string[] }>,
 		app: { appearance: "system", keepAwake: false, quiet: [] } as AppSettingsView,
 		servers: [
@@ -328,9 +382,11 @@ function fixture() {
 			state.builds = [{ id: ORDER_BUILD, plan: ORDER_PLANS.build, thread: `th-${ORDER_BUILD}`, cli: "claude", status: "active", baseBranch: "main", branch: `lokkit/${ORDER_BUILD}`, done: 3, total: 3,
 				ticks: [], conversation: HEADER,
 				// The line: Lokkit's own update closes its session; a conflict has its agent at work.
-				...(phase === "update" ? { ready: false, live: false, update: { files: [], with: [] } } : phase === "conflict" ? { ready: false, live: true } : { ready: true, live: false }) }];
+				...(phase === "update" ? { ready: false, live: false, update: { files: [], with: [] } } : phase === "conflict" ? { ready: false, live: true }
+					// ADR-0052: a single order's `open` names its branch only while the Build is still at work.
+					: phase === "open" && extra.branch !== undefined && extra.group === undefined ? { done: 1, ready: false, live: true } : { ready: true, live: false }) }];
 			const order = (id: string, more: Partial<OrderView>): OrderView => ({ id, phase, build: false, merge: true, conversation: "Fix the header", conversationId: HEADER, said: "merge it when it's done", reason: "The Build needs you",
-				...(phase === "line" || phase === "behind" ? { branch: "main", after: "Day view" } : phase === "update" ? { branch: "main" } : phase === "conflict" ? { branch: "main", files: ["src/search/index.ts"], with: ["Day view"] } : {}), ...more, ...extra });
+				...(phase === "away" || phase === "dirty" ? { branch: "main" } : phase === "line" || phase === "behind" ? { branch: "main", after: "Day view" } : phase === "update" ? { branch: "main" } : phase === "conflict" ? { branch: "main", files: ["src/search/index.ts"], with: ["Day view"] } : {}), ...more, ...extra });
 			state.orders = [
 				order("r-00000000000a", { buildId: ORDER_BUILD, plan: ORDER_PLANS.build }),
 				order("r-00000000000b", { build: true, merge: false, plan: ORDER_PLANS.request, said: "build it" }),
@@ -443,6 +499,77 @@ function fixture() {
 		cancelSignIn: (cli: Cli) => logins[cli]?.({ signedIn: false, canceled: true }),
 		copyCommand: () => true,
 		gitCheck: () => gitCase(lk.git),
+		gitView: () => ({ ok: true }),
+		// As the server: at most 50 rows a group, and how many there are; and whether the text can be a new branch.
+		gitBranches: (query: string): GitBranchesResult => {
+			const typed = query.trim(), dashed = typed.replace(/\s+/g, "-");
+			const group = (rows: BranchView[]) => {
+				const found = rows.filter((r) => r.name.toLowerCase().includes(dashed.toLowerCase()));
+				return { rows: found.slice(0, 50), total: found.length };
+			};
+			const taken = [...lk.branches.recent, ...lk.branches.remote, ...lk.branches.merged].find((r) => r.name.toLowerCase() === dashed.toLowerCase());
+			const create = typed === "" || taken?.name === typed ? {} : { create: taken ? { refused: `There is already a branch named ${taken.name}.` } : dashed.startsWith("lokkit/") ? { refused: "Lokkit keeps names that start with lokkit/ for itself." } : { name: dashed } };
+			return { ok: true, ...(lk.branches.base ? { base: lk.branches.base } : {}), recent: group(lk.branches.recent), remote: group(lk.branches.remote), merged: group(lk.branches.merged), ...create };
+		},
+		// A check nobody pressed for finds nothing new. One that was asked for runs until the script ends it, or Cancel does.
+		gitFetch: (asked: boolean) => {
+			const git = state.git;
+			if (!asked || !git || "unread" in git) return { ok: true };
+			git.check = { ...git.check, running: true };
+			lk.push();
+			return { ok: true };
+		},
+		gitCancel: () => {
+			const git = state.git;
+			if (git && !("unread" in git)) git.check = { ...(git.check?.at ? { at: git.check.at } : {}), failed: true };
+			lk.push();
+			return { ok: true };
+		},
+		// It works at once. A script gives a wait with lk.state.git.switching and lk.answers, and files, work or a refusal with lk.answers.
+		gitSwitch: ({ to }: GitSwitchRequest): SwitchResult => {
+			const git = state.git;
+			if (!git || "unread" in git) return { ok: false, error: "The fixture has no branch." };
+			git.branch = to;
+			delete git.switching;
+			lk.push();
+			return { ok: true, switched: { along: git.files } };
+		},
+		cancelSwitchWait: () => true,
+		gitFiles: (): GitFilesResult => {
+			const { branch, head } = state.git as GitState;
+			return { ok: true, branch, head, total: lk.files.files.length, ...structuredClone(lk.files) };
+		},
+		// It works at once, and the files are gone. A script gives a wait with lk.state.git.working and lk.answers.
+		gitCommit: ({ files, push }: CommitRequest): CommitResult => {
+			const git = state.git as GitState;
+			lk.files.files = lk.files.files.filter((file) => !files.some(({ path }) => path === file.path));
+			git.files = lk.files.files.length;
+			git.head = "c".repeat(40);
+			git.ahead = push ? 0 : (git.ahead ?? 0) + 1;
+			delete git.working;
+			lk.push();
+			return { ok: true, committed: files.length, ...(push ? { push: { ok: true, pushed: 1 } } : {}) };
+		},
+		cancelGitWait: () => true,
+		// lk.more is what else the answer holds: "isNew", "hook", "cannot", "ours" or another total.
+		gitCommits: (way: GitWay): GitCommitsResult => {
+			const { branch, head, ahead } = state.git as GitState;
+			return { ok: true, branch: branch!, head: head!, remote: "origin", commits: lk.log[way], total: lk.log[way].length, ...(way === "pull" ? { ours: ahead ?? 0 } : ahead === undefined ? { isNew: true } : {}), ...lk.more };
+		},
+		gitPull: (): PullResult => {
+			const git = state.git as GitState, pulled = git.behind ?? 0;
+			Object.assign(git, { head: "d".repeat(40), behind: 0 });
+			delete git.working;
+			lk.push();
+			return { ok: true, pulled };
+		},
+		gitPush: (): PushResult => {
+			const git = state.git as GitState, pushed = git.ahead ?? 0;
+			Object.assign(git, { ahead: 0, behind: 0 });
+			delete git.working;
+			lk.push();
+			return { ok: true, pushed };
+		},
 		openTopFolder: (): OpenProjectResult => ({ status: "elsewhere" }),
 		threadLog: (id: string) => structuredClone(logs[id] ?? null),
 		history: (id: string) => structuredClone(logs[id] ?? null),
@@ -467,6 +594,22 @@ function fixture() {
 		approveSplit: (card: string) => {
 			lk.emit(HEADER, { type: "splitEnded", id: card, state: "approved" });
 			return { ok: true };
+		},
+		// The switch that a card holds, or the merged clash in the state: its end comes before the answer.
+		answerGit: (card: string, yes: boolean) => {
+			const fix = state.fixes?.find((one) => one.card === card);
+			if (fix) {
+				fix.state = yes ? "committed" : "thrownAway";
+				lk.push();
+				return { ok: true };
+			}
+			lk.emit(HEADER, { type: "switchEnded", id: card, state: yes ? "switched" : "notSwitched" });
+			return { ok: true };
+		},
+		// The files on a merged clash's card. A script gives the changes with lk.answers.
+		gitFix: (card: string) => {
+			const fix = state.fixes?.find((one) => one.card === card);
+			return fix ? { ok: true, files: fix.files.map((path) => ({ path, diff: "@@ -1,2 +1 @@\n-mine\n-theirs\n+both" })), total: fix.total } : { ok: false, error: "This merge is no longer kept." };
 		},
 		listSkills: () => ({ ok: true, skills: [] }),
 		// The same as Lokkit's, on store.ts.

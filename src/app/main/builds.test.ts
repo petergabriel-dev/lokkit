@@ -859,13 +859,15 @@ test("invariant 4: each refusal leaves the main checkout's HEAD, index and files
 	const { builds, project, build, wt, store, raw } = fx;
 	writeFileSync(join(project, "untracked.txt"), "the user's own\n");
 	const reviewed = fx.b;
-	const refusedBoth = async (pattern: RegExp, files?: string[], head = reviewed) => {
+	/** `folder`: what an order would wait for, said of every refusal that is only about the folder (ADR-0052). */
+	const refusedBoth = async (pattern: RegExp, files?: string[], head = reviewed, folder?: { reason: string; branch?: true }) => {
 		const before = await fx.snapshot();
 		for (const call of [builds.mergePreflight(project, build.id, head), builds.merge(project, build.id, head)]) {
 			const result = await call;
 			assert.equal(result.ok, false, "expected a refusal");
 			assert.match((result as { error: string }).error, pattern);
 			assert.deepEqual(result.files, files);
+			assert.deepEqual("folder" in result ? result.folder : undefined, folder);
 		}
 		assert.deepEqual(await fx.snapshot(), before);
 		assert.deepEqual([before.build, before.plan, before.worktree, before.merging], ["active", "active", true, false]);
@@ -889,14 +891,14 @@ test("invariant 4: each refusal leaves the main checkout's HEAD, index and files
 	// The main checkout has uncommitted tracked changes, or is on another branch.
 	writeFileSync(join(project, "a.txt"), "the user is mid-edit\n");
 	// M10c T8: Lokkit's own refusal, flagged so the review lists the open commit offers; no "Code conversation".
-	await refusedBoth(/^Merge refused\. Nothing was changed\. The checkout has changes that aren't committed\. Commit them here or in each conversation, or with git, then merge again\.$/, ["a.txt"]);
+	await refusedBoth(/^Merge refused\. Nothing was changed\. The checkout has changes that aren't committed\. Commit them here or in each conversation, or with git, then merge again\.$/, ["a.txt"], reviewed, { reason: "The project folder has changes that aren't committed. Commit them, then try again." });
 	for (const result of [await builds.mergePreflight(project, build.id, reviewed), await builds.merge(project, build.id, reviewed)]) assert.equal((result as { uncommitted?: true }).uncommitted, true);
 	assert.equal((await builds.mergePreflight(project, build.id, "")).ok === false && "uncommitted" in (await builds.mergePreflight(project, build.id, "")), false, "only that refusal is flagged");
 	await raw(project, "checkout", "-q", "--", "a.txt");
 	await raw(project, "checkout", "-q", "-b", "elsewhere");
-	await refusedBoth(/project is on elsewhere, not main\. Check out main, then merge/);
+	await refusedBoth(/project is on elsewhere, not main\. Check out main, then merge/, undefined, reviewed, { reason: "The project is on elsewhere, not main. Check out main, then try again.", branch: true });
 	await raw(project, "checkout", "-q", "--detach");
-	await refusedBoth(/project is on no branch, not main/);
+	await refusedBoth(/project is on no branch, not main/, undefined, reviewed, { reason: "The project is on no branch, not main. Check out main, then try again.", branch: true });
 	await raw(project, "checkout", "-q", "main");
 	await raw(project, "branch", "-q", "-D", "elsewhere");
 
@@ -1008,6 +1010,34 @@ test("invariant 4: fast-forward and merge-commit results", async (t) => {
 	assert.equal(result.build.mergeCommit, result.commit);
 	assert.equal(existsSync(mc.wt), false);
 	assert.deepEqual(await mc.branches(), []);
+});
+
+test("invariant 4: a Build starts from, commits beside and merges into a branch named fix/#12", async (t) => {
+	const fx = await fixture(t);
+	const { builds, project, raw, saved } = fx;
+	await raw(project, "switch", "-q", "-c", "fix/#12");
+	const main = await raw(project, "rev-parse", "main");
+	const started = await builds.start(project, saved.id);
+	assert.ok(started.ok, JSON.stringify(started));
+	const { build } = started;
+	assert.equal(build.baseBranch, "fix/#12");
+	for (const [i, { id }] of fx.store.tracker(project, build.id).tasks.entries()) {
+		writeFileSync(join(build.worktree, `${i}.txt`), `${i}\n`);
+		assert.ok((await builds.taskDone(project, build.id, id)).ok);
+	}
+	const head = await raw(build.worktree, "rev-parse", "HEAD");
+	// The base moves, so the merge is a commit of its own.
+	writeFileSync(join(project, "base.txt"), "moved\n");
+	await raw(project, "add", "base.txt");
+	await raw(project, "commit", "-q", "-m", "the base moves");
+	const seen = await builds.review(project, build.id);
+	assert.ok(seen.ok);
+	assert.deepEqual([seen.review.baseBranch, seen.review.merge], ["fix/#12", { kind: "merge", regenerate: false, duplicateAdrs: [] }]);
+	const merged = await builds.merge(project, build.id, head);
+	assert.ok(merged.ok, JSON.stringify(merged));
+	assert.equal(await raw(project, "rev-parse", "refs/heads/fix/#12"), merged.commit);
+	assert.equal(await raw(project, "rev-parse", "main"), main, "main didn't move");
+	assert.deepEqual([existsSync(join(project, "0.txt")), existsSync(build.worktree), await fx.branches()], [true, false, []]);
 });
 
 test("the post-merge docs commit touches only generated files", async (t) => {
@@ -2300,7 +2330,7 @@ test("invariant 5: a commit Lokkit didn't make on the feature's branch stops eve
 		assert.deepEqual(await builds.start(project, draft, undefined, { branch: "trip-planner" }), { ok: false, error: reason, folder: trouble });
 		assert.deepEqual(await builds.preflight(project, draft), { ok: false, error: reason });
 		assert.deepEqual(await builds.merge(project, two.build.id, two.head, true), { ok: false, error: reason, folder: trouble });
-		assert.deepEqual(await builds.merge(project, two.build.id, two.head), { ok: false, error: reason });
+		assert.deepEqual(await builds.merge(project, two.build.id, two.head), { ok: false, error: reason, folder: trouble });
 		const update = await builds.update(project, two.build.id, never());
 		assert.ok("reason" in update && update.reason.includes(reason), JSON.stringify(update));
 		assert.equal(await raw(project, "rev-parse", "--verify", "--quiet", "refs/heads/trip-planner").catch(() => ""), tip);

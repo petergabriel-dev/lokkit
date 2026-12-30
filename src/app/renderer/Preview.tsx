@@ -117,8 +117,8 @@ export function Block(block: PreviewBlock) {
 	);
 }
 
-/** A tool call as a preview row: closed at first, a failed one too (D1); open, its blocks; Copy always in view (D9). */
-export function ToolPreview({ row }: { row: Extract<ChatRow, { kind: "tool" }> }) {
+/** A tool call as a preview row: closed at first, a failed one too (D1); open, its blocks; Copy always in view (D9). `ran`: false for a file's changes that no tool made, which show no result. */
+export function ToolPreview({ row, ran = true }: { row: Extract<ChatRow, { kind: "tool" }>; ran?: boolean }) {
 	const [open, setOpen] = useState(false);
 	const [lineCut, setLineCut] = useState(false);
 	useOpened(open);
@@ -143,7 +143,7 @@ export function ToolPreview({ row }: { row: Extract<ChatRow, { kind: "tool" }> }
 						<span className="preview-meta">
 							{data.meta && data.meta.plus > 0 && <span className="preview-plus">{`+${data.meta.plus}`}</span>}
 							{data.meta && data.meta.minus > 0 && <span className="preview-minus">{`−${data.meta.minus}`}</span>}
-							{row.state === "ok" ? <><Icon name="check" size="line" /><span className="visually-hidden">ok</span></>
+							{!ran ? null : row.state === "ok" ? <><Icon name="check" size="line" /><span className="visually-hidden">ok</span></>
 								: <span className={row.state === "failed" ? "preview-failed" : undefined}>{row.state}</span>}
 							<span className="preview-chevron"><Icon name="chevron-down" size="line" /></span>
 						</span>

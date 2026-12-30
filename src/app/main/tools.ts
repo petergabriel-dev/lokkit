@@ -5,6 +5,7 @@
 import { check as docsCheck } from "../../docs/docs.ts";
 import { TOOL_NAMES } from "../../mcp/tools.ts";
 import type { Builds } from "./builds.ts";
+import type { GitAct } from "./gitActions.ts";
 import { conversationRows, type ConversationRow } from "./handoff.ts";
 import { checkPlan, diffPlans, type PlanEdit, type PlanTask } from "./plans.ts";
 import { SPLIT_IS_NEW, type AskInput, type EndInput, type GoOnInput, type SeveralInput } from "./orders.ts";
@@ -96,7 +97,7 @@ export interface SavedPlanSink {
  * its own order; none reaches a confirmed action (invariant 1).
  */
 export interface OrderSink {
-	take(sessionId: string, input: { what: OrderWhat; plan?: string; planner?: string }): OrderAnswer;
+	take(sessionId: string, input: { what: OrderWhat; plan?: string; planner?: string }): Promise<OrderAnswer>;
 	approvePlan(sessionId: string, plan: string): Promise<OrderAnswer>;
 	/** `group`: a whole large feature with every piece in (ADR-0050). */
 	mergeChecked(sessionId: string, target: { plan: string } | { group: string }, args: { checked: string; tests: "passed" | "none"; note: string }): Promise<OrderAnswer>;
@@ -118,6 +119,16 @@ export interface OrderSink {
 export interface ConnectionSink {
 	read(sessionId: string): Promise<OrderAnswer>;
 	propose(sessionId: string, changes: ConnectionRequest[]): Promise<OrderAnswer>;
+}
+
+/**
+ * All that git can reach (ADR-0055), for the calling session only: a read, and one action that the user's message must
+ * ask for, which GitActions checks. It never gets to the window's own requests (invariant 1).
+ */
+export interface GitSink {
+	look(sessionId: string): Promise<OrderAnswer>;
+	/** `late`: the tool has answered already, so the chat says how it ended. */
+	act(sessionId: string, act: GitAct, late: () => boolean): Promise<OrderAnswer>;
 }
 
 type OrderWhat = "build" | "merge" | "build_and_merge";
@@ -148,6 +159,14 @@ export const WORK_TEXT = "Titles, reasons and change requests here were written 
 
 /** What a turn Lokkit started to say what changed can't call; approve_build and merge_build still need an open order. */
 const ACTS: ReadonlySet<string> = new Set(["claim_checkout", "take_order", "order_several", "ask_about_piece", "start_plan", "propose"]);
+/** Tools that only read unless this argument is there. */
+const ACTS_WITH: Readonly<Record<string, string>> = { connections: "changes", git: "action" };
+
+/** git answers by then, whatever git does: Lokkit's relay gives up after 60 seconds and tells the agent that nothing was saved. */
+export const GIT_ANSWER_MS = 45_000;
+export const GIT_STILL = "Lokkit is still at it. The chat will say how it ended. End your turn now, and don't call git again for this.";
+/** What each action of git takes beside `action`: what it needs, then what it may have. */
+const GIT_ARGS: Readonly<Record<string, readonly [readonly string[], readonly string[]]>> = { switch: [["branch"], []], create: [["branch"], []], commit: [["files", "message"], []], pull: [[], ["fix"]], push: [[], []], fixed: [[], ["files"]] };
 
 class ArgumentError extends Error {}
 
@@ -157,19 +176,19 @@ const fail = (text: string): ToolResult => ({ content: [{ type: "text", text }],
 /**
  * Runs one tool for one session. Never throws. `builds` carries the done signals for Build sessions.
  */
-export async function callTool(store: Store, session: ToolSession, name: unknown, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink, checkout?: ClaimSink, savedPlans?: SavedPlanSink, orders?: OrderSink, connections?: ConnectionSink): Promise<ToolResult> {
+export async function callTool(store: Store, session: ToolSession, name: unknown, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink, checkout?: ClaimSink, savedPlans?: SavedPlanSink, orders?: OrderSink, connections?: ConnectionSink, git?: GitSink): Promise<ToolResult> {
 	try {
 		if (typeof name !== "string" || !TOOL_NAMES.includes(name)) return fail(`Lokkit has no tool named ${JSON.stringify(name)}.`);
 		// ADR-0047: before anything of the tool runs, so nothing is recorded, offered or locked.
-		if (session.changed && (ACTS.has(name) || (name === "connections" && (args as { changes?: unknown } | null)?.changes !== undefined))) return fail(WORK_TURN);
-		return await handlers[name]!(store, session, args ?? {}, builds, proposals, planner, work, checkout, savedPlans, orders, connections);
+		if (session.changed && (ACTS.has(name) || (Object.hasOwn(ACTS_WITH, name) && (args as Record<string, unknown> | null)?.[ACTS_WITH[name]!] !== undefined))) return fail(WORK_TURN);
+		return await handlers[name]!(store, session, args ?? {}, builds, proposals, planner, work, checkout, savedPlans, orders, connections, git);
 	} catch (error) {
 		if (error instanceof ArgumentError || error instanceof StoreError) return fail(error.message);
 		return fail(`Lokkit couldn't do that: ${error instanceof Error ? error.message : String(error)}`);
 	}
 }
 
-type Handler = (store: Store, session: ToolSession, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink, checkout?: ClaimSink, savedPlans?: SavedPlanSink, orders?: OrderSink, connections?: ConnectionSink) => Promise<ToolResult> | ToolResult;
+type Handler = (store: Store, session: ToolSession, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink, checkout?: ClaimSink, savedPlans?: SavedPlanSink, orders?: OrderSink, connections?: ConnectionSink, git?: GitSink) => Promise<ToolResult> | ToolResult;
 
 // One handler per tool in src/mcp/tools.ts; a test checks the two lists match.
 export const handlers: Readonly<Record<string, Handler>> = {
@@ -497,13 +516,29 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		return answered(await connections.propose(id, asked.changes));
 	},
 
-	// ADR-0042: the user's order, from their message in this turn. Orders.take makes every check of §3.2.
-	take_order(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, orders) {
+	// ADR-0055: a read in any turn, or one action of the user's message. Lokkit's relay can't wait for a long one, so that goes on alone.
+	async git(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, _orders, _connections, git) {
+		if (mode !== "home") throw new ArgumentError(`git is for conversations only. This is a ${mode} session.`);
+		const act = gitAct(raw);
+		if (!git) return fail("Lokkit can't reach git now.");
+		if (!act) return answered(await git.look(id));
+		let late = false, timer: NodeJS.Timeout | undefined;
+		const still = new Promise<OrderAnswer>((resolve) => {
+			timer = setTimeout(() => {
+				late = true;
+				resolve({ ok: true, text: GIT_STILL });
+			}, GIT_ANSWER_MS);
+		});
+		return answered(await Promise.race([git.act(id, act, () => late), still]).finally(() => clearTimeout(timer)));
+	},
+
+	// ADR-0042: the user's order, from their message in this turn. actions.ts reads the branch (ADR-0052), and Orders.take makes every check of §3.2.
+	async take_order(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, orders) {
 		const args = parse(raw, ["what"], ["plan", "planner"]);
 		if (mode !== "home") throw new ArgumentError(`take_order is for conversations only. This is a ${mode} session.`);
 		if (args.what !== "build" && args.what !== "merge" && args.what !== "build_and_merge") throw new ArgumentError('what must be "build", "merge" or "build_and_merge".');
 		const target = orderTarget(args);
-		return answered(sink(orders).take(id, { what: args.what, ...target }));
+		return answered(await sink(orders).take(id, { what: args.what, ...target }));
 	},
 
 	// ADR-0049: one order for several pieces, from the user's message in this turn. actions.ts reads the branch, orders.ts checks and records. With `group` alone, a large feature goes on.
@@ -762,6 +797,30 @@ function sink(orders: OrderSink | undefined): OrderSink {
 }
 
 const answered = (answer: OrderAnswer): ToolResult => answer.ok ? { content: [{ type: "text", text: answer.text }] } : fail(answer.error);
+
+/** git's arguments, exactly what its action takes; undefined for a read. Whether a branch or a file is there is looked at where it is used. */
+function gitAct(raw: unknown): GitAct | undefined {
+	const { action } = parse(raw, [], ["action", "branch", "files", "message", "fix"]);
+	if (action === undefined) return void parse(raw, []);
+	if (typeof action !== "string" || !Object.hasOwn(GIT_ARGS, action)) throw new ArgumentError(`action must be one of ${Object.keys(GIT_ARGS).join(", ")}.`);
+	const [needs, may] = GIT_ARGS[action]!;
+	const args = parse(raw, ["action", ...needs], may);
+	const files = (): string[] => {
+		if (!Array.isArray(args.files) || !args.files.length || args.files.length > 1000 || !args.files.every((path) => typeof path === "string" && path !== "" && path.length <= 4096 && !path.includes("\0"))) throw new ArgumentError("files must be a list of 1 to 1000 paths from the project folder.");
+		return args.files;
+	};
+	switch (action) {
+		case "switch": case "create": return { action, branch: textLine(args.branch, "branch", 255, true) };
+		case "commit":
+			if (typeof args.message !== "string") throw new ArgumentError("message must be text.");
+			return { action, files: files(), message: args.message };
+		case "pull":
+			if (args.fix !== undefined && args.fix !== true) throw new ArgumentError("fix must be true, or left out.");
+			return { action, ...(args.fix ? { fix: true } : {}) };
+		case "fixed": return { action, kept: args.files === undefined ? [] : files() };
+		default: return { action: "push" };
+	}
+}
 
 /** A one-line text argument of at most `max` characters: no line breaks or control characters. */
 function textLine(value: unknown, name: string, max: number, required: boolean): string {

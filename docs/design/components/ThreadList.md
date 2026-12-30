@@ -230,3 +230,7 @@ Frozen in the Lokkit UI plan (`p-2e712184b8fb`), task 3 (2026-12-27), from the h
 - **Everything else** (rows, counts, order, rename, close) is unchanged.
 - **Motion:** none.
 - **Verification viewports:** as above, with Reduce transparency.
+
+## Git pane (2026-12-30)
+
+In a repository's top folder the [Git pane](GitPane.md) sits above this list in the left column, with the column's `--space-2` gap. Tab goes from it to New conversation. F6 still goes to the conversations. The list itself doesn't change.

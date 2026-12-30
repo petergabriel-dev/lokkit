@@ -9,21 +9,24 @@ import { basename, join } from "node:path";
 import { buildState, conversationName } from "../renderer/labels.ts";
 import { BuildActions } from "./actions.ts";
 import { FILE_LIST_MS, LIST_FAILED, NOT_A_REPOSITORY, saveImage, searchFiles } from "./attachments.ts";
+import { Fixes } from "./fixes.ts";
+import { GitActions, switchNotice } from "./gitActions.ts";
 import { Offers } from "./offers.ts";
 import { mergeOrdered, Orders } from "./orders.ts";
 import { Builds } from "./builds.ts";
 import { Channel } from "./channel.ts";
-import { Git, GitError, type Where } from "./git.ts";
+import { Git, GitError, MAX_LISTED, type BranchGroup, type Where, type Wrap } from "./git.ts";
 import { notificationBody, plannerBody, type NotifyEvent, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
-	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseCardId, parseEmailAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
+	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseGitAnswer, parseGitBranches, parseGitFetch, parseGitCommit, parseGitCommits, parseGitPull, parseGitPush, parseGitSwitch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseCardId, parseEmailAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
-	KEY_NOT_SAVED, KEY_UNREADABLE, showsEmail, parseCancelWait, parseOfferCommit, parseOfferDecline, parseGroupAnswer, parseGroupRetry, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseSignIn, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
+	KEY_NOT_SAVED, KEY_UNREADABLE, showsEmail, parseCancelWait, parseOfferCommit, parseOfferDecline, parseGroupAnswer, parseGroupRetry, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseSignIn, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, sandboxProfile, worktreesRoot, wrapCommand,
 	type AppSettingsResult, type AppSettingsView, type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
-	type FileSearchResult, type GitCheckResult, type ConnectionCardResult, type ConnectionResult, type ConnectorsResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SplitResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
-	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type GroupResult, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SignInResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
+	type FileSearchResult, type BranchViews, type GitAnswerResult, type GitBranchesResult, type GitCheckResult, type CommitResult, type GitCommitsResult, type GitFilesResult, type PullResult, type PushResult, type GitDoneResult, type GitFixResult, type PullFixView, type ConnectionCardResult, type ConnectionResult, type ConnectorsResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SplitResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
+	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type GroupResult, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SignInResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type SwitchResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
+import { Repos } from "./repos.ts";
 import { Peer, type Port } from "./rpc.ts";
 import { readLoginPath, Sessions, type ReadConnectors, type ReadUsage, type StartDriver, type TokenSession } from "./sessions.ts";
 import { claudeSignIn } from "./claude.ts";
@@ -31,7 +34,7 @@ import { codexSignIn } from "./codex.ts";
 import { SignIns, type SignInsOptions } from "./signins.ts";
 import { findSkills, skillHit } from "./skills.ts";
 import { Snippets } from "./snippets.ts";
-import { buildViews, conversationOf, foreignRef, objectSnapshot, planView, projectKey, shownPath, Store, StoreError, type ProjectState } from "./store.ts";
+import { buildViews, conversationOf, foreignRef, objectSnapshot, planView, projectKey, shownPath, Store, StoreError, type FixRecord, type ProjectState } from "./store.ts";
 import { callTool } from "./tools.ts";
 
 export interface ServeOptions {
@@ -58,6 +61,8 @@ export interface ServeOptions {
 	worktrees?: { root: string; temps?: readonly string[] };
 	/** Tests only: where pasted images are saved. Otherwise `attachmentsRoot` of the user's home. */
 	attachments?: string;
+	/** Tests only: how git's check of a remote is started. Otherwise under the agents' sandbox rule (invariant 2). */
+	wrap?: Wrap;
 }
 
 /** A window request's params: its owner window and that window's project, both named by the Electron process. */
@@ -88,6 +93,14 @@ interface Ready {
 	channel: Channel<TokenSession>;
 	/** M11a: lists a folder's files for the @ list. Reads only. */
 	git: Git;
+	/** ADR-0051: what the Git pane shows of each project folder, and the checks of its remote. The window's requests only (invariant 1). */
+	repos: Repos;
+	/** ADR-0053: the switch of a project folder to another branch. The window's request only (invariant 1). */
+	gitActions: GitActions;
+	/** ADR-0055: the clashing pulls that conversations merge. */
+	fixes: Fixes;
+	/** Lokkit's own worktrees: the page never gets a folder in it. */
+	worktrees: string;
 	/** M11b: Lokkit's app data folder, real path: no skill is read from it. */
 	dataDir: string;
 	/** Browser sign-ins to servers, one per server while it runs. The window's requests only: no tool reaches it (rule 1). */
@@ -102,6 +115,10 @@ export type InitResult = { ok: true; settings: AppSettingsView } | { ok: false; 
 const NOT_RUNNING = "This conversation isn't running.";
 /** A project's key Lokkit has nothing saved under. */
 const NOT_SAVED = "Lokkit no longer has that project saved.";
+const OPEN_FIRST = "Open a project first.";
+const BRANCHES_FAILED = "Couldn't list the branches.";
+const FILES_FAILED = "Couldn't read the files.";
+const COMMITS_FAILED = "Couldn't read the commits.";
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -226,9 +243,11 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const offers = offerViews(state);
 			const orders = ready.orders.views(project, state);
 			const groups = ready.orders.groups(project, state, orders);
+			const folder = ready.repos.view(project);
+			const work = ready.gitActions.view(project);
 			return {
 				checkout: ready.sessions.checkout(project), threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(defaults !== undefined ? { defaults } : {}), ...(docsMissing ? { docsMissing } : {}),
-				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}), ...(orders.length ? { orders } : {}), ...(groups.length ? { groups } : {}),
+				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}), ...(orders.length ? { orders } : {}), ...(groups.length ? { groups } : {}), ...(state.fixes ? { fixes: state.fixes.map(fixView) } : {}), ...(folder ? { git: work && !("unread" in folder) ? { ...folder, ...("to" in work ? { switching: work } : { working: work }) } : folder } : {}),
 			};
 		} catch (error) {
 			return { ...EMPTY_PROJECT_STATE, error: errorText(error) };
@@ -296,15 +315,20 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					pushState(project);
 				}, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind) });
 			// Lokkit's only way to run git.
-			const git = new Git(env);
+			const git = new Git(env, { wrap: options.wrap ?? ((bin, args) => wrapCommand(sandboxProfile([dataDir]), bin, args)) });
 			const builds = new Builds({ store, git, env, root: worktrees.root, ...(worktrees.temps ? { temps: worktrees.temps } : {}), pathNote: note, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind) });
 			// M10c (ADR-0032): made once Sessions exists; a claim's release reaches it through this binding.
 			let offers: Offers | undefined;
+			let repos: Repos | undefined;
 			const sessions = new Sessions({
 				prompts: options.prompts,
 				env,
 				events: {
-					checkout: pushState,
+					checkout: (project) => {
+						pushState(project);
+						// A claim or Lokkit's own hold may just have ended: what it did to the folder shows at once.
+						if (repos?.knows(project)) void repos.read(project);
+					},
 					released: (project, id) => void offers?.released(project, id),
 					// D7: a conversation's turn ended; an order it took or was woken for and never acted on stops. Then
 					// Lokkit looks for what's due (a planner's turn ending makes its plan ready; a resume wakes once).
@@ -322,8 +346,12 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 						orders?.exited(id);
 						peer.emit("session:exit", { owner, id, exitCode });
 					},
+					halted: (id, what) => ready?.gitActions.halt(id, what),
 					// The same for one the user closed, or whose window was closed or reloaded.
-					closed: (id) => orders?.exited(id),
+					closed: (id) => {
+						orders?.exited(id);
+						ready?.fixes.closed(id);
+					},
 					thread: (_owner, project, thread) => {
 						try {
 							store.upsertThread(project, thread);
@@ -404,6 +432,14 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			// ADR-0042: the ordered approve and merge mark what's in flight and stop orders through orders.ts.
 			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secrets.encrypt, signOut: (name) => leaving.leave(name), signInNeeded: (name, cli) => leaving.needed(name, cli) });
 			offers = new Offers({ store, git, sessions });
+			repos = new Repos({ git, held: (project) => "lokkit" in (sessions.checkout(project).holder ?? {}), changed: (project) => {
+				// Each agent hears of another branch with its next message; Orders, which may send one, looks at the read after this.
+				const folder = repos!.view(project);
+				if (folder && "branch" in folder) sessions.onBranch(project, folder.branch);
+				pushState(project);
+			}, orders, offers });
+			const fixes = new Fixes({ store, git, sessions, root: worktrees.root, ...(worktrees.temps ? { temps: worktrees.temps } : {}) });
+			const gitActions = new GitActions({ store, git, sessions, offers, repos, fixes, changed: pushState });
 			const offered = offers;
 			const ordering = orders;
 			const channel = new Channel<TokenSession>({
@@ -437,7 +473,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				}, {
 					// The order tools' sink (ADR-0042), for the calling session only: each path checks its own order,
 					// and a Build it starts belongs to the conversation's own window.
-					take: (id, input) => ordering.take(id, input),
+					take: (id, input) => actions.takeOrder(id, input),
 					several: (id, input) => actions.orderSeveral(id, input),
 					approvePlan: async (id, plan) => {
 						const owner = sessions.ownerOf(id);
@@ -455,11 +491,15 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					// connections' sink (ADR-0046), for the calling session's own project: a read, and one card that saves nothing.
 					read: () => actions.readConnections(session.project, session.cli),
 					propose: (id, changes) => actions.proposeConnections(session.project, id, changes),
+				}, {
+					// git's sink (ADR-0055), for the calling session's own project: a read, and one action that the user's message must ask for.
+					look: (id) => gitActions.look(id, session.project),
+					act: (id, act, late) => gitActions.act(id, session.project, act, late),
 				}),
 			});
 			// Before any window: a session started without the channel would have tools that can't save.
 			await channel.listen(SOCKET);
-			ready = { store, sessions, builds, actions, offers, orders, channel, git, dataDir, snippets: new Snippets(join(dataDir, "snippets")), signIns };
+			ready = { store, sessions, builds, actions, offers, orders, channel, git, repos, gitActions, fixes, worktrees: worktrees.root, dataDir, snippets: new Snippets(join(dataDir, "snippets")), signIns };
 			// Main needs them before the first window: its theme.
 			return { ok: true, settings: store.appSettings() };
 		} catch (error) {
@@ -474,8 +514,10 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const { sessions, builds, channel } = ready;
 			// What closes now asks no other conversation and starts nothing.
 			ready.orders.quit();
+			ready.fixes.quit();
+			const checks = Promise.all([ready.gitActions.close(), ready.repos.close()]);
 			// No orphan agents or test commands: end every session and test run, then close the socket.
-			await Promise.all([sessions.closeAll(), builds.closeTests(), ready.signIns.closeAll()]).finally(() => channel.close());
+			await Promise.all([sessions.closeAll(), builds.closeTests(), ready.signIns.closeAll(), checks]).finally(() => channel.close());
 		})();
 		return stopping;
 	}
@@ -588,6 +630,123 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		if (project === undefined) return { ok: false, error: "Open a project first." };
 		const { root, ...needs } = await git.buildNeeds(project);
 		return { ok: true, ...needs, ...(root !== undefined ? { folder: basename(project), top: basename(root) } : {}) };
+	}));
+
+	// ADR-0051: the Git pane, for the tab's own project. What a read or a check found is in the pushed state.
+	window("git:view", ({ repos }, { project, payload }) => guard<GitDoneResult>((error) => ({ ok: false, error }), async () => {
+		if (payload !== undefined) return refused("git:view") as GitDoneResult;
+		if (project === undefined) return { ok: false, error: OPEN_FIRST };
+		await repos.read(project);
+		return { ok: true };
+	}));
+
+	window("git:branches", ({ git, worktrees }, { project, payload }) => guard<GitBranchesResult>((error) => ({ ok: false, error }), async () => {
+		const request = parseGitBranches(payload);
+		if (!request) return refused("git:branches") as GitBranchesResult;
+		if (project === undefined) return { ok: false, error: OPEN_FIRST };
+		// Not even the reason, here or in the log: git's words can hold what neither may.
+		const list = await git.branches(project, request.query).catch(() => undefined);
+		if (!list) return { ok: false, error: BRANCHES_FAILED };
+		// git writes real paths. Before the first Build there is no such folder, and none of the branches is in it.
+		const own = `${existsSync(worktrees) ? realpathSync(worktrees) : worktrees}/`;
+		const shown = ({ rows, total }: BranchGroup): BranchViews => ({
+			total, rows: rows.map(({ worktree, ...row }) => worktree === undefined ? row : worktree.startsWith(own) ? { ...row, lokkit: true } : { ...row, worktree: shownPath(worktree, homedir()) }),
+		});
+		return { ok: true, ...(list.base === undefined ? {} : { base: list.base }), recent: shown(list.recent), remote: shown(list.remote), merged: shown(list.merged), ...(list.create ? { create: list.create } : {}) };
+	}));
+
+	window("git:fetch", ({ repos }, { project, payload }) => guard<GitDoneResult>((error) => ({ ok: false, error }), async () => {
+		const request = parseGitFetch(payload);
+		if (!request) return refused("git:fetch") as GitDoneResult;
+		if (project === undefined) return { ok: false, error: OPEN_FIRST };
+		await repos.check(project, request.asked);
+		return { ok: true };
+	}));
+
+	window("git:cancel", ({ repos, gitActions }, { project, payload }) => guard<GitDoneResult>((error) => ({ ok: false, error }), () => {
+		if (payload !== undefined) return refused("git:cancel") as GitDoneResult;
+		if (project === undefined) return { ok: false, error: OPEN_FIRST };
+		repos.cancel(project);
+		gitActions.cancel(project);
+		return { ok: true };
+	}));
+
+	// ADR-0054: what the two panels list, and the commit, the pull and the push. Only the tab's own project is ever read or changed.
+	window("git:files", ({ git, offers, sessions, store }, { project, payload }) => guard<GitFilesResult>((error) => ({ ok: false, error }), async () => {
+		if (payload !== undefined) return refused("git:files") as GitFilesResult;
+		if (project === undefined) return { ok: false, error: OPEN_FIRST };
+		const found = await git.uncommitted(project).catch(() => undefined);
+		if (!found) return { ok: false, error: FILES_FAILED };
+		const { changed, editing } = await offers.whose(project, found.files.map((file) => file.path));
+		const { threads } = store.snapshot(project), { holder } = sessions.checkout(project);
+		return {
+			ok: true, ...found,
+			files: found.files.map((file) => {
+				const by = threads.filter((thread) => changed.get(file.path)?.includes(thread.id)).map(conversationName);
+				return { ...file, ...(by.length ? { by } : {}), ...(editing?.files.has(file.path) && holder && "name" in holder ? { editing: holder.name } : {}) };
+			}),
+		};
+	}));
+
+	window("git:commits", ({ git }, { project, payload }) => guard<GitCommitsResult>((error) => ({ ok: false, error }), async () => {
+		const request = parseGitCommits(payload);
+		if (!request) return refused("git:commits") as GitCommitsResult;
+		if (project === undefined) return { ok: false, error: OPEN_FIRST };
+		try {
+			const now = await git.summary(project);
+			if (!now?.remote || now.branch === null || now.head === null) return { ok: false, error: COMMITS_FAILED };
+			const { branch, head, remote, ahead } = now;
+			const { commits, total } = await git.commitList(project, branch, request.way) ?? { commits: [], total: 0 };
+			const more = request.way === "push" ? await git.pushable(project, remote.name, branch, head) : { ours: ahead ?? 0 };
+			return { ok: true, branch, head, remote: remote.name, commits, total, ...(ahead === undefined ? { isNew: true as const } : {}), ...more };
+		} catch {
+			// Not even the reason: git's words can hold what neither the page nor the log may.
+			return { ok: false, error: COMMITS_FAILED };
+		}
+	}));
+
+	window("git:commit", ({ gitActions }, { owner, project, payload }) => guard<CommitResult>((error) => ({ ok: false, error }), () => {
+		const request = parseGitCommit(payload);
+		if (!request) return refused("git:commit") as CommitResult;
+		return project === undefined ? { ok: false, error: OPEN_FIRST } : gitActions.commit(owner, project, request);
+	}));
+
+	window("git:pull", ({ gitActions }, { owner, project, payload }) => guard<PullResult>((error) => ({ ok: false, error }), () => {
+		const request = parseGitPull(payload);
+		if (!request) return refused("git:pull") as PullResult;
+		return project === undefined ? { ok: false, error: OPEN_FIRST } : gitActions.pull(owner, project, request);
+	}));
+
+	window("git:push", ({ gitActions }, { project, payload }) => guard<PushResult>((error) => ({ ok: false, error }), () => {
+		const request = parseGitPush(payload);
+		if (!request) return refused("git:push") as PushResult;
+		return project === undefined ? { ok: false, error: OPEN_FIRST } : gitActions.push(project, request);
+	}));
+
+	// ADR-0053: the user picked a branch, or typed a new one's name. What the folder and the orders do next follows from the read after it.
+	window("git:switch", ({ gitActions, sessions }, { owner, project, payload }) => guard<SwitchResult>((error) => ({ ok: false, error }), async () => {
+		const parsed = parseGitSwitch(payload);
+		if (!parsed) return refused("git:switch") as SwitchResult;
+		if (project === undefined) return { ok: false, error: OPEN_FIRST };
+		const { conversation, ...request } = parsed;
+		const result = await gitActions.switch(owner, project, request);
+		// A wait's end is sent as it ends, when the switch is still there to show.
+		if (!result.ok && "canceled" in result) pushState(project);
+		// Only a live conversation of this tab's: the line goes in its log too.
+		if (result.ok && result.switched && conversation !== undefined && sessions.ownerOf(conversation) === owner && sessions.liveSessions(project).some((s) => s.thread === conversation && s.mode === "home")) sessions.notice(conversation, switchNotice(request, result.switched));
+		return result;
+	}));
+
+	// The one click on a card about git (rules 1 and 10): the card's id and yes or no, for exactly what this process holds.
+	window("git:answer", ({ gitActions }, { owner, project, payload }) => guard<GitAnswerResult>((error) => ({ ok: false, error }), () => {
+		const request = parseGitAnswer(payload);
+		return request ? gitActions.answer(owner, project, request.id, request.yes) : refused("git:answer") as GitAnswerResult;
+	}));
+	// What a merged clash's card shows, by the card's id: a read.
+	window("git:fix", ({ fixes }, { project, payload }) => guard<GitFixResult>((error) => ({ ok: false, error }), () => {
+		const card = parseCardId(payload);
+		if (card === null) return refused("git:fix") as GitFixResult;
+		return project === undefined ? { ok: false, error: OPEN_FIRST } : fixes.files(project, card);
 	}));
 
 	window("files:search", ({ sessions, store, git }, { owner, project, payload }) => guard<FileSearchResult>((error) => ({ ok: false, error }), async () => {
@@ -780,8 +939,11 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	}));
 
 	// Read once when a window opens a project. L25: its commit offers are then checked against the checkout, behind the answer; a change is pushed.
-	window("state:get", ({ offers }, { project }) => guard((error) => ({ ...EMPTY_PROJECT_STATE, error }), () => {
-		if (project !== undefined) void offers.reconcile(project);
+	window("state:get", ({ offers, fixes }, { project }) => guard((error) => ({ ...EMPTY_PROJECT_STATE, error }), () => {
+		if (project !== undefined) {
+			void offers.reconcile(project);
+			void fixes.opened(project);
+		}
 		return projectState(project);
 	}));
 
@@ -1125,6 +1287,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		if (!ready || typeof path !== "string") return { ok: false, error: REFUSED };
 		try {
 			ready.store.setLastProject(path);
+			// The user is back in this project, perhaps from a terminal: what waits for its folder is looked at again (ADR-0052).
+			ready.orders.recheck(path);
 			return { ok: true };
 		} catch (error) {
 			return { ok: false, error: errorText(error) };
@@ -1165,6 +1329,9 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	peer.onClose(() => void shutdown());
 	return { peer, shutdown };
 }
+
+/** A clashing pull for the page, without its folder, its commits or its git directory. */
+const fixView = ({ id, conversation, branch, remote, state, card, files = [], total = files.length }: FixRecord): PullFixView => ({ id, conversation, branch, remote, state, ...(card ? { card } : {}), files: files.slice(0, MAX_LISTED), total });
 
 /** M10c: a project's commit offers as a window draws them, each named by its conversation. */
 function offerViews(state: ProjectState): OfferView[] {

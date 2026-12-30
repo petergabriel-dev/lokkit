@@ -34,7 +34,17 @@ test("icons: copy is the chat previews handoff's shape, under Lucide's licence (
 
 test("icons: ellipsis is the worker window handoff's shape, Feather's more-horizontal, so it joins that licence's list (WorkerModal.md)", () => {
 	assert.deepEqual(shapes(render(Icon, { name: "ellipsis" })), shapes(read("../../../docs/design/reference/worker-window/icons/ellipsis.svg")));
-	assert.ok(read("./Icon.tsx").includes("ellipsis (Feather's more-horizontal), external-link, plus, settings, square and x come from the Feather project:"));
+	assert.ok(read("./Icon.tsx").includes("ellipsis (Feather's more-horizontal), external-link, git-branch, plus, settings, square and x come from the Feather project:"));
+});
+
+test("icons: the Git handoff's two are its shapes; Feather drew both, so they join that licence's list (GitPane.md)", () => {
+	const css = read("../../../docs/design/reference/git/boards/lokkit.css");
+	for (const name of ["arrow-down", "git-branch"] as const) {
+		const drawn = decodeURIComponent(css.split(`.ic[data-i="${name}"] { --i: url("data:image/svg+xml,`)[1]!.split('")')[0]!).replaceAll("'", '"');
+		assert.ok(shapes(drawn).length > 1, name);
+		assert.deepEqual(shapes(render(Icon, { name })), shapes(drawn), name);
+	}
+	assert.match(read("./Icon.tsx"), /\narrow-down, arrow-up, /);
 });
 
 test("icons: both licences are in the file", () => {

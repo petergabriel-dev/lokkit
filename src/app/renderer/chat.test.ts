@@ -542,6 +542,48 @@ test("SplitCard: replayed from the log it has no buttons, and one with no end on
 	assert.equal(render(Transcript, { rows: resumed, mode: "home", status: "idle", onAnswer: noop, splits }).split(">Approve split<").length - 1, 1);
 });
 
+const switchAsk = (id: string, more: object = {}): ChatEvent => ({ type: "switchAsk", id, from: "main", to: "map-tiles", isNew: false, work: [{ kind: "build", title: "Quiet hours", state: "", done: 2, total: 5 }], along: 0, ...more });
+
+test("SwitchCard: the events: one waits, a second ends the first, the same id again has the new work, and each keeps its own end", () => {
+	const states = (rows: readonly ChatRow[]) => rows.map((r) => (r.kind === "switch" ? [r.id, r.state, r.work.length] : r.kind));
+	const two = [{ kind: "build", title: "Quiet hours", state: "", done: 2, total: 5 }, { kind: "planner", title: "Harbor map" }];
+	const events: ChatEvent[] = [switchAsk("a"), { type: "switchEnded", id: "a", state: "notSwitched" }, switchAsk("b"), switchAsk("b", { work: two }), { type: "switchEnded", id: "z", state: "switched" }];
+	assert.deepEqual(states(chatFrom(events).rows), [["a", "notSwitched", 1], ["b", "waiting", 2]]);
+	assert.deepEqual(chatFrom(events).rows.filter(isWaitingCard).map((r) => r.id), ["b"]);
+	assert.deepEqual(states(chatFrom([...events, { type: "switchEnded", id: "b", state: "switched" }]).rows), [["a", "notSwitched", 1], ["b", "switched", 2]]);
+	const show = (rows: readonly ChatRow[], extra = {}) => render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, onGit: async () => {}, ...extra });
+	const html = show(chatFrom(events).rows, { questionErrors: { b: "Nothing was switched." } });
+	assert.deepEqual([html.split(">Switch</button>").length - 1, html.includes('role="alert">Nothing was switched.</p>')], [1, true]);
+	// A saved transcript: one with no end on record switched nothing, and nothing takes a click.
+	assert.deepEqual(states(savedChat(events).rows), [["a", "notSwitched", 1], ["b", "notSwitched", 2]]);
+	const resumed = withHistory(chatFrom(events), chatFrom([switchAsk("n")])).rows;
+	assert.deepEqual(states(resumed), [["a", "notSwitched", 1], ["b", "notSwitched", 2], ["n", "waiting", 1]]);
+	assert.equal(show(resumed).split(">Switch</button>").length - 1, 1);
+	assert.doesNotMatch(show(savedChat(events).rows, { onGit: undefined }), /<button|data-waiting/);
+});
+
+test("MergeCard: two cards of one merge: the state's own takes the click, the earlier one points to it, live and saved alike; one it no longer has says so", () => {
+	const card = (n: number, fix = "pull-00000000000a"): ChatEvent => ({ type: "pullFix", id: `fix-${n}`, fix });
+	const fix = { id: "pull-00000000000a", conversation: "c", branch: "main", remote: "GitHub", state: "ready" as const, card: "fix-2", files: ["a.ts"], total: 1 };
+	const show = (rows: readonly ChatRow[], fixes: object[] = [fix]) => render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, merges: { fixes: fixes as never, onAnswer: async () => undefined, onRead: async () => ({ ok: true as const, files: [], total: 0 }) } });
+	const ends = (html: string) => [...html.matchAll(/class="approval-end" role="status">([^<]*)<|>(This merge is no longer kept\.)</g)].map((m) => m[2] ?? m[1]);
+	const buttons = (html: string) => html.split(">Commit</button>").length - 1;
+	const events = [card(1), card(2)];
+	for (const rows of [chatFrom(events).rows, savedChat(events).rows, withHistory(chatFrom(events), chatFrom([])).rows]) {
+		const html = show(rows);
+		assert.deepEqual([ends(html), buttons(html)], [["A newer version is below.", ""], 1]);
+		assert.ok(html.lastIndexOf('data-waiting="true"') > html.indexOf("A newer version"));
+	}
+	const rows = chatFrom(events).rows;
+	assert.deepEqual(ends(show(rows, [{ ...fix, state: "committed" }])), ["A newer version is below.", "Committed"]);
+	// The new card comes just before the state that has it, or a crash came between: the one the state has keeps its buttons.
+	const early = show(rows, [{ ...fix, card: "fix-1" }]);
+	assert.deepEqual([ends(early), buttons(early), early.indexOf(">Commit</button>") < early.lastIndexOf("<section")], [["", ""], 1, true]);
+	assert.deepEqual([ends(show(rows, [])), buttons(show(rows, []))], [["This merge is no longer kept.", "This merge is no longer kept."], 0]);
+	assert.deepEqual(ends(show(chatFrom([card(1, "pull-00000000000b"), card(2)]).rows)), ["This merge is no longer kept.", ""]);
+	assert.deepEqual(chatFrom(events).rows.filter(isWaitingCard), [], "the state counts it, not the chat");
+});
+
 test("ConnectionCard: approved, it asks for each sign-in its servers need, until the user has signed in; from the log it only says so", () => {
 	const end = (...signIn: string[]): ChatEvent => ({ type: "connectionsEnded", id: "c", state: "approved", needs: ["KEY"], ...(signIn.length ? { signIn } : {}) });
 	const show = (rows: readonly ChatRow[]) => render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, connections: actions });
@@ -962,6 +1004,12 @@ test("M10a T5: a logged card Lokkit no longer draws shows as its summary, with n
 		assert.match(html, />Suggestion old<\/p>/);
 		assert.doesNotMatch(html, /<button|Old reason/);
 	}
+});
+
+test("what the conversation did with git is a notice in the small type, as plain text; an order's isn't", () => {
+	const line = (id: string) => render(Transcript, { rows: [{ kind: "notice" as const, id, level: "info" as const, text: "Pushed 2 commits from <b>main</b>." }], mode: "home", status: "idle", onAnswer: noop });
+	assert.match(line("git-1"), /<p class="chat-row chat-notice chat-muted chat-git">Pushed 2 commits from &lt;b&gt;main&lt;\/b&gt;\.<\/p>/);
+	assert.match(line("order-1"), /<p class="chat-row chat-notice chat-muted">Pushed/);
 });
 
 test("M10a T14: the Busy, waiting and free notices draw as Lokkit's notices, as plain text", () => {

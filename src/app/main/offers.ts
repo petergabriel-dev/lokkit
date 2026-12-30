@@ -37,6 +37,8 @@ interface Claim {
 	before?: Prints;
 	error?: string;
 	offered: boolean;
+	/** Lokkit moves the folder under this claim: settles once `before` counts what that did. */
+	moving?: Promise<void>;
 }
 
 /** At most this many files are named in the no-offer notice; the rest are counted. */
@@ -48,6 +50,22 @@ const NOTICE_FILES = 10;
  */
 export function changedFiles(before: Prints, after: Prints): Prints {
 	return new Map([...after].filter(([path, print]) => before.get(path) !== print));
+}
+
+/**
+ * What a claim found (`before`), after Lokkit moved the folder from one fingerprint to another: a file the move touched is
+ * as the move left it, one the conversation had edited stays its change, and any other stays as the claim found it.
+ * git's letters for an untouched file can change with the branch.
+ */
+export function afterMove(before: Prints, from: Prints, to: Prints): Prints {
+	const next: Prints = new Map();
+	for (const [path, print] of to) {
+		const was = from.get(path), found = before.get(path);
+		const touched = was === undefined || contentOfPrint(was) !== contentOfPrint(print);
+		if (touched || found === was) next.set(path, print);
+		else if (found !== undefined) next.set(path, found);
+	}
+	return next;
 }
 
 export function noOfferNotice(files: readonly string[]): string {
@@ -112,6 +130,63 @@ export class Offers {
 		}
 	}
 
+	/**
+	 * Who these uncommitted files come from, for the files panel. `changed`: the conversations that have the file in an
+	 * open offer, or whose last claim left it exactly as it is now; nobody is guessed. `editing`: the conversation that
+	 * holds the checkout, with the files that changed since its claim began, or all of them where Lokkit couldn't read the
+	 * folder then.
+	 */
+	async whose(project: string, paths: readonly string[]): Promise<{ changed: Map<string, string[]>; editing?: { conversation: string; files: Set<string> } }> {
+		const now = await this.#o.git.fingerprint(project, paths);
+		const contents = contentsOf(now);
+		const changed = new Map<string, string[]>();
+		const add = (path: string, id: string) => {
+			if (!changed.get(path)?.includes(id)) changed.set(path, [...(changed.get(path) ?? []), id]);
+		};
+		const offers = (this.#o.store.snapshot(project).offers ?? []).filter(isOpenOffer).map((offer) => ({ by: offer.conversation, left: new Set(offerLeft(offer)) }));
+		for (const path of paths) {
+			for (const { by, left } of offers) if (left.has(path)) add(path, by);
+			for (const [id, last] of this.#last) {
+				const print = last.project === project ? last.changed.get(path) : undefined;
+				if (print !== undefined && contentOfPrint(print) === contents.get(path)) add(path, id);
+			}
+		}
+		const holder = this.#o.sessions.checkout(project).holder;
+		if (!holder || !("thread" in holder)) return { changed };
+		const before = this.#claims.get(holder.thread)?.before;
+		return { changed, editing: { conversation: holder.thread, files: new Set(before ? changedFiles(before, now).keys() : paths) } };
+	}
+
+	/**
+	 * ADR-0055: Lokkit switches or pulls for a conversation, which may hold the checkout itself. What the move made
+	 * uncommitted, such as a file the other branch doesn't ignore, isn't that conversation's change, and its edits from
+	 * before the move still are. Without a claim it only moves. The caller has Lokkit's hold, so the claim's end is
+	 * looked at after this.
+	 */
+	async moved<T>(project: string, id: string, move: () => Promise<T>): Promise<T> {
+		const claim = this.#claims.get(id);
+		if (claim?.project !== project || !claim.before) return move();
+		const { promise, resolve } = Promise.withResolvers<void>();
+		claim.moving = promise;
+		try {
+			const from = await this.#o.git.fingerprint(project).catch(() => undefined);
+			try {
+				return await move();
+			} finally {
+				// ponytail: an edit the conversation makes while git moves the folder counts as the move's. Upgrade path: compare with the trees.
+				const to = from && await this.#o.git.fingerprint(project).catch(() => undefined);
+				if (from && to) claim.before = afterMove(claim.before, from, to);
+				else {
+					claim.before = undefined;
+					claim.error = "it couldn't read the folder around a switch or a pull";
+				}
+			}
+		} finally {
+			claim.moving = undefined;
+			resolve();
+		}
+	}
+
 	/** The claim ended: keep what changed during it, and say so when no offer was made. */
 	async released(project: string, id: string): Promise<void> {
 		const claim = this.#claims.get(id);
@@ -142,6 +217,7 @@ export class Offers {
 	async offer(project: string, id: string, files: readonly unknown[], message: string): Promise<SavedOffer & { dropped: { path: string; reason: string }[] }> {
 		const text = offerMessage(message);
 		const claim = this.#claims.get(id);
+		await claim?.moving;
 		const current = claim?.project === project && this.#o.sessions.holds(id) ? claim : undefined;
 		const last = this.#last.get(id);
 		if (current && !current.before) throw new StoreError(`Lokkit couldn't record the checkout when you claimed it${current.error ? ` (${current.error})` : ""}, so it can't offer a commit for this claim. The user can commit these files with git.`);

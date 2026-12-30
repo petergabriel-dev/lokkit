@@ -94,6 +94,9 @@ const GLASS_PAIRS: [string, number, string | undefined][] = [
 	["--planner", 4.5, "--planner-tint"],
 	["--build", 4.5, "--build-tint"],
 	["--attention", 4.5, "--attention-tint"],
+	// A file's counts, also in the dialog of a switch.
+	["--build", 4.5, "--code-ground"],
+	["--danger", 4.5, "--code-ground"],
 	["--attention", 4.5, undefined],
 	["--focus", 3, undefined],
 	["--control-stroke", 3, undefined],
@@ -184,23 +187,26 @@ test("a selected and a hovered row on a float pane: every colour on them meets W
 	}
 });
 
-test("the order line: its words and the text beside them meet WCAG 2.2 AA on --order-fill, and on --attention-tint for waits and stopped, light and dark", (t) => {
+test("the order line, and a switch that waits in the Git pane: words, text and quiet buttons meet WCAG 2.2 AA on --order-fill and on --attention-tint, light and dark", (t) => {
 	// The line sits in the worker window (a modal pane and its sheen) and on a chat card (no fill, on a column on the
-	// field). Its own fill is composited over each; waits and stopped lay --attention-tint there instead. Under Reduce
-	// transparency it is --surface-solid, which the pairs above already cover.
+	// field). Its own fill is composited over each; waits and stopped lay --attention-tint there instead, and over
+	// --surface-solid under Reduce transparency. The Git pane is a column with its sheen.
 	const PAIRS: [string, string][] = [
 		["--ink", "--order-fill"],
 		["--ink-muted", "--order-fill"],
 		["--attention", "--order-fill"],
 		["--ink", "--attention-tint"],
+		["--ink-muted", "--attention-tint"],
 		["--attention", "--attention-tint"],
 	];
 	const under = (tokens: Record<string, string>) => {
 		const g = (name: string) => rgba(tokens, name);
 		const pane = over(g("--glass-fill-modal"), g("--ambient-base"));
-		const out: Record<string, Rgba> = { "the worker window": pane, "its sheen": over(g("--glass-sheen"), pane) };
+		const out: Record<string, Rgba> = { "the worker window": pane, "its sheen": over(g("--glass-sheen"), pane), "--surface-solid": g("--surface-solid") };
 		for (const field of ["--ambient-base", "--ambient-pool-cool", "--ambient-pool-glow"]) {
-			out[`a card on a column on ${field.replace("--ambient-", "")}`] = over(g("--glass-fill"), g(field));
+			const column = over(g("--glass-fill"), g(field));
+			out[`a card on a column on ${field.replace("--ambient-", "")}`] = column;
+			out[`the Git pane's sheen on ${field.replace("--ambient-", "")}`] = over(g("--glass-sheen"), column);
 		}
 		return out;
 	};
@@ -213,6 +219,19 @@ test("the order line: its words and the text beside them meet WCAG 2.2 AA on --o
 			return `${ratio.toFixed(2)} (${ground})`;
 		});
 		t.diagnostic(`| \`${fg}\` on \`${layer}\` | ${cells.join(" | ")} |`);
+	}
+});
+
+test("the Git panels: a ticked box, a refusal's border and an open button's words meet WCAG 2.2 AA where they lie, light and dark, Reduce transparency included", (t) => {
+	// The panels are modal panes; their text, counts and changes are the pairs above. New here: the box, in --action, and
+	// the pane's button while its panel is open, --glass-fill-strong on a column.
+	for (const [fg, min, ground] of [["--action", 3, "a modal or float pane"], ["--action", 3, "a modal's sheen"], ["--action", 3, "--surface-solid-raised"], ["--danger", 3, "a modal or float pane"], ["--danger", 3, "--surface-solid-raised"], ["--ink", 4.5, "a strong fill on a column on base"], ["--ink", 4.5, "--surface-solid-raised"]] as const) {
+		const cells = ([["light", light], ["dark", dark]] as const).map(([theme, tokens]) => {
+			const ratio = contrast(rgba(tokens, fg), grounds(tokens)[ground]!);
+			assert.ok(ratio >= min, `${theme}: ${fg} on ${ground} is ${ratio.toFixed(2)}, needs ${min}`);
+			return ratio.toFixed(2);
+		});
+		t.diagnostic(`| \`${fg}\` on ${ground}${min === 3 ? " (3:1)" : ""} | ${cells.join(" | ")} |`);
 	}
 });
 
@@ -326,7 +345,8 @@ test("chat previews: a diff's lines, their marks and the sticky top line meet WC
 		});
 		t.diagnostic(`| \`${fg}\` on ${layers.slice(1).map((l) => `\`${l}\``).join(" + ")} | ${cells.join(" | ")} |`);
 	}
-	for (const fg of ["--ink", "--ink-muted"]) {
+	// An open file's counts are on it too.
+	for (const fg of ["--ink", "--ink-muted", "--build", "--danger"]) {
 		const cells = ([["light", light], ["dark", dark]] as const).map(([theme, tokens]) => {
 			const ratio = contrast(rgba(tokens, fg), over(rgba(tokens, "--glass-fill"), rgba(tokens, "--ambient-base")));
 			assert.ok(ratio >= 4.5, `${theme}: ${fg} on the sticky top line is ${ratio.toFixed(2)}, needs 4.5`);

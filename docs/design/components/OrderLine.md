@@ -28,6 +28,9 @@ Main says which phase it is (`OrderView.phase`); the window never works one out.
 | `update`, Build (2026-12-29) | `loader-circle`, turning | Bringing it up to date | With ‹branch› | Cancel order |
 | `conflict`, Build (2026-12-29) | `loader-circle`, turning | Fixing a conflict before it merges | With ‹title›, in ‹file›. Then ‹conversation› checks it. | Cancel order |
 | `tests`, Build (2026-12-28) | `loader-circle`, turning | Lokkit is running the tests before it merges | “‹said›” (window only) | Cancel order |
+| `open`, Build at work, the folder on another branch (2026-12-30) | `git-merge` | Merges when it's done and you're back on ‹branch› | “‹said›” (window only) | Cancel order |
+| `away`, Build or plan (2026-12-30) | `clock` | Waits until you're back on ‹branch› | “‹said›” (window only) | Switch to ‹branch›, Cancel order |
+| `dirty`, Build (2026-12-30) | `clock` | Waits until the files on ‹branch› are committed | “‹said›” (window only) | Show files, Cancel order |
 | `waits`, Build | `clock` | Waits until you open ‹conversation› | It checks the Build there, then merges it. | Open conversation, Cancel order |
 | `waits`, plan | `clock` | Waits until you open ‹conversation› | It checks the plan there, then builds it. | Open conversation, Cancel order |
 | `stopped` | `circle-alert` | Order stopped | ‹reason› Nothing was merged. | none: it's over (D1) |
@@ -36,20 +39,21 @@ Main says which phase it is (`OrderView.phase`); the window never works one out.
 - **The line** (2026-12-29, [below](#the-merge-line-2026-12-29)): `line`, `behind`, `update` and `conflict`, only for a merge ordered ahead.
 - **Stopped:** for an order to build only, "Nothing was built." in place of "Nothing was merged." A reason that lacks a full stop gets one.
 - `waits`, `stopped`, `line`, `behind`, `update` and `conflict` show their own text beside the words in both places; the other phases show “‹said›” there in the window, and nothing on a row.
-- **Waits (D10)** and **stopped** count as needing the user; the other phases don't ([Chat](Chat.md#orders-2026-12-27)).
+- **Waits (D10)**, **away**, **dirty** and **stopped** count as needing the user; the other phases don't ([Chat](Chat.md#orders-2026-12-27)).
+- **`away`, `dirty` and the longer `open`** (2026-12-30, [below](#a-single-order-waits-for-its-branch-2026-12-30)): a single order only.
 
 ## Look
 
 - **The line:** one flex row, `gap: var(--space-2)`, at least `--size-button-large` (36 px) high, `align-items: center`, padded `0 var(--space-1) 0 var(--space-3)`, a 1 px `--glass-stroke` border, `--radius-md`, `--order-fill` behind (light `--steel-950-a04`, dark `--white-a06`).
 - **Icon:** [Icon](Icon.md) at `line` size (`--size-icon-line`, 14 px), `--ink-muted`.
 - **Words:** `--type-body-strong`, `--ink`. They wrap anywhere and are never cut.
-- **Beside them:** `--type-body`. They fill the rest of the row. For `open`, `next`, `checks`, `tests`, `line`, `behind`, `update` and `conflict`: `--ink-muted`, one line, cut with "…". For `waits` and `stopped`: `--ink`, wrapping, so a reason is never cut.
+- **Beside them:** `--type-body`. They fill the rest of the row. For `open`, `next`, `checks`, `tests`, `line`, `behind`, `update` and `conflict`: `--ink-muted`, one line, cut with "…". For `waits`, `stopped`, `away` and `dirty`: `--ink`, wrapping, so a reason is never cut.
 - **Text padding:** the words and the text beside them are padded `var(--space-1)` top and bottom, so wrapped text keeps clear of the border while a one-line row stays 36 px.
 - **Buttons:** at the end (`margin-left: auto`), `gap: var(--space-1)`, the quiet text button (`button button-quiet`, `--size-button` high) with visible words. Never icons alone.
-- **Waits and stopped:** the border, the icon and the words are `--attention`, with `--attention-tint` behind in place of `--order-fill`.
+- **Waits, stopped, away and dirty:** the border, the icon and the words are `--attention`, with `--attention-tint` behind in place of `--order-fill`.
 - **At 900 × 600:** the same row; the text beside the words is cut first, then the words wrap.
 - **On a row:** the line spans the card's inner width.
-- **Reduce transparency:** the line joins `app.css`'s block: `--surface-solid` behind; for `waits` and `stopped`, `--attention-tint` laid over `--surface-solid`.
+- **Reduce transparency:** the line joins `app.css`'s block: `--surface-solid` behind; for `waits`, `stopped`, `away` and `dirty`, `--attention-tint` laid over `--surface-solid`.
 
 ## Behaviour
 
@@ -79,7 +83,7 @@ Main says which phase it is (`OrderView.phase`); the window never works one out.
 - Native buttons with visible labels "Cancel order" and "Open conversation"; the tab order is the buttons in reading order.
 - The icon is `aria-hidden`. Every phase is in words, never colour alone.
 - `said`, `reason` and conversation names are plain React text on one line: never markup, never a link (invariant 10).
-- AA contrast in both themes, composited over the worker window and over a card on a column: `--ink`, `--ink-muted` and `--attention` on `--order-fill`, and `--ink` and `--attention` on `--attention-tint` (`tokens.test.ts`, "the order line…").
+- AA contrast in both themes, composited over the worker window and over a card on a column: `--ink`, `--ink-muted` and `--attention` on `--order-fill`, and `--ink`, `--ink-muted` (its buttons) and `--attention` on `--attention-tint` (`tokens.test.ts`, "the order line…").
 
 ## Frontend Component Spec (task 13)
 
@@ -184,4 +188,96 @@ Frozen in the Part 4 plan (`p-68f5f6ae6495`), task 2 (2026-12-30). For the task 
 - **A piece that waits for another** has no planner and no window, so it has no line.
 - **States:** default, hover, focus-visible, active, loading, empty and error as for a piece of a larger order; disabled none.
 - **Tokens, layout, motion, accessibility:** unchanged. A branch has at most 40 characters and wraps with the words.
+- **Verification viewports:** 900 × 600 and 1440 × 900.
+
+## A single order waits for its branch (2026-12-30)
+
+Frozen in the plan "Git pane, piece 2" (`p-4000c2c089f0`), task 2 (2026-12-30), from section 4 of the Git handoff ([`05`](../reference/git/images/05-orders-wait.png), [`19`](../reference/git/images/19-light-orders-wait.png), [`23`](../reference/git/images/23-small-orders-wait.png) and [`26`](../reference/git/images/26-back-with-files.png)). For the task "Show on the order line what the order waits for". The pictures' Git pane, their "You switched to …" notices and the buttons "Switch to ‹branch›" and "Show files" are from other pieces: [piece 3](#switch-to-branch-2026-12-30) adds "Switch to ‹branch›", and [piece 4](#show-files-2026-12-30) "Show files", each before Cancel order. Everything not named here stays as above.
+
+- **File path:** `src/app/renderer/OrderLine.tsx` (`orderWords`), with `labels.ts` (`buildWords`) and `work.ts` (`orderCovers`, `orderAsks`, `workAnnouncement`).
+- **Base component:** reuse OrderLine. No new CSS rule, token or icon.
+- **Design delta:** words → the three phrases of the phase table; icon → `clock` for `away` and `dirty`, `git-merge` for `open`; border, icon and words → `--attention` with `--attention-tint` behind for `away` and `dirty`, plain for `open`; the row's state word "Done" → "Waiting for you" for `away` and `dirty`. Type, spacing, radius, height and place unchanged.
+- **Props/types:** `OrderView.phase` gains `away` and `dirty`. `OrderView.branch` goes with both, and with `open` for a single order whose Build is at work while the folder is on another branch. The component's props stay.
+- **Variants:** on a row (no text beside the words) and in the worker window (“‹said›” beside them).
+
+### When each applies
+
+- **`away`:** the project folder is on another branch than the order's, and the plan is saved or the Build is finished. ‹branch› is the order's own.
+- **`dirty`:** the folder is on the order's branch, the Build is finished, and tracked files there have uncommitted changes. They hold up a merge only, never the start of a Build.
+- **`open` with a branch:** the Build is still at work and the folder is on another branch. While its planner is still at work, the line keeps today's words.
+- **Which phase wins,** first to last:
+  1. `stopped`, `tests`, `checks`;
+  2. `conflict`, `update`, and `waits` (its conversation is closed), as before;
+  3. `away` or `dirty`;
+  4. the rest, as before.
+- **Not for a piece** of a larger order or of a large feature: its [GroupCard](GroupCard.md) keeps its own words.
+
+### States
+
+- **Default:** as its phase.
+- **Hover, focus-visible, active:** Cancel order as the quiet Button; the line itself takes no focus.
+- **Disabled:** Cancel order is `aria-disabled="true"` while its request is pending.
+- **Loading:** none.
+- **Empty:** no order, no line.
+- **Error:** a refused Cancel under the line, `role="alert"`, as above.
+
+### Layout, motion, accessibility
+
+- **Layout per breakpoint:** one flex row at both sizes. At 900 × 600 the words wrap and Cancel order stays at the end. The words are never cut, and a branch name of 255 characters breaks and never widens the card.
+- **Motion:** none, so nothing changes under `prefers-reduced-motion`.
+- **Accessibility:** `role="status"`, read once for each change, with the user's message as its description; the icon is `aria-hidden`, and the words say the state without the color. Cancel order works by keyboard, and focus then goes to the row's Open button or the selected tab. The transcript says "An order is waiting for you" once.
+- **Branch names** are plain React text (invariant 10).
+- **Contrast:** at least 4.5:1, by the order line's pairs in `tokens.test.ts`.
+- **Tokens (by name):** `--attention`, `--attention-tint`, `--order-fill`, `--glass-stroke`, `--ink`, `--ink-muted`, `--surface-solid`, `--space-1`, `--space-2`, `--space-3`, `--radius-md`, `--size-button-large`, `--size-icon-line`, `--type-body-strong`, `--type-body`. No new token.
+- **Verification viewports:** 900 × 600 and 1440 × 900 (a desktop window, no phone layout), each in light and dark, with Reduce transparency and Reduce motion.
+
+## Switch to ‹branch› (2026-12-30)
+
+Frozen in the plan "Git pane, piece 3" (`p-4e3da30c771f`), task 2 (2026-12-30), for the task "Offer “Switch to ‹branch›” on an order that waits for its branch". From the handoff's section 4 and the same pictures as above. Everything not named here stays as above.
+
+- **File path:** `src/app/renderer/OrderLine.tsx`, given its new prop by `Work.tsx`, `WorkerModal.tsx` and `App.tsx`.
+- **Base component:** reuse OrderLine and the quiet Button.
+- **Design delta (redesign):** phase `away`: one button → two, "Switch to ‹branch›" before Cancel order. Everything else unchanged, because piece 2 drew the line from the same pictures.
+- **Props/types:** `OrderLineProps` gains `onSwitch(branch: string): Promise<string | undefined>`, which resolves to a refusal in words, or to nothing once the switch worked, waits or asks. The branch is the one main sent in `OrderView.branch`.
+- **Variants:** only phase `away` has the button, on the chat's row and in the worker window. `dirty` has "Show files" since [piece 4](#show-files-2026-12-30). A piece of an order for several or of a large feature keeps its card's own words.
+- **What it does:** starts the same switch as the [branch list](GitPane.md#switch-and-create-2026-12-30), with the same checks and the same [dialogs](SwitchDialog.md).
+
+### States
+
+- **Default, hover, focus-visible, active:** the quiet Button's.
+- **Disabled and loading:** `aria-disabled` and `aria-busy` while the request runs, so it keeps the focus; a second press does nothing.
+- **Empty:** no order, no line.
+- **Error:** a refusal under the line, `role="alert"`, as for Cancel order.
+
+### Layout, motion, accessibility
+
+- **Layout per breakpoint:** at 900 × 600 the words wrap, and the two buttons go to a line of their own when they don't fit beside them. A long branch name breaks inside its button, and Cancel order is never cut.
+- **Motion:** none, so nothing changes under `prefers-reduced-motion`.
+- **Accessibility:** a native button that says the branch. After the switch the line changes, and the focus goes to the row's Open button or the selected tab, as after Cancel order. A dialog opens over the worker window, and Escape closes only that dialog.
+- **Tokens (by name):** those of the line and the quiet Button: `--attention`, `--attention-tint`, `--glass-stroke`, `--ink`, `--ink-muted`, `--danger`, `--space-1`, `--space-2`, `--space-3`, `--radius-md`, `--size-button-large`, `--type-body`, `--type-body-strong`. No new token.
+- **Verification viewports:** 900 × 600 and 1440 × 900.
+
+## Show files (2026-12-30)
+
+Frozen in the plan "Git pane, piece 4" (`p-b18624a0c75c`), task 2 (2026-12-30), for the task "Offer “Show files” on an order that waits for uncommitted files". From the handoff's section 4 and [`26`](../reference/git/images/26-back-with-files.png). Everything not named here stays as above.
+
+- **File path:** `src/app/renderer/OrderLine.tsx`, given its new prop by `Work.tsx`, `WorkerModal.tsx` and `App.tsx`.
+- **Base component:** reuse OrderLine and the quiet Button.
+- **Design delta (redesign):** phase `dirty`: one button → two, "Show files" before Cancel order. Everything else unchanged, because piece 2 drew the line from the same pictures.
+- **Props/types:** `OrderLineProps` gains `onShowFiles(): void`.
+- **Variants:** only phase `dirty` has the button, on the chat's row and in the worker window. A piece of an order for several or of a large feature keeps its card's own words.
+- **What it does:** closes the worker window, shows the left column if it is hidden, and opens the [files panel](GitPanels.md#the-files-panel). With only an agent settings file changed, the panel says that Lokkit doesn't commit it.
+
+### States
+
+- **Default, hover, focus-visible, active:** the quiet Button's.
+- **Disabled and loading:** only while Cancel order runs, `aria-disabled`.
+- **Empty:** no order, no line. **Error:** the panel's own.
+
+### Layout, motion, accessibility
+
+- **Layout per breakpoint:** as in phase `away`: at 900 × 600 the words wrap, and the buttons go to a line of their own when they don't fit. Cancel order is never cut.
+- **Motion:** none, so nothing changes under `prefers-reduced-motion`.
+- **Accessibility:** a native button. The focus goes into the panel, and on Escape to the pane's button. After the commit the line changes as `role="status"`.
+- **Tokens (by name):** those of the line and the quiet Button: `--attention`, `--attention-tint`, `--glass-stroke`, `--ink`, `--ink-muted`, `--focus`, `--space-1`, `--space-2`, `--space-3`, `--radius-md`, `--size-button-large`, `--type-body`, `--type-body-strong`. No new token.
 - **Verification viewports:** 900 × 600 and 1440 × 900.

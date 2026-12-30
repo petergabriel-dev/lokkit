@@ -435,9 +435,9 @@
 
 ### A `state.json` field belongs to the version that added it
 
-- **What goes wrong:** `store.ts` `parseState` accepts versions 2 to `STATE_VERSION` and refuses a field in a file older than the version that added it (`version < 6` for offers, `< 7` for orders, `< 8` for `testCommand` and `connectors`, `< 9` for `told` and `stopped`, `< 10` for updates, corrections and `sentBack`). A new field without such a check is accepted from a file no Lokkit wrote.
+- **What goes wrong:** `store.ts` `parseState` accepts versions 2 to `STATE_VERSION` and refuses a field in a file older than the version that added it (`version < 6` for offers, `< 7` for orders, `< 8` for `testCommand` and `connectors`, `< 9` for `told` and `stopped`, `< 10` for updates, corrections and `sentBack`, `< 13` for an order's `branch`). A new field without such a check is accepted from a file no Lokkit wrote.
 - **What to do:** at the next version, raise `STATE_VERSION`, add one `version < N` check for the new field, carry it in `relink`, and add a test that reads a file of the old version. Until version 8 (2026-12-28) each check named the versions inline and had to be edited one by one.
-- **Source:** `store.ts` `parseState`; `store.test.ts` "Orders T4: a version 6 file with offers and planners reads as this version with no orders; orders come only with version 7"; "version 8: a version 7 file reads as 8 with nothing added and nothing lost; a newer version, and a test command or connectors in an older one, are refused and kept".
+- **Source:** `store.ts` `parseState`; `store.test.ts` "Orders T4: a version 6 file with offers and planners reads as this version with no orders; orders come only with version 7"; "version 8: a version 7 file reads as 8 with nothing added and nothing lost; a newer version, and a test command or connectors in an older one, are refused and kept"; "version 13: files of version 7 to 12 read as 13 with nothing added or lost, and refuse the field; a damaged one is never overwritten".
 
 ### A missing receipt means "not told yet" only from version 9
 
@@ -480,6 +480,12 @@
 - **What goes wrong:** "build it when it's planned" is taken while the planner works. If the plan is saved before that same turn of the conversation ends, the order is due at the turn's end, and it stops with "The conversation ended its turn without deciding", though nobody asked it. Only `givenAhead` orders, which merge a Build, are spared (`#turnEnded` in `orders.ts`). A piece of an order for several is asked about again and goes on.
 - **What to do:** open. It was so before ADR-0049, which left single orders as they were. Planners rarely finish within that turn. Until it is fixed, give the order again.
 - **Source:** seen on 2026-12-29 with fake agents over the real server; no test keeps it.
+
+### A refusal that only has to wait must leave a mark first
+
+- **What goes wrong:** the conversation is asked about an order, calls `merge_build`, and hears that the project folder isn't ready. If nothing remembers that, the order is due again as soon as its turn ends, so it is asked again, refused again, and so on. Each round costs the user a turn.
+- **What to do:** call `Orders.later(project, order, folder)` before the tool answers. It leaves the mark that keeps the order from being due, and `recheck` clears it. The answer has to tell the agent to end its turn. A new reason to wait also needs something that looks again, or the order waits for good.
+- **Source:** `src/app/main/actions.ts` (`approveOrdered`, `mergeOrdered`); `src/app/main/orders.test.ts` ("waiting for the folder: a finished Build waits for the branch and then for its files, as one wait with one notification; it is asked about again at the same commit after each wait"); `src/app/main/line.test.ts` (the tests that start with "waits for its branch", which list every message).
 
 ### Files the tests write can stop the merge they passed for
 
@@ -808,6 +814,8 @@
 
 - **What goes wrong:** M8b writes `state.json` as version 3 the first time it saves a project. An older Lokkit refuses a version it doesn't know and stops writing that project's state, so a pinned older copy (the packaged app) can't use any project the dev build has opened.
 - **What to do:** move the pinned copy forward with M8b before using both on the same projects. A dev run shares `~/Library/Application Support/Lokkit` with the packaged app ([dev-workflow](dev-workflow.md)), so even `npm start` upgrades the user's real state.
+- **Again at version 13** (2026-12-30, [ADR-0052](decisions/ADR-0052-single-orders-wait-for-their-branch.md)): the first save writes 13, and a packaged Lokkit from before that refuses it. Move the packaged copy forward first.
+- **And at version 14** (2026-12-30, [ADR-0053](decisions/ADR-0053-lokkit-switches-the-project-folder-when-the-user-picks-a-branch.md)): a thread keeps the branch of its last message.
 - **Source:** `STATE_VERSION` in `src/app/main/store.ts`; [ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md) (M8b amendment).
 
 ### Uncommitted Code edits block a Build's merge
@@ -1394,3 +1402,117 @@
 - **What goes wrong:** the last piece merges as a fast-forward, so the whole feature is at the very commit the conversation was asked about for that piece. Keyed by the commit alone, the question about the whole counted as already asked, and the feature waited for good (found and fixed on 2026-12-30).
 - **What to do:** put what is asked about into the key as well as the commit (`buildKey` and `wholeKey` in `src/app/main/orders.ts`).
 - **Source:** `src/app/main/line.test.ts` ("invariants 1 and 4: a whole feature is checked, tested by the conversation and merged into main once; its planners end, one notification is sent, and reverting it gives main back").
+
+### `git fetch --prune` with a mirror setting deletes local branches
+
+- **What goes wrong:** with `remote.<name>.fetch` set to `+refs/heads/*:refs/heads/*`, `--prune` deletes every local branch the remote doesn't have, unpushed work too. `git fetch <name>` also fetches a whole group if `remotes.<name>` is set, and each remote in it has settings of its own.
+- **What to do:** before git starts, refuse a remote with a setting that writes outside `refs/remotes/`, and a name that is also a group's, as `Git.fetch` in `src/app/main/git.ts` does. Tags need `--no-tags --no-prune-tags`, or `remote.<name>.pruneTags` deletes local ones.
+- **Source:** tried in scratch repositories on git 2.51.1, 2026-12-30; `src/app/main/git.test.ts` ("fetch: new, moved and deleted branches come in, and nothing else in the repository changes").
+
+### `git fetch` runs programs that the project's settings name
+
+- **What goes wrong:** `core.sshCommand` and `remote.<name>.uploadpack` in `.git/config` are commands, and git runs them at a fetch. An agent can write that file, so a fetch outside the data-folder rule would run an agent's program with a way into Lokkit's data ([invariant 2](invariants.md)). Turning hooks off doesn't help.
+- **What to do:** start every git call that reaches a remote through `wrap`, as `Git.fetch` and `Git.push` do. Don't try to list the settings: there are many.
+- **Source:** `src/app/main/git.test.ts` ("fetch: SSH gets BatchMode=yes after the user's own arguments, or as plain ssh, and nothing can ask"); `src/app/main/sandbox.test.ts` ("invariant 2: a program the project's git config names can't write inside the protected folder when Lokkit checks a remote or pushes"), which is skipped inside a Lokkit session.
+
+### What `git fetch` started outlives it
+
+- **What goes wrong:** ending git alone leaves its helpers running, such as SSH or the other side of a local fetch. One can stay even after a fetch that worked.
+- **What to do:** start it with `detached: true` and end its whole group each time, also after success (`endGroup` in `src/app/main/codex.ts`). `execFile`'s own time limit ends only git, and it can't make a group.
+- **Source:** tried on git 2.51.1, 2026-12-30; `src/app/main/git.test.ts` ("fetch: Cancel, the time limit and a fetch that ends each leave no process behind").
+
+### `git status` and `git add` run a filter program outside the data-folder rule
+
+- **What goes wrong:** with `filter.<name>.clean` in `.git/config` and a matching line in `.gitattributes`, `git status` runs that program on a changed file, and so does `git add`. An agent can write both files, and Lokkit's own git runs outside the rule. A commit runs `clean` too. A merge, a switch and a pull run `filter.<name>.smudge` the same way, for each file they write. **This is open:** it is older than the Git pane, which reads the status more often and, since [ADR-0053](decisions/ADR-0053-lokkit-switches-the-project-folder-when-the-user-picks-a-branch.md), switches, and since [ADR-0054](decisions/ADR-0054-lokkit-commits-pushes-and-pulls-when-the-user-clicks-it.md) commits and pulls.
+- **What to do:** don't take a git call for harmless because it only reads. Closing this needs a decision of its own: turning filters off would break Git LFS, and running every git call under the rule hasn't been tried.
+- **Source:** tried in a scratch repository on git 2.51.1 with hooks and fsmonitor off, 2026-12-30.
+
+### `git switch` brings back a file the user deleted
+
+- **What goes wrong:** with a deletion that isn't committed, and another version of that file on the other branch, git switches without a word and writes the file. The deletion is lost. git also takes a staged file whose content is already the other branch's.
+- **What to do:** never rely on git's refusal alone. Ask `Git.inTheWay` first: it counts every uncommitted path that the other branch would write, change or remove.
+- **Source:** tried on git 2.51.1, 2026-12-30; `src/app/main/git.test.ts` ("in the way, invariant 4: edited, staged, new, deleted and ignored files the other branch would touch, also with its own content; the others come along").
+
+### `git switch` overwrites an ignored file
+
+- **What goes wrong:** git counts a file that `.gitignore` names as one it may replace. If the other branch has a `.env`, a plain `git switch` writes it over the user's.
+- **What to do:** pass `--no-overwrite-ignore`, and look for ignored files before git runs, as `Git.switchTo` and `Git.inTheWay` do. git's manual lists that option for `checkout`, not for `switch`; only git 2.51.1 was tried, so the look is what protects the file.
+- **Source:** tried on git 2.51.1, 2026-12-30; `src/app/main/git.test.ts` ("in the way, invariant 4: …").
+
+### A switch can stop part-way
+
+- **What goes wrong:** when a required filter fails, such as Git LFS offline, or git runs out of time, files of both branches are left while HEAD still names the old one. The answer is an error, as it is for a refusal that changed nothing.
+- **What to do:** when git's words end in "Aborting" it wrote nothing. Else compare `git status` with what it was. Put back with `git restore --source=<old commit> --staged --worktree` for the paths the old branch has, and remove only the files that nothing stood in the place of before. Compare again, and name the files if it doesn't match. Never say "nothing changed" without that look.
+- **Source:** `Git.switchTo` in `src/app/main/git.ts`; `src/app/main/git.test.ts` ("switch, invariant 4: a required filter that fails stops git part-way, …", "switch: a put-back that can't work says so and names the files, and never that nothing changed", "switch: git gets a time limit of its own; …").
+
+### Names that differ only in upper and lower case
+
+- **What goes wrong:** a Mac's disk usually holds `Notes.md` and `notes.md` as one file, and git keeps them apart. The path a branch adds can then be a file that is already there, so "nothing has that name in git" doesn't mean that nothing is there. Branches too: with packed refs git makes `OTHER` beside `other`, which the disk can't hold as two files.
+- **What to do:** ask the disk whether something stands at a path (`lstat`) before calling it new or removing it. Refuse a new branch whose name differs from another only in case.
+- **Source:** `src/app/main/git.test.ts` ("in the way: not a leftover submodule folder, nor a name that differs only in case; an uncommitted one that does is", "branches: whether the typed name can be created, and why not, with packed refs"), 2026-12-30.
+
+### A line that starts with "Lokkit:" stands in front of the user's message
+
+- **What goes wrong:** `home.md` says that a message starting with "Lokkit:" is Lokkit's, not the user's. After a switch, the first line of the user's own message is "Lokkit: the project folder is now on ‹branch›. …". Without more, an agent could take "build it and merge it" below that line for Lokkit's words and not follow it.
+- **What to do:** keep the paragraph in `src/app/prompts/home.md` that names this one line, and change it together with `branchLine` in `src/app/main/policy.ts`. Any other line put in front of a user's message needs its own words there. Whether an order counts is decided by who sent the message, never by its text.
+- **Source:** `src/app/main/policy.test.ts` checks the sentence; `src/app/main/api.test.ts` ("ADR-0053, invariant 1: a switch starts no turn, shows one line in the chat, and goes with the next message, whose order still works"). With real agents: §43 of the [live-session checklist](../checklists/live-sessions.md), not run yet.
+
+### A real merge overwrites ignored files and refuses staged ones
+
+- **What goes wrong:** when both sides have new commits, `git merge` writes over a file that `.gitignore` names, such as `.env`, even with `--no-overwrite-ignore`. It also refuses when anything is staged, however unrelated. `merge --ff-only` does neither.
+- **What to do:** never merge in the project folder for a pull. Make the merge commit with `merge-tree` and `commit-tree`, then move the branch forward to it, as `Git.pull` and `Git.pullTo` do. Look with `Git.inTheWay` first all the same: moving forward brings back a file the user deleted.
+- **Source:** tried on git 2.51.1, 2026-12-30; `src/app/main/git.test.ts` ("pull, invariant 4: …").
+
+### A push that was cut off can have arrived
+
+- **What goes wrong:** git prints a push's status line only at the end. One that is ended before that, by Cancel, a time limit or a lost connection, prints nothing, and the remote may have the commits. A line that says `[remote failure]` doesn't tell either.
+- **What to do:** never say "Nothing was sent" for it. Check the remote again and ask whether its branch holds the commit (`Git.arrived`). That check can't tell for a clone of one branch, or a push address of its own, so then say that Lokkit can't tell. Pushing the same commit again is safe. A server can still finish just after that look.
+- **Source:** tried on git 2.51.1, 2026-12-30; `src/app/main/gitActions.test.ts` ("push: one that is cut off is settled by asking the remote: it had arrived, it hadn't, or nobody can tell"); `src/app/main/git.test.ts` ("arrived: …").
+
+### `merge.autoStash` and `mergeOptions` change what a pull does
+
+- **What goes wrong:** with `merge.autoStash`, even a move forward stashes the user's files and can leave them in conflict. `branch.<name>.mergeOptions` adds options to every merge into that branch: `--squash` leaves the branch where it was, and `-s ours` makes git forget `--ff-only` and commit a merge that drops the other side's changes. Each ends with exit code 0.
+- **What to do:** pass `--no-autostash` and `--no-squash`, and clear the setting with `-c branch.<name>.mergeOptions=`. Then check that the branch is at the commit that was asked for. Exit code 0 isn't enough.
+- **Source:** tried on git 2.51.1, 2026-12-30; `Git.pullTo` in `src/app/main/git.ts` and its tests in `src/app/main/git.test.ts` ("pull, invariant 4: …").
+
+### One push can go to several places, or under another name
+
+- **What goes wrong:** a remote can have several push addresses, and git sends to each. A mirror sends every branch. `remote.pushDefault` and `branch.<name>.pushRemote` name another remote, and a branch made from `origin/main` follows `main`, so its commits would go there. `push.followTags` adds tags.
+- **What to do:** give the remote, the full commit id and `refs/heads/<name>` each time, with `--no-follow-tags`. Ask `Git.pushable` first, and push nothing where git itself would send the branch elsewhere.
+- **Source:** tried on git 2.51.1, 2026-12-30; `src/app/main/git.test.ts` ("pushable: …", "push, invariant 4: …").
+
+### Git LFS and a push without hooks
+
+- **What goes wrong:** Git LFS uploads its files in its pre-push hook, and Lokkit runs git with hooks off. The push would work, and the remote would have pointers to files that nobody can download.
+- **What to do:** look for `filter=lfs` in every `.gitattributes` of the commit, and send the user to Terminal. For any other pre-push hook, say that Lokkit doesn't run it. Husky keeps a file for each hook in `.husky/_`, so there the project's own is `.husky/pre-push`, which needn't be executable.
+- **Source:** `Git.pushable` in `src/app/main/git.ts`; `src/app/main/git.test.ts` ("pushable: not with Git LFS, nor where git would send the branch elsewhere or to more places; and whether a hook of the project's own would run"), 2026-12-30.
+
+### A git action can outlast the relay
+
+- **What goes wrong:** the relay gives up on a tool call after 60 seconds (`REPLY_MS`) and tells the agent that nothing was saved. A push may take 10 minutes, so it could arrive after the agent was told it didn't, and the agent might ask again.
+- **What to do:** answer within `GIT_ANSWER_MS` (45 seconds) with `GIT_STILL`, let the action go on, and put its end in the chat as a line, also when it is a refusal. Don't raise one limit without the other. Codex's own limit for a tool's answer wasn't measured.
+- **Source:** `src/mcp/server.ts`; `git` in `src/app/main/tools.ts`; `src/app/main/tools.test.ts` ("git answers within 45 seconds: …"), 2026-12-30.
+
+### A claim's fingerprint after a move
+
+- **What goes wrong:** a claim keeps a print of the uncommitted files, and what differs at its end is offered as the conversation's edits. If Lokkit switches or pulls under that claim, the files the move left uncommitted differ too. Taking the whole print again after the move is no way out: it hides what the conversation edited before it.
+- **What to do:** run every move under a claim through `Offers.moved`. It takes a print right before and right after, and the claim learns only what the move touched. If a print can't be read, the claim makes no offer.
+- **Source:** `afterMove` in `src/app/main/offers.ts`; `src/app/main/offers.test.ts` ("git, rule 4: …"), 2026-12-30.
+
+### Some clashes have no markers
+
+- **What goes wrong:** a binary file that both sides changed, or one that a side deleted, is left whole by git, with no `<<<<<<<` in it. A check for markers passes, and one side wins without anyone choosing. git's own marker check also skips a file that `.gitattributes` marks as having no diff.
+- **What to do:** compare each file that clashed with how git left it. One that is unchanged counts as undecided until the agent edits it, deletes it, or names it in `files`. Search for the marker's text as well as running git's check.
+- **Source:** `Git.lookAtFix` in `src/app/main/git.ts`; `src/app/main/git.test.ts` ("fix, invariant 4: a clash of every kind …"), 2026-12-30.
+
+### Agent settings files in a merge
+
+- **What goes wrong:** Lokkit never commits an agent settings file, but a merge can't leave one out: without the other side's change, the merge commit would undo it. And an agent can edit one in the fix's folder, where Lokkit takes everything.
+- **What to do:** refuse a clash in one before anything is made, and send the user to Terminal. One that merges cleanly stays as git merged it: `lookAtFix` puts back whatever the agent wrote there.
+- **Source:** `Git.startFix` and `Git.lookAtFix` in `src/app/main/git.ts`; `src/app/main/git.test.ts` ("fix, invariant 4: agent settings files are as git merged them, …", "fix: refused in words before anything is made: …"), 2026-12-30.
+
+### A turn can end during a move
+
+- **What goes wrong:** the user presses Stop, or the agent finishes, while Lokkit switches or pulls under that conversation's claim. If the claim's end freed the checkout, a waiting merge would start in the middle of the move. If its edits were worked out then, half of the move would count as the conversation's.
+- **What to do:** Lokkit's hold (`holdFor`) lies beside the claim and outlives it. `Sessions` reports the claim's end (`released`) only once the hold is let go, so what changed is worked out after the move. A commit offer made meanwhile waits for `claim.moving`. Release the hold in `finally`, whatever git said.
+- **Source:** `src/app/main/sessions.ts`, `src/app/main/offers.ts`; `src/app/main/sessions.test.ts` ("git, rule 5: a turn that ends during the move ends the claim, not the hold; …"), 2026-12-30.

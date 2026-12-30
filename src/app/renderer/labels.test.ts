@@ -1,6 +1,8 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { ago, buildState, buildWords, BUILD_STATE_WORDS, duration, CHECKOUT_LABELS, conversationName, dateFormat, MODE_LABELS, MODE_LIMITS, noteWhen, planChangeLine, planStatus, planThreadName, reviewSummary, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
+import { isAgentSettings } from "../main/git.ts";
+import * as labels from "./labels.ts";
+import { dayOf, ago, buildState, buildWords, BUILD_STATE_WORDS, duration, CHECKOUT_LABELS, checkoutWait, conversationName, dateFormat, MODE_LABELS, MODE_LIMITS, noteWhen, offerWait, planChangeLine, planStatus, planThreadName, reviewSummary, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
 
 const MORNING = "2026-12-10T09:05:00Z";
 const AFTERNOON = "2026-12-10T16:10:00Z";
@@ -19,6 +21,16 @@ test("a 24-hour locale keeps its two-digit hour", () => {
 
 test("a time that isn't a date shows nothing", () => {
 	assert.equal(when("not a date"), "");
+});
+
+test("dayOf: Today, Yesterday, then the date in the user's own format, on the user's calendar", () => {
+	const at = (iso: string, zone: string, locale = "en-US", now = "2026-12-30T02:00:00Z") => dayOf(iso, new Date(now), locale, zone);
+	// 2 AM in London is still the evening before in Los Angeles.
+	assert.deepEqual(["2026-12-30T01:00:00Z", "2026-12-29T09:00:00Z", "2026-12-28T09:00:00Z"].map((iso) => at(iso, "Europe/London")), ["Today", "Yesterday", "Dec 28"]);
+	assert.deepEqual(["2026-12-30T01:00:00Z", "2026-12-29T09:00:00Z", "2026-12-28T09:00:00Z"].map((iso) => at(iso, "America/Los_Angeles")), ["Today", "Today", "Yesterday"]);
+	assert.deepEqual([at("2026-12-24T09:00:00Z", "UTC", "en-GB"), at("2025-12-24T09:00:00Z", "UTC", "en-GB")], ["24 Dec", "24 Dec 2025"]);
+	assert.equal(at("2026-12-31T09:00:00Z", "UTC"), "Today", "a commit from a clock that is ahead");
+	assert.equal(at("no date", "UTC"), "");
 });
 
 test("ago: minutes for the last hour, hours today, then Yesterday, the day, and the year when it isn't this one", () => {
@@ -165,10 +177,10 @@ test("noteWhen: Today or Yesterday with the locale's clock, then when()'s day an
 	assert.equal(at("not a date"), "");
 });
 
-test("Orders T14: a finished Build's words with its order: Done (open, next, checks), Waiting for you (waits), Ready to review (stopped); planStatus says the same", () => {
+test("Orders T14: a finished Build's words with its order: Done (open, next, checks), Waiting for you (waits, away, dirty), Ready to review (stopped); planStatus says the same", () => {
 	const ready = { done: 3, total: 3, ready: true, status: "active" as const };
 	const active = { status: "active" as const };
-	const words = { open: "Done", next: "Done", checks: "Done", waits: "Waiting for you", stopped: "Ready to review" } as const;
+	const words = { open: "Done", next: "Done", checks: "Done", waits: "Waiting for you", away: "Waiting for you", dirty: "Waiting for you", stopped: "Ready to review" } as const;
 	for (const [phase, word] of Object.entries(words) as [keyof typeof words, string][]) {
 		assert.equal(buildWords("ready to review", phase), word, phase);
 		assert.equal(planStatus(active, { ...ready, order: phase }, false), `${word} · 3/3`, phase);
@@ -185,4 +197,61 @@ test("Orders T14: a finished Build's words with its order: Done (open, next, che
 	assert.deepEqual(words48("update"), ["Done", "Building", "Done", "Needs you", "Plan change"]);
 	// get_work's words stay as they are.
 	assert.equal(BUILD_STATE_WORDS["ready to review"], "Ready to review");
+});
+
+test("a merge, a docs setup and a commit that wait say that Lokkit is switching branches", () => {
+	const build = "b-0123456789ab", offer = "o-0123456789ab";
+	const checkout = { waiting: [], merges: [build], docs: true as const, commits: [offer], holder: { lokkit: "switch" as const } };
+	assert.deepEqual(checkoutWait(checkout, { build }), { name: "Lokkit", line: "Lokkit is switching branches. This merge starts when it ends; nothing has changed yet." });
+	assert.deepEqual(checkoutWait(checkout, { docs: true }), { name: "Lokkit", line: "Lokkit is switching branches. This setup starts when it ends; nothing has changed yet." });
+	assert.deepEqual(offerWait(checkout, offer), { line: "Lokkit is switching branches. The commit goes in when it ends; nothing has changed yet." });
+});
+
+test("everything that waits says that Lokkit is pulling, or committing from the pane", async () => {
+	const { switchWait } = await import("./labels.ts");
+	const build = "b-0123456789ab", offer = "o-0123456789ab";
+	const waits = (lokkit: "pull" | "commit") => {
+		const checkout = { waiting: [], merges: [build], docs: true as const, commits: [offer], holder: { lokkit } };
+		return [checkoutWait(checkout, { build })!.line, checkoutWait(checkout, { docs: true })!.line, offerWait(checkout, offer)!.line, switchWait({ to: "map-tiles", isNew: false, commits: false }, checkout.holder).when];
+	};
+	assert.deepEqual(waits("pull"), [
+		"Lokkit is pulling new commits. This merge starts when it ends; nothing has changed yet.", "Lokkit is pulling new commits. This setup starts when it ends; nothing has changed yet.",
+		"Lokkit is pulling new commits. The commit goes in when it ends; nothing has changed yet.", "when Lokkit has pulled.",
+	]);
+	assert.deepEqual([waits("commit")[0], waits("commit")[3]], ["Lokkit is committing. This merge starts when it ends; nothing has changed yet.", "when Lokkit has committed."]);
+});
+
+test("switch: how many files come along, for none, one, several and more than Lokkit counts", async () => {
+	const { comeAlong, countOf, othersComeAlong, wayWords } = await import("./labels.ts");
+	assert.deepEqual([0, 1, 2, 5000, 5001].map(comeAlong), [undefined, "Your uncommitted file comes along.", "Your 2 uncommitted files come along.", "Your 5000 uncommitted files come along.", "Your 5000+ uncommitted files come along."]);
+	assert.deepEqual([0, 1, 2, 5001].map(othersComeAlong), [undefined, "Your other uncommitted file doesn't clash and comes along.", "Your other 2 uncommitted files don't clash and come along.", "Your other 5000+ uncommitted files don't clash and come along."]);
+	assert.deepEqual([1, 5000, 5001].map(countOf), ["1", "5000", "5000+"]);
+	assert.match(wayWords({ to: "map-tiles", total: 6000 }, "main")[0]!, /^map-tiles has its own version of 5000\+ files you/);
+	assert.match(wayWords({ to: "map-tiles", total: 6000, ignored: { path: "a.log", count: 6000 } }, "main")[0]!, /^map-tiles has its own a\.log and 5000\+ more, which/);
+});
+
+test("the commit, the push and the pull: the words for 0, 1, several and more than Lokkit counts", () => {
+	assert.deepEqual([0, 1, 2, 5001].map((n) => labels.counted(n, "file")), ["0 files", "1 file", "2 files", "5000+ files"]);
+	assert.deepEqual([1, 200].map(labels.committedFiles), ["Committed 1 file", "Committed 200 files"]);
+	assert.deepEqual([undefined, 1, 1200].map((n) => labels.syncWords("push", n, "tide", "GitHub")), [{ text: "Push", name: "Push tide to GitHub" }, { text: "Push 1", name: "Push 1 commit to GitHub" }, { text: "Push 1200", name: "Push 1200 commits to GitHub" }]);
+	assert.deepEqual(labels.syncWords("pull", 3, "tide", "upstream"), { text: "Pull 3", name: "Pull 3 commits from upstream" });
+	assert.deepEqual([labels.syncTitle("push", "main", "GitHub"), labels.syncTitle("pull", "main", "GitHub")], ["Push main to GitHub", "Pull into main"]);
+	const holder = { thread: "t", name: "Launch\n2.4" };
+	assert.deepEqual(labels.workWait({ doing: "commit", count: 1 }, false, holder), { what: "Committing 1 file", when: "when Launch 2.4 stops editing." });
+	assert.deepEqual(labels.workWait({ doing: "pull", count: 3 }, false, { lokkit: "switch" }), { what: "Pulling 3 commits", when: "when Lokkit has switched branches." });
+	assert.deepEqual(labels.workWait({ doing: "pull", count: 3 }, true, undefined), { what: "Committing, then pulling", when: "when the checkout is free." });
+	assert.deepEqual([{ ok: false as const, behind: true as const }, { ok: false as const, cannot: "lfs" as const }, { ok: false as const, error: "Nothing was sent." }].map((result) => labels.pushStopped(result, "upstream")), ["Nothing was sent: upstream has new commits.", "Lokkit can't push this project.", "Nothing was sent."]);
+});
+
+test("the pull's and the push's other words: files in the way, a clash, the sign-in, and a command with no name a shell could read", () => {
+	assert.deepEqual([undefined, 0, 1, 2].map((n) => labels.inTheWay(n, "main")), ["Nothing was pulled: files on main are in the way.", "Nothing was pulled: files on main are in the way.", "Committed 1 file on main. Nothing was pulled: files on main are in the way.", "Committed 2 files on main. Nothing was pulled: files on main are in the way."]);
+	assert.deepEqual([1, 2, 4].map((total) => labels.clashed({ files: ["a.ts", "b.ts"], total }, "GitHub")), ["You and GitHub both changed a.ts.", "You and GitHub both changed a.ts and 1 more file.", "You and GitHub both changed a.ts and 3 more files."]);
+	const asked = (total: number) => labels.askToMerge("main", { files: ["src/a.ts", "@b.ts", "/c d.ts", "e.ts"].slice(0, total), total });
+	assert.deepEqual([1, 2, 3, 4, 13].map(asked), ["src/a.ts", "src/a.ts and @b.ts", "src/a.ts, @b.ts and /c d.ts", "src/a.ts, @b.ts, /c d.ts and 1 more file", "src/a.ts, @b.ts, /c d.ts and 10 more files"].map((files) => `Pull main and merge the two versions of ${files}. Show me the result before you commit.`));
+	// The same files that git.ts keeps out of every commit Lokkit makes.
+	for (const path of [".claude/settings.json", ".CLAUDE/Settings.JSON", ".claude/settings.local.json", ".codex", ".codex/rules/x.rules", ".claude", "a/b/.claude/settings.json", ".claude/commands/x.md", ".claude/settings.json.bak", ".codexrc", "src/.codex.ts", "settings.json"]) assert.equal(labels.mergesByHand({ files: ["a.ts", path] }), isAgentSettings(path), path);
+	assert.equal(labels.mergesByHand({ files: [".codex/config.toml"] }), true);
+	assert.deepEqual(["GitHub", "origin"].map(labels.signInWords), ["Lokkit uses the GitHub sign-in that git has on this Mac.", "Lokkit uses the sign-in that git has on this Mac."]);
+	assert.deepEqual([labels.pushCommand(false, "origin"), labels.pushCommand(true, "my_up.stream-2"), labels.pushCommand(true, undefined)], ["git push", "git push -u my_up.stream-2 HEAD", "git push"]);
+	for (const name of ["a b", "$(x)", "a;b", "a/b", "ü", "", "-x", "a\nb"]) assert.equal(labels.pushCommand(true, name), "git push", name);
 });

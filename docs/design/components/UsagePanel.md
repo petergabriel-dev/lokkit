@@ -55,7 +55,7 @@ How much of each connected agent's plan limit is left, and when it resets: a sec
 ## Layout per breakpoint
 
 - The left column's `--size-sidebar` (248 px) at every window size. The column is a wrapper with no look of its own: [ThreadList](ThreadList.md), which takes the free height and scrolls, a `--space-2` gap, then this panel.
-- The panel is as tall as its rows, at most half of the column, then it scrolls inside. It never scrolls sideways.
+- The panel is as tall as its rows, at most half of the column, then it scrolls inside. It never scrolls sideways. *Since 2026-12-30:* at most 40% of the column while the [Git pane](GitPane.md) is there, so that three conversations still fit at 900×600; without it, half as before.
 - At 900×600 with both agents expanded, "+ New conversation" and at least three conversation rows stay visible.
 - Hiding Conversations (⌥⌘1) hides Usage too: both are in the left column. *Superseded on 2026-12-27: the reads go on, [below](#lokkit-ui-2026-12-27).*
 

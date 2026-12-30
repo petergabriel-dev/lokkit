@@ -450,6 +450,7 @@ body {
 }
 
 /* M10d: each column is a clear glass pane: its hairline, its lit top edge and a faint sheen, never frosted. */
+.git-pane,
 .threads,
 .usage,
 .centre,
@@ -795,6 +796,578 @@ body {
 	outline-offset: 2px;
 }
 
+/* --- GitPane --- */
+
+/* Two rows above Conversations, which never scroll and never give up their height. */
+.git-pane {
+	flex: none;
+	min-width: 0;
+	box-sizing: border-box;
+	padding: var(--space-2);
+	anchor-name: --git-pane;
+}
+
+.git-pane:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+/* The branch: a button while it opens the list, else plain text of the same size. */
+.git-branch {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	box-sizing: border-box;
+	width: 100%;
+	min-height: var(--size-option);
+	margin: 0;
+	padding: 0 var(--space-2) 0 var(--space-3);
+	font: var(--type-title);
+	color: var(--ink);
+	text-align: start;
+}
+
+.git-branch[aria-expanded="true"] {
+	background: var(--glass-fill);
+}
+
+.git-branch > .icon {
+	color: var(--ink-muted);
+}
+
+.git-branch > .icon:last-child {
+	margin-inline-start: auto;
+}
+
+.git-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.git-commit {
+	flex: none;
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.git-work,
+.git-unread {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-1);
+	min-height: var(--size-button);
+	margin: 0;
+	padding: 0 var(--space-2) 0 var(--space-3);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.git-unread {
+	padding-inline-end: 0;
+}
+
+.git-unread > .button {
+	flex: none;
+}
+
+.git-unread > .button {
+	padding: 0 var(--space-2);
+}
+
+/* What there is to commit, and to push or pull: buttons at both ends, the first one's words under the branch's icon.
+   "5000+ uncommitted" and "Pull 1200" both fit in full. */
+.git-counts {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	min-height: var(--size-button);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.git-counts > span {
+	padding: 0 var(--space-3);
+}
+
+.git-counts > .button {
+	flex: none;
+	font: var(--type-caption);
+}
+
+.git-counts > .button:not(.button-quiet) {
+	padding: 0 var(--space-2);
+}
+
+/* "5000+ uncommitted" and "Pushing…" are the widest pair: less padding, and both still fit in full. */
+.git-counts[data-wide] > .button-quiet {
+	padding-inline-end: var(--space-1);
+}
+
+.git-counts[data-wide] > .button:has([data-icon="loader-circle"]) {
+	padding: 0 var(--space-1);
+}
+
+.git-counts > .button[aria-expanded="true"] {
+	color: var(--ink);
+	background: var(--glass-fill-strong);
+}
+
+.git-counts [data-icon="loader-circle"] {
+	animation: order-spin var(--duration-spin) linear infinite;
+}
+
+/* What waits for the folder, in place of the counts; and why one didn't happen. Both wrap, and the pane grows. */
+.git-wait {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	margin-top: var(--space-1);
+	padding: var(--space-2) var(--space-3);
+	background: var(--attention-tint);
+	border: 1px solid var(--attention);
+	border-radius: var(--radius-md);
+}
+
+.git-wait > p,
+.git-alert > p {
+	min-width: 0;
+	margin: 0;
+	font: var(--type-caption);
+	font-weight: 400;
+	color: var(--ink);
+	overflow-wrap: anywhere;
+}
+
+.git-wait strong {
+	font: var(--type-caption);
+	color: var(--attention);
+}
+
+.git-wait > .button,
+.git-alert > .button {
+	flex: none;
+	padding: 0 var(--space-2);
+	font: var(--type-caption);
+}
+
+/* Its word ends where the block's padding begins. */
+.git-wait > .button {
+	margin-inline-end: calc(-1 * var(--space-2));
+}
+
+.git-running {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.git-alert {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-1);
+	padding: var(--space-1) var(--space-1) 0;
+}
+
+.git-alert > p {
+	flex: 1 0 100%;
+	box-sizing: border-box;
+	padding: 0 var(--space-2);
+	color: var(--danger);
+}
+
+/* The branches: a float pane under the Git pane, over the chat. The groups scroll between the field and the foot. */
+.branch-list,
+.git-panel {
+	position-anchor: --git-pane;
+	position-area: block-end span-inline-end;
+	inset: auto;
+	box-sizing: border-box;
+	width: var(--size-pane);
+	max-height: calc(100% - 2 * var(--space-1));
+	margin: var(--space-1) 0;
+	padding: 0;
+	overflow: hidden;
+	font: var(--type-body);
+	color: var(--ink);
+	background: linear-gradient(var(--glass-fill-modal), var(--glass-fill-modal)), var(--ambient-base);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-modal);
+}
+
+.git-panel {
+	width: var(--size-sync);
+	outline: none;
+}
+
+.git-panel[data-size="files"] {
+	width: var(--size-files);
+}
+
+.branch-list:popover-open,
+.branch-content,
+.git-panel:popover-open,
+.git-panel-form {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+
+.branch-find {
+	flex: none;
+	padding: var(--space-2);
+	border-bottom: 1px solid var(--glass-stroke);
+}
+
+.branch-find > .dialog-input {
+	font: var(--type-body);
+}
+
+.branch-find > .dialog-input::placeholder {
+	color: var(--ink-muted);
+	opacity: 1;
+}
+
+.branch-groups {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: var(--space-2);
+	min-height: 0;
+	padding: var(--space-2);
+	overflow: hidden auto;
+	overscroll-behavior: contain;
+}
+
+/* Empty it takes no room, but stays there, so what comes into it is announced. */
+.branch-groups > .branch-note:empty {
+	position: absolute;
+}
+
+.branch-groups p,
+.branch-groups h3 {
+	margin: 0;
+	padding: var(--space-1) var(--space-2);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.branch-note > p {
+	overflow-wrap: anywhere;
+}
+
+.branch-groups > .branch-retry {
+	align-self: flex-start;
+}
+
+.branch-group {
+	flex: none;
+	min-width: 0;
+}
+
+.branch-group > ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.branch-group > .pane-fold {
+	max-width: 100%;
+	padding: 0 var(--space-2);
+}
+
+.branch-count {
+	flex: none;
+	font-weight: 400;
+}
+
+.branch-row {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	box-sizing: border-box;
+	width: 100%;
+	padding: var(--space-1) var(--space-2);
+	font: inherit;
+	color: inherit;
+	text-align: start;
+	background: none;
+	border: 0;
+	border-radius: var(--radius-sm);
+}
+
+button.branch-row {
+	transition: background-color var(--duration-fade) var(--ease-out);
+}
+
+.branch-row[aria-current] {
+	background: var(--float-selected);
+}
+
+button.branch-row:is(:hover, :active, [data-enter]) {
+	background: var(--float-hover);
+}
+
+.branch-row:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+/* The name about to be made, and where it starts, are read in full. */
+.branch-create :is(.branch-name, .branch-about) {
+	overflow-wrap: anywhere;
+	white-space: normal;
+}
+
+.branch-create > .icon {
+	color: var(--ink-muted);
+}
+
+.branch-words {
+	display: grid;
+	min-width: 0;
+}
+
+.branch-group > h3,
+.branch-fold,
+.branch-name,
+.branch-about,
+.branch-foot > p {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.branch-row[aria-current] .branch-name {
+	font: var(--type-body-strong);
+}
+
+.branch-row[data-elsewhere] .branch-name {
+	color: var(--ink-muted);
+}
+
+.branch-about {
+	font: var(--type-caption);
+	font-weight: 400;
+	color: var(--ink-muted);
+}
+
+.branch-foot {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.branch-foot > p {
+	margin: 0;
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.branch-foot > .button {
+	flex: none;
+	font: var(--type-caption);
+}
+
+/* The panels under the pane (GitPanels.md): what they list scrolls between the title and the buttons. */
+.git-panel-title {
+	flex: none;
+	margin: 0;
+	padding: var(--space-3) var(--space-4) var(--space-2);
+	font: var(--type-title);
+	overflow-wrap: anywhere;
+}
+
+.git-panel-body {
+	/* The words for screen readers stay inside it as it scrolls. */
+	position: relative;
+	flex: 0 1 auto;
+	min-height: 0;
+	padding: 0 var(--space-4) var(--space-3);
+	overflow: hidden auto;
+	overscroll-behavior: contain;
+}
+
+.git-panel p {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.git-panel-failed {
+	display: grid;
+	justify-items: start;
+	gap: var(--space-2);
+}
+
+.git-panel-failed > p {
+	color: var(--danger);
+}
+
+.git-panel-foot {
+	flex: none;
+	padding: var(--space-3) var(--space-4);
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.git-panel-foot > .dialog-input {
+	min-height: var(--size-button-large);
+	margin-top: var(--space-1);
+	font: var(--type-body);
+}
+
+.git-panel-foot > .git-panel-error {
+	margin-top: var(--space-2);
+}
+
+.git-panel-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--space-2);
+	margin-top: var(--space-2);
+}
+
+/* The push and pull panel: one thing under the other, with no line above its buttons. */
+.sync-body {
+	display: grid;
+	gap: var(--space-3);
+	padding-bottom: 0;
+}
+
+.sync-body + .git-panel-actions {
+	flex: none;
+	margin: 0;
+	padding: var(--space-3) var(--space-4) var(--space-4);
+}
+
+.git-panel .sync-note {
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.git-panel .sync-about {
+	color: var(--ink-muted);
+}
+
+.sync-commits,
+.sync-refused > ul {
+	display: grid;
+	gap: var(--space-1);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.sync-commits > li {
+	display: flex;
+	align-items: baseline;
+	gap: var(--space-4);
+	min-width: 0;
+}
+
+.sync-commits code,
+.git-panel .sync-said {
+	flex: none;
+	font: var(--type-caption);
+	font-family: var(--font-mono);
+	font-weight: 400;
+	color: var(--ink-muted);
+}
+
+.sync-commits span {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.sync-refused {
+	display: grid;
+	gap: var(--space-1);
+	padding: var(--space-3) var(--space-4);
+	border: 1px solid var(--danger);
+	border-radius: var(--radius-md);
+	overflow-wrap: anywhere;
+}
+
+.sync-refused > p:first-child {
+	font: var(--type-body-strong);
+	color: var(--danger);
+}
+
+.git-panel .sync-said {
+	white-space: pre-line;
+}
+
+.files-list {
+	display: grid;
+	gap: var(--space-2);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.files-row {
+	display: flex;
+	gap: var(--space-3);
+	min-width: 0;
+}
+
+/* A target of 24 px round a checkbox of 16, in the middle of the row's first line. */
+.files-tick {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: var(--size-control);
+	height: calc(var(--size-button) + 2 * var(--space-half));
+	margin-inline: calc((var(--size-icon) - var(--size-control)) / 2);
+}
+
+.files-tick > input {
+	width: var(--size-icon);
+	height: var(--size-icon);
+	margin: 0;
+	accent-color: var(--action);
+}
+
+.files-tick > input:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.files-file {
+	flex: 1;
+	min-width: 0;
+}
+
+/* An open row shows its whole path. */
+.files-file > .preview[data-open="true"] > .preview-head .preview-text {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+/* Under the path. */
+.git-panel .files-by {
+	padding: var(--space-half) 0 var(--space-1) calc(2 * var(--space-2) + var(--space-half) + var(--size-icon-line));
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.git-panel .files-note {
+	margin-top: var(--space-2);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
 /* --- UsagePanel --- */
 
 /* As tall as its rows, at most half of the left column; then the rows scroll. */
@@ -805,6 +1378,11 @@ body {
 	min-width: 0;
 	max-height: 50%;
 	box-sizing: border-box;
+}
+
+/* With the Git pane above, Usage takes less, so three conversations stay in sight at 900×600. */
+.left > .git-pane ~ .usage {
+	max-height: 40%;
 }
 
 .usage-title {
@@ -2650,8 +3228,6 @@ fieldset.settings-part {
    --space-6 in from each side when narrower. The transcript stays full width, so its scrollbar is at the edge; each
    row keeps its own --space-3. */
 .worker-panel .chat-transcript {
-	/* Keep absolute screen-reader labels in long tool logs from extending the dialog's scroll area. */
-	position: relative;
 	padding-block-start: var(--space-4);
 	padding-inline: max(var(--space-6) - var(--space-3), (100% - var(--size-composer)) / 2 - var(--space-3));
 }
@@ -3577,6 +4153,135 @@ fieldset.settings-part {
 	margin-top: var(--space-2);
 }
 
+/* --- SwitchDialog (SwitchDialog.md, 2026-12-30): what is in the way, or the open work, scrolls between the words above
+   and the field and buttons below. --- */
+.switch-dialog[open] {
+	display: flex;
+	max-height: calc(100dvh - 2 * var(--space-6));
+	overflow: auto;
+}
+
+.switch-dialog .dialog-form {
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+}
+
+.switch-dialog .dialog-form > * {
+	flex: none;
+}
+
+.switch-dialog .dialog-title,
+.switch-words > p,
+.switch-along,
+.switch-error {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.switch-words {
+	display: grid;
+	gap: var(--space-2);
+}
+
+.switch-along {
+	color: var(--ink-muted);
+}
+
+.switch-dialog .switch-list {
+	/* The words for screen readers stay inside it as it scrolls. */
+	position: relative;
+	flex: 0 1 auto;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+	list-style: none;
+}
+
+/* However long the words are, two rows stay in sight: the whole dialog scrolls then. */
+.switch-dialog .switch-list:has(> :nth-child(3)) {
+	min-height: calc(2 * var(--size-row));
+}
+
+.switch-files {
+	display: grid;
+	align-content: start;
+	gap: var(--space-1);
+}
+
+/* Not below the last row, where they'd add a pixel to scroll. */
+.switch-files .visually-hidden {
+	top: 0;
+}
+
+/* A path wraps in place of being cut, and its icon and counts stay on its first line. */
+.switch-files .preview-line {
+	align-items: flex-start;
+	padding-block: calc((var(--size-button) - 1lh) / 2);
+}
+
+.switch-files .preview-text {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.switch-files .preview-line > .icon,
+.switch-files .preview-meta {
+	min-height: 1lh;
+}
+
+.switch-more {
+	font: var(--type-caption);
+	font-weight: 400;
+	color: var(--ink-muted);
+}
+
+.switch-work > li {
+	padding: var(--space-2) 0;
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.switch-work > li:last-child {
+	border-bottom: 1px solid var(--glass-stroke);
+}
+
+.switch-row {
+	display: flex;
+	align-items: baseline;
+	gap: var(--space-3);
+	margin: 0;
+}
+
+.switch-title {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--type-body-strong);
+}
+
+.switch-state {
+	flex: none;
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.switch-line {
+	margin: 0;
+	font: var(--type-caption);
+	font-weight: 400;
+	color: var(--ink-muted);
+	overflow-wrap: anywhere;
+}
+
+.switch-dialog .dialog-input {
+	min-height: var(--size-button-large);
+	font: var(--type-body);
+}
+
 /* --- WhatNowHeading (M9c): the heading over a conversation's gathered open work.
    Inset as a transcript row (.chat-row); the next row's own top padding is the --space-2 below it. --- */
 .work-heading {
@@ -4011,6 +4716,8 @@ fieldset.settings-part {
 /* --- Chat: Transcript (Worklog, M7; docs/design/components/Chat.md) --- */
 
 .chat-transcript {
+	/* Keep absolute screen-reader labels in long rows and cards from extending what scrolls around it: the page, or the dialog. */
+	position: relative;
 	flex: 1;
 	min-height: 0;
 	overflow-y: auto;
@@ -4116,6 +4823,12 @@ fieldset.settings-part {
 
 .chat-notice.error {
 	color: var(--danger);
+}
+
+/* What the conversation did with git (docs/design/components/ApprovalCards.md). */
+.chat-git {
+	font: var(--type-caption);
+	overflow-wrap: anywhere;
 }
 
 .chat-tool {
@@ -5234,6 +5947,102 @@ button.preview-line:active {
 	border-top: 0;
 }
 
+/* A switch: the dialog's rows, whole, since the transcript scrolls. A row's state goes under a title that leaves it no room. */
+.switch-intro {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.approval-card .switch-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.approval-card .switch-work > li:last-child {
+	border-bottom: 0;
+}
+
+.approval-card .switch-row {
+	flex-wrap: wrap;
+	gap: 0 var(--space-3);
+}
+
+.approval-card .switch-title {
+	flex: 1 1 auto;
+	max-width: 100%;
+	overflow: visible;
+	white-space: normal;
+	unicode-bidi: isolate;
+}
+
+.approval-card .switch-line {
+	font: var(--type-detail);
+	unicode-bidi: plaintext;
+}
+
+.approval-card .switch-along {
+	margin: 0;
+}
+
+/* A merged clash's files: the preview row for one merged by hand, the dialog's file row for the rest. */
+.merge-files {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	justify-items: start;
+	gap: var(--space-2);
+	border-radius: var(--radius-sm);
+}
+
+.merge-files:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.merge-files > p:not(.approval-error),
+.merge-also {
+	color: var(--ink-muted);
+}
+
+.merge-files > p,
+.merge-also {
+	margin: 0;
+}
+
+.merge-files > .switch-list {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	justify-self: stretch;
+	gap: var(--space-1);
+}
+
+/* Open, a long path is whole, its icon and counts on its first line. */
+.merge-files .preview[data-open="true"] > .preview-head .preview-line {
+	align-items: flex-start;
+	padding-block: calc((var(--size-button) - 1lh) / 2);
+}
+
+.merge-files .preview[data-open="true"] > .preview-head .preview-text {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.merge-files .preview[data-open="true"] > .preview-head :is(.preview-line > .icon, .preview-meta) {
+	min-height: 1lh;
+}
+
+.merge-also {
+	/* Under the path, past its icon. */
+	padding: var(--space-half) 0 0 calc(var(--space-half) + 2 * var(--space-2) + var(--size-icon-line));
+	font: var(--type-detail);
+}
+
+.merge-files ~ .approval-actions,
+.approval-card .switch-list ~ .approval-actions {
+	padding-top: var(--space-1);
+	border-top: 0;
+}
+
 .approval-actions > .work-reply {
 	flex: 1 1 100%;
 	min-width: 0;
@@ -5502,6 +6311,35 @@ button.preview-line:active {
 	flex: none;
 	gap: var(--space-1);
 	margin-left: auto;
+}
+
+/* An order that waits for its branch or its files: its two buttons go to a line of their own when they don't fit, never the words
+   without their icon. A long branch breaks inside its button. */
+.order-line:is([data-phase="away"], [data-phase="dirty"]) {
+	flex-wrap: wrap;
+	row-gap: 0;
+}
+
+.order-line:is([data-phase="away"], [data-phase="dirty"]) > .order-words {
+	max-width: calc(100% - var(--size-icon-line) - var(--space-2));
+}
+
+.order-line:is([data-phase="away"], [data-phase="dirty"]) > .order-actions {
+	flex: 0 1 auto;
+	align-items: center;
+	min-width: 0;
+	/* Less the border, so a line that doesn't wrap stays --size-button-large high. */
+	padding: calc(var(--space-1) - 1px) 0;
+}
+
+.order-switch {
+	min-width: 0;
+	text-align: start;
+	overflow-wrap: anywhere;
+}
+
+.order-switch + .button {
+	flex: none;
 }
 
 .order-line[data-phase="update"] > .icon,
@@ -6094,6 +6932,7 @@ button.group-row:is(:hover, :active):not([aria-disabled="true"]) {
 /* macOS's Reduce transparency: glass turns solid. Columns, buttons and fields take --surface-solid; what you act on
    is one step raised. The primary button keeps --action; quiet and disabled buttons stay clear. Later rules join here. */
 @media (prefers-reduced-transparency: reduce) {
+	.git-pane,
 	.threads,
 	.usage,
 	.centre,
@@ -6155,6 +6994,8 @@ button.group-row:is(:hover, :active):not([aria-disabled="true"]) {
 		background: transparent;
 	}
 
+	.git-branch[aria-expanded="true"],
+	.git-counts > .button[aria-expanded="true"],
 	.agent-picker[aria-expanded="true"] {
 		background: var(--surface-solid-raised);
 	}
@@ -6162,6 +7003,8 @@ button.group-row:is(:hover, :active):not([aria-disabled="true"]) {
 	.dialog,
 	.worker-bubble,
 	.mention-list,
+	.branch-list,
+	.git-panel,
 	.agent-pane,
 	.worker-more,
 	.pane[data-overlay] {
@@ -6170,6 +7013,10 @@ button.group-row:is(:hover, :active):not([aria-disabled="true"]) {
 
 	.work-marker {
 		background: linear-gradient(var(--attention-tint), var(--attention-tint)), var(--surface-solid-raised);
+	}
+
+	.git-wait {
+		background: linear-gradient(var(--attention-tint), var(--attention-tint)), var(--surface-solid);
 	}
 
 	.order-line {
@@ -6224,6 +7071,7 @@ button.group-row:is(:hover, :active):not([aria-disabled="true"]) {
 	.segmented > button,
 	.thread-close,
 	.usage-summary,
+	button.branch-row,
 	.chat-tool-line,
 	.preview-chevron,
 	.dialog[open],
@@ -6238,6 +7086,7 @@ button.group-row:is(:hover, :active):not([aria-disabled="true"]) {
 	   the rule that turns it). */
 	.group-mark > [data-icon="loader-circle"],
 	.group-card .order-line > [data-icon="loader-circle"],
+	.git-counts [data-icon="loader-circle"],
 	.worker-task-list > li[data-s="doing"] .icon,
 	.order-line[data-phase="update"] > .icon,
 	.order-line[data-phase="conflict"] > .icon,

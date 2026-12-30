@@ -1,7 +1,7 @@
 // The order line (OrderLine.md, ADR-0042): what the user ordered a conversation to do with a plan or a Build, in
 // Lokkit's words, in the worker window and on the chat's rows. Main says the phase; the line never works one out.
 // `said`, `reason` and the conversation's name are plain React text: never markup, never a link (invariant 10).
-import { useId, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import type { OrderView } from "../main/policy.ts";
 import { Icon, type IconName } from "./Icon.tsx";
 
@@ -11,6 +11,10 @@ export interface OrderLineProps {
 	withSaid: boolean;
 	/** Cancel order: resolves to Lokkit's refusal in words, or nothing once canceled. */
 	onCancel(id: string): Promise<string | undefined>;
+	/** Switch to ‹branch›, on `away`: resolves to a refusal in words, or to nothing once the switch worked, waits or asks. `focusAfter` is for a dialog that closes when the button is gone. */
+	onSwitch(branch: string, focusAfter: () => void): Promise<string | undefined>;
+	/** Show files, on `dirty`: closes the window and opens the files panel, which takes the focus. */
+	onShowFiles(): void;
 	/** Open conversation: closes the window, selects that conversation and resumes it if it isn't live. */
 	onOpen(conversationId: string): void;
 	/** Where focus goes once a button takes the line away: the selected tab, or the row's Open button. */
@@ -25,13 +29,17 @@ function conflictWith({ with: others = [], files = [], conversation }: OrderView
 	return `${place ? `${place[0]!.toUpperCase()}${place.slice(1)}. ` : ""}Then ${conversation} checks it.`;
 }
 
-/** A phase's icon, words and the text of its own beside them, if it has one; `attention` for waits, held and stopped. A piece of an order for several names its branch. */
+/** A phase's icon, words and the text of its own beside them, if it has one; `attention` for waits, away, dirty, held and stopped. A piece of an order for several names its branch. */
 export function orderWords(order: OrderView): { icon: IconName; words: string; beside?: string; attention?: true } {
 	const onBuild = order.buildId !== undefined;
 	switch (order.phase) {
 		case "open":
-			if (onBuild) return { icon: "git-merge", words: order.group ? `Merges into ${order.branch} when it's done` : "Merges when it's done" };
+			if (onBuild) return { icon: "git-merge", words: order.group ? `Merges into ${order.branch} when it's done` : `Merges when it's done${order.branch !== undefined ? ` and you're back on ${order.branch}` : ""}` };
 			return { icon: "git-merge", words: `Builds when the plan is saved${!order.merge ? "" : order.group ? `, then merges into ${order.branch}` : ", then merges when it's done"}` };
+		case "away":
+			return { icon: "clock", words: `Waits until you're back on ${order.branch}`, attention: true };
+		case "dirty":
+			return { icon: "clock", words: `Waits until the files on ${order.branch} are committed`, attention: true };
 		case "place":
 			return { icon: "clock", words: "Builds when another is done" };
 		case "held":
@@ -60,23 +68,31 @@ export function orderWords(order: OrderView): { icon: IconName; words: string; b
 	}
 }
 
-export function OrderLine({ order, withSaid, onCancel, onOpen, focusAfter }: OrderLineProps) {
+export function OrderLine({ order, withSaid, onCancel, onSwitch, onShowFiles, onOpen, focusAfter }: OrderLineProps) {
 	const id = useId();
-	const [pending, setPending] = useState(false);
+	const [pending, setPending] = useState<"cancel" | "switch">();
 	const [error, setError] = useState<string>();
 	const { icon, words, beside, attention } = orderWords(order);
 	const said = `From your message: “${order.said}”`;
 	const text = beside ?? (withSaid ? `“${order.said}”` : undefined);
-	const cancel = async () => {
+	const send = async (what: "cancel" | "switch", request: () => Promise<string | undefined>) => {
 		// aria-disabled, not disabled, so it keeps focus: a second press does nothing.
 		if (pending) return;
-		setPending(true);
+		setPending(what);
 		setError(undefined);
-		const refused = await onCancel(order.id);
-		setPending(false);
-		if (refused === undefined) focusAfter();
-		else setError(refused);
+		const refused = await request();
+		setPending(undefined);
+		if (refused !== undefined) setError(refused);
+		else if (what === "cancel") focusAfter();
 	};
+	// Once the folder is back the line says something else, and this button goes: with the focus on it, that moves on.
+	// React calls what `leaving` returns before it takes the button away; `leaving` stays the same, or every draw would.
+	const after = useRef(focusAfter);
+	after.current = focusAfter;
+	const leaving = useCallback((button: HTMLButtonElement) => () => {
+		if (document.activeElement === button) after.current();
+	}, []);
+	const busy = (what: typeof pending) => ({ "aria-disabled": pending !== undefined || undefined, "aria-busy": pending === what || undefined });
 	return (
 		<div className="order">
 			<div className="order-line" role="status" data-phase={order.phase} data-attention={attention} title={said} aria-describedby={`${id}-said`}>
@@ -92,8 +108,12 @@ export function OrderLine({ order, withSaid, onCancel, onOpen, focusAfter }: Ord
 								focusAfter();
 							}}>Open conversation</button>
 						)}
+						{order.phase === "away" && order.branch !== undefined && (
+							<button ref={leaving} type="button" className="button button-quiet order-switch" {...busy("switch")} onClick={() => void send("switch", () => onSwitch(order.branch!, focusAfter))}>Switch to {order.branch}</button>
+						)}
+						{order.phase === "dirty" && <button type="button" className="button button-quiet" aria-disabled={pending !== undefined || undefined} onClick={() => pending || onShowFiles()}>Show files</button>}
 						{/* A piece's would end the whole order: that button is on the card (GroupCard.md). */}
-						{order.group === undefined && <button type="button" className="button button-quiet" aria-disabled={pending || undefined} aria-busy={pending || undefined} onClick={() => void cancel()}>Cancel order</button>}
+						{order.group === undefined && <button type="button" className="button button-quiet" {...busy("cancel")} onClick={() => void send("cancel", () => onCancel(order.id))}>Cancel order</button>}
 					</span>
 				)}
 			</div>

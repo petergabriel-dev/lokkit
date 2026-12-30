@@ -20,7 +20,7 @@ import { when } from "./labels.ts";
 import { Block, CodePreview, Following, ToolPreview, useOpened } from "./Preview.tsx";
 import { linesOf } from "./previewText.ts";
 import { snippetSource } from "./snippetForm.ts";
-import { ConnectionCard, EmailCard, RefusedLine, SignInLine, SplitCard, type ConnectionActions, type EmailCardProps, type SplitActions } from "./ApprovalCards.tsx";
+import { ConnectionCard, EmailCard, RefusedLine, MergeSlot, SignInLine, SplitCard, SwitchCard, type ConnectionActions, type EmailCardProps, type MergeProps, type SplitActions, type SwitchCardProps } from "./ApprovalCards.tsx";
 import { endsStopped, isWaitingCard, waitingMessages } from "./chat.ts";
 import { Icon, IconButton, type IconName } from "./Icon.tsx";
 import { OfferAgain, OfferSlot, offerAnnouncement, offerState, type OfferProps } from "./Offer.tsx";
@@ -72,6 +72,8 @@ export interface TranscriptProps {
 	connections?: ConnectionActions;
 	/** A split card's click and reply. Without it, those cards are records. */
 	splits?: SplitActions;
+	/** The two buttons of a card about git. Without it, those cards are records. */
+	onGit?: SwitchCardProps["onAnswer"];
 	/** Why an answer was refused, by question or card id. */
 	questionErrors?: Readonly<Record<string, string>>;
 	/** M8c: proposal cards. Without onProposal, cards are records. */
@@ -82,6 +84,8 @@ export interface TranscriptProps {
 	sent?: number;
 	/** M10c: the project's commit offers, for a proposal row that names one, live or saved. */
 	offers?: OfferProps;
+	/** The project's merged clashes, for a card that names one, live or saved. */
+	merges?: MergeProps;
 	/** Draws the stored plan a notice names, live or saved. Without it, or without that plan, the notice is a plain line. */
 	plans?: TranscriptPlans;
 }
@@ -122,7 +126,7 @@ export interface ProposalProps {
 	onDismiss(cardId: string): void;
 }
 
-export function Transcript({ rows, hidden = 0, mode, status, onAnswer, onEmail, connections, splits, questionErrors = NO_ERRORS, cards, work, offers, thumbs, plans, sent = 0 }: TranscriptProps) {
+export function Transcript({ rows, hidden = 0, mode, status, onAnswer, onEmail, connections, splits, onGit, questionErrors = NO_ERRORS, cards, work, offers, merges, thumbs, plans, sent = 0 }: TranscriptProps) {
 	const scroller = useRef<HTMLDivElement>(null);
 	// L11: whether the view follows its last row: a state, not a measurement. Only the user's own scrolling up stops it.
 	const following = useRef(true);
@@ -186,8 +190,11 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, onEmail, 
 	useEffect(() => {
 		if (!waitingCard || saidCard.current === waitingCard.id) return;
 		saidCard.current = waitingCard.id;
-		setAnnouncement(waitingCard.kind === "email" ? "An email is waiting for you" : waitingCard.kind === "split" ? "A split is waiting for you" : "A settings change is waiting for you");
+		setAnnouncement(waitingCard.kind === "email" ? "An email is waiting for you" : waitingCard.kind === "split" ? "A split is waiting for you" : waitingCard.kind === "switch" ? "A switch to another branch is waiting for you" : "A settings change is waiting for you");
 	}, [waitingCard]);
+	// So is a merged clash's: the state says that it waits.
+	const waitingMerge = rows.findLast((r) => r.kind === "pullFix" && merges?.fixes.some((fix) => fix.state === "ready" && fix.card === r.id))?.id;
+	useEffect(() => { if (waitingMerge !== undefined) setAnnouncement("A merge is waiting for you"); }, [waitingMerge]);
 
 	// A new live card's summary is announced once (M8c); a settled one or one from history isn't.
 	const announcedCard = useRef<string | undefined>(undefined);
@@ -256,6 +263,8 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, onEmail, 
 		}
 		return first;
 	}, [rows]);
+	/** The newest card of each merged clash. */
+	const lastMerge = useMemo(() => new Map(rows.flatMap((r) => (r.kind === "pullFix" ? [[r.fix, r.id] as const] : []))), [rows]);
 	const entries = useMemo(() => interleave(rows, hidden, placed ?? [], heading), [rows, hidden, placed, heading]);
 
 	// M9c: a gather is said once, in Lokkit's words, and scrolls the transcript to the bottom once, without motion.
@@ -333,7 +342,8 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, onEmail, 
 					// draws no box (display: contents); the marker finds the row by it.
 					<div key={`work:${entry.item.key}`} className="chat-work" data-work={entry.item.key}>{drawn.get(entry.item.key)}</div>
 				) : (
-					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} mode={mode} onAnswer={onAnswer} {...(onEmail ? { onEmail } : {})} {...(connections ? { connections } : {})} {...(splits ? { splits } : {})} error={entry.row.kind === "question" || entry.row.kind === "email" || entry.row.kind === "connections" || entry.row.kind === "split" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} offers={offers} thumbs={thumbs} plans={plans} onSized={pin}
+					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} mode={mode} onAnswer={onAnswer} {...(onEmail ? { onEmail } : {})} {...(connections ? { connections } : {})} {...(splits ? { splits } : {})} {...(onGit ? { onGit } : {})} error={entry.row.kind === "question" || entry.row.kind === "email" || entry.row.kind === "connections" || entry.row.kind === "split" || entry.row.kind === "switch" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} offers={offers} {...(merges ? { merges } : {})} thumbs={thumbs} plans={plans} onSized={pin}
+						{...(entry.row.kind === "pullFix" && lastMerge.get(entry.row.fix) === entry.row.id ? { last: true } : {})}
 						{...(waits.has(entry.row.id) ? { waits: waits.get(entry.row.id)! } : {})}
 						{...(entry.row.kind === "proposal" && entry.row.offer && cardRows.get(entry.row.offer) !== entry.row.id ? { repeat: true } : {})} />
 				))}
@@ -351,7 +361,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, onEmail, 
 	);
 }
 
-function Row({ row, mode, onAnswer, onEmail, connections, splits, error, status, cards, offers, thumbs, plans, onSized, repeat, waits }: { plans?: TranscriptPlans; onSized(): void; repeat?: true; waits?: "question" | "email"; row: ChatRow; mode: Mode; onAnswer: TranscriptProps["onAnswer"]; onEmail?: EmailCardProps["onAnswer"]; connections?: ConnectionActions; splits?: SplitActions; error?: string; status: AgentStatus; cards?: ProposalProps; offers?: OfferProps; thumbs?: Thumbs }) {
+function Row({ row, mode, onAnswer, onEmail, connections, splits, onGit, error, status, cards, offers, merges, last = false, thumbs, plans, onSized, repeat, waits }: { merges?: MergeProps; last?: boolean; plans?: TranscriptPlans; onSized(): void; repeat?: true; waits?: "question" | "email"; row: ChatRow; mode: Mode; onAnswer: TranscriptProps["onAnswer"]; onEmail?: EmailCardProps["onAnswer"]; connections?: ConnectionActions; splits?: SplitActions; onGit?: SwitchCardProps["onAnswer"]; error?: string; status: AgentStatus; cards?: ProposalProps; offers?: OfferProps; thumbs?: Thumbs }) {
 	switch (row.kind) {
 		case "user":
 			return row.attachments?.length
@@ -379,6 +389,10 @@ function Row({ row, mode, onAnswer, onEmail, connections, splits, error, status,
 			return <div className="chat-row"><ConnectionCard row={row} {...(connections ? { actions: connections } : {})} {...(error ? { error } : {})} /></div>;
 		case "split":
 			return <div className="chat-row"><SplitCard row={row} {...(splits ? { actions: splits } : {})} {...(error ? { error } : {})} /></div>;
+		case "switch":
+			return <div className="chat-row"><SwitchCard row={row} {...(onGit ? { onAnswer: onGit } : {})} {...(error ? { error } : {})} /></div>;
+		case "pullFix":
+			return merges ? <div className="chat-row"><MergeSlot id={row.id} fix={row.fix} last={last} merges={merges} /></div> : null;
 		case "connectionsRefused":
 			return <div className="chat-row"><RefusedLine row={row} /></div>;
 		case "signIn":
@@ -404,7 +418,7 @@ function Row({ row, mode, onAnswer, onEmail, connections, splits, error, status,
 					{row.text}
 				</p>
 			) : (
-				<p className="chat-row chat-notice chat-muted">{row.text}</p>
+				<p className={`chat-row chat-notice chat-muted${row.id.startsWith("git-") ? " chat-git" : ""}`}>{row.text}</p>
 			);
 		}
 	}
@@ -782,6 +796,8 @@ export interface FieldHandle {
 	focus(): void;
 	/** Replaces the draft with `text`, as one step Undo takes back, and puts the caret at its end. */
 	fill(text: string): void;
+	/** Puts `text` after the draft, on a line of its own, as one step Undo takes back, and the caret at its end. */
+	append(text: string): void;
 	/** M11c: Save as Snippet's text: the selection, or the whole draft when nothing is selected; pills left out. */
 	snippetText(): string;
 }
@@ -1078,7 +1094,15 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 		refocus.current = true;
 		apply({ draft: [...textDraft(text)], caret: text.length }, "other", lastCaret.current);
 	};
+	const append = useRef<(text: string) => void>(() => {});
+	// Also while the conversation starts: the draft keeps it.
+	append.current = (text) => {
+		const draft = latest.current, end = draftLength(draft);
+		refocus.current = true;
+		apply(insertText(draft, end, end, end && !draftClipboard(draft).endsWith("\n") ? `\n${text}` : text), "other", lastCaret.current);
+	};
 	useImperativeHandle(fieldRef, () => ({
+		append: (text) => append.current(text),
 		fill: (text) => fill.current(text),
 		focus: () => {
 			const element = field.current;

@@ -6,7 +6,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "ele
 import type {
 	AppSetting, AppSettingsResult, AppSettingsView, ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	CommandListResult, CommandRunResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved,
-	FileSearchResult, GitCheckResult, GroupResult, ConnectionCardResult, SplitResult, ConnectionResult, ConnectorsResult, McpServersResult, ServerInput, ServerRemoveResult, ServerSaveResult, SignInResult, OfferResult, OrderCancelResult, OutsideLink, ConnectionScope, ProjectSettingsResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, TestCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
+	FileSearchResult, CommitRequest, CommitResult, GitCommitsResult, GitFilesResult, GitWay, PullRequest, PullResult, PushRequest, PushResult, GitAnswerResult, GitBranchesResult, GitCheckResult, GitDoneResult, GitFixResult, GitSwitchRequest, GroupResult, ConnectionCardResult, SplitResult, ConnectionResult, ConnectorsResult, McpServersResult, ServerInput, ServerRemoveResult, ServerSaveResult, SignInResult, OfferResult, OrderCancelResult, OutsideLink, ConnectionScope, ProjectSettingsResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, TestCommandResult, SkillListResult, SnapshotResult, SwitchResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { CommandName } from "../main/copy.ts";
 import type { RecentProjects } from "../main/opening.ts";
@@ -85,6 +85,10 @@ const api = {
 	/** A connection card's two buttons: the card's id alone. */
 	approveConnections: (id: string): Promise<ConnectionCardResult> => ipcRenderer.invoke("connections:approve", { id }),
 	approveSplit: (id: string): Promise<SplitResult> => ipcRenderer.invoke("split:approve", { id }),
+	/** The two buttons of a card about git: the card's id, and yes or no. */
+	answerGit: (id: string, yes: boolean): Promise<GitAnswerResult> => ipcRenderer.invoke("git:answer", { id, yes }),
+	/** What a merged clash's card shows: the files, with what was changed by hand. */
+	gitFix: (id: string): Promise<GitFixResult> => ipcRenderer.invoke("git:fix", { id }),
 	declineConnections: (id: string): Promise<ConnectionCardResult> => ipcRenderer.invoke("connections:decline", { id }),
 	answerEmail: (id: string, emailId: string, send: boolean): Promise<boolean> => ipcRenderer.invoke("email:answer", { id, emailId, send }),
 	/** M9c: asks this tab's Home what's next, after the user came back. A skip is a refusal saying why. */
@@ -202,6 +206,30 @@ const api = {
 	searchFiles: (query: string, id?: string): Promise<FileSearchResult> => ipcRenderer.invoke("files:search", id === undefined ? { query } : { query, id }),
 	/** Whether this tab's project can take a Build, and the first thing it needs: folder names only, never a path. */
 	gitCheck: (): Promise<GitCheckResult> => ipcRenderer.invoke("git:check"),
+	/** ADR-0051: reads this tab's project folder now. What it found comes with the project's state. */
+	gitView: (): Promise<GitDoneResult> => ipcRenderer.invoke("git:view"),
+	/** The project's branches whose name holds `query`, in three groups. */
+	gitBranches: (query: string): Promise<GitBranchesResult> => ipcRenderer.invoke("git:branches", { query }),
+	/** Checks the project's remote for new commits. `asked`: the user pressed Check now. Resolves when the check ended. */
+	gitFetch: (asked: boolean): Promise<GitDoneResult> => ipcRenderer.invoke("git:fetch", { asked }),
+	/** Ends that check, a pull's own, or a push. */
+	gitCancel: (): Promise<GitDoneResult> => ipcRenderer.invoke("git:cancel"),
+	/** ADR-0053: switches the tab's project folder to another branch, or makes one. Resolves when that is done or refused, also after a wait. */
+	gitSwitch: (request: GitSwitchRequest): Promise<SwitchResult> => ipcRenderer.invoke("git:switch", request),
+	/** Cancel on a switch that waits for the checkout. Nothing has changed yet; true if a wait was canceled. */
+	cancelSwitchWait: (): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { switch: true }),
+	/** ADR-0054: what there is to commit in the tab's project folder, with its changes and who changed it. */
+	gitFiles: (): Promise<GitFilesResult> => ipcRenderer.invoke("git:files"),
+	/** The commits that a push would send, or a pull bring in. */
+	gitCommits: (way: GitWay): Promise<GitCommitsResult> => ipcRenderer.invoke("git:commits", { way }),
+	/** Commits the ticked files as they were shown, and at most pushes that commit. Resolves when that is done or refused, also after a wait. */
+	gitCommit: (request: CommitRequest): Promise<CommitResult> => ipcRenderer.invoke("git:commit", request),
+	/** Brings the remote's new commits into the branch, and at most commits the files in the way first. */
+	gitPull: (request: PullRequest): Promise<PullResult> => ipcRenderer.invoke("git:pull", request),
+	/** Sends the branch's commits to its remote. */
+	gitPush: (request: PushRequest): Promise<PushResult> => ipcRenderer.invoke("git:push", request),
+	/** Cancel on a commit or a pull that waits for the checkout. Nothing has changed yet; true if a wait was canceled. */
+	cancelGitWait: (what: "commit" | "pull"): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { [what]: true }),
 	/** M11b: the skills an agent can be asked to use: session `id`'s, or `cli`'s in the window's project. Labels and opaque ids only. */
 	listSkills: (target: { cli: Cli } | { id: string }): Promise<SkillListResult> => ipcRenderer.invoke("skills:list", target),
 	/** M11b: a plan, conversation or Build of the window's project as it is now, for a pill and its preview. */

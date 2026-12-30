@@ -12,11 +12,13 @@ import { newToken } from "./channel.ts";
 import { readClaudeUsage, readConnectors, startClaude, type DriverSession, type OnServer, type OnTurnEnd } from "./claude.ts";
 import { readCodexUsage, startCodex, type UsageDeps } from "./codex.ts";
 import { checkArgs, COMMAND_REFUSALS, commandInfo, COMMANDS, type CommandSpec } from "./commands.ts";
+import { plain } from "../renderer/labels.ts";
+import type { OpenWork, SwitchRequest } from "./gitActions.ts";
 import { buildHandoff } from "./handoff.ts";
 import {
-	CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_MERGE, CHECKOUT_DOCS, CHECKOUT_COMMIT, OFFER_ID, type CheckoutWait, type CheckoutView,
+	branchLine, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_SWITCH, CHECKOUT_MERGE, CHECKOUT_DOCS, CHECKOUT_COMMIT, CHECKOUT_PULL, OFFER_ID, type CheckoutWait, type CheckoutView,
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, summaryLine, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
-	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, WORK_CHANGED, WORK_TURN, type WhatNowResult,
+	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, seen, UUID, CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, WORK_CHANGED, WORK_TURN, type WhatNowResult,
 	skillsConfirmation, commandConfirmation, type CommandListResult, type CommandRunResult, type Confirmation, type MessagePart, type SendResult, type StartParts,
 	type AddedServer, type OpenServer, type ServerTrouble, type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type ConnectionAction, type ConnectionChange, type ConnectionRequest, type ConnectionsEnd, type Connector, type ConnectorRead, type ListedConnector, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type SignInInput, type SignInResult, type Skills, type StartMode, type Split, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
 } from "./policy.ts";
@@ -53,6 +55,8 @@ export interface ThreadInfo {
 	/** The conversation's chosen model and effort (M8b). */
 	model?: string;
 	effort?: string;
+	/** The branch the project folder was on at its last message; null for none. Absent while that isn't known, and for a Build. */
+	branch?: string | null;
 }
 
 /**
@@ -89,6 +93,8 @@ export interface SessionEvents {
 	exit(owner: number, id: string, exitCode: number | null): void;
 	/** A conversation's session was closed, by the user or with its window, once its processes are gone. */
 	closed?(id: string): void;
+	/** ADR-0055: the user pressed Stop, or closed the session, before its processes end: what it had Lokkit do with git ends too. "card": the click on its card stops waiting for the checkout. */
+	halted?(id: string, what: "turn" | "card"): void;
 	/** Save this thread: at each of the user's messages, each turn's end, when Codex names its thread, and at exit. */
 	thread(owner: number, project: string, thread: ThreadInfo): void;
 	/** A Build session's process started (start or resume), and live() is already true for it (row 64). */
@@ -146,6 +152,15 @@ export interface OrderMessage {
 	/** The planner planHandoff started in this message's turn. */
 	handedTo?: string;
 }
+
+/** What a conversation may ask Lokkit to do with the project folder's git, each at most once for one message of the user (ADR-0055). */
+export type GitAsk = "switch" | "create" | "commit" | "pull" | "push" | "fixed";
+
+/** The user message a git action comes from. `said`: one line of it, for the chat. `giveBack`: nothing was done, so the message still gives this action. */
+export interface GitMessage { owner: number; project: string; userTurns: number; said: string; giveBack(): void }
+
+/** ADR-0055: a switch that only the user can say yes to: the open work it would leave waiting, and how many files come along. */
+export interface HeldSwitch { request: SwitchRequest; work: OpenWork[]; along: number }
 
 /** M9a: the agent, model and effort a Plan handoff names; with no cli, Home's own agent and its default model. */
 export interface HandoffChoice {
@@ -328,6 +343,8 @@ interface Session {
 	ended: boolean;
 	/** M8c: the notice naming the conversation this one started from, logged once with its first save. */
 	startedFrom: string | undefined;
+	/** The branch the project folder was on at its last message, saved with the thread: null for none, undefined while it isn't known. */
+	branch: string | null | undefined;
 	/** M9a: how many messages the user has sent this conversation through the window. */
 	userTurns: number;
 	/** M9a: the user message (by userTurns) a Plan handoff last started from; -1 for none. */
@@ -347,6 +364,10 @@ interface Session {
 	messageText: string;
 	/** ADR-0046: the user message (by userTurns) that last gave a connection card; -1 for none. Counted apart from orderTurn. */
 	connectionTurn: number;
+	/** ADR-0055: the user message (by userTurns) that last gave each git action. Counted apart from orderTurn. */
+	gitTurns: Map<GitAsk, number>;
+	/** ADR-0055: the switch its card shows, until it ends; `applying` while the user's click is carried out. */
+	switchCard: (HeldSwitch & { id: string; turn: number; said: string; applying?: PromiseWithResolvers<void> }) | undefined;
 	/** The last refused change shown, by its message, so a second try shows no second line. */
 	connectionRefused: string;
 	/** The split its card shows, until it ends; `applying` while the user's click is carried out (ADR-0050). */
@@ -398,16 +419,24 @@ interface Session {
 type Release = () => void;
 interface Checkout {
 	holder?: Session;
-	action?: { kind: "merge" | "docs" | "commit" };
+	/** Lokkit's own hold. It can stand beside the claim of the one conversation it acts for (holdFor), and outlives it. */
+	action?: { kind: ActionKind };
+	/** That claim ended meanwhile: this conversation's. Told once the action has ended (SessionEvents.released). */
+	left?: string;
 	waiting: Set<Session>;
 	told?: Session;
-	/** M10a: a merge (by Build id), docs setup ("docs") or, since M10c, a commit (by offer id) waiting for the checkout, with the window that asked. */
+	/** M10a: a merge (by Build id), docs setup ("docs"), what the Git pane asked for ("switch", "commit" or "pull") or, since M10c, an offer's commit (by offer id) waiting for the checkout, with the window that asked. */
 	actions: Map<string, { owner: number; resolve: (release: Release | undefined) => void }>;
 }
 
-// M10c: a commit's wait is keyed by its offer id; a merge's by its Build id; docs setup by "docs".
-const OFFER_KEY = OFFER_ID;
-const waitKey = (what: CheckoutWait): string => "build" in what ? what.build : "offer" in what ? what.offer : "docs";
+// M10c: an offer's wait is keyed by its id; a merge's by its Build id; every other one by its kind.
+const waitKey = (what: CheckoutWait): string => "build" in what ? what.build : "offer" in what ? what.offer : Object.keys(what)[0]!;
+type ActionKind = "merge" | "docs" | "commit" | "switch" | "pull";
+const kindOf = (key: string): ActionKind => key === "docs" || key === "switch" || key === "commit" || key === "pull" ? key : OFFER_ID.test(key) ? "commit" : "merge";
+const BUSY: Readonly<Record<ActionKind, string>> = { merge: CHECKOUT_MERGE, docs: CHECKOUT_DOCS, commit: CHECKOUT_COMMIT, switch: CHECKOUT_SWITCH, pull: CHECKOUT_PULL };
+
+/** Why nobody else gets the checkout now: what Lokkit does there, else who edits. */
+const busyWith = ({ action, holder }: Checkout): string => action ? BUSY[action.kind] : `Busy: ${checkoutName(holder!)} is editing.`;
 
 function checkoutName(s: Session): string {
 	const name = s.title?.replace(/[\p{Cc}\s]+/gu, " ").trim() || `${CLI_NAMES[s.cli]} · ${s.createdAt.slice(0, 10)}`;
@@ -441,6 +470,8 @@ export class Sessions {
 	#listed: readonly ListedConnector[] | undefined;
 	#quitting = false;
 	readonly #locks = new Map<string, Checkout>();
+	/** The branch each project folder is on, as last told (onBranch); null for none. */
+	readonly #branches = new Map<string, string | null>();
 
 	constructor(options: SessionOptions) {
 		this.#options = options;
@@ -534,6 +565,7 @@ export class Sessions {
 		session.startedBy = thread.startedBy;
 		session.title = thread.title;
 		session.activeAt = thread.lastActiveAt;
+		session.branch = thread.branch;
 		session.claudeSessionId = cli === "claude" ? (known ? saved : randomUUID()) : undefined;
 		session.codexThreadId = cli === "codex" && known ? saved : undefined;
 		session.model = thread.model;
@@ -684,6 +716,7 @@ export class Sessions {
 		session.startedBy = thread.startedBy;
 		session.title = thread.title;
 		session.activeAt = thread.lastActiveAt;
+		session.branch = thread.branch;
 		session.claudeSessionId = cli === "claude" ? (resume ? saved : randomUUID()) : undefined;
 		session.codexThreadId = cli === "codex" && resume ? saved : undefined;
 		session.messaged = resume;
@@ -901,8 +934,10 @@ export class Sessions {
 		next.named = session.named;
 		next.messageText = session.messageText;
 		next.connectionTurn = session.connectionTurn;
+		next.gitTurns = session.gitTurns;
 		next.said = session.said;
 		next.handedTo = session.handedTo;
+		next.branch = session.branch;
 		if (target.model !== undefined) {
 			next.model = target.model;
 			next.effort = target.effort;
@@ -915,12 +950,14 @@ export class Sessions {
 			const failed = failure(error);
 			return failed.ok ? failed : { ...failed, running: session.driver !== undefined };
 		}
+		await this.#clicked(session);
 		// No await from here until the new session holds the id: the old one is still idle and still this window's.
 		if (this.#sessions.get(id) !== session) return { ok: false, error: "That session closed." };
 		const changed = idle();
 		if (changed) return refuse(changed);
 		this.#dropConnections(session);
 		this.#dropSplit(session);
+		this.#dropSwitch(session);
 		this.#sessions.set(id, next);
 		this.#advance(session.project, session);
 		// Not current any more, so its last events and its exit are neither sent nor logged.
@@ -963,11 +1000,12 @@ export class Sessions {
 		const gone = (s: Session) => !this.#current(s) || !s.driver || s.driver.exitCode !== null || s.ended || s.status === "ended";
 		let changed = false;
 		if (lock.holder && !this.#inTurn(lock.holder)) {
-			const released = lock.holder;
+			const { id } = lock.holder;
 			lock.holder = undefined;
 			changed = true;
-			// M10c: after this call, so the next claim or Lokkit's own action can't wait on offers.ts.
-			queueMicrotask(() => this.#options.events.released?.(project, released.id));
+			// What it changed is worked out from the folder, never while Lokkit moves it (ADR-0055).
+			if (lock.action) lock.left = id;
+			else this.#released(project, id);
 		}
 		for (const s of lock.waiting) if (gone(s)) {
 			lock.waiting.delete(s);
@@ -1000,20 +1038,30 @@ export class Sessions {
 		if (changed) this.#changed(project);
 	}
 
+	#released(project: string, id: string): void {
+		// M10c: after this call, so the next claim or Lokkit's own action can't wait on offers.ts.
+		queueMicrotask(() => this.#options.events.released?.(project, id));
+	}
+
 	#take(project: string, lock: Checkout, key: string): () => void {
-		const action = { kind: key === "docs" ? "docs" as const : OFFER_KEY.test(key) ? "commit" as const : "merge" as const };
+		const action = { kind: kindOf(key) };
 		lock.action = action;
 		this.#changed(project);
 		return () => {
 			if (lock.action !== action) return;
+			// First: a claim that ended during this and isn't noticed yet ends as one, below.
+			this.#advance(project);
 			lock.action = undefined;
+			const { left } = lock;
+			lock.left = undefined;
+			if (left !== undefined) this.#released(project, left);
 			this.#advance(project);
 			this.#changed(project);
 		};
 	}
 
 	/**
-	 * M10a: a confirmed merge or docs setup waits here for the checkout. It resolves with Lokkit's hold,
+	 * M10a: a confirmed merge, docs setup, a commit, a switch or a pull waits here for the checkout. It resolves with Lokkit's hold,
 	 * already taken (so no conversation can claim between the release and the action), or undefined when
 	 * canceled: by the window, by its window closing, or because the same wait is already queued.
 	 */
@@ -1026,6 +1074,19 @@ export class Sessions {
 			this.#advance(project);
 			if (lock.actions.has(key)) this.#changed(project);
 		});
+	}
+
+	/**
+	 * ADR-0055: Lokkit's hold for what this conversation asked it to do: at once when nobody has the checkout, or when the
+	 * conversation has it itself, whose claim then stays under the hold. Otherwise why not, as `claim` says it. It joins
+	 * no line and nothing waits, and whatever waits already keeps its place.
+	 */
+	holdFor(id: string, kind: "commit" | "switch" | "pull"): Release | string {
+		const s = this.#sessions.get(id);
+		if (!s || s.mode !== "home") return "Only a conversation can ask for this.";
+		this.#advance(s.project);
+		const lock = this.#lock(s.project);
+		return lock.action || (lock.holder && lock.holder !== s) ? busyWith(lock) : this.#take(s.project, lock, kind);
 	}
 
 	cancelWait(project: string, what: CheckoutWait): boolean {
@@ -1042,12 +1103,15 @@ export class Sessions {
 	checkout(project: string): CheckoutView {
 		this.#advance(project);
 		const lock = this.#locks.get(project);
-		const commits = [...(lock?.actions.keys() ?? [])].filter(k => OFFER_KEY.test(k));
+		const waiting = [...(lock?.actions.keys() ?? [])];
+		// Offers only: a commit from the Git pane has no id, and the pane shows its wait.
+		const commits = waiting.filter(key => OFFER_ID.test(key));
 		const s = lock?.holder;
 		return {
-			...(s ? { holder: { thread: s.id, name: checkoutName(s) } } : lock?.action ? { holder: { lokkit: lock.action.kind } } : {}),
+			// Lokkit's action first: under a conversation's own claim (holdFor), that is what goes on in the folder.
+			...(lock?.action ? { holder: { lokkit: lock.action.kind } } : s ? { holder: { thread: s.id, name: checkoutName(s) } } : {}),
 			waiting: Array.from(lock?.waiting ?? [], w => w.id),
-			merges: [...(lock?.actions.keys() ?? [])].filter(k => k !== "docs" && !OFFER_KEY.test(k)),
+			merges: waiting.filter(key => kindOf(key) === "merge"),
 			...(lock?.actions.has("docs") ? { docs: true as const } : {}),
 			...(commits.length ? { commits } : {}),
 		};
@@ -1081,7 +1145,8 @@ export class Sessions {
 			this.#changed(project);
 			return { ok: true, text: CHECKOUT_GRANTED, fresh: { project } };
 		}
-		const busy = holder ? `Busy: ${checkoutName(holder)} is editing.` : lock.action?.kind === "docs" ? CHECKOUT_DOCS : lock.action?.kind === "commit" ? CHECKOUT_COMMIT : CHECKOUT_MERGE;
+		const busy = busyWith(lock);
+		if (holder === s) return { ok: false, error: `${busy} The checkout is still yours: go on once that call has answered.` };
 		if (!lock.waiting.has(s)) {
 			lock.waiting.add(s);
 			const waiting = `${checkoutName(s)} is waiting for the checkout.`;
@@ -1268,6 +1333,7 @@ export class Sessions {
 		// One being saved right now keeps its yes.
 		if (!session.proposed?.applying) this.#dropConnections(session);
 		if (!session.split?.applying) this.#dropSplit(session);
+		this.#dropSwitch(session);
 		session.userTurns += 1;
 		session.unwakeable.clear();
 		// Orders: what this message holds, for this message only.
@@ -1295,6 +1361,7 @@ export class Sessions {
 		const driver = session?.driver;
 		if (!session || !driver) return false;
 		if (session.status === "working" || session.status === "waiting") session.stopping = true;
+		this.#options.events.halted?.(id, "turn");
 		void driver.stop().catch(() => {});
 		return true;
 	}
@@ -1342,6 +1409,96 @@ export class Sessions {
 		if (!s) return;
 		s.orderTurn = s.userTurns;
 		if (several) s.severalTurn = s.userTurns;
+	}
+
+	// ── Git, when the user's message asks for it (ADR-0055) ──
+
+	/**
+	 * The user message this git action comes from, marked as having given it, or why there is none: a live conversation in
+	 * its turn, after a message the user sent in the window, in a turn Lokkit didn't start, and once for each action
+	 * (rule 1). The check and the mark are one synchronous step, so two calls at once can't both pass.
+	 */
+	takeGit(id: string, action: GitAsk): GitMessage | string {
+		const s = this.#sessions.get(id);
+		if (!s || s.mode !== "home") return "Only a conversation can ask Lokkit to use git.";
+		if (!s.driver || s.ended || !this.#inTurn(s)) return "Lokkit uses git only in the turn of the user's message.";
+		if (s.userTurns === 0) return "This conversation has no message from the user yet, so nobody asked for this.";
+		if (s.lokkitTurn === s.userTurns) return "Lokkit started this turn, so it gives nothing to do with git. Wait for the user's next message.";
+		if (s.gitTurns.get(action) === s.userTurns) return `This message already gave ${GIT_ASKS[action]}. Each works once for one message: wait for the user's next message.`;
+		const { owner, project, userTurns, said, gitTurns } = s;
+		gitTurns.set(action, userTurns);
+		return { owner, project, userTurns, said, giveBack: () => void (gitTurns.get(action) === userTurns && gitTurns.delete(action)) };
+	}
+
+	/** Logs, then shows, the card of a clashing pull that this conversation merged. The project's state says what is on it and how it ends. Undefined when the conversation isn't open any more. */
+	postFix(id: string, fix: string): string | undefined {
+		const s = this.#sessions.get(id);
+		if (!s || s.mode !== "home") return undefined;
+		const card = `fix-${randomUUID()}`;
+		this.#deliver(s, { type: "pullFix", id: card, fix });
+		if (![...s.emails.values()].includes("waiting")) this.#approval(s);
+		return card;
+	}
+
+	/** Logs, then shows, the switch gitActions.ts holds: only the user's click makes it (rule 1). False when it can't be shown as it is, or the user has written since. */
+	postSwitch(id: string, held: HeldSwitch, { userTurns, said }: Pick<GitMessage, "userTurns" | "said">): boolean {
+		const s = this.#sessions.get(id);
+		if (!s || s.userTurns !== userTurns || s.switchCard?.applying) return false;
+		const event = switchEvent(`switch-${randomUUID()}`, held);
+		if (!event) return false;
+		this.#dropSwitch(s);
+		this.#deliver(s, event);
+		s.switchCard = { ...held, id: event.id, turn: userTurns, said };
+		if (![...s.emails.values()].includes("waiting")) this.#approval(s);
+		return true;
+	}
+
+	/** The user's one click on an open card of this window's: the switch Lokkit holds, for the caller to carry out, or undefined when that card takes no answer any more. A second click gets nothing. */
+	takeSwitch(owner: number, card: string): (HeldSwitch & { session: string; project: string; said: string }) | undefined {
+		const s = [...this.#sessions.values()].find((session) => session.owner === owner && session.switchCard?.id === card);
+		if (!s?.switchCard || s.switchCard.applying) return undefined;
+		s.switchCard.applying = Promise.withResolvers<void>();
+		const { request, work, along, said } = s.switchCard;
+		return { request, work, along, said, session: s.id, project: s.project };
+	}
+
+	/** Nothing was switched: the card takes a click again, with `now` in place of the open work it showed. A message the user sent meanwhile ends it, as it would have. */
+	releaseSwitch(id: string, card: string, now?: Pick<HeldSwitch, "work" | "along">): void {
+		const s = this.#sessions.get(id);
+		if (s?.switchCard?.id !== card) return;
+		const { applying } = s.switchCard;
+		delete s.switchCard.applying;
+		const event = now && switchEvent(card, Object.assign(s.switchCard, now));
+		// What can't be shown can't be said yes to.
+		if (s.userTurns !== s.switchCard.turn || s.ended || (now && !event)) this.#dropSwitch(s);
+		else if (event) this.#deliver(s, event);
+		applying?.resolve();
+	}
+
+	/** The click was carried out: the card says how. */
+	endSwitch(id: string, card: string, state: "switched" | "notSwitched"): void {
+		const s = this.#sessions.get(id);
+		if (s?.switchCard?.id !== card) return;
+		const { applying } = s.switchCard;
+		s.switchCard = undefined;
+		this.#deliver(s, { type: "switchEnded", id: card, state });
+		applying?.resolve();
+	}
+
+	/** The user's click on the session's card is finished before the session ends, unless it only waits for the checkout: that wait ends. */
+	async #clicked(session: Session): Promise<void> {
+		const applying = session.switchCard?.applying;
+		if (!applying) return;
+		this.#options.events.halted?.(session.id, "card");
+		await applying.promise;
+	}
+
+	/** An open card ends as "Not switched": the user wrote instead, or the conversation closed, ended or changed agents. One whose click is being carried out is finished first. */
+	#dropSwitch(session: Session): void {
+		const { switchCard } = session;
+		if (!switchCard || switchCard.applying) return;
+		session.switchCard = undefined;
+		this.#deliver(session, { type: "switchEnded", id: switchCard.id, state: "notSwitched" });
 	}
 
 	// ── A large feature's split (ADR-0050) ──
@@ -1565,9 +1722,9 @@ export class Sessions {
 		this.#post(id, { type: "connectionsRefused", id: `connections-${randomUUID()}`, action, name });
 	}
 
-	/** Lokkit's notice in a held session's chat: logged, capped and plain, as every event. Nothing when it isn't held. */
-	postNotice(id: string, text: string): void {
-		this.#post(id, { type: "notice", id: `order-${randomUUID()}`, level: "info", text });
+	/** Lokkit's notice in a held session's chat: logged, capped and plain, as every event. Nothing when it isn't held. `about`: "git-line" draws it as picture 14 does. */
+	postNotice(id: string, text: string, about: "order" | "git-line" = "order"): void {
+		this.#post(id, { type: "notice", id: `${about}-${randomUUID()}`, level: "info", text });
 	}
 
 	/** An agent's note (merge_build's), as its own text row in a held session's chat. Nothing when it isn't held. */
@@ -1758,13 +1915,19 @@ export class Sessions {
 	async close(owner: number, id: string): Promise<boolean> {
 		const session = this.#own(owner, id);
 		if (!session) return false;
+		if (session.switchCard?.applying) {
+			await this.#clicked(session);
+			if (this.#sessions.get(id) !== session) return true;
+		}
 		// M11c: nothing the agent sends from here on is logged, so a running command's row ends now.
 		if (session.commandRow) this.#deliver(session, { ...session.commandRow, state: "failed", error: COMMAND_REFUSALS.ended_during });
 		for (const question of [...session.asked]) this.#deliver(session, { type: "settled", id: question, how: "withdrawn" });
 		for (const [email, state] of [...session.emails]) this.#deliver(session, { type: "emailed", id: email, state: state === "sending" ? "unknown" : "notSent" });
 		this.#dropConnections(session);
 		this.#dropSplit(session);
+		this.#dropSwitch(session);
 		this.#sessions.delete(id);
+		this.#options.events.halted?.(id, "turn");
 		this.#advance(session.project, session);
 		const done = this.#terminate(session);
 		this.#closing.set(id, done);
@@ -2131,7 +2294,21 @@ export class Sessions {
 		}
 	}
 
+	/**
+	 * The project folder is on this branch now, or on none: from a read of the folder, and from a switch before it lets go of
+	 * the checkout. No message goes for it: each agent there hears of it with its next one (#message).
+	 */
+	onBranch(project: string, branch: string | null): void {
+		this.#branches.set(project, branch);
+	}
+
 	#message(session: Session, text: string, instructions?: string, checked?: SendExtras, prompt?: string): void {
+		const branch = session.build || session.feature ? undefined : this.#branches.get(session.project);
+		if (branch !== undefined) {
+			if (session.branch !== undefined && session.branch !== branch) prompt = `${branchLine(session.branch, branch)}\n\n${prompt ?? text}`;
+			// ponytail: with Lokkit's own message it is saved at that turn's end, so a crash before it says the line once more.
+			session.branch = branch;
+		}
 		// A message with nothing attached calls the driver exactly as before M11a. M11b: `text` is the
 		// user's row and the record; `prompt`, when given, is what the agent gets in its place.
 		if (prompt !== undefined) session.driver!.send(text, instructions, { ...(checked ?? { attachments: [], images: [], note: "" }), prompt });
@@ -2481,6 +2658,7 @@ export class Sessions {
 				session.summary = undefined;
 				this.#dropConnections(session);
 				this.#dropSplit(session);
+				this.#dropSwitch(session);
 				this.#advance(session.project, session);
 			}
 			// The thread is saved before `exited` resolves, so quitting waits for it.
@@ -2596,9 +2774,14 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 		case "signIn":
 			if (event.state === "signedIn") return event;
 			break;
+		case "switchAsk":
+			// Other open work on the card that is there already.
+			if (session.switchCard?.id === event.id) return event;
+			break;
 		case "connections":
 		case "connectionsRefused":
 		case "split":
+		case "pullFix":
 		case "user":
 		case "notice":
 		case "proposal":
@@ -2611,7 +2794,7 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, feature: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, severalTurn: -1, named: [], messageText: "", connectionTurn: -1, connectionRefused: "", split: undefined, proposed: undefined, telling: undefined, signIns: new Map(), signInsTold: new Set(), signInsLater: new Set(), signInCard: undefined, signInsOnCard: new Set(), said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: new Set(), summary: undefined };
+	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, feature: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, branch: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, severalTurn: -1, named: [], messageText: "", connectionTurn: -1, gitTurns: new Map(), switchCard: undefined, connectionRefused: "", split: undefined, proposed: undefined, telling: undefined, signIns: new Map(), signInsTold: new Set(), signInsLater: new Set(), signInCard: undefined, signInsOnCard: new Set(), said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set(), emails: new Map(), failed: new Set(), restarting: false, gone: false, unwakeable: new Set(), summary: undefined };
 }
 
 /**
@@ -2622,6 +2805,13 @@ function relayEnv(socket: string, token: string): Record<string, string> {
 	return { ELECTRON_RUN_AS_NODE: "1", LOKKIT_SOCKET: socket, LOKKIT_TOKEN: token };
 }
 
+/** A switch's card as the window gets it, or null when it can't be shown as it is. Titles are agent text: what can't be seen in one is shown as its code. */
+function switchEvent(id: string, { request, work, along }: HeldSwitch): Extract<ChatEvent, { type: "switchAsk" }> | null {
+	const event = chatEvent({ type: "switchAsk", id, from: request.from, to: request.to, isNew: request.how === "new", work: work.map((row) => ({ ...row, title: seen(plain(row.title)) })), along });
+	return event?.type === "switchAsk" ? event : null;
+}
+
+const GIT_ASKS: Readonly<Record<GitAsk, string>> = { switch: "a switch", create: "a new branch", commit: "a commit", pull: "a pull", push: "a push", fixed: "a finished merge" };
 const ORDER_UNTOLD = "Lokkit couldn't tell the conversation about your order.";
 const WORK_UNTOLD = "Lokkit couldn't tell the conversation what changed in its work. Ask it what's open.";
 const ONLY_CONVERSATIONS = "Only a conversation can start here. A Build starts when you approve its plan.";
@@ -2653,6 +2843,7 @@ function threadOf(session: Session): ThreadInfo {
 		...(session.codexThreadId && session.handoff === undefined ? { codexThreadId: session.codexThreadId } : {}),
 		...(session.model !== undefined ? { model: session.model } : {}),
 		...(session.effort !== undefined ? { effort: session.effort } : {}),
+		...(session.branch !== undefined ? { branch: session.branch } : {}),
 	};
 }
 

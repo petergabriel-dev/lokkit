@@ -190,7 +190,7 @@ test("worker window: WorkerBody is a scrolling area and a bar with no height cap
 	assert.equal(render(modal.WorkerBody, { children: "x", foot: createElement("b", null, "bar") }), '<div class="worker-body"><div class="worker-scroll">x</div><div class="worker-foot"><b>bar</b></div></div>');
 	assert.match(rule(".worker-scroll"), /overflow-y: auto;/);
 	assert.match(rule(".worker-panel"), /overflow: hidden;/);
-	assert.match(rule(".worker-panel .chat-transcript"), /position: relative;/);
+	assert.match(rule(".chat-transcript"), /position: relative;/);
 	assert.doesNotMatch(rule(".worker-foot"), /height|overflow/);
 });
 
@@ -430,7 +430,7 @@ test("invariant 4, worker window: the Review bar's rows; Merge… sends the revi
 });
 
 test("Orders T13: the order line sits after the refusal and before the tabs on every tab, with the user's message beside its words", () => {
-	const order = { order: { id: "r-0123456789ab", phase: "open" as const, build: false, merge: true, buildId: "b1", conversation: "Header work", conversationId: "c1", said: "merge it" }, onCancel: async () => undefined, onOpen: noop };
+	const order = { order: { id: "r-0123456789ab", phase: "open" as const, build: false, merge: true, buildId: "b1", conversation: "Header work", conversationId: "c1", said: "merge it" }, onCancel: async () => undefined, onSwitch: async () => undefined, onShowFiles: noop, onOpen: noop };
 	for (const [kind, tabs] of [["planner", ["chat", "plan", "notes"]], ["build", ["chat", "tasks", "review"]]] as const) {
 		for (const tab of tabs) {
 			const html = render(modal.WorkerModal, { ...base, kind, tab, error: "No.", order, children: "body" });

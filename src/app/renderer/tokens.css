@@ -83,6 +83,9 @@
 	--size-header: 32px;
 	--size-sidebar: 248px;
 	--size-pane: 340px;
+	/* The Git pane's panels (GitPanels.md): push and pull, and the uncommitted files. */
+	--size-sync: 400px;
+	--size-files: 520px;
 	--size-row: 44px;
 	--size-composer-max: 200px;
 

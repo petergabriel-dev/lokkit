@@ -9,6 +9,7 @@ import type { ProposalAction } from "../main/proposals.ts";
 import { Composer, Transcript, type ComposerAttachments, type ComposerMentions, type ComposerObjects, type ComposerCommands, type ComposerSkills, type ComposerSnippets, type FieldHandle, type Thumbs, type TranscriptPlans, type TranscriptWork } from "./Chat.tsx";
 import type { ComposerAction } from "./attach.ts";
 import { draftPlain, hasRefs, type Draft } from "./draft.ts";
+import type { MergeProps } from "./ApprovalCards.tsx";
 import type { OfferProps } from "./Offer.tsx";
 import { CHECKOUT_LABELS, CLI_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
 
@@ -368,6 +369,7 @@ interface Props extends PlanChangeActions {
 	onConnections?(id: string, cardId: string, approve: boolean): Promise<unknown>;
 	/** The user's one click on a large feature's split, by the card's id; and a message in its place, which answers with the refusal or nothing. */
 	onApproveSplit?(id: string, cardId: string): Promise<unknown>;
+	onGit?(id: string, cardId: string, yes: boolean): Promise<unknown>;
 	onReplySplit?(id: string, text: string): Promise<string | undefined>;
 	onOpenConnections?(): void;
 	/** Opens the sign-in to `server` in Settings, and comes back to the session `key` once it is closed. */
@@ -389,6 +391,8 @@ interface Props extends PlanChangeActions {
 	proposalErrors?: Readonly<Record<string, string>>;
 	/** M10c: the project's commit offers and App's handlers, for a conversation's offer cards. */
 	offers?: OfferProps;
+	/** The project's merged clashes, for their cards. */
+	merges?: MergeProps;
 	/** Draws the stored plan a "Plan saved" notice names. */
 	plans?: TranscriptPlans;
 	/** A click on a proposal card's action, already checked by proposalAction. Without it, cards are records. */
@@ -424,8 +428,8 @@ export function headerName(name: string): string {
 }
 
 export function SessionPanel({ checking,
-	session, label: name, active, rows, hidden, questionErrors, sendError, onEdited, onSend, onStop, onAnswer, onEmail, onConnections, onOpenConnections, onSignInServer, onApproveSplit, onReplySplit, onSetModel, build,
-	savedModels, connected, missing, resume, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers, plans,
+	session, label: name, active, rows, hidden, questionErrors, sendError, onEdited, onSend, onStop, onAnswer, onEmail, onConnections, onOpenConnections, onSignInServer, onApproveSplit, onReplySplit, onGit, onSetModel, build,
+	savedModels, connected, missing, resume, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers, merges, plans,
 	login, onSignIn, onCheckSignIn, work, groups, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, objects, actions, snippets, commands, onSaveSnippet, onField, drop, inWindow = false, ...planActions
 }: Props) {
 	const composer = useRef<FieldHandle>(null);
@@ -525,12 +529,13 @@ export function SessionPanel({ checking,
 							if (refused === undefined) setSent((n) => n + 1);
 							return refused;
 						} } } : {})}
+						{...(id && onGit ? { onGit: (card, yes) => onGit(id, card, yes) } : {})}
 						cards={!build && onProposal && onDismissProposal ? {
 							cli: session.cli, lists: { ...savedModels, ...(session.models ? { [session.cli]: session.models } : {}) },
 							...(connected ? { connected } : {}), ...(plannerDefault ? { plannerDefault } : {}),
 							...(proposalErrors ? { errors: proposalErrors } : {}),
 							onAction: (cardId, action) => onProposal(session.key, cardId, action), onDismiss: (cardId) => onDismissProposal(session.key, cardId),
-						} : undefined} {...(session.mode === "home" && work ? { work } : {})} {...(session.mode === "home" && offers ? { offers } : {})} {...(plans ? { plans } : {})} />
+						} : undefined} {...(session.mode === "home" && work ? { work } : {})} {...(session.mode === "home" && offers ? { offers } : {})} {...(session.mode === "home" && merges ? { merges } : {})} {...(plans ? { plans } : {})} />
 					{inWindow && quietLine}
 					{groups}
 					<Composer agent={label} status={chatStatus} error={sendError} {...(onEdited ? { onEdited: () => onEdited(session.key) } : {})} fieldRef={field}
@@ -602,6 +607,8 @@ interface PastProps {
 	onTogglePlans?(): void;
 	/** M10c: the project's commit offers: an ended conversation's offer is still committed from its card. */
 	offers?: OfferProps;
+	/** The project's merged clashes, for their cards. */
+	merges?: MergeProps;
 	plans?: TranscriptPlans;
 	/** M11a: a sent image's thumbnail and preview. */
 	thumbs?: Thumbs;
@@ -611,7 +618,7 @@ interface PastProps {
  * M10b: the centre for an ended conversation (workers open in the WorkerModal): its header, its saved transcript read-only with its workers' live rows,
  * and a bar at the end: "This conversation has ended." with Resume.
  */
-export function PastThreadPanel({ thread, label: name, busy, error, onResume, log, work, groups, plansShown, onTogglePlans, offers, plans, thumbs }: PastProps) {
+export function PastThreadPanel({ thread, label: name, busy, error, onResume, log, work, groups, plansShown, onTogglePlans, offers, merges, plans, thumbs }: PastProps) {
 	const chat = useMemo(() => (log ? savedChat(log) : undefined), [log]);
 	return (
 		<main className="panel" data-mode="home" aria-label={name}>
@@ -623,7 +630,7 @@ export function PastThreadPanel({ thread, label: name, busy, error, onResume, lo
 				</span>
 			</div>
 			{chat ? (
-				<Transcript rows={chat.rows} hidden={chat.hidden} mode="home" status="ended" onAnswer={() => {}} {...(work ? { work } : {})} {...(offers ? { offers } : {})} {...(plans ? { plans } : {})} {...(thumbs ? { thumbs } : {})} />
+				<Transcript rows={chat.rows} hidden={chat.hidden} mode="home" status="ended" onAnswer={() => {}} {...(work ? { work } : {})} {...(offers ? { offers } : {})} {...(merges ? { merges } : {})} {...(plans ? { plans } : {})} {...(thumbs ? { thumbs } : {})} />
 			) : (
 				<p className="muted past-message">{log === null ? "Lokkit has no saved record of this conversation." : "Loading the conversation…"}</p>
 			)}

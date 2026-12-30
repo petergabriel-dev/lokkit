@@ -7,11 +7,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { SendExtras } from "./attachments.ts";
+import { sentText, type SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import type { CommandSpec } from "./commands.ts";
 import { CONNECTIONS_APPROVED, CONNECTIONS_SIGN_IN, CONNECTIONS_UNCHANGED, claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, WORK_CHANGED, WORK_TURN, type AddedServer, type AgentInput, type ChatEvent, type Cli, type Connector, type ProjectStateView, type SessionInfo, type SignInResult, type UsageInput, type UsageResult } from "./policy.ts";
-import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, sweeps, type BuildTarget, type SplitProposal, type SessionFeature, type SessionOptions, type ReadConnectors, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
+import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, type HeldSwitch, SKILL_CHANGED, SKILLS_CANCELED, sweeps, type BuildTarget, type SplitProposal, type SessionFeature, type SessionOptions, type ReadConnectors, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { readCodexUsage } from "./codex.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
 import { buildHandoff, conversationRows, HANDOFF_END } from "./handoff.ts";
@@ -100,7 +100,7 @@ interface Launch {
 	retried: string[][];
 }
 
-function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, addedServers, decrypt, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage, connectors, connectorsOn, signInTimes, signInStatus, heard, feature }: { /** The feature a saved planner plans a piece of. */ feature?: SessionOptions["feature"]; signInTimes?: (name: string, cli: Cli) => number; signInStatus?: (name: string, cli: Cli) => Promise<SignInResult>; /** Each server a session said it reached, or needs a sign-in for. */ heard?: string[]; connectors?: ReadConnectors; connectorsOn?: Connector[]; usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; addedServers?: AddedServer[]; decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>; failStart?: boolean | (() => boolean); confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, addedServers, decrypt, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage, connectors, connectorsOn, signInTimes, signInStatus, heard, feature, halted }: { /** Each word of `halted`, as it came. */ halted?: string[]; /** The feature a saved planner plans a piece of. */ feature?: SessionOptions["feature"]; signInTimes?: (name: string, cli: Cli) => number; signInStatus?: (name: string, cli: Cli) => Promise<SignInResult>; /** Each server a session said it reached, or needs a sign-in for. */ heard?: string[]; connectors?: ReadConnectors; connectorsOn?: Connector[]; usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; addedServers?: AddedServer[]; decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>; failStart?: boolean | (() => boolean); confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-sessions-")));
 	writeFileSync(join(dir, "claude"), FAKE_AGENT("9.9.9 (Claude Code)"));
 	writeFileSync(join(dir, "codex"), FAKE_AGENT("codex-cli 0.175.0"));
@@ -260,6 +260,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			approval: (owner, project) => approvals.push(`${owner} ${project}`),
 			idle: (owner, _project, id, mode) => idles.push(`${owner} ${id} ${mode}`),
 			free: (project) => frees.push(project),
+			halted: (_id, what) => void halted?.push(what),
 		},
 		log: store,
 		saveModels: (cli, models) => store.setModels(cli, models),
@@ -2786,6 +2787,124 @@ test("M10a T10: a conversation in a turn without a claim doesn't delay a wait; a
 	next();
 });
 
+test("switch: a merge, a commit and a switch take the checkout in the order they came; a switch counts as neither of the others", async (t) => {
+	const { sessions, a, status, checkout } = await checkoutFixture(t, 1);
+	const offer = "o-0123456789ab", build = "b-000000000001";
+	const wait = { merge: () => sessions.waitForCheckout(PROJECT, { build }, 1), commit: () => sessions.waitForCheckout(PROJECT, { offer }, 1), switch: () => sessions.waitForCheckout(PROJECT, { switch: true }, 1) };
+	for (const order of [["merge", "commit", "switch"], ["switch", "merge", "commit"], ["commit", "switch", "merge"]] as const) {
+		status(a, "working");
+		assert.ok(sessions.claim(a).ok);
+		const waits = order.map((kind) => ({ kind, got: wait[kind]() }));
+		assert.deepEqual([checkout().merges, checkout().commits], [[build], [offer]]);
+		assert.equal(await wait.switch(), undefined, "one switch waits at a time");
+		status(a, "idle");
+		for (const { kind, got } of waits) {
+			const release = await got;
+			assert.deepEqual(checkout().holder, { lokkit: kind });
+			if (kind === "switch") assert.ok(!checkout().merges.includes("switch") && !checkout().commits?.includes("switch"));
+			release!();
+		}
+		assert.deepEqual(checkout(), { waiting: [], merges: [] });
+	}
+});
+
+test("the Git pane's commit and pull wait in the same line as a merge, an offer and a switch, and count as none of them", async (t) => {
+	const { sessions, a, status, checkout } = await checkoutFixture(t, 1);
+	const offer = "o-0123456789ab", build = "b-000000000001";
+	const what = { merge: { build }, offer: { offer }, switch: { switch: true }, commit: { commit: true }, pull: { pull: true } } as const;
+	const holds = { merge: "merge", offer: "commit", switch: "switch", commit: "commit", pull: "pull" };
+	for (const order of [["merge", "offer", "switch", "commit", "pull"], ["pull", "commit", "switch", "offer", "merge"], ["commit", "merge", "pull", "offer", "switch"]] as const) {
+		status(a, "working");
+		assert.ok(sessions.claim(a).ok);
+		const waits = order.map((kind) => ({ kind, got: sessions.waitForCheckout(PROJECT, what[kind], 1) }));
+		assert.deepEqual({ ...checkout(), holder: undefined }, { holder: undefined, waiting: [], merges: [build], commits: [offer] });
+		for (const kind of ["commit", "pull"] as const) assert.equal(await sessions.waitForCheckout(PROJECT, what[kind], 1), undefined, `one ${kind} waits at a time`);
+		status(a, "idle");
+		for (const { kind, got } of waits) {
+			const release = await got;
+			assert.deepEqual(checkout().holder, { lokkit: holds[kind] }, kind);
+			release!();
+		}
+		assert.deepEqual(checkout(), { waiting: [], merges: [] });
+	}
+});
+
+test("the Git pane's commit and pull: one that waits ends with Cancel or its closed tab; one that has begun doesn't", async (t) => {
+	for (const [what, kind] of [[{ commit: true }, "commit"], [{ pull: true }, "pull"]] as const) {
+		const { sessions, a, checkout } = await checkoutFixture(t, 1);
+		assert.equal(sessions.cancelWait(PROJECT, what), false, "nothing waits");
+		sessions.claim(a);
+		const canceled = sessions.waitForCheckout(PROJECT, what, 1);
+		assert.equal(sessions.cancelWait(PROJECT, kind === "pull" ? { commit: true } : { pull: true }), false, "the other's Cancel isn't its own");
+		assert.equal(sessions.cancelWait(PROJECT, what), true);
+		assert.equal(await canceled, undefined);
+		const other = sessions.waitForCheckout(PROJECT, what, 2);
+		await sessions.closeOwner(2, { final: true });
+		assert.equal(await other, undefined);
+		assert.equal((checkout().holder as { thread: string }).thread, a, "the conversation still holds it");
+		await sessions.close(1, a);
+		const release = await sessions.waitForCheckout(PROJECT, what, 1);
+		assert.equal(sessions.cancelWait(PROJECT, what), false);
+		assert.deepEqual(checkout().holder, { lokkit: kind });
+		release!();
+		assert.deepEqual(checkout(), { waiting: [], merges: [] });
+	}
+});
+
+test("pull: a claim during one is refused in its words, and woken after it", async (t) => {
+	const { sessions, a, status, last, events, checkout } = await checkoutFixture(t, 1);
+	const release = await sessions.waitForCheckout(PROJECT, { pull: true }, 1);
+	const busy = "Busy: Lokkit is pulling new commits into this checkout.";
+	assert.deepEqual(sessions.claim(a), { ok: false, error: busy + CHECKOUT_REFUSED });
+	await Promise.resolve();
+	assert.ok(events.get(a)!.some((e) => e.type === "notice" && e.text === `${busy} This conversation makes the change when the checkout is free.`));
+	status(a, "idle");
+	assert.deepEqual([checkout().waiting, last(a).sent.length], [[a], 1]);
+	release!();
+	assert.equal(last(a).sent.at(-1), CHECKOUT_FREE);
+	status(a, "working");
+	assert.ok(sessions.claim(a).ok);
+});
+
+test("switch: one that waits ends with Cancel or its closed tab, and changes nothing", async (t) => {
+	const { sessions, a, checkout } = await checkoutFixture(t, 1);
+	assert.equal(sessions.cancelWait(PROJECT, { switch: true }), false, "nothing waits");
+	sessions.claim(a);
+	const canceled = sessions.waitForCheckout(PROJECT, { switch: true }, 1);
+	assert.equal(sessions.cancelWait(PROJECT, { switch: true }), true);
+	assert.equal(await canceled, undefined);
+	assert.equal((checkout().holder as { thread: string }).thread, a, "the conversation still holds it");
+	const other = sessions.waitForCheckout(PROJECT, { switch: true }, 2);
+	const mine = sessions.waitForCheckout(PROJECT, { build: "b-000000000001" }, 1);
+	await sessions.closeOwner(2, { final: true });
+	assert.equal(await other, undefined);
+	assert.deepEqual([checkout().merges, (checkout().holder as { thread: string }).thread], [["b-000000000001"], a]);
+	sessions.cancelWait(PROJECT, { build: "b-000000000001" });
+	assert.equal(await mine, undefined);
+	// One that has begun isn't a wait any more: Cancel does nothing to it.
+	await sessions.close(1, a);
+	const release = await sessions.waitForCheckout(PROJECT, { switch: true }, 1);
+	assert.equal(sessions.cancelWait(PROJECT, { switch: true }), false);
+	assert.deepEqual(checkout().holder, { lokkit: "switch" });
+	release!();
+	assert.deepEqual(checkout(), { waiting: [], merges: [] });
+});
+
+test("switch: a claim during one is refused in its words, and woken after it", async (t) => {
+	const { sessions, a, status, last, events, checkout } = await checkoutFixture(t, 1);
+	const release = await sessions.waitForCheckout(PROJECT, { switch: true }, 1);
+	const busy = "Busy: Lokkit is switching the project folder to another branch.";
+	assert.deepEqual(sessions.claim(a), { ok: false, error: busy + CHECKOUT_REFUSED });
+	await Promise.resolve();
+	assert.ok(events.get(a)!.some((e) => e.type === "notice" && e.text === `${busy} This conversation makes the change when the checkout is free.`));
+	status(a, "idle");
+	assert.deepEqual([checkout().waiting, last(a).sent.length], [[a], 1]);
+	release!();
+	assert.equal(last(a).sent.at(-1), CHECKOUT_FREE);
+	status(a, "working");
+	assert.ok(sessions.claim(a).ok);
+});
+
 test("M10a T12: the first message starts the agent and is the first user turn; a refused, failed or signed-out start saves no thread and no log", async (t) => {
 	// Every file under the store: a conversation's log is one of them once it's written.
 	const files = (root: string): string[] => existsSync(root) ? readdirSync(root, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name)) : [];
@@ -3128,19 +3247,14 @@ test("M11b T4: a first message's project skills are asked before the agent start
 	// Changed between the yes and the send: nothing is sent and no thread is saved.
 	const saved = store.snapshot(PROJECT).threads.length;
 	const before = launches.length;
-	let swap = true;
-	const world2Answer = async () => {
-		if (swap) world.write(join(world.root, ".claude", "skills", "review"), "review", `after the yes ${randomUUID()}`);
-		swap = false;
-		return true;
-	};
-	const { sessions: s2, launches: l2 } = setup(t, {}, { confirm: async () => {
-		// The launch comes after the yes: change the file once the agent is starting.
-		setTimeout(() => void world2Answer(), 0);
-		return true;
+	const { sessions: s2, launches: l2 } = setup(t, {}, { confirm: async () => true, failStart: () => {
+		// The launch comes after the yes and the look that follows it: change the file as the agent starts, which doesn't fail.
+		world.write(join(world.root, ".claude", "skills", "review"), "review", `after the yes ${randomUUID()}`);
+		return false;
 	}, skillsFolder: world.root });
 	const changed = await s2.start(1, PROJECT, { cli: "claude", parts });
 	assert.deepEqual(changed, { ok: false, error: SKILL_CHANGED });
+	assert.equal(l2.length, 1, "it changed as the agent started, not before");
 	assert.equal(l2[0]?.sent.length ?? 0, 0, "the agent got nothing");
 	assert.equal(store.snapshot(PROJECT).threads.length, saved);
 	assert.equal(launches.length, before);
@@ -4183,6 +4297,102 @@ test("an open split card ends as Not started: on a new message, a new card, a sw
 	}
 });
 
+const SWITCH: HeldSwitch = { request: { to: "map-tiles", how: "here", from: "main" }, work: [{ kind: "build", title: "Launch 2.4", state: "", done: 4, total: 9 }], along: 3 };
+
+/** A conversation whose message asked for a switch that needs a click, with its agent still in that turn. */
+async function askedSwitch(t: { after(fn: () => unknown): void }) {
+	const halted: string[] = [];
+	const s = setup(t, {}, { halted });
+	const home = await s.sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	s.sessions.send(1, id, "Switch to map-tiles");
+	s.last(id).emit({ type: "status", status: "working" });
+	const message = s.sessions.takeGit(id, "switch");
+	assert.ok(typeof message !== "string");
+	assert.ok(s.sessions.postSwitch(id, SWITCH, message));
+	const chat = () => (s.events.get(id) ?? []).filter((e) => e.type === "switchAsk" || e.type === "switchEnded");
+	return { ...s, id, halted, message, chat, card: chat()[0]!.id, ends: () => chat().flatMap((e) => (e.type === "switchEnded" ? [e.state] : [])) };
+}
+
+test("ADR-0055, invariant 10: a switch card is held by its session, given to one click of its own window, shows new rows in place, and ends once", async (t) => {
+	const { sessions, id, card, chat, ends, last, message } = await askedSwitch(t);
+	const shown = { type: "switchAsk", id: card, from: "main", to: "map-tiles", isNew: false, work: SWITCH.work, along: 3 };
+	assert.deepEqual(chat(), [shown]);
+	assert.equal(sessions.postSwitch(id, { ...SWITCH, work: [] }, message), false, "one that can't be shown");
+	assert.deepEqual(ends(), [], "leaves the open card alone");
+	assert.equal(sessions.takeSwitch(2, card), undefined, "another window's click");
+	assert.equal(sessions.takeSwitch(1, "switch-other"), undefined);
+	assert.deepEqual(sessions.takeSwitch(1, card), { ...SWITCH, said: "Switch to map-tiles", session: id, project: PROJECT });
+	assert.equal(sessions.takeSwitch(1, card), undefined, "a second click");
+	assert.equal(sessions.postSwitch(id, SWITCH, message), false, "nor another card meanwhile");
+	const work: HeldSwitch["work"] = [...SWITCH.work, { kind: "planner", title: "Share\nlinks\u202E" }];
+	sessions.releaseSwitch(id, card, { work, along: 0 });
+	assert.deepEqual(chat(), [shown, { ...shown, work: [...SWITCH.work, { kind: "planner", title: "Share links[U+202E]" }], along: 0 }], "an agent's title can hide nothing");
+	assert.deepEqual(sessions.takeSwitch(1, card)?.work, work);
+	sessions.releaseSwitch(id, card);
+	assert.ok(sessions.takeSwitch(1, card));
+	const sent = last(id).sent.length;
+	sessions.endSwitch(id, card, "switched");
+	sessions.endSwitch(id, card, "notSwitched");
+	sessions.releaseSwitch(id, card);
+	assert.deepEqual([ends(), sessions.takeSwitch(1, card)], [["switched"], undefined]);
+	last(id).emit({ type: "status", status: "idle" });
+	assert.equal(last(id).sent.length, sent, "no turn starts for it");
+});
+
+test("ADR-0055: an open switch card ends as Not switched on a new message, a new card, a switch of agent, a close, an agent that ended and a quit", async (t) => {
+	const message = await askedSwitch(t);
+	message.sessions.send(1, message.id, "No, stay");
+	assert.deepEqual([message.ends(), message.sessions.takeSwitch(1, message.card)], [["notSwitched"], undefined]);
+	const types = message.events.get(message.id)!.map((e) => e.type);
+	assert.ok(types.indexOf("switchEnded") < types.lastIndexOf("user"), "before the message");
+	assert.equal(message.sessions.postSwitch(message.id, SWITCH, message.message), false, "a late answer to the message before shows no card");
+
+	const again = await askedSwitch(t);
+	assert.ok(again.sessions.postSwitch(again.id, SWITCH, again.message));
+	assert.deepEqual(again.chat().map((e) => e.type), ["switchAsk", "switchEnded", "switchAsk"]);
+	assert.equal(again.sessions.takeSwitch(1, again.card), undefined);
+	assert.ok(again.sessions.takeSwitch(1, again.chat().at(-1)!.id));
+	again.sessions.releaseSwitch(again.id, again.chat().at(-1)!.id);
+
+	const switched = await askedSwitch(t);
+	switched.last(switched.id).emit({ type: "status", status: "idle" });
+	assert.ok((await switched.sessions.switchSession(1, switched.id, { cli: "codex" })).ok);
+	const closed = await askedSwitch(t);
+	await closed.sessions.close(1, closed.id);
+	const ended = await askedSwitch(t);
+	ended.last(ended.id).end();
+	await until(() => ended.ends().length > 0);
+	const quit = await askedSwitch(t);
+	await quit.sessions.closeAll();
+	for (const s of [switched, closed, ended, quit]) assert.deepEqual([s.ends(), s.sessions.takeSwitch(1, s.card)], [["notSwitched"], undefined]);
+});
+
+test("ADR-0055: a click that is being carried out is finished before a message, a switch of agent, a close or a quit ends the card", async (t) => {
+	for (const done of [true, false]) {
+		const finish = (s: Awaited<ReturnType<typeof askedSwitch>>) => done ? s.sessions.endSwitch(s.id, s.card, "switched") : s.sessions.releaseSwitch(s.id, s.card);
+		const message = await askedSwitch(t);
+		assert.ok(message.sessions.takeSwitch(1, message.card));
+		message.sessions.send(1, message.id, "And hurry");
+		assert.deepEqual(message.ends(), []);
+		finish(message);
+		assert.deepEqual(message.ends(), [done ? "switched" : "notSwitched"]);
+		for (const end of ["agent", "close", "quit"] as const) {
+			const s = await askedSwitch(t);
+			s.last(s.id).emit({ type: "status", status: "idle" });
+			assert.ok(s.sessions.takeSwitch(1, s.card));
+			let over = false;
+			const ending = (end === "agent" ? s.sessions.switchSession(1, s.id, { cli: "codex" }) : end === "close" ? s.sessions.close(1, s.id) : s.sessions.closeAll()).then(() => { over = true; });
+			await until(() => s.halted.includes("card"));
+			assert.deepEqual([over, s.ends()], [false, []], end);
+			finish(s);
+			await ending;
+			assert.deepEqual(s.ends(), [done ? "switched" : "notSwitched"], end);
+		}
+	}
+});
+
 test("rule 10: a card gives its change to one click of its own window, and its end is told once the conversation is idle, in a turn that gives nothing", async (t) => {
 	const { sessions, last, id, card, ends, events } = await carded(t);
 	assert.equal(sessions.takeConnections(2, card), undefined, "another window's click");
@@ -4657,4 +4867,326 @@ test("told: a conversation says it is free once it is opened with its history in
 	assert.deepEqual(store.readConversation(PROJECT, thread.id).map((e) => (e as { text?: string }).text), ["an earlier message", TOLD]);
 	assert.ok((await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }))).ok);
 	assert.deepEqual(frees, [PROJECT]);
+});
+
+// ── The branch of the project folder (ADR-0053) ──
+
+/** What the agent of this launch got as its last message, whole, but for a handoff. */
+const got = (launch: Launch) => sentText(undefined, launch.sent.at(-1)!, launch.extras.at(-1));
+const moved = (was: string, now: string) => `Lokkit: the project folder is now on ${now}. It was on ${was}. Read files again before you rely on them.`;
+
+for (const cli of ["claude", "codex"] as const) test(`branch, ${cli}: one line in front of the next message, whatever that is; the row, the record and an order's words stay the user's`, async (t) => {
+	const { dir, sessions, last, events, store, idles } = setup(t, {}, { saves: true });
+	const started = await sessions.start(1, PROJECT, { cli, message: "First" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	const saved = () => store.snapshot(PROJECT).threads.find((x) => x.id === id)!;
+	const say = (text: string) => assert.equal(sessions.send(1, id, text), true);
+	const agent = () => last(id);
+
+	// No branch known: nothing said, nothing kept. Then the first one known is only kept.
+	say("Two");
+	assert.deepEqual([got(agent()), agent().extras.at(-1), "branch" in saved()], ["Two", undefined, false]);
+	sessions.onBranch(PROJECT, "main");
+	say("Three");
+	assert.deepEqual([got(agent()), agent().extras.at(-1), saved().branch], ["Three", undefined, "main"]);
+
+	// A switch alone sends nothing and starts nothing.
+	const before = [agent().sent.length, events.get(id)!.length, idles.length];
+	sessions.onBranch(PROJECT, "map-tiles");
+	await pause(20);
+	assert.deepEqual([agent().sent.length, events.get(id)!.length, idles.length], before);
+
+	// The user's order: the agent gets the line in front; everything else is the user's own text.
+	agent().emit({ type: "status", status: "working" });
+	say("  Merge it\nplease");
+	assert.equal(got(agent()), `${moved("main", "map-tiles")}\n\n  Merge it\nplease`);
+	assert.deepEqual(sessions.orderMessage(id), { owner: 1, project: PROJECT, userTurns: 4, named: [], text: "  Merge it\nplease", said: "Merge it please" });
+	for (const rows of [events.get(id)!, store.readConversation(PROJECT, id)]) {
+		assert.equal(rows.filter((e) => e.type === "user").at(-1)!.text, "  Merge it\nplease");
+		assert.ok(!JSON.stringify(rows).includes("the project folder is now"));
+	}
+	assert.equal(saved().branch, "map-tiles");
+	agent().emit({ type: "status", status: "idle" });
+	say("Again");
+	assert.equal(got(agent()), "Again", "once");
+
+	// Several are one, from the last message's branch to now; away and back is none.
+	for (const branch of ["a", "b", null]) sessions.onBranch(PROJECT, branch);
+	say("/compact");
+	assert.equal(got(agent()), `${moved("map-tiles", "no branch")}\n\n/compact`);
+	assert.equal(saved().branch, null);
+	sessions.onBranch(PROJECT, "main");
+	sessions.onBranch(PROJECT, null);
+	say("Back");
+	assert.equal(got(agent()), "Back");
+
+	// With an attachment, whose note stays behind the text, and with parts.
+	sessions.onBranch(PROJECT, "main");
+	const file = join(dir, "notes.txt");
+	writeFileSync(file, "x");
+	assert.equal(await sessions.send(1, id, "Look", [file]), true);
+	assert.equal(got(agent()), `${moved("no branch", "main")}\n\nLook\n\nAttached by the user in Lokkit:\n- file: ${file}`);
+	const row = events.get(id)!.filter((e) => e.type === "user").at(-1)!;
+	assert.deepEqual([row.text, row.attachments], ["Look", [{ kind: "file", path: file }]]);
+	sessions.onBranch(PROJECT, "fix/#12");
+	assert.deepEqual(await sessions.sendParts(1, id, [{ type: "text", text: "Parts" }]), { ok: true });
+	assert.equal(got(agent()), `${moved("main", "fix/#12")}\n\nParts`);
+
+	// Lokkit's own fixed message: the line, then the message. No user row and no message counted.
+	sessions.onBranch(PROJECT, "main");
+	const turns = events.get(id)!.filter((e) => e.type === "user").length;
+	assert.deepEqual(await sessions.whatNow(1, id), { ok: true, asked: true });
+	assert.equal(got(agent()), `${moved("fix/#12", "main")}\n\n${HOME_WHAT_NOW}`);
+	assert.equal(events.get(id)!.filter((e) => e.type === "user").length, turns);
+	assert.equal(saved().branch, "fix/#12", "saved at that turn's end");
+	agent().emit({ type: "status", status: "working" });
+	agent().emit({ type: "status", status: "idle" });
+	assert.equal(saved().branch, "main");
+});
+
+test("branch: a skill's prompt keeps its form behind the line", async (t) => {
+	const world = skillsWorld(t);
+	const { sessions, last, events } = setup(t, {}, { confirm: world.confirm, skillsFolder: world.root });
+	const started = await sessions.start(1, PROJECT, { cli: "claude", message: "hi" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	sessions.onBranch(PROJECT, "main");
+	sessions.send(1, id, "Hello");
+	sessions.onBranch(PROJECT, "map-tiles");
+	assert.deepEqual(await sessions.sendParts(1, id, [{ type: "skill", id: world.ids.review }, { type: "text", text: " this" }]), { ok: true });
+	assert.equal(got(last(id)), `${moved("main", "map-tiles")}\n\n[use the project skill review: read ${world.review} and follow it] this`);
+	assert.equal((events.get(id)!.filter((e) => e.type === "user").at(-1) as { text: string }).text, "/review this");
+});
+
+test("branch: right after a switch, CHECKOUT_FREE wakes the conversation with the line in front", async (t) => {
+	const { sessions, a, status, last } = await checkoutFixture(t, 1);
+	sessions.onBranch(PROJECT, "main");
+	sessions.send(1, a, "Edit it");
+	const release = await sessions.waitForCheckout(PROJECT, { switch: true }, 1);
+	assert.equal(sessions.claim(a).ok, false);
+	status(a, "idle");
+	sessions.onBranch(PROJECT, "map-tiles");
+	const before = last(a).sent.length;
+	release!();
+	assert.deepEqual([last(a).sent.length, got(last(a))], [before + 1, `${moved("main", "map-tiles")}\n\n${CHECKOUT_FREE}`]);
+});
+
+test("branch: a close and resume, an agent switch, and a restart of Lokkit keep what the agent last heard", async (t) => {
+	const { sessions, last, store } = setup(t, {}, { saves: true });
+	const started = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	const saved = () => store.snapshot(PROJECT).threads.find((x) => x.id === id)!;
+	sessions.onBranch(PROJECT, "main");
+	sessions.send(1, id, "One");
+	await sessions.close(1, id);
+	assert.equal(saved().branch, "main");
+	sessions.onBranch(PROJECT, "map-tiles");
+	assert.ok((await sessions.resume(1, PROJECT, saved())).ok);
+	assert.equal(saved().branch, "main", "a resume tells it nothing yet");
+	assert.equal(last(id).sent.length, 0);
+	sessions.send(1, id, "Two");
+	assert.equal(got(last(id)), `${moved("main", "map-tiles")}\n\nTwo`);
+
+	// The other agent: its first message is the record, then the line, then the text.
+	last(id).emit({ type: "status", status: "idle" });
+	sessions.onBranch(PROJECT, "main");
+	assert.ok((await sessions.switchSession(1, id, { cli: "codex" })).ok);
+	const { handoff } = last(id).input;
+	assert.ok(handoff);
+	sessions.send(1, id, "Three");
+	assert.equal(sentText(handoff, "Three", last(id).extras.at(-1)), `${handoff}\n\n${moved("map-tiles", "main")}\n\nThree`);
+
+	// Another Sessions over the same saved thread, as after a restart, before and after it learns the branch.
+	last(id).emit({ type: "status", status: "idle" });
+	await sessions.close(1, id);
+	const again = setup(t);
+	assert.ok((await again.sessions.resume(1, PROJECT, saved())).ok);
+	again.sessions.send(1, id, "Four");
+	assert.equal(got(again.last(id)), "Four", "nothing is known yet");
+	again.sessions.onBranch(PROJECT, "map-tiles");
+	again.sessions.send(1, id, "Five");
+	assert.equal(got(again.last(id)), `${moved("main", "map-tiles")}\n\nFive`);
+});
+
+test("branch: a planner in the project hears it, also with a plan change; a Build and a planner in a feature's folder never do", async (t) => {
+	const group = "g-000000000001";
+	const own: { feature?: SessionFeature } = {};
+	const { dir, sessions, last, threads } = setup(t, {}, { saves: true, feature: async () => own.feature });
+	const home = await sessions.start(1, PROJECT, { cli: "claude", message: "Plan it" });
+	assert.ok(home.ok);
+	sessions.onBranch(PROJECT, "main");
+	const plan = await sessions.planHandoff(1, home.session.id, {});
+	assert.ok(plan.ok && plan.session);
+	const planner = plan.session.id;
+	assert.equal(last(planner).extras.at(-1), undefined, "its first message only keeps the branch");
+	const thread = () => threads.filter((x) => x.thread.id === planner).at(-1)!.thread;
+	assert.equal(thread().branch, "main");
+	sessions.onBranch(PROJECT, "map-tiles");
+	assert.ok((await sessions.openPlanner(1, PROJECT, thread())).ok);
+	assert.equal(got(last(planner)), `${moved("main", "map-tiles")}\n\n${PLANNER_FIRST_MESSAGES.planChange}`);
+	assert.equal(last(planner).extras.at(-1)!.fixed, true, "still Lokkit's own: it answers no open question");
+	last(planner).emit({ type: "status", status: "working" });
+	last(planner).emit({ type: "status", status: "idle" });
+	await sessions.close(1, planner);
+	sessions.onBranch(PROJECT, "main");
+	assert.ok((await sessions.openPlanner(1, PROJECT, thread())).ok);
+	assert.equal(got(last(planner)), `${moved("map-tiles", "main")}\n\n${PLANNER_FIRST_MESSAGES.planChange}`);
+
+	const build = target(dir);
+	assert.ok((await sessions.startBuild(1, PROJECT, build, "start")).ok);
+	const worktree = join(dir, "worktrees", projectKey(PROJECT), group);
+	mkdirSync(worktree, { recursive: true });
+	own.feature = { id: group, worktree };
+	last(home.session.id).emit({ type: "status", status: "idle" });
+	const piece = await sessions.startPiece(home.session.id, { choice: {}, block: "One piece", feature: own.feature }, () => {});
+	assert.ok(piece.ok);
+	for (const branch of ["a", "b"]) {
+		sessions.onBranch(PROJECT, branch);
+		for (const id of [build.thread, piece.session.id]) {
+			assert.equal(sessions.send(1, id, `On ${branch}`), true);
+			assert.equal(got(last(id)), `On ${branch}`);
+			assert.equal("branch" in threads.filter((x) => x.thread.id === id).at(-1)!.thread, false);
+		}
+	}
+});
+
+// ── ADR-0055: git, when the user's message asks for it ──
+
+const GIVEN = /^This message already gave a (push|switch)\. Each works once for one message/;
+
+test("git, rule 1: each action once for one message, beside an order; a refusal gives it back; never twice at once", async (t) => {
+	const { sessions, last } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session, launch = last(id);
+	const NO_TURN = "Lokkit uses git only in the turn of the user's message.";
+	assert.equal(sessions.takeGit(id, "push"), NO_TURN, "idle");
+	launch.emit({ type: "status", status: "working" });
+	assert.match(sessions.takeGit(id, "push") as string, /^This conversation has no message from the user yet/);
+	launch.emit({ type: "status", status: "idle" });
+	sessions.send(1, id, "Merge it,\npush main and switch to map-tiles");
+	assert.equal(sessions.takeGit(id, "push"), NO_TURN, "sent, but its turn hasn't started");
+	launch.emit({ type: "status", status: "working" });
+	sessions.markOrder(id);
+	const push = sessions.takeGit(id, "push");
+	assert.ok(typeof push !== "string", String(push));
+	const { giveBack, ...message } = push;
+	assert.deepEqual(message, { owner: 1, project: PROJECT, userTurns: 1, said: "Merge it, push main and switch to map-tiles" });
+	assert.match(sessions.takeGit(id, "push") as string, GIVEN, "with no await between: two calls at once can't both pass");
+	assert.ok(typeof sessions.takeGit(id, "switch") !== "string", "another action of the same message");
+	assert.match(sessions.orderMessage(id) as string, /^This message already gave an order/, "the order's mark is its own");
+	// Refused: the message still gives it, once.
+	giveBack();
+	assert.ok(typeof sessions.takeGit(id, "push") !== "string");
+	assert.match(sessions.takeGit(id, "push") as string, GIVEN);
+	// A question card's answer is no message.
+	launch.emit({ type: "status", status: "waiting" });
+	sessions.answer(1, id, "q", { a: "yes, push again" });
+	launch.emit({ type: "status", status: "working" });
+	assert.match(sessions.takeGit(id, "push") as string, GIVEN);
+	launch.emit({ type: "status", status: "idle" });
+	// The other agent keeps what the message gave, and a late refusal still gives it back.
+	assert.ok((await sessions.switchSession(1, id, { cli: "codex" })).ok);
+	last(id).emit({ type: "status", status: "working" });
+	assert.match(sessions.takeGit(id, "switch") as string, GIVEN);
+	last(id).emit({ type: "status", status: "idle" });
+	sessions.send(1, id, "push");
+	last(id).emit({ type: "status", status: "working" });
+	assert.ok(typeof sessions.takeGit(id, "push") !== "string", "the next message gives it anew");
+	giveBack();
+	assert.match(sessions.takeGit(id, "push") as string, GIVEN, "a refusal of the message before gives nothing back here");
+});
+
+test("git, rule 1: nothing from a turn Lokkit started, a planner, a Build, a closed conversation, or one nobody knows", async (t) => {
+	const { dir, sessions, last } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	sessions.send(1, id, "Merge it, then push");
+	for (const status of ["working", "idle"] as const) last(id).emit({ type: "status", status });
+	assert.ok(sessions.orderWake(id, "Lokkit: merge", "Merging", "k"));
+	last(id).emit({ type: "status", status: "working" });
+	assert.match(sessions.takeGit(id, "push") as string, /^Lokkit started this turn, so it gives nothing to do with git/);
+	const ONLY = "Only a conversation can ask Lokkit to use git.";
+	const plan = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }));
+	assert.ok(plan.ok);
+	sessions.send(1, plan.session.id, "push");
+	last(plan.session.id).emit({ type: "status", status: "working" });
+	const build = target(dir);
+	assert.ok((await sessions.startBuild(1, PROJECT, build, "start")).ok);
+	last(build.thread).emit({ type: "status", status: "working" });
+	await sessions.close(1, id);
+	for (const [who, other] of [["a planner", plan.session.id], ["a Build", build.thread], ["a closed one", id], ["nobody", randomUUID()]] as const) {
+		assert.equal(sessions.takeGit(other, "push"), ONLY, who);
+		assert.equal(typeof sessions.holdFor(other, "pull"), "string", who);
+	}
+	assert.equal(sessions.checkout(PROJECT).holder, undefined);
+});
+
+test("git, rule 5: the hold comes at once when the checkout is free or the caller's own, and is Busy without a place in line otherwise", async (t) => {
+	const { sessions, a, b, status, last, checkout, events, released } = await checkoutFixture(t);
+	// Free.
+	const free = sessions.holdFor(a, "switch");
+	assert.ok(typeof free !== "string");
+	assert.deepEqual(checkout().holder, { lokkit: "switch" });
+	assert.equal(sessions.holdFor(b, "commit"), "Busy: Lokkit is switching the project folder to another branch.");
+	free();
+	assert.equal(checkout().holder, undefined);
+	// Another's.
+	assert.ok(sessions.claim(b).ok);
+	const said = events.get(a)!.length;
+	assert.equal(sessions.holdFor(a, "commit"), "Busy: Conversation 1 is editing.");
+	await Promise.resolve();
+	assert.deepEqual([checkout().waiting, events.get(a)!.length], [[], said], "no line, and no notice");
+	status(b, "idle");
+	assert.equal(last(a).sent.length, 1, "nobody is told that it's free");
+	status(a, "working");
+	// Its own: Lokkit's action is what everyone sees, then the claim again. A merge that came meanwhile waits for the turn's end.
+	assert.ok(sessions.claim(a).ok);
+	const merge = sessions.waitForCheckout(PROJECT, { build: "b-000000000001" }, 1);
+	const own = sessions.holdFor(a, "pull");
+	assert.ok(typeof own !== "string");
+	assert.deepEqual(checkout(), { holder: { lokkit: "pull" }, waiting: [], merges: ["b-000000000001"] });
+	assert.deepEqual(sessions.claim(a), { ok: false, error: "Busy: Lokkit is pulling new commits into this checkout. The checkout is still yours: go on once that call has answered." });
+	assert.equal(sessions.holdFor(a, "commit"), "Busy: Lokkit is pulling new commits into this checkout.");
+	assert.deepEqual(checkout().waiting, []);
+	own();
+	own();
+	await Promise.resolve();
+	assert.equal((checkout().holder as { thread: string }).thread, a);
+	assert.equal(sessions.holds(a), true);
+	assert.deepEqual(released, [`${PROJECT} ${b}`], "the claim never ended");
+	status(a, "idle");
+	assert.deepEqual(checkout().holder, { lokkit: "merge" });
+	(await merge)!();
+	assert.equal(checkout().holder, undefined);
+});
+
+test("git, rule 5: a turn that ends during the move ends the claim, not the hold; what it changed is looked at after the move, and the merge that waited goes next", async (t) => {
+	for (const end of ["idle", "close", "exit"] as const) {
+		const { sessions, a, b, status, last, checkout, released } = await checkoutFixture(t);
+		assert.ok(sessions.claim(a).ok);
+		const merge = sessions.waitForCheckout(PROJECT, { build: "b-000000000001" }, 1);
+		const release = sessions.holdFor(a, "switch");
+		assert.ok(typeof release !== "string");
+		if (end === "idle") status(a, "idle");
+		else if (end === "close") await sessions.close(1, a);
+		else last(a).done = true; // The driver's exit code is there before anyone heard of it.
+		if (end !== "exit") assert.equal(sessions.holds(a), false);
+		if (end !== "exit") assert.deepEqual(checkout().holder, { lokkit: "switch" }, end);
+		assert.equal(sessions.claim(b).ok, false, "nobody gets the checkout before the move is over");
+		status(b, "idle");
+		await Promise.resolve();
+		assert.deepEqual(released, [], "never during the move");
+		release();
+		assert.deepEqual(checkout().holder, { lokkit: "merge" }, end);
+		await Promise.resolve();
+		assert.deepEqual(released, [`${PROJECT} ${a}`], end);
+		(await merge)!();
+		assert.equal(last(b).sent.at(-1), CHECKOUT_FREE);
+		await Promise.resolve();
+		assert.equal(released.length, 1, "once");
+	}
 });
