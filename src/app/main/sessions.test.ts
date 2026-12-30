@@ -1300,6 +1300,27 @@ test("row 64: startBuild and resumeBuild each tell the app once, with the sessio
 	assert.equal(started.length, 2);
 });
 
+test("a Build Lokkit opens by itself, on an order or for a fix, is told to its window once; one the window asked for isn't", async (t) => {
+	const { dir, sessions, opened, last } = setup(t);
+	const build = target(dir);
+	const told = () => opened.map((o) => [o.owner, o.session.id, o.session.mode]);
+	const once = [1, build.thread, "build"];
+	assert.ok((await sessions.startBuild(1, PROJECT, build, "start")).ok);
+	await sessions.close(1, build.thread);
+	assert.ok((await sessions.resumeBuild(1, PROJECT, build, "resume")).ok);
+	await sessions.close(1, build.thread);
+	assert.ok((await sessions.requestChanges(1, PROJECT, build)).ok);
+	await sessions.close(1, build.thread);
+	assert.deepEqual(told(), [], "the window adds these from the answer");
+	assert.ok((await sessions.startBuild(1, PROJECT, build, "start", true)).ok);
+	assert.deepEqual([told(), last(build.thread).sent], [[once], [FIRST_MESSAGES.start]], "on an order");
+	assert.ok((await sessions.requestChanges(1, PROJECT, build, "update")).ok);
+	assert.deepEqual(told(), [once], "a fix into a running session opens nothing");
+	await sessions.close(1, build.thread);
+	assert.ok((await sessions.requestChanges(1, PROJECT, build, "correction")).ok);
+	assert.deepEqual(told(), [once, once], "a closed one is opened for the fix");
+});
+
 // ── Opening the planner for a Build's plan change (ADR-0018) ──
 
 const PLANNER = PLANNER_FIRST_MESSAGES.planChange;
