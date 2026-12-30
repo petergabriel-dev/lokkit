@@ -1,11 +1,12 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { BranchView, BranchViews, GitBranchesResult, GitState } from "../main/policy.ts";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { BranchTarget, BranchView, BranchViews, CheckoutView, GitBranchesResult, GitState } from "../main/policy.ts";
 import { Icon } from "./Icon.tsx";
-import { dayOf, duration } from "./labels.ts";
+import { countOf, createFrom, dayOf, duration, switchWait } from "./labels.ts";
 import { useUsage } from "./UsagePanel.tsx";
 
 // The Git pane (GitPane.md): which branch the project folder is on, what is uncommitted there, and what there is to push
-// or pull. It only shows (piece 1 of 5). Names are untrusted: plain text, on one line (rule 10).
+// or pull. A pick in the list, or a new branch, only asks for the switch: the server checks everything (ADR-0053). Names
+// are untrusted: plain text (rule 10).
 
 /** The page asks for a read this long after the last one, while it is shown and has the focus. */
 export const READ_MS = 15_000;
@@ -13,8 +14,6 @@ export const READ_MS = 15_000;
 export const AWAY_MS = 10 * 60_000;
 /** The longest text the list searches for (policy.ts MAX_BRANCH_QUERY). */
 const MOST_QUERY = 200;
-/** git.ts counts the uncommitted files up to here. */
-const MOST_FILES = 5000;
 
 /** When the page asks. `look` runs each time the page may have come or gone, and at each tick. */
 export function gitReads(ask: { read(): void; check(): void }, now: () => number) {
@@ -74,14 +73,26 @@ export interface GitPaneProps {
 	onCheck(asked: boolean): void;
 	onCancelCheck(): void;
 	branches(query: string): Promise<GitBranchesResult>;
+	onSwitch(target: BranchTarget): void;
+	/** Cancel on a switch that waits. */
+	onCancelSwitch(): void;
+	/** Who holds the checkout, for a switch that waits. */
+	checkout?: CheckoutView;
+	/** Why the last switch didn't happen. */
+	alert?: { text: string; onRetry?(): void; onClose(): void };
 }
 
-export function GitPane({ git, onRead, ...list }: GitPaneProps) {
+export function GitPane({ git, onRead, alert, ...list }: GitPaneProps) {
 	const pane = useRef<HTMLElement>(null);
-	// What had the focus can be gone after this draw: Try again when it worked, or the list when a merge began elsewhere.
+	const hadButton = useRef(false);
+	// What had the focus can be gone after this draw: Try again when it worked, the list when a merge began elsewhere, or
+	// the branch while a switch runs. The pane has the focus then, until there is a button again.
 	const held = pane.current?.contains(document.activeElement);
 	useLayoutEffect(() => {
-		if (held && document.activeElement === document.body) (pane.current?.querySelector("button") ?? pane.current)?.focus();
+		const button = pane.current?.querySelector("button");
+		const { activeElement } = document;
+		if (held && activeElement === document.body || button && !hadButton.current && activeElement === pane.current) (button ?? pane.current)?.focus();
+		hadButton.current = Boolean(button);
 	});
 	return (
 		<section ref={pane} className="git-pane" aria-label="Git" tabIndex={-1}>
@@ -91,15 +102,24 @@ export function GitPane({ git, onRead, ...list }: GitPaneProps) {
 					<button type="button" className="button button-quiet" onClick={onRead}>Try again</button>
 				</p>
 			) : <Folder git={git} {...list} />}
+			{alert && (
+				<div className="git-alert" role="alert">
+					<p>{alert.text}</p>
+					{alert.onRetry && <button type="button" className="button button-quiet" onClick={alert.onRetry}>Try again</button>}
+					<button type="button" className="button button-quiet" onClick={alert.onClose}>Close</button>
+				</div>
+			)}
 		</section>
 	);
 }
 
-function Folder({ git, ...list }: { git: GitState } & Pick<GitPaneProps, "onCheck" | "onCancelCheck" | "branches">) {
+function Folder({ git, checkout, onSwitch, onCancelSwitch, ...list }: { git: GitState } & Omit<GitPaneProps, "git" | "onRead" | "alert">) {
 	const id = useId();
+	const popover = useRef<HTMLDivElement>(null);
 	const [open, setOpen] = useState(false);
 	const { now } = useUsage();
-	const { branch, head, files, remote, ahead, behind } = git;
+	const { branch, head, files, remote, ahead, behind, switching } = git;
+	const waits = switching?.waits ? switchWait(switching, checkout?.holder) : undefined;
 	const doing = git.busy ? BUSY[git.busy] : head === null ? "No commits yet" : undefined;
 	const name = (
 		<>
@@ -108,41 +128,63 @@ function Folder({ git, ...list }: { git: GitState } & Pick<GitPaneProps, "onChec
 			{branch === null && head !== null && <span className="git-commit">{head.slice(0, 7)}</span>}
 		</>
 	);
+	// Always there, so what comes into it is announced.
+	const change = (
+		<div role="status">
+			{waits ? (
+				<div className="git-wait">
+					<p><strong>{waits.what}</strong> {waits.when}</p>
+					<button type="button" className="button button-quiet" onClick={onCancelSwitch}>Cancel</button>
+				</div>
+			) : switching && <p className="git-work"><span className="git-running">Switching to {switching.to}…</span></p>}
+		</div>
+	);
 	// There is no list of branches while something is under way, nor before the first commit.
-	if (doing) return <><p className="git-branch">{name}</p><p className="git-work">{doing}</p></>;
+	if (doing || switching && !waits) return <><p className="git-branch">{name}</p>{!switching && <p className="git-work">{doing}</p>}{change}</>;
+	// This puts the focus back on the branch, before a dialog takes it from there.
+	const close = () => popover.current?.hidePopover();
 	return (
 		<>
 			<button type="button" className="button button-quiet git-branch" popoverTarget={id} aria-label={branch === null ? undefined : `Branch: ${branch}`} aria-haspopup="dialog" aria-expanded={open}>
 				{name}
 				<Icon name="chevron-down" size="line" />
 			</button>
-			<p className="git-work">
-				<span className="git-files">{files > MOST_FILES ? `${MOST_FILES}+ uncommitted` : files ? `${files} uncommitted` : "Nothing to commit"}</span>
-				{behind ? <span className="git-sync"><Icon name="arrow-down" size="line" /><span>{behind} to pull</span></span>
-					: ahead ? <span className="git-sync"><Icon name="arrow-up" size="line" /><span>{ahead} to push</span></span>
-						: remote !== undefined && branch !== null && ahead === undefined && <span className="git-sync"><span>Not on {remote}</span></span>}
-			</p>
-			<div id={id} popover="auto" className="branch-list" role="dialog" aria-label="Branches"
+			{!waits && (
+				<p className="git-work">
+					<span className="git-files">{files ? `${countOf(files)} uncommitted` : "Nothing to commit"}</span>
+					{behind ? <span className="git-sync"><Icon name="arrow-down" size="line" /><span>{behind} to pull</span></span>
+						: ahead ? <span className="git-sync"><Icon name="arrow-up" size="line" /><span>{ahead} to push</span></span>
+							: remote !== undefined && branch !== null && ahead === undefined && <span className="git-sync"><span>Not on {remote}</span></span>}
+				</p>
+			)}
+			{change}
+			<div ref={popover} id={id} popover="auto" className="branch-list" role="dialog" aria-label="Branches"
 				onBeforeToggle={(event) => event.newState === "open" && setOpen(true)}
 				onToggle={(event) => {
 					if (event.newState !== "open") return setOpen(false);
 					event.currentTarget.querySelector("input")?.focus();
 					list.onCheck(false);
 				}}>
-				{open && <BranchList git={git} now={now} {...list} />}
+				{open && <BranchList git={git} now={now} {...list} onClose={close} onSwitch={(target) => {
+					close();
+					onSwitch(target);
+				}} />}
 			</div>
 		</>
 	);
 }
 
-export interface BranchListProps extends Pick<GitPaneProps, "onCheck" | "onCancelCheck" | "branches"> {
+export interface BranchListProps extends Pick<GitPaneProps, "onCheck" | "onCancelCheck" | "branches" | "onSwitch"> {
 	git: GitState;
 	now: Date;
+	/** The current branch was picked. */
+	onClose(): void;
 }
 
 /** The list's own content: a field, the groups, and a foot with the check of the remote. */
-export function BranchList({ git, now, branches, onCheck, onCancelCheck }: BranchListProps) {
+export function BranchList({ git, now, branches, onCheck, onCancelCheck, onSwitch, onClose }: BranchListProps) {
 	const field = useRef<HTMLInputElement>(null);
+	const content = useRef<HTMLDivElement>(null);
 	const [query, setQuery] = useState("");
 	const [unfolded, setUnfolded] = useState(false);
 	const [tries, setTries] = useState(0);
@@ -158,10 +200,26 @@ export function BranchList({ git, now, branches, onCheck, onCancelCheck }: Branc
 			late = true;
 		};
 	}, [query, tries, branch, head, check?.at, check?.failed]);
+	const onKeyDown = (event: KeyboardEvent) => {
+		const { key, target } = event;
+		if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+		if (key === "Enter" && target === field.current) {
+			event.preventDefault();
+			// Never by an answer to another text.
+			if (query !== "" && found?.query === query) content.current?.querySelector<HTMLElement>(".branch-row[data-enter]")?.click();
+		} else if (key === "ArrowDown" || key === "ArrowUp") {
+			// From the field into the rows and back. A muted row is text, so it is passed over.
+			const stops = [field.current, ...content.current!.querySelectorAll<HTMLElement>("button.branch-row")];
+			const at = stops.indexOf(target as HTMLElement);
+			if (at === -1) return;
+			event.preventDefault();
+			stops[at + (key === "ArrowDown" ? 1 : -1)]?.focus();
+		}
+	};
 	return (
-		<>
+		<div ref={content} className="branch-content" onKeyDown={onKeyDown}>
 			<div className="branch-find">
-				<input ref={field} className="dialog-input" type="text" aria-label="Find a branch" placeholder="Find a branch" maxLength={MOST_QUERY} spellCheck={false} autoComplete="off" value={query}
+				<input ref={field} className="dialog-input" type="text" aria-label="Find or create a branch" placeholder="Find or create a branch" maxLength={MOST_QUERY} spellCheck={false} autoComplete="off" value={query}
 					onChange={(event) => {
 						const text = event.target.value;
 						// A search looks in the fold too; the user can still close it.
@@ -169,7 +227,7 @@ export function BranchList({ git, now, branches, onCheck, onCancelCheck }: Branc
 						setQuery(text);
 					}} />
 			</div>
-			<BranchGroups {...(found ?? { query })} {...(remote !== undefined ? { remote } : {})} now={now} unfolded={unfolded} onFold={() => setUnfolded(!unfolded)}
+			<BranchGroups {...(found ?? { query })} {...(remote !== undefined ? { remote } : {})} git={git} now={now} unfolded={unfolded} onSwitch={onSwitch} onClose={onClose} onFold={() => setUnfolded(!unfolded)}
 				onRetry={() => {
 					// Its button goes when it works.
 					field.current?.focus();
@@ -190,7 +248,7 @@ export function BranchList({ git, now, branches, onCheck, onCancelCheck }: Branc
 					}}>{check.running ? "Cancel" : "Check now"}</button>
 				</div>
 			)}
-		</>
+		</div>
 	);
 }
 
@@ -200,7 +258,9 @@ function checkedAgo(at: string, now: Date): string {
 	return words === "just now" ? words : `${words} ago`;
 }
 
-export interface BranchGroupsProps {
+export interface BranchGroupsProps extends Pick<BranchListProps, "onSwitch" | "onClose"> {
+	/** Where a new branch would start. */
+	git: Pick<GitState, "branch" | "head" | "files">;
 	query: string;
 	/** What the server found for that text; absent until its first answer. */
 	result?: GitBranchesResult;
@@ -212,23 +272,35 @@ export interface BranchGroupsProps {
 	onRetry(): void;
 }
 
-export function BranchGroups({ query, result, remote, now, unfolded, onFold, onRetry }: BranchGroupsProps) {
+export function BranchGroups({ query, result, remote, git, now, unfolded, onSwitch, onClose, onFold, onRetry }: BranchGroupsProps) {
 	const id = useId();
 	const base = result?.ok ? result.base : undefined;
+	const create = result?.ok ? result.create : undefined;
+	/** The row that Enter in the field takes: the first in sight that can be picked, else the new branch. */
+	const first = result?.ok && query !== "" ? [...result.recent.rows, ...result.remote.rows, ...(unfolded ? result.merged.rows : [])].find((row) => placeOf(row) === undefined) : undefined;
 	const group = (key: string, name: ReactNode, { rows, total }: BranchViews, shown = true) => rows.length > 0 && (
 		<div className="branch-group">
 			{name}
-			{shown && <ul aria-labelledby={`${id}-${key}`}>{rows.map((row) => <Row key={row.name} row={row} base={base} now={now} />)}</ul>}
+			{shown && <ul aria-labelledby={`${id}-${key}`}>{rows.map((row) => <Row key={row.name} row={row} base={base} now={now} first={row === first} onPick={() => row.current ? onClose() : onSwitch({ to: row.name, how: key === "remote" ? "remote" : "here" })} />)}</ul>}
 			{shown && total > rows.length && <p className="branch-more">and {total - rows.length} more. Search to find them.</p>}
 		</div>
 	);
-	const none = result?.ok && query !== "" && result.recent.total + result.remote.total + result.merged.total === 0;
+	const none = result?.ok && query !== "" && !(create && "name" in create) && result.recent.total + result.remote.total + result.merged.total === 0;
 	return (
 		<div className="branch-groups">
 			<div className="branch-note" role="status">
 				{none ? <p>No branch matches “{query}”.</p> : result && !result.ok && <p>Couldn't list the branches.</p>}
 			</div>
 			{result && !result.ok && <button type="button" className="button button-quiet branch-retry" onClick={onRetry}>Try again</button>}
+			{create && ("name" in create ? (
+				<button type="button" className="branch-row branch-create" tabIndex={-1} data-enter={first ? undefined : true} onClick={() => onSwitch({ to: create.name, how: "new" })}>
+					<span className="branch-words">
+						<span className="branch-name">Create “{create.name}”</span>
+						<span className="branch-about">{createFrom(git)}</span>
+					</span>
+					<Icon name="plus" size="line" />
+				</button>
+			) : <p className="branch-refused" role="alert">{create.refused}</p>)}
 			{result?.ok && <>
 				{group("recent", <h3 id={`${id}-recent`}>Recent</h3>, result.recent)}
 				{group("remote", <h3 id={`${id}-remote`}>On {remote} only</h3>, result.remote)}
@@ -244,16 +316,26 @@ export function BranchGroups({ query, result, remote, now, unfolded, onFold, onR
 	);
 }
 
-/** A branch. It can't be picked yet. One that is open elsewhere is muted, and its line says where. */
-function Row({ row: { name, at, current, ahead, worktree, lokkit }, base, now }: { row: BranchView; base: string | undefined; now: Date }) {
-	const elsewhere = lokkit ? "Lokkit is working on it" : worktree !== undefined ? `Open in another folder: ${worktree}` : undefined;
+/** Where else a branch is open. git has a branch in one folder at a time, so it can't be picked here. */
+const placeOf = ({ worktree, lokkit }: BranchView): string | undefined => lokkit ? "Lokkit is working on it" : worktree !== undefined ? `Open in another folder: ${worktree}` : undefined;
+
+/** A branch. Outside the Tab order: the arrows go there from the field. One that is open elsewhere is muted text, and its line says where. */
+function Row({ row, base, now, first, onPick }: { row: BranchView; base: string | undefined; now: Date; first: boolean; onPick(): void }) {
+	const { name, at, current, ahead } = row;
+	const place = placeOf(row);
+	const words = (
+		<span className="branch-words">
+			<span className="branch-name">{name}</span>
+			<span className="branch-about">{place ?? `${dayOf(at, now)}${ahead ? ` · ${ahead} commit${ahead === 1 ? "" : "s"} not in ${base}` : ""}`}</span>
+		</span>
+	);
+	if (place !== undefined) return <li className="branch-row" data-elsewhere>{words}</li>;
 	return (
-		<li className="branch-row" aria-current={current ? "true" : undefined} data-elsewhere={elsewhere === undefined ? undefined : true}>
-			<span className="branch-words">
-				<span className="branch-name">{name}</span>
-				<span className="branch-about">{elsewhere ?? `${dayOf(at, now)}${ahead ? ` · ${ahead} commit${ahead === 1 ? "" : "s"} not in ${base}` : ""}`}</span>
-			</span>
-			{current && <Icon name="check" size="line" />}
+		<li>
+			<button type="button" className="branch-row" tabIndex={-1} aria-current={current ? "true" : undefined} data-enter={first || undefined} onClick={onPick}>
+				{words}
+				{current && <Icon name="check" size="line" />}
+			</button>
 		</li>
 	);
 }

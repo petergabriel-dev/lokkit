@@ -201,7 +201,8 @@ export function useSwitch(git: GitState | { unread: true } | undefined, conversa
 	useEffect(() => {
 		if (!asks) return;
 		return () => {
-			if (opener.current?.isConnected) opener.current.focus();
+			// The branch is no button while the switch runs, and an alert's Try again is gone: then the Git pane has the focus.
+			(opener.current?.isConnected ? opener.current : document.querySelector<HTMLElement>(".git-pane button") ?? document.querySelector<HTMLElement>(".git-pane"))?.focus();
 		};
 	}, [asks]);
 	/** `quiet`: the caller shows a refusal itself. */

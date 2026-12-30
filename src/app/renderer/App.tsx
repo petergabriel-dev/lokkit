@@ -1779,7 +1779,7 @@ export function App() {
 		<div className="app" hidden={settingUp || settings !== undefined} data-threads={threadsOpen || undefined} data-plans={(plansOpen && !plansOverlay) || undefined}>
 			{threadsOpen && (
 				<div className="left">
-					{state.git && <GitPane git={state.git} onRead={() => void window.lokkit.gitView()} onCheck={(asked) => void window.lokkit.gitFetch(asked)} onCancelCheck={() => void window.lokkit.gitCancel()} branches={window.lokkit.gitBranches} />}
+					{state.git && <GitPane git={state.git} onRead={() => void window.lokkit.gitView()} onCheck={(asked) => void window.lokkit.gitFetch(asked)} onCancelCheck={() => void window.lokkit.gitCancel()} branches={window.lokkit.gitBranches} onSwitch={(target) => void switches.go(target)} onCancelSwitch={() => void window.lokkit.cancelSwitchWait()} {...(state.checkout ? { checkout: state.checkout } : {})} {...(switches.alert ? { alert: switches.alert } : {})} />}
 					<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey} onNew={newConversation}
 						onClose={(key) => void closeSession(key)} onRename={(id, title) => void renameThread(id, title)} />
 					<UsagePanel using={using} />

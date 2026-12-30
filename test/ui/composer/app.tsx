@@ -214,6 +214,7 @@ function windowFixture(state: ProjectStateView, logs: Record<string, ChatEvent[]
 const HEAD = "9f1c2ab".padEnd(40, "0");
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const MAIN: GitState = { branch: "main", head: HEAD, files: 3, remote: "GitHub", ahead: 2, behind: 0, check: { at: minutesAgo(2) } };
+const LONG = `feature/${"tide-alerts-for-every-station-".repeat(7)}`.slice(0, 200);
 /** The Git pane's variants. A name in `?pane=` that isn't here is "main". */
 export const GIT_CASES: Record<string, GitState | { unread: true }> = {
 	main: MAIN,
@@ -222,9 +223,13 @@ export const GIT_CASES: Record<string, GitState | { unread: true }> = {
 	most: { ...MAIN, files: 5001, behind: 1200 },
 	local: { branch: "fix/#12", head: HEAD, files: 0, remote: "GitHub", check: {} },
 	alone: { branch: "main", head: HEAD, files: 2 },
-	long: { ...MAIN, branch: `feature/${"tide-alerts-for-every-station-".repeat(7)}`.slice(0, 200) },
+	long: { ...MAIN, branch: LONG },
 	detached: { branch: null, head: HEAD, files: 0, remote: "GitHub", check: { at: minutesAgo(2) } },
 	merge: { ...MAIN, busy: "merge" }, rebase: { ...MAIN, busy: "rebase" }, pick: { ...MAIN, busy: "cherry-pick" }, revert: { ...MAIN, busy: "revert" },
+	waits: { ...MAIN, switching: { to: "map-tiles", isNew: false, commits: false, waits: true } },
+	runs: { ...MAIN, switching: { to: "map-tiles", isNew: false, commits: false, waits: false } },
+	waitslong: { ...MAIN, switching: { to: LONG, isNew: false, commits: true, waits: true } },
+	runslong: { ...MAIN, switching: { to: LONG, isNew: false, commits: false, waits: false } },
 	empty: { branch: "main", head: null, files: 0, remote: "GitHub", check: {} },
 	unread: { unread: true },
 };
@@ -474,13 +479,16 @@ function fixture() {
 		copyCommand: () => true,
 		gitCheck: () => gitCase(lk.git),
 		gitView: () => ({ ok: true }),
-		// As the server: at most 50 rows a group, and how many there are.
+		// As the server: at most 50 rows a group, and how many there are; and whether the text can be a new branch.
 		gitBranches: (query: string): GitBranchesResult => {
+			const typed = query.trim(), dashed = typed.replace(/\s+/g, "-");
 			const group = (rows: BranchView[]) => {
-				const found = rows.filter((r) => r.name.toLowerCase().includes(query.trim().toLowerCase()));
+				const found = rows.filter((r) => r.name.toLowerCase().includes(dashed.toLowerCase()));
 				return { rows: found.slice(0, 50), total: found.length };
 			};
-			return { ok: true, ...(lk.branches.base ? { base: lk.branches.base } : {}), recent: group(lk.branches.recent), remote: group(lk.branches.remote), merged: group(lk.branches.merged) };
+			const taken = [...lk.branches.recent, ...lk.branches.remote, ...lk.branches.merged].find((r) => r.name.toLowerCase() === dashed.toLowerCase());
+			const create = typed === "" || taken?.name === typed ? {} : { create: taken ? { refused: `There is already a branch named ${taken.name}.` } : dashed.startsWith("lokkit/") ? { refused: "Lokkit keeps names that start with lokkit/ for itself." } : { name: dashed } };
+			return { ok: true, ...(lk.branches.base ? { base: lk.branches.base } : {}), recent: group(lk.branches.recent), remote: group(lk.branches.remote), merged: group(lk.branches.merged), ...create };
 		},
 		// A check nobody pressed for finds nothing new. One that was asked for runs until the script ends it, or Cancel does.
 		gitFetch: (asked: boolean) => {

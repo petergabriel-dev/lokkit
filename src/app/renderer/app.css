@@ -891,6 +891,65 @@ body {
 	margin-inline-start: calc(-1 * var(--space-1));
 }
 
+/* A switch that waits, in place of the counts; and why one didn't happen. Both wrap, and the pane grows. */
+.git-wait {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	margin-top: var(--space-1);
+	padding: var(--space-2) var(--space-3);
+	background: var(--attention-tint);
+	border: 1px solid var(--attention);
+	border-radius: var(--radius-md);
+}
+
+.git-wait > p,
+.git-alert > p {
+	min-width: 0;
+	margin: 0;
+	font: var(--type-caption);
+	font-weight: 400;
+	color: var(--ink);
+	overflow-wrap: anywhere;
+}
+
+.git-wait strong {
+	font: var(--type-caption);
+	color: var(--attention);
+}
+
+.git-wait > .button,
+.git-alert > .button {
+	flex: none;
+	padding: 0 var(--space-2);
+	font: var(--type-caption);
+}
+
+/* Its word ends where the block's padding begins. */
+.git-wait > .button {
+	margin-inline-end: calc(-1 * var(--space-2));
+}
+
+.git-running {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.git-alert {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-1);
+	padding: var(--space-1) var(--space-1) 0;
+}
+
+.git-alert > p {
+	flex: 1 0 100%;
+	box-sizing: border-box;
+	padding: 0 var(--space-2);
+	color: var(--danger);
+}
+
 /* The branches: a float pane under the Git pane, over the chat. The groups scroll between the field and the foot. */
 .branch-list {
 	position-anchor: --git-pane;
@@ -910,9 +969,11 @@ body {
 	box-shadow: var(--shadow-modal);
 }
 
-.branch-list:popover-open {
+.branch-list:popover-open,
+.branch-content {
 	display: flex;
 	flex-direction: column;
+	min-height: 0;
 }
 
 .branch-find {
@@ -985,15 +1046,46 @@ body {
 
 .branch-row {
 	display: flex;
+	flex: none;
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-2);
+	box-sizing: border-box;
+	width: 100%;
 	padding: var(--space-1) var(--space-2);
+	font: inherit;
+	color: inherit;
+	text-align: start;
+	background: none;
+	border: 0;
 	border-radius: var(--radius-sm);
+}
+
+button.branch-row {
+	transition: background-color var(--duration-fade) var(--ease-out);
 }
 
 .branch-row[aria-current] {
 	background: var(--float-selected);
+}
+
+button.branch-row:is(:hover, :active, [data-enter]) {
+	background: var(--float-hover);
+}
+
+.branch-row:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+/* The name about to be made, and where it starts, are read in full. */
+.branch-create :is(.branch-name, .branch-about) {
+	overflow-wrap: anywhere;
+	white-space: normal;
+}
+
+.branch-create > .icon {
+	color: var(--ink-muted);
 }
 
 .branch-words {
@@ -6561,6 +6653,10 @@ button.group-row:is(:hover, :active):not([aria-disabled="true"]) {
 		background: linear-gradient(var(--attention-tint), var(--attention-tint)), var(--surface-solid-raised);
 	}
 
+	.git-wait {
+		background: linear-gradient(var(--attention-tint), var(--attention-tint)), var(--surface-solid);
+	}
+
 	.order-line {
 		background: var(--surface-solid);
 	}
@@ -6613,6 +6709,7 @@ button.group-row:is(:hover, :active):not([aria-disabled="true"]) {
 	.segmented > button,
 	.thread-close,
 	.usage-summary,
+	button.branch-row,
 	.chat-tool-line,
 	.preview-chevron,
 	.dialog[open],

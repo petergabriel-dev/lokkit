@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import type { BranchView, GitBranchesResult, GitState } from "../main/policy.ts";
+import type { BranchView, CheckoutView, GitBranchesResult, GitState } from "../main/policy.ts";
 import { iconWords, render } from "./render.ts";
 
 const { AWAY_MS, BranchGroups, BranchList, gitReads, GitPane, READ_MS } = await import("./GitPane.tsx");
@@ -9,7 +9,7 @@ const { AWAY_MS, BranchGroups, BranchList, gitReads, GitPane, READ_MS } = await 
 const HEAD = "9f1c2ab".padEnd(40, "0");
 const MAIN: GitState = { branch: "main", head: HEAD, files: 3, remote: "GitHub", ahead: 0, behind: 0, check: {} };
 const none = () => {};
-const draw = (git: GitState | { unread: true }) => iconWords(render(GitPane, { git, onRead: none, onCheck: none, onCancelCheck: none, branches: async () => ({ ok: false as const, error: "" }) }));
+const draw = (git: GitState | { unread: true }, more: { checkout?: CheckoutView; alert?: { text: string; onRetry?(): void; onClose(): void } } = {}) => iconWords(render(GitPane, { git, onRead: none, onCheck: none, onCancelCheck: none, branches: async () => ({ ok: false as const, error: "" }), onSwitch: none, onCancelSwitch: none, ...more }));
 /** The words of each row, icons in brackets, with the button's other words in its place. */
 const rows = (html: string) => [...html.matchAll(/<(?:p|button)[^>]*>(.*?)<\/(?:p|button)>/g)].map(([, row]) => row!.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim());
 const second = (git: Partial<GitState>) => rows(draw({ ...MAIN, ...git }))[1];
@@ -44,7 +44,36 @@ test("git pane: every second row", () => {
 	assert.deepEqual(rows(draw({ ...local, remote: "upstream" }))[1], "3 uncommitted Not on upstream");
 	assert.deepEqual(rows(draw({ ...local, branch: null }))[1], "3 uncommitted", "no branch");
 	assert.deepEqual(rows(draw({ branch: "main", head: HEAD, files: 0 }))[1], "Nothing to commit", "no remote");
-	assert.doesNotMatch(draw({ ...MAIN, ahead: 2 }), /role="status"|aria-live/, "a count that changes isn't announced");
+	const counts = draw({ ...MAIN, ahead: 2 });
+	assert.ok(counts.includes('<div role="status"></div>'), "a count that changes isn't announced; a switch is");
+	assert.doesNotMatch(counts, /aria-live/);
+});
+
+test("git pane: a switch that waits, one that runs, and one that didn't happen", () => {
+	const wait = (switching: Partial<NonNullable<GitState["switching"]>>, holder?: CheckoutView["holder"]) => {
+		const html = draw({ ...MAIN, switching: { to: "map-tiles", isNew: false, commits: false, waits: true, ...switching } }, holder ? { checkout: { holder, waiting: [], merges: [] } } : {});
+		assert.match(html, /<button type="button" class="button button-quiet git-branch" popoverTarget=/, "the list still opens");
+		assert.doesNotMatch(html, /git-work/, "in place of the counts");
+		return html.match(/<div role="status"><div class="git-wait"><p>(.*?)<\/p><button type="button" class="button button-quiet">Cancel<\/button><\/div><\/div>/)![1];
+	};
+	const launch = { thread: "t", name: "Launch 2.4" };
+	assert.equal(wait({}, launch), "<strong>Switching to map-tiles</strong> when Launch 2.4 stops editing.");
+	assert.equal(wait({ to: "tide-chart", isNew: true }, { lokkit: "merge" }), "<strong>Creating tide-chart</strong> when Lokkit has merged a Build.");
+	assert.equal(wait({ to: "harbor-notes", commits: true }, { lokkit: "docs" }), "<strong>Committing, then switching to harbor-notes</strong> when Lokkit has set up the docs.");
+	assert.equal(wait({}, { lokkit: "commit" }), "<strong>Switching to map-tiles</strong> when Lokkit has committed.");
+	assert.equal(wait({}), "<strong>Switching to map-tiles</strong> when the checkout is free.");
+	assert.equal(wait({ to: "<i>x</i>" }, { thread: "t", name: "<b>L</b>" }), "<strong>Switching to &lt;i&gt;x&lt;/i&gt;</strong> when &lt;b&gt;L&lt;/b&gt; stops editing.");
+	const runs = draw({ ...MAIN, ahead: 2, switching: { to: "map-tiles", isNew: false, commits: false, waits: false } });
+	assert.deepEqual(rows(runs), ["[git-branch] main", "Switching to map-tiles…"]);
+	assert.match(runs, /<div role="status"><p class="git-work">/);
+	assert.doesNotMatch(runs, /<button/, "the branch is plain text");
+	// A merge that began elsewhere doesn't take Cancel away.
+	assert.match(draw({ ...MAIN, busy: "merge", switching: { to: "x", isNew: false, commits: false, waits: true } }), />Cancel<\/button>/);
+
+	const text = "Nothing was switched: files on main are in the way of <b>.";
+	assert.match(draw(MAIN, { alert: { text, onRetry: none, onClose: none } }), /<div class="git-alert" role="alert"><p>Nothing was switched: files on main are in the way of &lt;b&gt;\.<\/p><button type="button" class="button button-quiet">Try again<\/button><button type="button" class="button button-quiet">Close<\/button><\/div><\/section>$/);
+	assert.doesNotMatch(draw(MAIN, { alert: { text, onClose: none } }), /Try again/);
+	assert.match(draw({ ...MAIN, busy: "merge" }, { alert: { text, onClose: none } }), /git-alert/, "also when there is no list");
 });
 
 test("git pane: a name with markup is text", () => {
@@ -65,10 +94,10 @@ const FOUND = {
 	remote: group(branch("tide-chart-ios", 1)),
 	merged: group(branch("old-header", 1), branch("older", 0)),
 };
-const groups = (result: GitBranchesResult | undefined, more: object = {}) => iconWords(render(BranchGroups, { query: "", ...(result ? { result } : {}), remote: "GitHub", now: NOW, unfolded: false, onFold: none, onRetry: none, ...more }));
+const groups = (result: GitBranchesResult | undefined, more: object = {}) => iconWords(render(BranchGroups, { query: "", git: MAIN, onSwitch: none, onClose: none, ...(result ? { result } : {}), remote: "GitHub", now: NOW, unfolded: false, onFold: none, onRetry: none, ...more }));
 /** Each group's name and its rows, one word for each row's look. */
 const listed = (html: string) => html.split('<div class="branch-group">').slice(1).map((part) => [part.match(/<(?:h3|button)[^>]*>(.*?)<\/(?:h3|button)>/)![1]!.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim(),
-	...[...part.matchAll(/<li([^>]*)>(.*?)<\/li>/g)].map(([, attributes, row]) => `${row!.replace(/<\/span><span[^>]*>/g, " | ").replace(/<[^>]*>/g, "")}${attributes!.includes("aria-current") ? " (current)" : ""}${attributes!.includes("data-elsewhere") ? " (muted)" : ""}`)]);
+	...[...part.matchAll(/<li([^>]*)>(.*?)<\/li>/g)].map(([, li, row]) => [li! + (row!.match(/^<button([^>]*)>/)?.[1] ?? ""), row!] as const).map(([attributes, row]) => `${row.replace(/<\/span><span[^>]*>/g, " | ").replace(/<[^>]*>/g, "")}${attributes!.includes("aria-current") ? " (current)" : ""}${attributes!.includes("data-elsewhere") ? " (muted)" : ""}`)]);
 
 test("branch list: the groups, and each row's day, commits and place", () => {
 	assert.deepEqual(listed(groups(FOUND)), [
@@ -78,7 +107,9 @@ test("branch list: the groups, and each row's day, commits and place", () => {
 	]);
 	const html = groups(FOUND, { unfolded: true, remote: "upstream" });
 	assert.deepEqual(listed(html).slice(1), [["On upstream only", "tide-chart-ios | Yesterday"], ["[chevron-right] Already in main 2", "old-header | Yesterday", "older | Today"]]);
-	assert.match(html, /<li class="branch-row" aria-current="true">/);
+	assert.match(html, /<li><button type="button" class="branch-row" tabindex="-1" aria-current="true"><span class="branch-words"><span class="branch-name">main</, "a button outside the Tab order");
+	assert.match(html, /<li class="branch-row" data-elsewhere="true"><span class="branch-words"><span class="branch-name">pricing-page</, "one open elsewhere stays text");
+	assert.doesNotMatch(html, /data-enter/, "without a text, Enter takes nothing");
 	assert.match(html, /<button type="button" class="pane-fold" aria-expanded="true">/);
 	assert.match(groups(FOUND), /<button type="button" class="pane-fold" aria-expanded="false">/);
 	// Each list has its group's name.
@@ -99,6 +130,28 @@ test("branch list: a cut group, an empty one, no match, a failure and the first 
 	assert.equal(groups(undefined), '<div class="branch-groups"><div class="branch-note" role="status"></div></div>');
 });
 
+test("branch list: the create row, a refused name, and the row that Enter takes", () => {
+	const nothing = { ok: true as const, base: "main", recent: group(), remote: group(), merged: group() };
+	const create = (git: Partial<GitState>, found: Partial<typeof FOUND> = {}, more: object = {}) => groups({ ...nothing, ...found, create: { name: "tide-chart" } }, { query: "tide chart", git: { ...MAIN, ...git }, ...more });
+	const html = create({});
+	assert.match(html, /<div class="branch-note" role="status"><\/div><button type="button" class="branch-row branch-create" tabindex="-1" data-enter="true"><span class="branch-words"><span class="branch-name">Create “tide-chart”<\/span><span class="branch-about">From main\. Your uncommitted files come along\.<\/span><\/span>\[plus\]<\/button><\/div>$/, "above the groups, and it isn't an empty search");
+	const about = (git: Partial<GitState>) => create(git).match(/branch-about">(.*?)</)![1];
+	assert.deepEqual([{ files: 1 }, { files: 0 }, { files: 0, branch: null }, { branch: null }].map(about), ["From main. Your uncommitted file comes along.", "From main.", "From 9f1c2ab.", "From 9f1c2ab. Your uncommitted files come along."]);
+	const refused = groups({ ...nothing, create: { refused: "There is already a branch named <b>Tide</b>." } }, { query: "tide" });
+	assert.match(refused, /role="status"><p>No branch matches “tide”\.<\/p><\/div><p class="branch-refused" role="alert">There is already a branch named &lt;b&gt;Tide&lt;\/b&gt;\.<\/p><\/div>$/);
+	assert.doesNotMatch(refused, /<button/);
+
+	/** The name on the one row that Enter takes. */
+	const taken = (html: string) => [...html.matchAll(/data-enter="true"[^>]*><span class="branch-words"><span class="branch-name">(.*?)</g)].map(([, name]) => name);
+	const muted = branch("tide-one", 0, { worktree: "~/x" }), other = branch("tide-two", 0, { lokkit: true });
+	assert.deepEqual(taken(create({}, { recent: group(muted, branch("tide-three", 1)) })), ["tide-three"], "a match that can be picked goes before a new branch");
+	assert.deepEqual(taken(create({}, { recent: group(muted, other) })), ["Create “tide-chart”"]);
+	assert.deepEqual(taken(create({}, { recent: group(other), remote: group(branch("tide-ios", 1)) })), ["tide-ios"]);
+	const merged = { merged: group(branch("tide-old", 1)) };
+	assert.deepEqual([taken(create({}, merged)), taken(create({}, merged, { unfolded: true }))], [["Create “tide-chart”"], ["tide-old"]], "never a row that isn't in sight");
+	assert.deepEqual(taken(groups({ ...nothing, recent: group(muted) }, { query: "tide" })), []);
+});
+
 test("branch list: a name, a folder and a remote with markup are text", () => {
 	const html = groups({ ...FOUND, base: "<i>b</i>", recent: group(branch("<img/src=x>", 0, { ahead: 1 }), branch("x", 0, { worktree: "~/<b>x</b>" })) }, { remote: "<u>r</u>" });
 	assert.doesNotMatch(html, /<img|<b>|<i>|<u>/);
@@ -106,10 +159,10 @@ test("branch list: a name, a folder and a remote with markup are text", () => {
 });
 
 test("branch list: the field, and the foot in every state of the check", () => {
-	const list = (git: GitState) => render(BranchList, { git, now: NOW, onCheck: none, onCancelCheck: none, branches: async () => FOUND });
-	assert.match(list(MAIN), /^<div class="branch-find"><input class="dialog-input" type="text" aria-label="Find a branch" placeholder="Find a branch" maxLength="200" spellCheck="false" autoComplete="off" value=""\/><\/div>/);
+	const list = (git: GitState) => render(BranchList, { git, now: NOW, onSwitch: none, onClose: none, onCheck: none, onCancelCheck: none, branches: async () => FOUND });
+	assert.match(list(MAIN), /^<div class="branch-content"><div class="branch-find"><input class="dialog-input" type="text" aria-label="Find or create a branch" placeholder="Find or create a branch" maxLength="200" spellCheck="false" autoComplete="off" value=""\/><\/div>/);
 	const foot = (check: GitState["check"], remote = "GitHub") => {
-		const [, status, age, button] = list({ ...MAIN, remote, check }).match(/<div class="branch-foot"><p><span role="status">(.*?)<\/span>(?: (.*?))?<\/p><button type="button" class="button button-quiet">(.*?)<\/button><\/div>$/)!;
+		const [, status, age, button] = list({ ...MAIN, remote, check }).match(/<div class="branch-foot"><p><span role="status">(.*?)<\/span>(?: (.*?))?<\/p><button type="button" class="button button-quiet">(.*?)<\/button><\/div><\/div>$/)!;
 		return [status, age, button];
 	};
 	const before = (minutes: number) => ({ at: new Date(NOW.getTime() - minutes * 60_000).toISOString() });
@@ -165,6 +218,11 @@ test("git pane: its two rows, the ring, and the solid look (GitPane.md)", () => 
 	assert.match(list, /position-anchor: --git-pane;\s*position-area: block-end span-inline-end;[\s\S]*width: var\(--size-pane\);\s*max-height: calc\(100% - 2 \* var\(--space-1\)\);[\s\S]*var\(--glass-fill-modal\)[^;]*var\(--ambient-base\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-lg\);\s*box-shadow: var\(--shadow-modal\);/);
 	assert.match(rule(".branch-row[aria-current]"), /background: var\(--float-selected\);/);
 	assert.match(css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)")), /\.branch-list,\s*\.agent-pane,/);
-	assert.doesNotMatch(css.slice(css.indexOf("/* --- GitPane --- */"), css.indexOf("/* --- UsagePanel --- */")), /transition|animation|:hover/, "nothing of its own moves, and a row has no hover");
+	const own = css.slice(css.indexOf("/* --- GitPane --- */"), css.indexOf("/* --- UsagePanel --- */"));
+	assert.deepEqual(own.match(/[^\n]*(transition|animation)[^\n]*/g), ["\ttransition: background-color var(--duration-fade) var(--ease-out);"], "only a row's hover fill moves");
+	assert.match(own, /button\.branch-row:is\(:hover, :active, \[data-enter\]\) \{\s*background: var\(--float-hover\);/);
+	assert.match(css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)")), /\tbutton\.branch-row,[\s\S]*?transition: none;/);
+	assert.match(rule(".git-wait"), /padding: var\(--space-2\) var\(--space-3\);\s*background: var\(--attention-tint\);\s*border: 1px solid var\(--attention\);\s*border-radius: var\(--radius-md\);/);
+	assert.match(css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)")), /\.git-wait \{\s*background: linear-gradient\(var\(--attention-tint\), var\(--attention-tint\)\), var\(--surface-solid\);/);
 	assert.match(css, /@media \(prefers-reduced-transparency: reduce\) \{\s*\.git-pane,[\s\S]*\.git-branch\[aria-expanded="true"\],\s*\.agent-picker\[aria-expanded="true"\] \{\s*background: var\(--surface-solid-raised\);/);
 });

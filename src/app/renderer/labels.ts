@@ -1,4 +1,4 @@
-import type { CheckoutView, CheckoutWait, Cli, KeptFiles, Mode, OpenWork, OrderPhase, SwitchAsk } from "../main/policy.ts";
+import type { CheckoutView, CheckoutWait, Cli, GitState, KeptFiles, Mode, OpenWork, OrderPhase, SwitchAsk, Switching } from "../main/policy.ts";
 
 export const CLI_LABELS: Record<Cli, string> = { claude: "Claude Code", codex: "Codex" };
 /** The agents, in the order they're listed. */
@@ -322,6 +322,20 @@ export function openWorkWords(row: OpenWork, to: string, from: string | null): {
 		case "feature": return { title: featureTitle(title), state: `${row.merged} of ${row.total} merged`, line: `It goes into ${from} once, when you're back.` };
 		case "planner": return { title, state: "Planning…", line: reads };
 	}
+}
+
+/** Under "Create “tide-chart”": where the branch starts, and that uncommitted files come along. */
+export function createFrom({ branch, head, files }: Pick<GitState, "branch" | "head" | "files">): string {
+	const along = files === 0 ? "" : files === 1 ? " Your uncommitted file comes along." : " Your uncommitted files come along.";
+	return `From ${branch ?? head?.slice(0, 7)}.${along}`;
+}
+
+/** The pane's words for a switch that waits: what it will do, and for whom. A conversation's name is plain text. */
+export function switchWait({ to, isNew, commits }: Pick<Switching, "to" | "isNew" | "commits">, holder: CheckoutView["holder"]): { what: string; when: string } {
+	const what = commits ? `Committing, then switching to ${to}` : `${isNew ? "Creating" : "Switching to"} ${to}`;
+	if (holder && "thread" in holder) return { what, when: `when ${plain(holder.name)} stops editing.` };
+	if (!holder) return { what, when: "when the checkout is free." };
+	return { what, when: `when Lokkit has ${{ merge: "merged a Build", docs: "set up the docs", commit: "committed", switch: "switched branches" }[holder.lokkit]}.` };
 }
 
 /** What the pane says when files or open work turned up while a switch waited: no dialog opens then. */

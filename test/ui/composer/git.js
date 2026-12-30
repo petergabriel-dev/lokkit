@@ -27,13 +27,13 @@ async page => {
   await key("Tab");
   check("Tab goes to the branch first", await focused(), "Branch: main");
   await key("Enter");
-  check("it opens with the focus in the field, and asks for a check nobody pressed for", [await list.count(), await focused(), await page.locator(".git-branch").getAttribute("aria-expanded"), await calls("gitBranches", "gitFetch")], [1, "Find a branch", "true", [["gitBranches", ""], ["gitFetch", false]]]);
+  check("it opens with the focus in the field, and asks for a check nobody pressed for", [await list.count(), await focused(), await page.locator(".git-branch").getAttribute("aria-expanded"), await calls("gitBranches", "gitFetch")], [1, "Find or create a branch", "true", [["gitBranches", ""], ["gitFetch", false]]]);
   check("the groups, the last one folded", await groups(), [RECENT, REMOTE, FOLDED]);
   check("a dialog named Branches, the current branch marked", [await page.getByRole("dialog", { name: "Branches" }).count(), await page.locator(".branch-row[aria-current=true]").textContent()], [1, "mainToday"]);
   await type("ti");
   check("a search opens the fold", await groups(), [["Recent", "map-tiles", "station-search"], ["On GitHub only", "tide-chart-ios"], ["Already in main1", "tide-icons"]]);
   await type("zz");
-  check("nothing matches", [await groups(), await page.locator(".branch-note").textContent()], [[], "No branch matches “tizz”."]);
+  check("nothing matches, so it can be made", [await groups(), await page.locator(".branch-note").textContent(), await page.locator(".branch-create").textContent()], [[], "", "Create “tizz”From main. Your uncommitted files come along."]);
   for (let i = 0; i < 4; i++) await page.keyboard.press("Backspace");
   await wait(150);
   check("cleared, everything is back and folded", await groups(), [RECENT, REMOTE, FOLDED]);
@@ -63,8 +63,8 @@ async page => {
   await page.locator(".git-branch").click(); await wait(150);
   await page.getByRole("button", { name: "Check now" }).dblclick(); await wait(150);
   check("a double click on Check now doesn't cancel it", await foot(), ["Checking GitHub…", "Cancel"]);
-  await page.locator(".branch-row").nth(1).click(); await wait();
-  check("a click on a row does nothing", [await list.count(), await calls("switchBranch")], [1, []]);
+  await page.locator(".branch-row", { hasText: "pricing-page" }).click(); await wait();
+  check("a click on a branch open elsewhere does nothing", [await list.count(), await calls("gitSwitch")], [1, []]);
   await page.mouse.click(1000, 400); await wait();
   check("a click outside closes it", await list.count(), 0);
 
@@ -88,7 +88,7 @@ async page => {
   await change({ head: "b".repeat(40) });
   check("a failure says so, with the field and the foot in place", [await page.locator(".branch-groups").textContent(), await page.locator(".branch-find input").count(), await page.locator(".branch-foot").count()], ["Couldn't list the branches.Try again", 1, 1]);
   await page.locator(".branch-retry").press("Enter"); await wait(150);
-  check("Try again reads it, and the focus goes to the field", [await groups(), await focused()], [[RECENT, REMOTE, FOLDED], "Find a branch"]);
+  check("Try again reads it, and the focus goes to the field", [await groups(), await focused()], [[RECENT, REMOTE, FOLDED], "Find or create a branch"]);
   await change({ busy: "merge" });
   check("a merge that begins elsewhere closes the list, and the focus stays in the pane", [await page.locator(".branch-list").count(), await page.locator(".git-pane").textContent(), await focused()], [0, "map-tilesMerge in progress", "Git"]);
   await load("pane=alone"); await page.locator(".git-branch").click(); await wait(150);
@@ -101,6 +101,111 @@ async page => {
   await page.evaluate(() => { window.lk.answers.gitView = () => { window.lk.state.git = { branch: "main", head: "a".repeat(40), files: 0 }; window.lk.push(); return { ok: true }; }; });
   await page.getByRole("button", { name: "Try again" }).press("Enter"); await wait(150);
   check("Try again asks for a read, and the focus goes to the branch", [await calls("gitView"), await focused()], [[["gitView"]], "Branch: main"]);
+
+  // Picking and creating, by keyboard alone. `ask` is what the fixture's switch was asked for.
+  const asked = async () => (await calls("gitSwitch")).map(([, { to, how, from, yes, commit }]) => [to, how, from, ...(yes ? ["yes"] : []), ...(commit ? [commit.message, commit.print] : [])]);
+  const entered = () => page.evaluate(() => document.querySelector(".branch-row[data-enter] .branch-name")?.textContent ?? null);
+  const opened = async (query = "pane") => { await load(query); await key("Tab"); await key("Enter"); await calls(); };
+  const branch = () => page.locator(".git-name").textContent();
+  await opened();
+  await key("Enter");
+  check("Enter in an empty field does nothing", [await list.count(), await entered(), await asked()], [1, null, []]);
+  const path = [];
+  for (const k of ["ArrowUp", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown"]) { await key(k); path.push(await page.evaluate(() => document.activeElement.querySelector(".branch-name")?.textContent ?? document.activeElement.tagName)); }
+  check("Down goes from the field through the rows, past the muted ones", path, ["INPUT", "main", "map-tiles", "harbor-notes", "tide-chart-ios"]);
+  for (let i = 0; i < 4; i++) await key("ArrowUp");
+  check("Up goes back to the field", await focused(), "Find or create a branch");
+  await key("ArrowDown"); await key("Tab");
+  check("Tab from a row goes to the fold", await focused(), "Already in main5");
+  await key("Shift+Tab"); await key("ArrowDown"); await key("Enter");
+  check("picking the current branch only closes the list", [await list.count(), await focused(), await asked()], [0, "Branch: main", []]);
+  await key("Enter"); await type("map"); check("the row that Enter takes is marked", await entered(), "map-tiles");
+  await key("Enter"); await wait();
+  check("search and Enter: the list closes, the folder switches, and the focus is on the branch", [await list.count(), await asked(), await branch(), await focused()], [0, [["map-tiles", "here", "main"]], "map-tiles", "Branch: map-tiles"]);
+  await key("Enter"); await type("tide chart");
+  check("a match goes before a new branch", [await entered(), await page.locator(".branch-create .branch-name").textContent()], ["tide-chart-ios", "Create “tide-chart”"]);
+  await page.screenshot({ path: "shots/git-create.png" });
+  await key("Enter"); await wait();
+  check("a branch on GitHub only", await asked(), [["tide-chart-ios", "remote", "map-tiles"]]);
+  await key("Enter"); await type("tide chart"); await key("ArrowDown"); check("Down goes to the create row first", (await focused()).startsWith("Create “tide-chart”"), true);
+  await key("Enter"); await wait();
+  check("a new branch, with dashes for its spaces", [await asked(), await focused()], [[["tide-chart", "new", "tide-chart-ios"]], "Branch: tide-chart"]);
+  await opened(); await type("Pricing Page");
+  check("a refused name: the reason, and Enter does nothing", [await page.getByRole("alert").textContent(), await entered()], ["There is already a branch named pricing-page.", null]);
+  await page.screenshot({ path: "shots/git-refused.png" });
+  await key("Enter"); check("  the list stays", [await list.count(), await asked()], [1, []]);
+  await opened(); await type("station-search"); await key("Enter");
+  check("a muted row is never taken by Enter", [await list.count(), await asked()], [1, []]);
+  await key("Escape"); check("Escape: the focus is on the branch", [await list.count(), await focused()], [0, "Branch: main"]);
+  await opened(); await type("ma");
+  await page.evaluate(() => { window.lk.answers.gitBranches = () => new Promise(() => {}); });
+  await type("p"); await key("Enter");
+  check("Enter does nothing before the answer to the text is there", [await list.count(), await asked()], [1, []]);
+  await opened(); await type("map");
+  await page.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true }))); await wait();
+  check("nor while a text is composed", [await list.count(), await asked()], [1, []]);
+
+  /** The next switch waits for Launch 2.4: window.ends(result) ends it as the server does. */
+  const waits = (holder = { thread: "t", name: "Launch 2.4" }) => page.evaluate((holder) => {
+    window.lk.answers.gitSwitch = ({ to, how, commit }) => new Promise((done) => {
+      const { state } = window.lk;
+      state.git.switching = { to, isNew: how === "new", commits: Boolean(commit), waits: true };
+      state.checkout = { holder, waiting: [], merges: [] };
+      window.ends = (result, git = {}) => { delete state.git.switching; delete state.checkout; Object.assign(state.git, git); window.lk.push(); done(result); };
+      window.lk.push();
+    });
+  }, holder);
+  const block = () => page.locator(".git-pane").evaluate((pane) => pane.querySelector(".git-wait, .git-alert")?.textContent ?? null);
+  await opened(); await waits(); await type("map"); await key("Enter"); await wait(150);
+  check("a switch that waits: for whom, with Cancel, and the focus on the branch", [await block(), await focused(), await page.locator(".git-work").count()], ["Switching to map-tiles when Launch 2.4 stops editing.Cancel", "Branch: main", 0]);
+  await page.screenshot({ path: "shots/git-waits.png" });
+  await key("Enter"); check("  the branch button still opens the list", await list.count(), 1); await key("Escape");
+  await page.evaluate(() => { window.lk.answers.cancelSwitchWait = () => { window.ends({ ok: false, error: "Canceled.", canceled: true }); return true; }; });
+  await key("Tab"); check("  Tab goes to Cancel", await focused(), "Cancel");
+  await key("Enter"); await wait();
+  check("Cancel ends it: the counts are back, nothing is said, and the focus is on the branch", [await calls("cancelSwitchWait"), await block(), await page.locator(".git-files").textContent(), await focused()], [[["cancelSwitchWait"]], null, "3 uncommitted", "Branch: main"]);
+  await calls(); await waits(); await key("Enter"); await type("tide-chart-x"); await key("Enter"); await wait(150);
+  check("a new branch waits too", await block(), "Creating tide-chart-x when Launch 2.4 stops editing.Cancel");
+  await page.evaluate(() => { window.lk.state.git.switching.waits = false; window.lk.push(); }); await wait();
+  check("it runs: the branch is plain text, and the pane has the focus", [await page.locator(".git-pane").textContent(), await focused()], ["mainSwitching to tide-chart-x…", "Git"]);
+  await page.evaluate(() => window.ends({ ok: true, switched: { along: 3 } }, { branch: "tide-chart-x" })); await wait();
+  check("it is done: the focus is on the branch again", [await branch(), await focused(), await block()], ["tide-chart-x", "Branch: tide-chart-x", null]);
+
+  // What turned up while it waited is an alert, never a dialog; Try again starts at the first check.
+  const dialog = page.locator("dialog.switch-dialog[open]");
+  const FILES = { ok: false, ask: { to: "map-tiles", how: "here", files: [{ path: "src/alerts/copy.ts", diff: "@@ -1 +1 @@\n-a\n+b" }], total: 1, others: 2, print: "a".repeat(64) } };
+  const WORK = { ok: false, ask: { to: "map-tiles", how: "here", work: [{ kind: "build", title: "Quiet hours", state: "", done: 2, total: 5 }], along: 3 } };
+  await opened(); await waits(); await type("map"); await key("Enter"); await wait(150);
+  await page.evaluate((files) => window.ends({ ...files, waited: true }), FILES); await wait();
+  check("files that turned up while it waited: an alert, no dialog, and the focus stays", [await block(), await dialog.count(), await focused()], ["Nothing was switched: files on main are in the way of map-tiles.Try againClose", 0, "Branch: main"]);
+  await page.screenshot({ path: "shots/git-alert.png" });
+  await calls(); await page.evaluate((files) => { window.lk.answers.gitSwitch = files; }, FILES);
+  await key("Tab"); await key("Enter"); await wait();
+  check("Try again: the same switch from the first check, which now asks in a dialog", [await asked(), await dialog.count(), await block(), await focused()], [[["map-tiles", "here", "main"]], 1, null, "INPUT"]);
+  await key("Escape");
+  check("Escape closes the dialog: the button is gone, so the focus is on the branch", [await dialog.count(), await focused(), await asked()], [0, "Branch: main", []]);
+  await page.evaluate((error) => { window.lk.answers.gitSwitch = { ok: false, error }; }, "git couldn't switch: the disk is full.");
+  await key("Enter"); await type("map"); await key("Enter"); await wait();
+  check("a refusal is an alert", [await block(), await focused()], ["git couldn't switch: the disk is full.Try againClose", "Branch: main"]);
+  await key("Tab"); await key("Tab"); await key("Enter");
+  check("Close closes it, and the focus is on the branch", [await block(), await focused()], [null, "Branch: main"]);
+
+  // Both dialogs, by keyboard.
+  await calls(); await page.evaluate((files) => { window.lk.answers.gitSwitch = files; }, FILES);
+  await key("Enter"); await type("map"); await key("Enter"); await wait();
+  check("files in the way: the dialog, the focus in its message", [await list.count(), await dialog.locator(".dialog-title").textContent(), await focused()], [0, "Commit before you switch to map-tiles", "INPUT"]);
+  await page.evaluate((work) => { window.lk.answers.gitSwitch = { ...work, ask: { ...work.ask, committed: 1 } }; }, WORK);
+  await type("Fix the tide alert"); await key("Enter"); await wait();
+  check("Enter commits, and the open work is asked about next", [await asked(), await dialog.locator(".dialog-title").textContent(), await focused(), (await dialog.locator(".switch-words").textContent()).startsWith("Committed on main. ")], [[["map-tiles", "here", "main"], ["map-tiles", "here", "main", "Fix the tide alert", "a".repeat(64)]], "Switch to map-tiles?", "Stay on main", true]);
+  await key("Tab"); await key("Enter"); await wait();
+  check("Switch: the folder is on the branch, and the focus on its button", [await asked(), await dialog.count(), await branch(), await focused()], [[["map-tiles", "here", "main", "yes"]], 0, "map-tiles", "Branch: map-tiles"]);
+  await page.evaluate((work) => { window.lk.answers.gitSwitch = { ...work, ask: { ...work.ask, to: "harbor-notes" } }; }, WORK);
+  await key("Enter"); await type("harbor"); await key("Enter"); await wait(); await key("Enter"); await wait();
+  check("Stay changes nothing", [await dialog.count(), await branch(), await focused()], [0, "map-tiles", "Branch: map-tiles"]);
+  await page.evaluate((work) => { window.lk.answers.gitSwitch = { ...work, ask: { ...work.ask, to: "harbor-notes" } }; }, WORK);
+  await key("Enter"); await type("harbor"); await key("Enter"); await wait();
+  await waits({ lokkit: "merge" }); await key("Tab"); await key("Enter"); await wait(150);
+  check("a dialog's button whose switch has to wait closes the dialog, and the pane says so", [await dialog.count(), await block(), await focused()], [0, "Switching to harbor-notes when Lokkit has merged a Build.Cancel", "Branch: map-tiles"]);
 
   // Where the list is: under the pane, on its left edge, whole.
   for (const [width, height] of [[900, 600], [1280, 800], [1440, 900]]) {
@@ -129,13 +234,15 @@ async page => {
       await page.setViewportSize({ width, height });
       await load("pane"); await media(scheme, solid);
       const at = `${look}-${width}`, cut = {}, outside = [];
+      await page.evaluate(() => { window.lk.state.checkout = { holder: { thread: "t", name: "Launch 2.4, with a long name and one-very-long-word-that-has-to-break-somewhere" }, waiting: [], merges: [] }; });
       for (const name of await page.evaluate(() => Object.keys(window.lk.gitCases))) {
         await page.evaluate((name) => { window.lk.state.git = structuredClone(window.lk.gitCases[name]); window.lk.push(); }, name); await wait(40);
         const { cut: short, out: past } = await fits(".git-pane");
         if (short.length) cut[name] = short;
         outside.push(...past);
-        await page.screenshot({ path: `shots/git-pane-${at}-${name}.png`, clip: { x: 0, y: 0, width: 264, height: 96 } });
+        await page.screenshot({ path: `shots/git-pane-${at}-${name}.png`, clip: { x: 0, y: 0, width: 264, height: name.endsWith("long") ? 420 : 120 } });
       }
+      await page.evaluate(() => { delete window.lk.state.checkout; });
       check(`${at}: in every variant only a long branch name is cut, and nothing leaves the pane`, [cut, outside], [{ long: ["git-name"] }, []]);
       await page.evaluate(() => { window.lk.state.git = structuredClone(window.lk.gitCases.long); window.lk.push(); });
       await most();
@@ -156,8 +263,12 @@ async page => {
       check("  a failed list, and a check that runs", [await page.locator(".branch-groups").textContent(), await foot()], ["Couldn't list the branches.Try again", ["Checking GitHub…", "Cancel"]]);
       await page.screenshot({ path: `shots/git-foot-${at}-checking.png`, clip: { x: 0, y: 0, width: 360, height: 280 } });
       await page.locator(".branch-find input").fill("no such branch, with a long text that has to wrap somewhere in the list"); await wait(150);
-      check("  an empty search", [await page.locator(".branch-group").count(), await page.locator(".branch-note").evaluate((el) => el.scrollWidth <= el.clientWidth)], [0, true]);
+      check("  a new branch with a long name is read in full", [await page.locator(".branch-group").count(), await page.locator(".branch-create :is(.branch-name, .branch-about)").evaluateAll((all) => all.every((el) => el.scrollWidth <= el.clientWidth)), (await fits(".branch-list")).out], [0, true, []]);
       await page.screenshot({ path: `shots/git-none-${at}.png`, clip: { x: 0, y: 0, width: 360, height: 320 } });
+      await page.evaluate((error) => { window.lk.answers.gitSwitch = { ok: false, error }; }, `git couldn't switch: ${"src/a-long-folder/".repeat(12)}copy.ts is in the way.`);
+      await page.keyboard.press("Enter"); await wait(150);
+      check("  a long refusal wraps in the pane, its buttons in full", [(await fits(".git-pane")).out, await page.locator(".git-alert .button").evaluateAll((all) => all.map((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().height >= 24))], [[], [true, true]]);
+      await page.screenshot({ path: `shots/git-refusal-${at}.png`, clip: { x: 0, y: 0, width: 264, height: 420 } });
     }
   }
   await media("light", false);
@@ -172,7 +283,7 @@ async page => {
     window.lk.push();
   });
   await wait();
-  const room = await page.evaluate(() => {
+  const room = () => page.evaluate(() => {
     const box = (el) => el.getBoundingClientRect();
     const [column, git, conversations, add, usage] = [".left", ".git-pane", ".threads", ".threads-new", ".usage"].map((s) => box(document.querySelector(s)));
     const rows = [...document.querySelectorAll(".threads .thread")].filter((el) => {
@@ -182,8 +293,12 @@ async page => {
     const own = document.querySelector(".usage-list");
     return { rows: rows >= 3, order: git.bottom < conversations.top && add.top >= conversations.top && conversations.bottom < usage.top, usage: usage.height <= column.height * 0.4, inside: own.scrollHeight > own.clientHeight, page: document.documentElement.scrollHeight <= innerHeight };
   });
-  check("900×600 with both Usage rows open: New conversation and three conversations stay in sight, and Usage scrolls inside", room, { rows: true, order: true, usage: true, inside: true, page: true });
+  check("900×600 with both Usage rows open: New conversation and three conversations stay in sight, and Usage scrolls inside", await room(), { rows: true, order: true, usage: true, inside: true, page: true });
   await page.screenshot({ path: "shots/git-room.png" });
+  await page.evaluate(() => { window.lk.state.checkout = { holder: { thread: "t", name: "Launch 2.4" }, waiting: [], merges: [] }; });
+  await change({ switching: { to: "harbor-notes", isNew: false, commits: true, waits: true } });
+  check("  also with a switch that waits", await room(), { rows: true, order: true, usage: true, inside: true, page: true });
+  await page.screenshot({ path: "shots/git-room-waits.png" });
 
   // The clock, last: it stays installed.
   await page.clock.install();
