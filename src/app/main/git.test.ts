@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { DIFF_CAP, Git, GitError, isAgentSettings, MAX_BRANCH_ROWS, MAX_FILES, MAX_FINGERPRINT, MAX_UNCOMMITTED, type BranchList, type BuildTree } from "./git.ts";
+import { DIFF_CAP, Git, GitError, isAgentSettings, MAX_BRANCH_ROWS, MAX_FILES, MAX_FINGERPRINT, MAX_UNCOMMITTED, SWITCH_TIMEOUT_MS, type BranchList, type BuildTree, type SwitchTarget } from "./git.ts";
 import { ATTACHMENT_LIMITS } from "./policy.ts";
 
 const run = promisify(execFile);
@@ -1488,6 +1488,14 @@ async function sideBranch(fx: Awaited<ReturnType<typeof ready>>, name: string, f
 	return fx.raw(fx.project, "rev-parse", name);
 }
 
+/** A branch off main with 10,000 more files, made without writing them to the folder. */
+async function manyFiles(fx: Awaited<ReturnType<typeof ready>>, name: string): Promise<void> {
+	const files = Array.from({ length: 10_000 }, (_, i) => `M 100644 inline src/part-${i % 200}/file-${i}.txt\ndata ${String(i).length + 1}\n${i}\n`);
+	const done = run("git", ["fast-import", "--quiet"], { cwd: fx.project, env: fx.env });
+	done.child.stdin!.end(`commit refs/heads/${name}\ncommitter T <t@example.invalid> 1700000000 +0000\ndata 5\nmany\nfrom refs/heads/main^0\n${files.join("")}\n`);
+	await done;
+}
+
 /** What is in the way, after checking that the look changed nothing. */
 async function wayOf(fx: Awaited<ReturnType<typeof ready>>, to: string) {
 	const before = untouched(fx.project);
@@ -1672,13 +1680,7 @@ test("in the way: no hook, filter's textconv or external diff runs, and a commit
 
 test("in the way: 10,000 paths that differ and 5,000 uncommitted files take under 500 ms", async (t) => {
 	const fx = await ready(t);
-	// git's own upkeep after a big commit would still be at work when the folder goes.
-	await fx.raw(fx.project, "config", "maintenance.auto", "false");
-	await fx.raw(fx.project, "switch", "-q", "-c", "other");
-	for (let i = 0; i < 10_000; i++) fx.write(fx.project, `src/part-${i % 200}/file-${i}.txt`, `${i}\n`);
-	await fx.raw(fx.project, "add", "-A");
-	await fx.raw(fx.project, "commit", "-q", "-m", "many");
-	await fx.raw(fx.project, "switch", "-q", "main");
+	await manyFiles(fx, "other");
 	for (let i = 0; i < 5000; i++) fx.write(fx.project, i < 100 ? `src/part-${i}/file-${i}.txt` : `new/part-${i % 100}/file-${i}.txt`, "mine\n");
 	const to = await fx.raw(fx.project, "rev-parse", "other");
 	const times: number[] = [];
@@ -1690,4 +1692,202 @@ test("in the way: 10,000 paths that differ and 5,000 uncommitted files take unde
 	}
 	t.diagnostic(`${times.map(Math.round).join(", ")} ms`);
 	assert.ok(Math.min(...times) < 500, `${times.join(", ")} ms`);
+});
+
+/** Switches, and checks that a refusal left every ref, the index's entries and every file as they were. */
+async function refused(fx: Awaited<ReturnType<typeof ready>>, target: SwitchTarget, git = fx.git): Promise<string> {
+	const look = async () => {
+		const { files, refs, packed, head } = untouched(fx.project);
+		// The time of a file that was put back is a new one, and so are the index's own bytes.
+		return { files: files.map((line) => line.replace(/ [\d.]+ (?=\S*$)/, " ")), refs, packed, head, index: await fx.raw(fx.project, "ls-files", "--stage", "-v"), status: await fx.raw(fx.project, "status", "--porcelain=v1", "--untracked-files=all", "--ignored"), config: readFileSync(join(fx.project, ".git/config"), "utf8") };
+	};
+	const before = await look();
+	const answer = await git.switchTo(fx.project, target);
+	assert.ok(!answer.ok, "it switched");
+	assert.deepEqual(await look(), before, answer.error);
+	return answer.error;
+}
+const onBranch = (fx: Awaited<ReturnType<typeof ready>>) => fx.raw(fx.project, "branch", "--show-current");
+
+test("switch, invariant 4: a clean folder, and one whose edited, staged, new, deleted and ignored files come along byte for byte", async (t) => {
+	const fx = await ready(t);
+	for (const name of ["edited.txt", "staged.txt", "deleted.txt"]) fx.write(fx.project, name, "base\n");
+	fx.write(fx.project, ".gitignore", "*.log\n");
+	await fx.raw(fx.project, "add", "-A");
+	await fx.raw(fx.project, "commit", "-q", "-m", "files");
+	const to = await sideBranch(fx, "other", { "a.txt": "theirs\n", "deep/new.txt": "theirs\n" });
+	await sideBranch(fx, "fix/#12", { "a.txt": "twelve\n" });
+	// A tag of the same name, somewhere else: the branch is meant.
+	await fx.raw(fx.project, "tag", "other", "main");
+	assert.deepEqual(await fx.git.switchTo(fx.project, { to: "other", how: "here" }), { ok: true });
+	assert.deepEqual([await onBranch(fx), await fx.raw(fx.project, "rev-parse", "HEAD"), await fx.raw(fx.project, "status", "--porcelain")], ["other", to, ""]);
+
+	fx.write(fx.project, "edited.txt", "mine\n");
+	fx.write(fx.project, "staged.txt", "mine\n");
+	await fx.raw(fx.project, "add", "staged.txt");
+	rmSync(join(fx.project, "deleted.txt"));
+	fx.write(fx.project, "new.txt", "mine\n");
+	fx.write(fx.project, "debug.log", "mine\n");
+	const status = () => fx.raw(fx.project, "status", "--porcelain", "--ignored");
+	const before = await status();
+	for (const to of ["fix/#12", "main", "other"]) {
+		assert.deepEqual(await fx.git.switchTo(fx.project, { to, how: "here" }), { ok: true });
+		assert.equal(await onBranch(fx), to);
+		assert.equal(await status(), before);
+		for (const name of ["edited.txt", "staged.txt", "new.txt", "debug.log"]) assert.equal(readFileSync(join(fx.project, name), "utf8"), "mine\n");
+	}
+});
+
+test("switch: a new branch starts at the current commit and follows none, with everything uncommitted; one on the remote only then follows it", async (t) => {
+	const fx = await ready(t);
+	const remote = join(fx.root, "remote.git");
+	await fx.raw(fx.root, "init", "-q", "--bare", remote);
+	await fx.raw(fx.project, "remote", "add", "origin", remote);
+	const to = await sideBranch(fx, "away", { "a.txt": "theirs\n" });
+	await fx.raw(fx.project, "push", "-q", "-u", "origin", "main", "away");
+	await fx.raw(fx.project, "branch", "-q", "-D", "away");
+	// Even where the user's git would have a new branch follow the one it starts from.
+	await fx.raw(fx.project, "config", "branch.autoSetupMerge", "always");
+	const head = await fx.raw(fx.project, "rev-parse", "HEAD");
+	fx.write(fx.project, "a.txt", "mine\n");
+	assert.deepEqual(await fx.git.switchTo(fx.project, { to: "tide-chart", how: "new" }), { ok: true });
+	assert.deepEqual([await onBranch(fx), await fx.raw(fx.project, "rev-parse", "HEAD"), await fx.raw(fx.project, "for-each-ref", "--format=%(upstream)", "refs/heads/tide-chart"), readFileSync(join(fx.project, "a.txt"), "utf8")], ["tide-chart", head, "", "mine\n"]);
+
+	assert.match(await refused(fx, { to: "away", how: "remote" }), /^Nothing was switched: a\.txt is in the way\.$/);
+	await fx.raw(fx.project, "checkout", "-q", "--", "a.txt");
+	assert.equal(await fx.git.switchTip(fx.project, { to: "away", how: "remote" }), to);
+	assert.deepEqual(await fx.git.switchTo(fx.project, { to: "away", how: "remote" }), { ok: true });
+	assert.deepEqual([await onBranch(fx), await fx.raw(fx.project, "rev-parse", "HEAD"), await fx.raw(fx.project, "rev-parse", "--abbrev-ref", "away@{upstream}")], ["away", to, "origin/away"]);
+});
+
+test("switch: refused with nothing changed: a name taken, none of that name, one open in another worktree, one git doesn't take, and an edit git was told to skip", async (t) => {
+	const fx = await ready(t);
+	await sideBranch(fx, "other", { "a.txt": "theirs\n" });
+	await fx.raw(fx.project, "worktree", "add", "-q", join(fx.root, "elsewhere"), "-b", "open-there");
+	assert.equal(await refused(fx, { to: "open-there", how: "here" }), "open-there is open in another folder, and git can't have one branch in two.");
+	assert.match(await refused(fx, { to: "other", how: "new" }), /^Nothing was switched\. git says: a branch named 'other' already exists/);
+	assert.match(await refused(fx, { to: "other/deeper", how: "new" }), /^Nothing was switched\. git says: /);
+	assert.equal(await refused(fx, { to: "nowhere", how: "here" }), "There is no branch named nowhere any more.");
+	assert.equal(await refused(fx, { to: "nowhere", how: "remote" }), "There is no branch named nowhere any more.");
+	for (const to of ["-f", "--detach", "a..b", "@{-1}", "", "a b"]) await assert.rejects(fx.git.switchTo(fx.project, { to, how: "new" }), /unsupported branch name/);
+	// git doesn't report this edit, so Lokkit can't see it either. git itself still refuses.
+	for (const flag of ["skip-worktree", "assume-unchanged"]) {
+		await fx.raw(fx.project, "update-index", `--${flag}`, "a.txt");
+		fx.write(fx.project, "a.txt", "mine\n");
+		assert.equal(await refused(fx, { to: "other", how: "here" }), "Nothing was switched. git says: Your local changes to the following files would be overwritten by checkout: a.txt", flag);
+		await fx.raw(fx.project, "update-index", `--no-${flag}`, "a.txt");
+		await fx.raw(fx.project, "checkout", "-q", "--", "a.txt");
+	}
+	assert.equal(await onBranch(fx), "main");
+});
+
+test("switch: away from a commit that no branch or tag has is refused; a new branch there works, and so does leaving a commit that a tag has", async (t) => {
+	const fx = await ready(t);
+	await sideBranch(fx, "other", { "a.txt": "theirs\n" });
+	await fx.raw(fx.project, "switch", "-q", "--detach");
+	await fx.raw(fx.project, "commit", "-q", "--allow-empty", "-m", "on no branch");
+	const head = await fx.raw(fx.project, "rev-parse", "HEAD");
+	assert.equal(await fx.git.stranded(fx.project), head);
+	assert.equal(await refused(fx, { to: "other", how: "here" }), `Commit ${head.slice(0, 7)} is on no branch yet. Create a branch here first, then switch.`);
+	await fx.raw(fx.project, "tag", "kept");
+	assert.equal(await fx.git.stranded(fx.project), undefined);
+	assert.deepEqual(await fx.git.switchTo(fx.project, { to: "other", how: "here" }), { ok: true });
+	await fx.raw(fx.project, "switch", "-q", "--detach", head);
+	await fx.raw(fx.project, "tag", "-d", "kept");
+	assert.deepEqual(await fx.git.switchTo(fx.project, { to: "saved", how: "new" }), { ok: true });
+	assert.deepEqual([await onBranch(fx), await fx.raw(fx.project, "rev-parse", "HEAD"), await fx.git.stranded(fx.project)], ["saved", head, undefined]);
+});
+
+/** A project whose *.big files go through a required filter that passes everything, and a branch that touches files of every kind. */
+async function filtered(t: TestContext) {
+	const fx = await ready(t);
+	fx.write(fx.project, ".gitattributes", "*.big filter=big\n");
+	fx.write(fx.project, "m.big", "base\n");
+	for (const name of ["changed.txt", "removed.txt", "folder/x.txt", "mine.txt", "staged.txt"]) fx.write(fx.project, name, "base\n");
+	await fx.raw(fx.project, "config", "filter.big.required", "true");
+	await fx.raw(fx.project, "config", "filter.big.clean", "cat");
+	await fx.raw(fx.project, "config", "filter.big.smudge", "cat");
+	await fx.raw(fx.project, "add", "-A");
+	await fx.raw(fx.project, "commit", "-q", "-m", "files");
+	await sideBranch(fx, "other", { "a.txt": "theirs\n", "added.txt": "theirs\n", "changed.txt": "theirs\n", "deep/er/new.txt": "theirs\n", "kept-empty/new.txt": "theirs\n", "folder": null, "removed.txt": null, "z.big": "theirs\n" });
+	fx.write(fx.project, "mine.txt", "mine\n");
+	fx.write(fx.project, "staged.txt", "mine\n");
+	await fx.raw(fx.project, "add", "staged.txt");
+	fx.write(fx.project, "new.txt", "mine\n");
+	mkdirSync(join(fx.project, "kept-empty"));
+	return fx;
+}
+
+test("switch, invariant 4: a required filter that fails stops git part-way, and every file, folder, ref and the index are put back as they were", async (t) => {
+	const fx = await filtered(t);
+	await fx.raw(fx.project, "config", "filter.big.smudge", "false");
+	// Plain git, to show that it does leave files of both branches.
+	const copy = join(fx.root, "copy");
+	await run("cp", ["-R", fx.project, copy]);
+	await assert.rejects(fx.raw(copy, "switch", "-q", "other"));
+	assert.equal(await fx.raw(copy, "branch", "--show-current"), "main");
+	assert.notEqual(await fx.raw(copy, "status", "--porcelain"), await fx.raw(fx.project, "status", "--porcelain"));
+
+	assert.match(await refused(fx, { to: "other", how: "here" }), /^Nothing was switched\. git says: .*filter/);
+	// The same with a branch that git would have made on the way.
+	const remote = join(fx.root, "remote.git");
+	await fx.raw(fx.root, "init", "-q", "--bare", remote);
+	await fx.raw(fx.project, "remote", "add", "origin", remote);
+	await fx.raw(fx.project, "push", "-q", "origin", "main", "other");
+	await fx.raw(fx.project, "branch", "-q", "-D", "other");
+	assert.match(await refused(fx, { to: "other", how: "remote" }), /^Nothing was switched\. git says: .*filter/);
+	assert.equal(await fx.git.branchTip(fx.project, "other"), null);
+	await fx.raw(fx.project, "config", "filter.big.smudge", "cat");
+	assert.deepEqual(await fx.git.switchTo(fx.project, { to: "other", how: "remote" }), { ok: true });
+});
+
+test("switch: a put-back that can't work says so and names the files, and never that nothing changed", async (t) => {
+	const fx = await filtered(t);
+	await fx.raw(fx.project, "stash", "-q", "-u");
+	await fx.raw(fx.project, "switch", "-q", "other");
+	await fx.raw(fx.project, "rm", "-q", "m.big");
+	await fx.raw(fx.project, "commit", "-q", "-m", "without m.big");
+	await fx.raw(fx.project, "switch", "-q", "main");
+	// git removes m.big first, and then neither branch's big file can be written.
+	await fx.raw(fx.project, "config", "filter.big.smudge", "false");
+	const answer = await fx.git.switchTo(fx.project, { to: "other", how: "here" });
+	assert.ok(!answer.ok);
+	assert.match(answer.error, /^git stopped part-way, and Lokkit couldn't put everything back\. Check these files with git status: .*m\.big/);
+	assert.doesNotMatch(answer.error, /Nothing was switched/);
+	assert.equal(await onBranch(fx), "main");
+});
+
+test("switch: git gets a time limit of its own; when it runs out, what was written is put back and no lock stays", async (t) => {
+	const fx = await filtered(t);
+	await fx.raw(fx.project, "config", "filter.big.smudge", "sleep 5; cat");
+	const git = new Git({ PATH: process.env.PATH, HOME: fx.home }, { switchTimeoutMs: 700 });
+	assert.equal(await refused(fx, { to: "other", how: "here" }, git), "Nothing was switched. git says: git switch took longer than 0.7 seconds");
+	assert.equal(existsSync(join(fx.project, ".git/index.lock")), false);
+	assert.equal(SWITCH_TIMEOUT_MS, 600_000);
+});
+
+test("switch: git's words reach the page without a path outside the project, and no hook runs", async (t) => {
+	const fx = await filtered(t);
+	const ran = fx.trap(join(fx.root, "hooks", "post-checkout"));
+	await fx.raw(fx.project, "config", "core.hooksPath", dirname(ran));
+	await fx.raw(fx.project, "config", "filter.big.smudge", `${fx.root}/no such/program`);
+	const error = await refused(fx, { to: "other", how: "here" });
+	assert.ok(!error.includes(fx.root), error);
+	assert.equal(existsSync(fx.marker), false);
+	await fx.raw(fx.project, "config", "filter.big.smudge", "cat");
+	assert.deepEqual(await fx.git.switchTo(fx.project, { to: "other", how: "here" }), { ok: true });
+	assert.equal(existsSync(fx.marker), false);
+});
+
+test("switch: 10,000 files in under 5 seconds", async (t) => {
+	const fx = await ready(t);
+	await manyFiles(fx, "other");
+	const at = performance.now();
+	assert.deepEqual(await fx.git.switchTo(fx.project, { to: "other", how: "here" }), { ok: true });
+	const there = performance.now();
+	assert.equal(readFileSync(join(fx.project, "src/part-199/file-9999.txt"), "utf8"), "9999\n");
+	assert.deepEqual(await fx.git.switchTo(fx.project, { to: "main", how: "here" }), { ok: true });
+	const back = performance.now();
+	t.diagnostic(`${Math.round(there - at)} ms there, ${Math.round(back - there)} ms back`);
+	assert.ok(there - at < 5000 && back - there < 5000);
 });

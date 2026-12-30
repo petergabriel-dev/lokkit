@@ -13,7 +13,7 @@
 import { execFile, spawn, type ExecFileException } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { access, lstat, readdir, readFile, readlink } from "node:fs/promises";
+import { access, lstat, readdir, readFile, readlink, rmdir, unlink } from "node:fs/promises";
 import { delimiter, isAbsolute, join, sep } from "node:path";
 import { endGroup } from "./codex.ts";
 import { childEnv } from "./policy.ts";
@@ -145,6 +145,12 @@ export interface WayChange extends InTheWay {
 	word?: "binary" | "empty" | "long";
 }
 
+/** A branch to switch the project folder to: one that is here, one that only the remote has, or a new one at the current commit. */
+export interface SwitchTarget {
+	to: string;
+	how: "here" | "remote" | "new";
+}
+
 export type MergeCheck = { kind: "ff" } | { kind: "merge" } | { kind: "conflict"; files: string[] };
 export type MergeResult = { kind: "ff" | "merge"; commit: string; regenerated?: true } | { kind: "conflict"; files: string[] };
 
@@ -172,6 +178,8 @@ export class GitError extends Error {
 export const GIT_TIMEOUT_MS = 120_000;
 /** A fetch may bring in a lot over a slow line. */
 export const FETCH_TIMEOUT_MS = 10 * 60_000;
+/** A switch may wait for a filter that downloads the files. */
+export const SWITCH_TIMEOUT_MS = 10 * 60_000;
 /** Apple's git without its developer tools only opens an install window, and `xcode-select -p` says whether they're there. */
 const APPLE = { git: "/usr/bin/git", select: "/usr/bin/xcode-select" };
 const SELECT_TIMEOUT_MS = 5000;
@@ -230,6 +238,8 @@ interface RunOptions {
 	cap?: number;
 	/** `-c name=value` pairs of this call's own, after SAFE. */
 	config?: readonly string[];
+	/** In place of the usual time limit. */
+	timeoutMs?: number;
 }
 
 interface Run {
@@ -248,14 +258,16 @@ export class Git {
 	readonly #apple: typeof APPLE;
 	readonly #wrap: Wrap | undefined;
 	readonly #fetchTimeoutMs: number;
+	readonly #switchTimeoutMs: number;
 
 	/** `env` is the app's environment: PATH finds git, HOME finds the user's own git config. Read on each call: its PATH may change. Without `wrap` it never fetches. `apple` is for tests. */
-	constructor(env: Readonly<Record<string, string | undefined>>, options: { timeoutMs?: number; fetchTimeoutMs?: number; wrap?: Wrap; apple?: typeof APPLE } = {}) {
+	constructor(env: Readonly<Record<string, string | undefined>>, options: { timeoutMs?: number; fetchTimeoutMs?: number; switchTimeoutMs?: number; wrap?: Wrap; apple?: typeof APPLE } = {}) {
 		this.#parent = env;
 		this.#timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
 		this.#apple = options.apple ?? APPLE;
 		this.#wrap = options.wrap;
 		this.#fetchTimeoutMs = options.fetchTimeoutMs ?? FETCH_TIMEOUT_MS;
+		this.#switchTimeoutMs = options.switchTimeoutMs ?? SWITCH_TIMEOUT_MS;
 	}
 
 	// --- reading ---------------------------------------------------------------------------------
@@ -471,21 +483,11 @@ export class Git {
 		checkSha(to);
 		const from = await this.head(project);
 		const whole = { cap: WHOLE_LIST_CAP };
-		const [raw, entries] = await Promise.all([
-			this.#run(project, ["diff", "--raw", "-z", "--ignore-submodules=all", ...NO_DRIVERS, from, to, "--"], whole),
-			this.#statusEntries(project, ["--untracked-files=all"], whole),
-		]);
+		const [differ, entries] = await Promise.all([this.#between(project, from, to), this.#statusEntries(project, ["--untracked-files=all"], whole)]);
 		const uncommitted = new Set(entries.map((entry) => entry.path));
-		const fields = raw.stdout.split("\0");
-		const differ = new Set<string>(), look: string[] = [];
-		// ":<mode> <mode> <id> <id> <letter>", then the path.
-		for (let i = 0; i + 1 < fields.length; i += 2) {
-			const path = fields[i + 1]!, letter = fields[i]!.at(-1);
-			differ.add(path);
-			// What stands here where the switch writes: only a path the last commit has unchanged needs no look.
-			if (letter === "A" || (letter !== "D" && uncommitted.has(path))) look.push(path);
-		}
 		const found = new Set([...uncommitted].filter((path) => differ.has(path)));
+		// What stands here where the switch writes: only a path the last commit has unchanged needs no look.
+		const look = [...differ].filter(([path, letter]) => letter === "A" || (letter !== "D" && uncommitted.has(path))).map(([path]) => path);
 		const unknown: string[] = [], ignored = new Set<string>();
 		for (const path of await standing(project, look)) if (uncommitted.has(path)) found.add(path); else unknown.push(path);
 		if (unknown.length) {
@@ -505,6 +507,35 @@ export class Git {
 		}
 		const files = [...found].sort().map((path): InTheWay => ({ path, ...(ignored.has(path) ? { kept: "ignored" as const } : isAgentSettings(path) ? { kept: "settings" as const } : {}) }));
 		return { files, others: entries.filter((entry) => !entry.agentSettings && !found.has(entry.path)).length };
+	}
+
+	/** Every path that two commits don't have alike, with git's letter for it: "A" only `to` has, "D" only `from` has. Submodules are left out. */
+	async #between(project: string, from: string, to: string): Promise<Map<string, string>> {
+		const raw = await this.#run(project, ["diff", "--raw", "-z", "--ignore-submodules=all", ...NO_DRIVERS, from, to, "--"], { cap: WHOLE_LIST_CAP });
+		const fields = raw.stdout.split("\0");
+		const paths = new Map<string, string>();
+		// ":<mode> <mode> <id> <id> <letter>", then the path.
+		for (let i = 0; i + 1 < fields.length; i += 2) paths.set(fields[i + 1]!, fields[i]!.at(-1)!);
+		return paths;
+	}
+
+	/** The commit the project folder would be at after a switch; null when that branch isn't there. */
+	async switchTip(project: string, { to, how }: SwitchTarget): Promise<string | null> {
+		if (how === "new") return this.head(project);
+		return this.#revParse(project, how === "here" ? `refs/heads/${plain(to)}` : await this.#remoteRef(project, to) ?? "");
+	}
+
+	/** The ref of the remote's branch of that name, on the remote that the list of branches shows. */
+	async #remoteRef(project: string, name: string): Promise<string | undefined> {
+		const { remote } = await this.#remoteOf(project, await this.branch(project));
+		return remote && `refs/remotes/${remote.name}/${plain(name)}`;
+	}
+
+	/** With no branch checked out: the current commit, when no branch and no tag has it. A switch would leave it behind. */
+	async stranded(project: string): Promise<string | undefined> {
+		if (await this.branch(project) !== null) return undefined;
+		const head = await this.head(project);
+		return (await this.#run(project, ["rev-list", "--max-count=1", head, "--not", "--branches", "--tags", "--remotes"])).stdout.trim() === "" ? undefined : head;
 	}
 
 	/** What each of these files changed since the last commit, for the page. Reads nothing of a kept one, and at most DIFF_CAP of diffs in all. */
@@ -947,6 +978,70 @@ export class Git {
 		return { kind: "merge", commit: await this.head(where), regenerated: true };
 	}
 
+	/**
+	 * Switches the project folder to a branch, or makes it at the current commit. The caller holds the checkout. Uncommitted
+	 * files come along, and nothing starts while one is in the way: so what differs between the two commits is committed
+	 * here, and can be put back when git stops part-way, as it does when a filter fails. A refusal comes in words, and says
+	 * that nothing changed only where that is so.
+	 */
+	async switchTo(project: string, target: SwitchTarget): Promise<{ ok: true } | { ok: false; error: string }> {
+		const { to, how } = target;
+		const refuse = (error: string) => ({ ok: false as const, error });
+		const name = plain(to);
+		const [from, tip, was] = [await this.head(project), await this.switchTip(project, target), await this.branchTip(project, name)];
+		if (tip === null) return refuse(`There is no branch named ${name} any more.`);
+		if (how !== "new") {
+			const left = await this.stranded(project);
+			if (left !== undefined) return refuse(strandedRefusal(left));
+			const elsewhere = (await this.#run(project, ["for-each-ref", "--format=%(worktreepath)", `refs/heads/${name}`])).stdout.replace(/\n$/, "");
+			// git's own refusal would name the folder.
+			if (how === "here" && elsewhere && elsewhere !== project) return refuse(`${name} is open in another folder, and git can't have one branch in two.`);
+			const [first] = (await this.inTheWay(project, tip)).files;
+			if (first) return refuse(`Nothing was switched: ${first.path} is in the way.`);
+		}
+		const status = async () => (await this.#statusEntries(project, ["--untracked-files=all"], { cap: WHOLE_LIST_CAP })).map((entry) => `${entry.xy} ${entry.path}`);
+		const [before, differ] = [await status(), await this.#between(project, from, tip)];
+		const stands = (path: string) => lstat(join(project, path)).then(() => true, () => false);
+		/** Those of the paths where nothing stands. */
+		const free = async (paths: readonly string[]) => (await atMost(FILES_AT_ONCE, paths, async (path) => await stands(path) ? [] : [path])).flat();
+		// What only the switch can put there: not a committed file whose name differs in case, nor an empty folder of the user's.
+		const theirs = await free([...differ].filter(([, letter]) => letter === "A").map(([path]) => path));
+		const folders = await free([...new Set(theirs.flatMap((path) => path.split("/").slice(0, -1).map((_, i, names) => names.slice(0, i + 1).join("/"))))]);
+		const start = how === "here" ? ["--no-guess", name] : how === "remote" ? ["--track", "-c", name, (await this.#remoteRef(project, name))!] : ["--no-track", "-c", name];
+		let stopped: GitError;
+		try {
+			await this.#run(project, ["switch", "--quiet", "--no-recurse-submodules", "--no-overwrite-ignore", ...start], { timeoutMs: this.#switchTimeoutMs });
+			return { ok: true };
+		} catch (error) {
+			if (!(error instanceof GitError)) throw error;
+			stopped = error;
+		}
+		// The folder is on it all the same: what failed came after.
+		if (await this.branch(project) === name) return { ok: true };
+		if (was === null && await this.branchTip(project, name) !== null) await this.deleteBranch(project, name, true);
+		const nothing = `Nothing was switched. git says: ${switchLine(stopped)}`;
+		// git looks at every file before it writes one, and says this when it wrote none.
+		if (/^Aborting$/m.test(stopped.stderr)) return refuse(nothing);
+		const wrong = async () => {
+			const [now, old] = [new Set(await status()), new Set(before)];
+			const gone = new Set(await free(theirs));
+			const left = theirs.filter((path) => !gone.has(path));
+			return [...new Set([...[...now].filter((entry) => !old.has(entry)), ...before.filter((entry) => !now.has(entry))].map((entry) => entry.slice(3)).concat(left))].sort();
+		};
+		if ((await wrong()).length === 0) return refuse(nothing);
+		try {
+			await atMost(FILES_AT_ONCE, theirs, (path) => unlink(join(project, path)).catch(() => {}));
+			// The deepest first; one that isn't empty stays.
+			for (const folder of folders.sort((a, b) => b.length - a.length)) await rmdir(join(project, folder)).catch(() => {});
+			const ours = [...differ].filter(([, letter]) => letter !== "A").map(([path]) => literal(path));
+			if (ours.length) await this.#run(project, ["restore", `--source=${from}`, "--staged", "--worktree", "--no-recurse-submodules", "--pathspec-from-file=-", "--pathspec-file-nul"], { stdin: ours.join("\0"), timeoutMs: this.#switchTimeoutMs });
+		} catch {
+			// What it left is what the look finds.
+		}
+		const files = await wrong();
+		return refuse(files.length ? `git stopped part-way, and Lokkit couldn't put everything back. Check these files with git status: ${someOf(files, 10)}` : nothing);
+	}
+
 	/** Removes a Build's worktree, changes and all. The caller has checked that `path` is Lokkit's own. */
 	async removeWorktree(where: Where, path: string): Promise<void> {
 		if (!isAbsolute(path)) throw new GitError("git: a worktree path must be absolute", null, "");
@@ -1001,16 +1096,17 @@ export class Git {
 		const [cwd, place] = typeof where === "string" ? [where, []] : [where.worktree, ["--git-dir", where.gitDir, "--work-tree", where.worktree]];
 		const ok = options.ok ?? [0];
 		const cap = options.truncateAt ?? options.cap ?? GIT_OUTPUT_CAP;
+		const timeout = options.timeoutMs ?? this.#timeoutMs;
 		const what = `git ${args[0]}`;
 		return new Promise((resolve, reject) => {
-			const child = execFile("git", [...SAFE, ...options.config ?? [], ...place, ...args], { cwd, env: this.#env(), timeout: this.#timeoutMs, maxBuffer: cap, encoding: "utf8", windowsHide: true },
+			const child = execFile("git", [...SAFE, ...options.config ?? [], ...place, ...args], { cwd, env: this.#env(), timeout, maxBuffer: cap, encoding: "utf8", windowsHide: true },
 				(error: ExecFileException | null, stdout: string, stderr: string) => {
 					if (!error) return resolve({ stdout, stderr, code: 0, truncated: false });
 					if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
 						if (options.truncateAt !== undefined) return resolve({ stdout, stderr, code: 0, truncated: true });
 						return reject(new GitError(`${what} printed more than Lokkit reads (${cap} bytes)`, null, stderr));
 					}
-					if (error.killed) return reject(new GitError(`${what} took longer than ${this.#timeoutMs / 1000} seconds`, null, stderr));
+					if (error.killed) return reject(new GitError(`${what} took longer than ${timeout / 1000} seconds`, null, stderr));
 					if (typeof error.code === "number" && ok.includes(error.code)) return resolve({ stdout, stderr, code: error.code, truncated: false });
 					const line = gitLine(stderr);
 					reject(new GitError(typeof error.code === "number" ? `${what} failed: ${line ?? `exit ${error.code}`}` : `${what} couldn't run: ${error.message}`, typeof error.code === "number" ? error.code : null, stderr));
@@ -1128,6 +1224,23 @@ function hostOf(address: string): string | undefined {
 function gitLine(output: string): string | undefined {
 	const lines = output.trim().split("\n").filter(Boolean);
 	return lines.find((text) => /^(fatal|error):/.test(text)) ?? lines.at(-1);
+}
+
+/** The refusal to leave a commit that no branch has. */
+export const strandedRefusal = (commit: string): string => `Commit ${commit.slice(0, 7)} is on no branch yet. Create a branch here first, then switch.`;
+
+/** "a, b and 3 more". */
+const someOf = (names: readonly string[], most: number): string => `${names.slice(0, most).join(", ")}${names.length > most ? ` and ${names.length - most} more` : ""}`;
+
+/** Why git didn't switch, on one line for the page: its own line, with up to three of the files it names under it, and no path outside the project. */
+function switchLine(error: GitError): string {
+	const line = gitLine(error.stderr);
+	if (line === undefined || error.code === null) return error.message;
+	const lines = error.stderr.split("\n");
+	const from = lines.indexOf(line) + 1;
+	const end = lines.findIndex((text, i) => i >= from && !text.startsWith("\t"));
+	const files = lines.slice(from, end === -1 ? undefined : end).map((text) => text.trim()).filter(Boolean);
+	return `${line.replace(/^(error|fatal): /, "")}${files.length ? ` ${someOf(files, 3)}` : ""}`.replace(/(["'])\/.*?\1|(?<=^|[\s(=:])\/\S+/g, "…");
 }
 
 /** Decision record files by their number (`ADR-0001`). */
