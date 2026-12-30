@@ -543,6 +543,15 @@ export class Git {
 		return (await this.#run(project, ["rev-list", "--max-count=1", head, "--not", "--branches", "--tags", "--remotes"])).stdout.trim() === "" ? undefined : head;
 	}
 
+	/** One print of what these files hold now: each path, its content and whether it can be run. Staging one isn't a change. Runs no git. */
+	async printOf(project: string, paths: readonly string[]): Promise<string> {
+		const held = await atMost(FILES_AT_ONCE, [...paths].sort(), async (path) => {
+			const place = join(project, path);
+			return `${path}\0${await contentOf(place)}\0${await lstat(place).then((stat) => stat.isFile() && (stat.mode & 0o100) !== 0, () => false)}\0`;
+		});
+		return createHash("sha256").update(held.join("")).digest("hex");
+	}
+
 	/** What each of these files changed since the last commit, for the page. Reads nothing of a kept one, and at most DIFF_CAP of diffs in all. */
 	async changesOf(project: string, files: readonly InTheWay[]): Promise<WayChange[]> {
 		const known = new Set((await this.#statusEntries(project, ["--untracked-files=all"], { cap: WHOLE_LIST_CAP })).filter((entry) => entry.xy !== "??").map((entry) => entry.path));
@@ -983,6 +992,18 @@ export class Git {
 		return { kind: "merge", commit: await this.head(where), regenerated: true };
 	}
 
+	/** Why the project folder can't be switched there, whatever its files hold, or undefined. Changes nothing. */
+	async cantSwitch(project: string, target: BranchTarget): Promise<string | undefined> {
+		const { to, how } = target;
+		if (await this.switchTip(project, target) === null) return `There is no branch named ${to} any more.`;
+		if (how === "new") return undefined;
+		const left = await this.stranded(project);
+		if (left !== undefined) return strandedRefusal(left);
+		const elsewhere = (await this.#run(project, ["for-each-ref", "--format=%(worktreepath)", `refs/heads/${plain(to)}`])).stdout.replace(/\n$/, "");
+		// git's own refusal would name the folder.
+		return how === "here" && elsewhere && elsewhere !== project ? `${to} is open in another folder, and git can't have one branch in two.` : undefined;
+	}
+
 	/**
 	 * Switches the project folder to a branch, or makes it at the current commit. The caller holds the checkout. Uncommitted
 	 * files come along, and nothing starts while one is in the way: so what differs between the two commits is committed
@@ -993,14 +1014,10 @@ export class Git {
 		const { to, how } = target;
 		const refuse = (error: string) => ({ ok: false as const, error });
 		const name = plain(to);
-		const [from, tip, was] = [await this.head(project), await this.switchTip(project, target), await this.branchTip(project, name)];
-		if (tip === null) return refuse(`There is no branch named ${name} any more.`);
+		const cant = await this.cantSwitch(project, target);
+		if (cant !== undefined) return refuse(cant);
+		const [from, tip, was] = [await this.head(project), (await this.switchTip(project, target))!, await this.branchTip(project, name)];
 		if (how !== "new") {
-			const left = await this.stranded(project);
-			if (left !== undefined) return refuse(strandedRefusal(left));
-			const elsewhere = (await this.#run(project, ["for-each-ref", "--format=%(worktreepath)", `refs/heads/${name}`])).stdout.replace(/\n$/, "");
-			// git's own refusal would name the folder.
-			if (how === "here" && elsewhere && elsewhere !== project) return refuse(`${name} is open in another folder, and git can't have one branch in two.`);
 			const [first] = (await this.inTheWay(project, tip)).files;
 			if (first) return refuse(`Nothing was switched: ${first.path} is in the way.`);
 		}
@@ -1024,7 +1041,7 @@ export class Git {
 		// The folder is on it all the same: what failed came after.
 		if (await this.branch(project) === name) return { ok: true };
 		if (was === null && await this.branchTip(project, name) !== null) await this.deleteBranch(project, name, true);
-		const nothing = `Nothing was switched. git says: ${switchLine(stopped)}`;
+		const nothing = `Nothing was switched. git says: ${gitSays(stopped)}`;
 		// git looks at every file before it writes one, and says this when it wrote none.
 		if (/^Aborting$/m.test(stopped.stderr)) return refuse(nothing);
 		const wrong = async () => {
@@ -1237,8 +1254,8 @@ export const strandedRefusal = (commit: string): string => `Commit ${commit.slic
 /** "a, b and 3 more". */
 const someOf = (names: readonly string[], most: number): string => `${names.slice(0, most).join(", ")}${names.length > most ? ` and ${names.length - most} more` : ""}`;
 
-/** Why git didn't switch, on one line for the page: its own line, with up to three of the files it names under it, and no path outside the project. */
-function switchLine(error: GitError): string {
+/** Why git refused, on one line for the page: its own line, with up to three of the files it names under it, and no path outside the project. */
+export function gitSays(error: GitError): string {
 	const line = gitLine(error.stderr);
 	if (line === undefined || error.code === null) return error.message;
 	const lines = error.stderr.split("\n");
