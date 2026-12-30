@@ -36,7 +36,7 @@ async page => {
     update: { build: ["loader-circle", "Bringing it up to date", "With main", ["Cancel order"]] },
     conflict: { build: ["loader-circle", "Fixing a conflict before it merges", `With Day view, in src/search/index.ts. Then ${C} checks it.`, ["Cancel order"]] },
     away: { build: ["clock", "Waits until you're back on main", null, ["Switch to main", "Cancel order"]], request: ["clock", "Waits until you're back on main", null, ["Switch to main", "Cancel order"]], planner: ["clock", "Waits until you're back on main", null, ["Switch to main", "Cancel order"]] },
-    dirty: { build: ["clock", "Waits until the files on main are committed", null, ["Cancel order"]] },
+    dirty: { build: ["clock", "Waits until the files on main are committed", null, ["Show files", "Cancel order"]] },
     waits: { build: ["clock", `Waits until you open ${C}`, "It checks the Build there, then merges it.", ["Open conversation", "Cancel order"]], request: ["clock", `Waits until you open ${C}`, PLAN, ["Open conversation", "Cancel order"]], planner: ["clock", `Waits until you open ${C}`, PLAN, ["Open conversation", "Cancel order"]] },
     stopped: { build: ["circle-alert", "Order stopped", "The Build needs you. Nothing was merged.", []], request: ["circle-alert", "Order stopped", "The Build needs you. Nothing was built.", []], planner: ["circle-alert", "Order stopped", "The Build needs you. Nothing was merged.", []] },
   };
@@ -153,7 +153,10 @@ async page => {
   });
   check("away while the Build is at work: the plain look", await look(row("build")), [false, false, false, true, "none"]);
   await orders("away"); await wait();
-  check("away on main: one line, as high as before", await row("build").locator(".order-line").evaluate((el) => el.getBoundingClientRect().height), 36);
+  const high = () => row("build").locator(".order-line").evaluate((el) => el.getBoundingClientRect().height);
+  check("away on main: one line, as high as before", await high(), 36);
+  await orders("dirty"); await wait();
+  check("dirty on main: one line, as high as before", await high(), 36);
   const NAME = `fix/${"tiles-".repeat(42)}`.slice(0, 255);
   for (const [w, h] of [[900, 600], [1440, 900]]) {
     await page.setViewportSize({ width: w, height: h });
@@ -182,7 +185,7 @@ async page => {
     await row("build").getByRole("button", { name: "Open", exact: true }).click();
     await wait(250);
     check(`${phase}, window: with the message, read as a status`, [await line(modal), await modal.locator(".order-line").getAttribute("role"), await modal.locator(".order-line").evaluate((el) => document.getElementById(el.getAttribute("aria-describedby")).textContent)],
-      [["clock", phase === "away" ? "Waits until you're back on main" : "Waits until the files on main are committed", "“merge it when it's done”", phase === "away" ? ["Switch to main", "Cancel order"] : ["Cancel order"]], "status", "From your message: “merge it when it's done”"]);
+      [["clock", phase === "away" ? "Waits until you're back on main" : "Waits until the files on main are committed", "“merge it when it's done”", [phase === "away" ? "Switch to main" : "Show files", "Cancel order"]], "status", "From your message: “merge it when it's done”"]);
     if (phase === "dirty") {
       await modal.locator(".order").getByRole("button", { name: "Cancel order" }).focus();
       await page.keyboard.press("Enter");
@@ -258,6 +261,52 @@ async page => {
   await switchTo(row("build")).focus(); await page.keyboard.press("Enter"); await wait(300);
   check("row: a switch that waits is in the pane, and the button is free with the focus on it", [await page.locator(".git-wait").textContent(), await switchTo(row("build")).getAttribute("aria-busy"), (await where())[1]], ["Switching to main when the checkout is free.Cancel", null, "Switch to main"]);
   await page.evaluate(() => { delete window.lk.state.git; window.lk.push(); }); await wait();
+
+  // ── Show files (piece 4), by keyboard: the pane's files panel, from a row, the window, and with the left column hidden. ──
+  const showFiles = (scope) => scope.locator(".order").getByRole("button", { name: "Show files" });
+  const files = page.getByRole("dialog", { name: "Uncommitted on main" });
+  const counts = page.locator(".git-counts button").first();
+  const dirty = async (count = 3) => {
+    await page.evaluate((files) => { window.lk.state.git = { ...structuredClone(window.lk.gitCases.main), files }; window.lk.push(); }, count);
+    await orders("dirty"); await wait();
+  };
+  /** The panel, the worker window, and where the focus is; then Escape gives it to the pane's button. */
+  const shown = async (name, field = "Commit message") => {
+    await page.keyboard.press("Enter"); await wait(300);
+    check(`${name}: the files panel is open, no window is over it, and the focus is in it`, [await files.isVisible(), await page.locator("dialog[open]").count(), await counts.getAttribute("aria-expanded"), await files.evaluate((el) => el.contains(document.activeElement)), await page.evaluate(() => { const el = document.activeElement; return el.getAttribute("aria-label") ?? el.labels?.[0]?.textContent ?? el.getAttribute("role"); })], [true, 0, "true", true, field]);
+  };
+  const escaped = async (name) => {
+    await page.keyboard.press("Escape"); await wait(250);
+    check(`${name}: Escape closes it, and the focus is on the pane's button`, [await files.count(), await counts.evaluate((el) => el === document.activeElement)], [0, true]);
+  };
+  await dirty();
+  await showFiles(row("build")).focus(); await shown("Show files on a row"); await page.screenshot({ path: "shots/orders-show-files.png" }); await escaped("Show files on a row");
+  await row("build").getByRole("button", { name: "Open", exact: true }).click(); await wait(250);
+  await showFiles(modal).focus(); await shown("Show files in the window"); await escaped("Show files in the window");
+  const toggle = () => page.evaluate(() => window.lk.menu({ type: "toggle-threads" }));
+  await toggle(); await wait();
+  check("the left column is hidden", await page.locator(".git-pane").count(), 0);
+  await showFiles(row("build")).focus(); await shown("with the left column hidden"); await escaped("with the left column hidden");
+  await toggle(); await wait();
+  await row("build").getByRole("button", { name: "Open", exact: true }).click(); await wait(250);
+  await showFiles(modal).focus(); await shown("in the window, with the left column hidden"); await escaped("in the window, with the left column hidden");
+  // Only an agent settings file: Lokkit doesn't commit it, and the panel says so.
+  await page.evaluate(() => { window.lk.kept = window.lk.files; window.lk.files = { files: [], settings: { path: ".claude/settings.json", count: 1 } }; }); await dirty(1);
+  await showFiles(row("build")).focus(); await shown("only an agent settings file", "Uncommitted on main");
+  check("only an agent settings file: the panel says Lokkit doesn't commit it", await files.locator(".git-panel-body").textContent(), "Nothing to commit.Lokkit never commits agent settings files. Commit .claude/settings.json with git.");
+  await page.screenshot({ path: "shots/orders-show-files-settings.png" }); await escaped("only an agent settings file");
+  await page.evaluate(() => { window.lk.files = window.lk.kept; }); await dirty();
+  // Committed from there: the line changes, as main says it.
+  await showFiles(row("build")).focus(); await shown("before a commit");
+  await page.keyboard.type("Tide alerts"); await page.keyboard.press("Enter"); await wait(300);
+  await orders("next"); await wait();
+  check("after the commit: the order goes on, and the focus is in the pane", [await files.count(), await line(row("build")), await page.evaluate(() => document.activeElement.closest(".git-pane") !== null)], [0, ["git-merge", `${C} checks it next`, null, ["Cancel order"]], true]);
+  // Cancel order runs: Show files does nothing.
+  await dirty(); await page.evaluate(() => { window.lk.answers.cancelOrder = () => new Promise(() => {}); });
+  await row("build").locator(".order").getByRole("button", { name: "Cancel order" }).focus(); await page.keyboard.press("Enter"); await wait();
+  await showFiles(row("build")).focus(); await page.keyboard.press("Enter"); await wait();
+  check("while Cancel order runs: Show files is off and does nothing", [await showFiles(row("build")).getAttribute("aria-disabled"), await files.count()], ["true", 0]);
+  await page.evaluate(() => { delete window.lk.answers.cancelOrder; delete window.lk.state.git; window.lk.push(); }); await wait();
 
   // ── A piece of an order for several (ADR-0049): its words in its own window, and no Cancel order there. ──
   const PIECE = { group: "g-0123456789ab", branch: "main" };

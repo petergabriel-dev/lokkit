@@ -9,7 +9,7 @@ import { iconWords, render as draw } from "./render.ts";
 const render: typeof draw = (component, props) => iconWords(draw(component, props));
 const { OrderLine, orderWords } = await import("./OrderLine.tsx");
 const noop = () => {};
-const props = { withSaid: true, onCancel: async () => undefined, onSwitch: async () => undefined, onOpen: noop, focusAfter: noop };
+const props = { withSaid: true, onCancel: async () => undefined, onSwitch: async () => undefined, onShowFiles: noop, onOpen: noop, focusAfter: noop };
 const order = (extra: Partial<OrderView> = {}): OrderView => ({ id: "r-0123456789ab", phase: "open", build: false, merge: true, buildId: "b-0123456789ab", plan: "p-0123456789ab", conversation: "Tide alerts", conversationId: "c1", said: "merge it", ...extra });
 const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
 /** The line's icon, its words, the text beside them, and its buttons. */
@@ -27,7 +27,7 @@ test("Orders T13: every phase's icon, words, the text beside them and its button
 		[{ phase: "away", branch: "main" }, ["clock", "Waits until you&#x27;re back on main", "“merge it”", ["Switch to main", "Cancel order"]]],
 		[{ phase: "away", branch: "<b>fix</b>/#12", buildId: undefined, build: true }, ["clock", "Waits until you&#x27;re back on &lt;b&gt;fix&lt;/b&gt;/#12", "“merge it”", ["Switch to &lt;b&gt;fix&lt;/b&gt;/#12", "Cancel order"]]],
 		[{ phase: "away", branch: "main", ...planner, build: true }, ["clock", "Waits until you&#x27;re back on main", "“merge it”", ["Switch to main", "Cancel order"]]],
-		[{ phase: "dirty", branch: "main" }, ["clock", "Waits until the files on main are committed", "“merge it”", ["Cancel order"]]],
+		[{ phase: "dirty", branch: "main" }, ["clock", "Waits until the files on main are committed", "“merge it”", ["Show files", "Cancel order"]]],
 		[{ phase: "next" }, ["git-merge", "Tide alerts checks it next", "“merge it”", ["Cancel order"]]],
 		[{ phase: "checks" }, ["loader-circle", "Tide alerts is checking it before it merges", "“merge it”", ["Cancel order"]]],
 		[{ phase: "checks", buildId: undefined, build: true }, ["loader-circle", "Tide alerts is checking the plan before it builds", "“merge it”", ["Cancel order"]]],
@@ -55,6 +55,10 @@ test("Orders T13: every phase's icon, words, the text beside them and its button
 	for (const phase of ["open", "place", "dirty", "held", "line", "behind", "update", "conflict", "next", "checks", "tests", "waits", "stopped"] as const) assert.doesNotMatch(render(OrderLine, { ...props, order: order({ phase, branch: "main" }) }), /Switch to/, phase);
 	assert.match(render(OrderLine, { ...props, withSaid: false, order: order({ phase: "away", branch: "main" }) }), /<span class="order-actions"><button type="button" class="button button-quiet order-switch">Switch to main<\/button><button type="button" class="button button-quiet">Cancel order<\/button><\/span>/);
 	assert.doesNotMatch(render(OrderLine, { ...props, order: order({ phase: "away" }) }), /Switch to/);
+	// Only `dirty` offers the files, on a row too, and never on a piece: its card has its own words.
+	for (const phase of ["open", "place", "away", "held", "line", "behind", "update", "conflict", "next", "checks", "tests", "waits", "stopped"] as const) assert.doesNotMatch(render(OrderLine, { ...props, order: order({ phase, branch: "main" }) }), /Show files/, phase);
+	assert.deepEqual(buttons(render(OrderLine, { ...props, withSaid: false, order: order({ phase: "dirty", branch: "main" }) })), ["Show files", "Cancel order"]);
+	assert.deepEqual(buttons(render(OrderLine, { ...props, order: order({ ...piece, phase: "dirty" }) })), []);
 	// Waits and stopped take the attention colours; the others don't.
 	for (const phase of ["waits", "away", "dirty", "stopped", "held"] as const) assert.equal(orderWords(order({ phase })).attention, true);
 	for (const phase of ["open", "place", "line", "behind", "update", "conflict", "next", "checks", "tests"] as const) assert.equal(orderWords(order({ phase })).attention, undefined);
@@ -127,7 +131,7 @@ test("Orders T13: a long reason wraps and a long message is cut: both CSS blocks
 	const loaders = ["update", "conflict", "checks", "tests"].map((phase) => `.order-line[data-phase="${phase}"] > .icon`);
 	assert.ok(rule(loaders.join(",\n")).includes("animation: order-spin var(--duration-spin) linear infinite;"));
 	assert.ok(rule(".order-actions").includes("margin-left: auto;"));
-	assert.ok(rule('.order-line[data-phase="away"]').includes("flex-wrap: wrap;"));
+	assert.ok(rule('.order-line:is([data-phase="away"], [data-phase="dirty"])').includes("flex-wrap: wrap;"));
 	assert.ok(rule(".order-switch").includes("overflow-wrap: anywhere;") && rule(".order-switch + .button").includes("flex: none;"), "a long branch breaks inside its button, and Cancel order is never cut");
 	assert.ok(rule(".order-error").includes("color: var(--danger);"));
 	assert.ok(rule(".worker-modal .order").includes("margin: 0 var(--space-6) var(--space-2);"));

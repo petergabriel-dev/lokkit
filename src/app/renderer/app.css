@@ -6211,18 +6211,18 @@ button.preview-line:active {
 	margin-left: auto;
 }
 
-/* An order that waits for its branch: its two buttons go to a line of their own when they don't fit, never the words
+/* An order that waits for its branch or its files: its two buttons go to a line of their own when they don't fit, never the words
    without their icon. A long branch breaks inside its button. */
-.order-line[data-phase="away"] {
+.order-line:is([data-phase="away"], [data-phase="dirty"]) {
 	flex-wrap: wrap;
 	row-gap: 0;
 }
 
-.order-line[data-phase="away"] > .order-words {
+.order-line:is([data-phase="away"], [data-phase="dirty"]) > .order-words {
 	max-width: calc(100% - var(--size-icon-line) - var(--space-2));
 }
 
-.order-line[data-phase="away"] > .order-actions {
+.order-line:is([data-phase="away"], [data-phase="dirty"]) > .order-actions {
 	flex: 0 1 auto;
 	align-items: center;
 	min-width: 0;

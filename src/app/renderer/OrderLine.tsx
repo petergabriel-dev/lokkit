@@ -13,6 +13,8 @@ export interface OrderLineProps {
 	onCancel(id: string): Promise<string | undefined>;
 	/** Switch to ‹branch›, on `away`: resolves to a refusal in words, or to nothing once the switch worked, waits or asks. `focusAfter` is for a dialog that closes when the button is gone. */
 	onSwitch(branch: string, focusAfter: () => void): Promise<string | undefined>;
+	/** Show files, on `dirty`: closes the window and opens the files panel, which takes the focus. */
+	onShowFiles(): void;
 	/** Open conversation: closes the window, selects that conversation and resumes it if it isn't live. */
 	onOpen(conversationId: string): void;
 	/** Where focus goes once a button takes the line away: the selected tab, or the row's Open button. */
@@ -66,7 +68,7 @@ export function orderWords(order: OrderView): { icon: IconName; words: string; b
 	}
 }
 
-export function OrderLine({ order, withSaid, onCancel, onSwitch, onOpen, focusAfter }: OrderLineProps) {
+export function OrderLine({ order, withSaid, onCancel, onSwitch, onShowFiles, onOpen, focusAfter }: OrderLineProps) {
 	const id = useId();
 	const [pending, setPending] = useState<"cancel" | "switch">();
 	const [error, setError] = useState<string>();
@@ -109,6 +111,7 @@ export function OrderLine({ order, withSaid, onCancel, onSwitch, onOpen, focusAf
 						{order.phase === "away" && order.branch !== undefined && (
 							<button ref={leaving} type="button" className="button button-quiet order-switch" {...busy("switch")} onClick={() => void send("switch", () => onSwitch(order.branch!, focusAfter))}>Switch to {order.branch}</button>
 						)}
+						{order.phase === "dirty" && <button type="button" className="button button-quiet" aria-disabled={pending !== undefined || undefined} onClick={() => pending || onShowFiles()}>Show files</button>}
 						{/* A piece's would end the whole order: that button is on the card (GroupCard.md). */}
 						{order.group === undefined && <button type="button" className="button button-quiet" {...busy("cancel")} onClick={() => void send("cancel", () => onCancel(order.id))}>Cancel order</button>}
 					</span>

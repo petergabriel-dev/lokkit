@@ -430,7 +430,7 @@ test("invariant 4, worker window: the Review bar's rows; Merge… sends the revi
 });
 
 test("Orders T13: the order line sits after the refusal and before the tabs on every tab, with the user's message beside its words", () => {
-	const order = { order: { id: "r-0123456789ab", phase: "open" as const, build: false, merge: true, buildId: "b1", conversation: "Header work", conversationId: "c1", said: "merge it" }, onCancel: async () => undefined, onSwitch: async () => undefined, onOpen: noop };
+	const order = { order: { id: "r-0123456789ab", phase: "open" as const, build: false, merge: true, buildId: "b1", conversation: "Header work", conversationId: "c1", said: "merge it" }, onCancel: async () => undefined, onSwitch: async () => undefined, onShowFiles: noop, onOpen: noop };
 	for (const [kind, tabs] of [["planner", ["chat", "plan", "notes"]], ["build", ["chat", "tasks", "review"]]] as const) {
 		for (const tab of tabs) {
 			const html = render(modal.WorkerModal, { ...base, kind, tab, error: "No.", order, children: "body" });

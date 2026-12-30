@@ -1837,3 +1837,11 @@ test("a split card's click sends its id alone; a message in its place goes out a
 	assert.ok(reply.includes("await window.lokkit.send(id, text)") && reply.includes("return sent.ok ? undefined : sent.error;"));
 	assert.equal(app.split("window.lokkit.approveSplit(").length - 1, 1, "nothing else approves one");
 });
+
+test("ADR-0054: Show files on an order closes the worker window, shows the left column, then opens the files panel, in that order", () => {
+	const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
+	const show = app.slice(app.indexOf("const showFiles = () => {"));
+	const order = ["if (modal) flushSync(() => setModal(undefined));", "setThreadsOpen(true);", "gitWork.showFiles();"].map((part) => show.indexOf(part));
+	assert.ok(order[0]! > 0 && order[0]! < order[1]! && order[1]! < order[2]! && order[2]! < 400, order.join());
+	assert.ok(app.includes("onShowFiles={showFiles}") && app.includes("onShowFiles: showFiles"));
+});
