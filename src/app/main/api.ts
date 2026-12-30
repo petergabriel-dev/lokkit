@@ -239,7 +239,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const orders = ready.orders.views(project, state);
 			const groups = ready.orders.groups(project, state, orders);
 			const folder = ready.repos.view(project);
-			const switching = ready.gitActions.view(project);
+			const work = ready.gitActions.view(project), switching = work && "to" in work ? work : undefined;
 			return {
 				checkout: ready.sessions.checkout(project), threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(defaults !== undefined ? { defaults } : {}), ...(docsMissing ? { docsMissing } : {}),
 				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}), ...(orders.length ? { orders } : {}), ...(groups.length ? { groups } : {}), ...(folder ? { git: switching && !("unread" in folder) ? { ...folder, switching } : folder } : {}),
@@ -429,7 +429,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				if (folder && "branch" in folder) sessions.onBranch(project, folder.branch);
 				pushState(project);
 			}, orders, offers });
-			const gitActions = new GitActions({ store, git, sessions });
+			const gitActions = new GitActions({ store, git, sessions, offers });
 			const offered = offers;
 			const ordering = orders;
 			const channel = new Channel<TokenSession>({

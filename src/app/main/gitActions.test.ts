@@ -1,4 +1,4 @@
-// The one sequence of checks of a switch (ADR-0053), on real repositories and a real store, with Sessions faked: its
+// The one sequence of checks of a switch (ADR-0053) and of a commit (ADR-0054), on real repositories and a real store, with Sessions faked: its
 // queue for the checkout, its live sessions and the branch it is told.
 import { strict as assert } from "node:assert";
 import { execFile } from "node:child_process";
@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { Git } from "./git.ts";
-import { GitActions, openWork, switchNotice, type SwitchRequest, type SwitchResult } from "./gitActions.ts";
+import { GitActions, openWork, switchNotice, type CommitRequest, type CommitResult, type SwitchRequest, type SwitchResult } from "./gitActions.ts";
 import type { AgentStatus, CheckoutView, CheckoutWait, Mode } from "./policy.ts";
 import { Store, type GroupInput, type ThreadRecord } from "./store.ts";
 
@@ -31,14 +31,15 @@ async function until(check: () => boolean): Promise<void> {
 /** The checkout's line, as Sessions keeps it: one hold, then the waits in the order they came. */
 function line() {
 	let holder: CheckoutView["holder"];
-	const waits = new Map<string, (release: (() => void) | undefined) => void>();
+	type Kind = "switch" | "commit";
+	const waits = new Map<Kind, (release: (() => void) | undefined) => void>();
 	const log: string[] = [];
 	const next = () => {
 		const [first] = waits;
 		if (holder || !first) return;
 		waits.delete(first[0]);
-		holder = { lokkit: "switch" };
-		log.push("hold");
+		holder = { lokkit: first[0] };
+		log.push(first[0] === "switch" ? "hold" : `hold ${first[0]}`);
 		first[1](() => {
 			holder = undefined;
 			log.push("release");
@@ -51,12 +52,18 @@ function line() {
 		free: () => { holder = undefined; next(); },
 		sessions: {
 			waitForCheckout: (_project: string, what: CheckoutWait) => new Promise<(() => void) | undefined>((resolve) => {
-				assert.deepEqual(what, { switch: true });
-				assert.ok(!waits.has("switch"), "one switch waits at a time");
-				waits.set("switch", resolve);
+				const [[kind, yes]] = Object.entries(what) as [[Kind, unknown]];
+				assert.ok(yes === true && (kind === "switch" || kind === "commit"));
+				assert.equal(waits.size, 0, "one waits at a time");
+				waits.set(kind, resolve);
 				next();
 			}),
-			cancelWait: () => { const wait = waits.get("switch"); waits.delete("switch"); wait?.(undefined); return wait !== undefined; },
+			cancelWait: (_project = "", what: CheckoutWait = { switch: true }) => {
+				const kind = Object.keys(what)[0] as Kind, wait = waits.get(kind);
+				waits.delete(kind);
+				wait?.(undefined);
+				return wait !== undefined;
+			},
 			checkout: () => holder ? { holder } : {},
 		},
 	};
@@ -98,7 +105,9 @@ async function fixture(t: TestContext) {
 	const live: Live[] = [];
 	const told: (string | null)[] = [];
 	const git = new Git({ PATH: process.env.PATH, HOME: home });
-	const actions = new GitActions({ store, git, sessions: {
+	/** What a conversation edits, as Offers finds it. */
+	const editing: { now?: { conversation: string; files: Set<string> } } = {};
+	const actions = new GitActions({ store, git, offers: { whose: async () => ({ changed: new Map(), ...(editing.now ? { editing: editing.now } : {}) }) }, sessions: {
 		...queue.sessions, liveSessions: () => live.map((s) => ({ cli: "claude" as const, ...s })),
 		onBranch: (_project, branch) => { queue.log.push(`told ${branch}`); told.push(branch); },
 	} });
@@ -121,6 +130,20 @@ async function fixture(t: TestContext) {
 		assert.deepEqual(await look(), before, answer.error);
 		return answer;
 	};
+	/** The files as the panel would show them now, on main. */
+	const panel = async (...paths: string[]): Promise<CommitRequest> => {
+		const { branch, head, files } = (await git.uncommitted(project))!;
+		return { branch: branch ?? "main", head: head!, files: paths.map((path) => ({ path, print: files.find((file) => file.path === path)?.print ?? assert.fail(`${path} isn't listed`) })), message: "Mine" };
+	};
+	const commit = (request: CommitRequest) => actions.commit(1, project, request);
+	/** Checks that the commit was refused, and that nothing in the folder is another than before it. */
+	const kept = async (request: CommitRequest): Promise<Extract<CommitResult, { ok: false }>> => {
+		const before = await look();
+		const answer = await commit(request);
+		assert.ok(!answer.ok, "it committed");
+		assert.deepEqual(await look(), before, answer.error);
+		return answer;
+	};
 	const savePlan = (planner: string, title: string) => store.savePlan(project, planner, plan(title)).plan;
 	const build = (planId: string, n: number, extra: { baseBranch?: string; baseSha?: string } = {}) => {
 		const id = `b-${String(n).padStart(12, "0")}`;
@@ -128,7 +151,7 @@ async function fixture(t: TestContext) {
 	};
 	const finish = (id: string) => store.tracker(project, id).tasks.forEach((task, i) => store.tick(project, id, task.id, sha(String(i + 1))));
 	const work = (from: string | null = "main") => openWork(store.snapshot(project), live, from);
-	return { root, home, project, raw, write, read, branch, store, queue, live, told, git, actions, go, on, look, refused, savePlan, build, finish, work };
+	return { root, home, project, raw, write, read, branch, store, queue, live, told, git, actions, editing, panel, commit, kept, go, on, look, refused, savePlan, build, finish, work };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
@@ -503,6 +526,188 @@ test("switch: the line in the chat, for none, one, several and very many files, 
 	assert.equal(line(0, undefined, "new"), "You created map-tiles and switched to it.");
 	assert.equal(line(0, 2), "You committed 2 files on main and switched to map-tiles.");
 	assert.equal(line(1, 1), "You committed 1 file on main and switched to map-tiles. Your uncommitted change came along.");
+});
+
+// --- the commit of the ticked files (ADR-0054) ---
+
+const CHANGED = "Nothing was committed: files changed since you opened this. Check them, then press Commit again.";
+
+test("commit, invariant 4: exactly the ticked files, whole, with the user's words alone, and what else is staged stays staged", async (t) => {
+	const fx = await fixture(t);
+	fx.write("a.txt", "half\n");
+	await fx.raw("add", "a.txt");
+	fx.write("a.txt", "whole\n");
+	unlinkSync(join(fx.project, "b.txt"));
+	fx.write("new.txt", "new\n");
+	fx.write("c.txt", "staged\n");
+	fx.write("staged-new.txt", "staged\n");
+	await fx.raw("add", "c.txt", "staged-new.txt");
+	fx.write("not-ticked.txt", "x\n");
+	const request = await fx.panel("a.txt", "b.txt", "new.txt");
+	assert.deepEqual(await fx.commit({ ...request, message: "  Three of them\n\nWith a body  " }), { ok: true, committed: 3 });
+	assert.deepEqual(fx.queue.log, ["hold commit", "release"]);
+	assert.equal(await fx.raw("log", "-1", "--format=%B"), "Three of them\n\nWith a body", "no conversation made it");
+	assert.equal(await fx.raw("show", "--name-status", "--format=", "HEAD"), "M\ta.txt\nD\tb.txt\nA\tnew.txt");
+	assert.equal(await fx.raw("show", "HEAD:a.txt"), "whole");
+	assert.equal(await fx.raw("rev-parse", "HEAD~1"), request.head);
+	assert.deepEqual([await fx.raw("diff", "--cached", "--name-only"), await fx.raw("status", "--porcelain")], ["c.txt\nstaged-new.txt", "M  c.txt\nA  staged-new.txt\n?? not-ticked.txt"]);
+	assert.deepEqual([fx.told, fx.actions.view(fx.project)], [[], undefined], "the branch is the same, so nobody is told");
+	// One half of what a rename makes.
+	await fx.raw("mv", "c.txt", "moved.txt");
+	assert.deepEqual(await fx.commit(await fx.panel("moved.txt")), { ok: true, committed: 1 });
+	assert.equal(await fx.raw("show", "--name-status", "--format=", "HEAD"), "A\tmoved.txt");
+	assert.equal(await fx.raw("diff", "--cached", "--name-status"), "D\tc.txt\nA\tstaged-new.txt");
+});
+
+test("commit, invariant 4: a file that holds something else, isn't uncommitted any more, became a folder, or is an agent's settings commits nothing", async (t) => {
+	const fx = await fixture(t);
+	fx.write("a.txt", "mine\n");
+	fx.write("b.txt", "mine\n");
+	fx.write("new.txt", "mine\n");
+	const seen = await fx.panel("a.txt", "new.txt");
+	const says = async (request = seen) => assert.deepEqual(await fx.kept(request), { ok: false, error: CHANGED, moved: true });
+	fx.write("a.txt", "mine, edited\n");
+	await says();
+	fx.write("a.txt", "mine\n");
+	chmodSync(join(fx.project, "a.txt"), 0o755);
+	await says();
+	chmodSync(join(fx.project, "a.txt"), 0o644);
+	await fx.raw("restore", "a.txt");
+	await says();
+	fx.write("a.txt", "mine\n");
+	unlinkSync(join(fx.project, "new.txt"));
+	await says();
+	fx.write("new.txt/inside.txt", "mine\n");
+	await says();
+	const inside = await fx.git.printOf(fx.project, ["new.txt"]);
+	await says({ ...seen, files: [{ path: "new.txt", print: inside }] });
+	rmSync(join(fx.project, "new.txt"), { recursive: true });
+	fx.write("new.txt", "mine\n");
+	// Whatever the page names: never these.
+	fx.write(".claude/settings.json", "{}\n");
+	fx.write("x.log", "ignored\n");
+	for (const path of [".claude/settings.json", "x.log", "c.txt", "gone.txt", ".", "*.txt", ":(glob)**"]) await says({ ...seen, files: [...seen.files, { path, print: await fx.git.printOf(fx.project, [path]) }] });
+	assert.deepEqual(fx.queue.log, [], "none asked for the checkout");
+	assert.deepEqual(await fx.commit(seen), { ok: true, committed: 2 }, "and as it was shown, it goes in");
+});
+
+test("commit, invariant 5: it waits while a conversation edits, and looks at everything again once it holds the checkout", async (t) => {
+	const fx = await fixture(t);
+	fx.write("a.txt", "mine\n");
+	fx.write("b.txt", "mine\n");
+	const wait = (request: CommitRequest) => {
+		fx.queue.edits(H);
+		return fx.commit(request);
+	};
+	const during = async (change: () => unknown, request: CommitRequest) => {
+		const pending = wait(request);
+		await until(() => fx.queue.waits.size === 1);
+		assert.deepEqual(fx.actions.view(fx.project), { doing: "commit", count: request.files.length, waits: true });
+		await change();
+		const before = await fx.look();
+		fx.queue.free();
+		const answer = await pending;
+		if (!answer.ok) assert.deepEqual(await fx.look(), before);
+		assert.deepEqual([fx.queue.log.at(-1), fx.actions.view(fx.project)], ["release", undefined]);
+		return answer;
+	};
+	const seen = await fx.panel("a.txt", "b.txt");
+	assert.deepEqual(await during(() => fx.write("a.txt", "edited meanwhile\n"), seen), { ok: false, error: CHANGED, moved: true, waited: true });
+	fx.write("a.txt", "mine\n");
+	// A file it edits can't be ticked, and is refused at once if the page asks all the same.
+	fx.queue.edits(H);
+	fx.editing.now = { conversation: H, files: new Set(["b.txt"]) };
+	assert.deepEqual(await fx.kept(seen), { ok: false, error: CHANGED, moved: true });
+	assert.equal(fx.queue.waits.size, 0);
+	// The other one waits, and goes in when the turn ends.
+	assert.deepEqual(await during(() => { delete fx.editing.now; }, await fx.panel("a.txt")), { ok: true, committed: 1, waited: true });
+	const next = await fx.panel("b.txt");
+	assert.deepEqual(await during(() => fx.raw("commit", "-q", "--allow-empty", "-m", "elsewhere"), next), { ok: false, error: "Nothing was committed: main has moved since you opened this. Check the files, then press Commit again.", moved: true, waited: true });
+	assert.deepEqual(await during(() => fx.raw("switch", "-q", "-c", "third"), await fx.panel("b.txt")), { ok: false, error: "Nothing was committed: the project folder is no longer on main.", moved: true, waited: true });
+	await fx.raw("switch", "-q", "main");
+	// Cancel changes nothing.
+	const before = await fx.look();
+	const canceled = wait(await fx.panel("b.txt"));
+	await until(() => fx.queue.waits.size === 1);
+	fx.queue.sessions.cancelWait(fx.project, { commit: true });
+	assert.deepEqual(await canceled, { ok: false, error: "Canceled.", canceled: true });
+	assert.deepEqual([await fx.look(), fx.actions.view(fx.project)], [before, undefined]);
+});
+
+test("commit: under a merge, on no branch, with no commit yet, with a bad message or a git with no name, it's refused in words", async (t) => {
+	const fx = await fixture(t);
+	await fx.branch("clash", { "a.txt": "clash\n" });
+	fx.write("c.txt", "mine\n");
+	const seen = await fx.panel("c.txt");
+	for (const message of ["", "  \n", "x".repeat(2001), "a\u0007b"]) assert.match((await fx.kept({ ...seen, message })).error, /^A commit message is 1 to 2000 characters/);
+	await fx.raw("switch", "-q", "--detach");
+	assert.deepEqual(await fx.kept(seen), { ok: false, error: "Nothing was committed: no branch is checked out in the project folder. Create one here, or switch to one, first.", moved: true });
+	await fx.raw("switch", "-q", "other");
+	assert.equal((await fx.kept(seen)).error, "Nothing was committed: the project folder is no longer on main.");
+	await assert.rejects(fx.raw("merge", "clash"));
+	assert.deepEqual(await fx.kept({ ...seen, branch: "other" }), { ok: false, error: "Nothing was committed: a merge is in progress in the project folder. Finish or abort it with git first." });
+	await fx.raw("merge", "--abort");
+	await fx.raw("switch", "-q", "main");
+	assert.deepEqual(fx.queue.log, []);
+	writeFileSync(join(fx.home, ".gitconfig"), "[user]\n\tuseConfigOnly = true\n");
+	assert.deepEqual(await fx.kept(seen), { ok: false, error: "Nothing was committed. Git has no user.name and user.email here, so Lokkit can't commit. Set them, then Commit again." });
+	assert.equal(fx.queue.log.at(-1), "release");
+
+	const empty = await fixture(t);
+	t.mock.method(console, "error", () => {});
+	empty.write("a.txt", "mine\n");
+	const first = await empty.panel("a.txt");
+	rmSync(join(empty.project, ".git"), { recursive: true });
+	assert.equal((await empty.commit(first)).ok, false);
+	await empty.raw("init", "-q");
+	assert.deepEqual(await empty.commit(first), { ok: false, error: "Nothing was committed: this project has no commit yet. Make its first commit with git, then try again." });
+});
+
+test("commit: one git action at a time, and none takes the place of another but a switch of a switch that waits", async (t) => {
+	const fx = await fixture(t);
+	fx.write("c.txt", "mine\n");
+	const seen = await fx.panel("c.txt");
+	const first = fx.commit(seen);
+	assert.deepEqual(await fx.commit(seen), { ok: false, error: "Lokkit is committing already." });
+	assert.deepEqual(await fx.go(), { ok: false, error: "Lokkit is committing already." });
+	assert.deepEqual(await first, { ok: true, committed: 1 });
+	assert.equal(await fx.raw("rev-list", "--count", `${seen.head}..HEAD`), "1", "two at once are one commit");
+
+	fx.write("new.txt", "mine\n");
+	const next = await fx.panel("new.txt");
+	fx.queue.edits(H);
+	const waiting = fx.commit(next);
+	await until(() => fx.queue.waits.size === 1);
+	for (const other of [fx.commit(next), fx.go()]) assert.deepEqual(await other, { ok: false, error: "Lokkit is waiting to commit. Cancel that first." });
+	fx.queue.sessions.cancelWait(fx.project, { commit: true });
+	assert.equal((await waiting).ok, false);
+	const switching = fx.go();
+	assert.deepEqual(await fx.commit(next), { ok: false, error: "Lokkit is switching already." });
+	await until(() => fx.queue.waits.size === 1);
+	assert.deepEqual(await fx.commit(next), { ok: false, error: "Lokkit is waiting to switch. Cancel that first." });
+	fx.queue.free();
+	assert.deepEqual(await switching, { ok: true, switched: { along: 1 } });
+});
+
+test("commit: an error that nobody expected lets go of the checkout and says that nothing was committed", async (t) => {
+	const fx = await fixture(t);
+	t.mock.method(console, "error", () => {});
+	fx.write("a.txt", "mine\n");
+	const seen = await fx.panel("a.txt");
+	fx.write(".git/index.lock", "");
+	const locked = await fx.commit(seen);
+	assert.ok(!locked.ok && !locked.error.includes(fx.root));
+	assert.match(locked.error, /^Nothing was committed\. Lokkit couldn't commit\. git says: /);
+	unlinkSync(join(fx.project, ".git/index.lock"));
+	const made = fx.git.commitOffer.bind(fx.git);
+	const late = t.mock.method(fx.git, "commitOffer", async (...args: Parameters<typeof made>) => { await made(...args); throw new Error("too late"); });
+	assert.deepEqual(await fx.commit(seen), { ok: false, error: "Lokkit couldn't tell whether the commit was made. Check the project folder with git log." });
+	late.mock.restore();
+	fx.write("a.txt", "mine again\n");
+	const again = await fx.panel("a.txt");
+	t.mock.method(fx.git, "printOf", async () => { throw new Error(`EACCES ${fx.root}`); });
+	assert.deepEqual(await fx.kept(again), { ok: false, error: "Nothing was committed: Lokkit couldn't read the project folder with git." });
+	assert.deepEqual([fx.queue.log, fx.actions.view(fx.project)], [["hold commit", "release", "hold commit", "release"], undefined]);
 });
 
 // --- the open work on the branch being left ---
