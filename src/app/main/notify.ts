@@ -7,7 +7,7 @@ import type { NotifySwitch } from "./policy.ts";
 import { plain } from "../renderer/labels.ts";
 
 /** What happened to a Build. Discuss and Plan never notify. ADR-0042: an order merged it, or an order stopped. */
-export type NotifyKind = "needsUser" | "ready" | "stopped" | "planChange" | "revision" | "orderMerged" | "orderStopped" | "orderWaits";
+export type NotifyKind = "needsUser" | "ready" | "stopped" | "planChange" | "revision" | "orderMerged" | "orderStopped" | "orderWaits" | "orderFolder";
 
 export const NOTIFY_WORDS: Readonly<Record<NotifyKind, string>> = {
 	needsUser: "needs you",
@@ -20,6 +20,8 @@ export const NOTIFY_WORDS: Readonly<Record<NotifyKind, string>> = {
 	orderStopped: "order stopped",
 	// An order is due and its conversation is closed: it can't go on by itself (D10).
 	orderWaits: "is waiting for you to open its conversation",
+	// An order's plan or Build is ready, but the project folder is on another branch or has uncommitted files (ADR-0051).
+	orderFolder: "is waiting for the project folder",
 };
 
 export const NOTIFY_TITLE = "Lokkit";
@@ -39,7 +41,7 @@ export const CONVERSATION_WORDS: Readonly<Record<ConversationKind, string>> = { 
 
 /** The switch in Settings → Notifications that covers each event. */
 export const SWITCH_OF: Readonly<Record<NotifyEvent["kind"], NotifySwitch>> = {
-	approval: "needs", needsUser: "needs", stopped: "needs", planChange: "needs", revision: "needs", orderStopped: "needs", orderWaits: "needs", asks: "needs",
+	approval: "needs", needsUser: "needs", stopped: "needs", planChange: "needs", revision: "needs", orderStopped: "needs", orderWaits: "needs", orderFolder: "needs", asks: "needs",
 	ready: "ready",
 	replied: "plan",
 	orderMerged: "merged",

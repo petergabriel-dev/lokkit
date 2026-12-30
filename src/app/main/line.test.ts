@@ -69,6 +69,20 @@ test("the line's choice: the holder first, then an open update or correction, th
 	assert.deepEqual([names(ending, { holder: "one", busy: new Set(["one"]) }), names(ending, { holder: "one" })], [["one", "two"], ["two"]]);
 });
 
+test("the line's choice: what waits for the project folder stands last and never holds the line, unless Lokkit is at work on it", () => {
+	const none = new Set<string>();
+	const state = stateOf([{ id: "away", at: "1" }, { id: "piece", at: "2", order: { group: "g-2" } }, { id: "tiles", at: "4" }, { id: "in", at: "0", order: { group: "g-1", state: "done" }, build: { status: "merged", baseBranch: "trip", mergeCommit: "a", mergedAt: "3" } as never }]);
+	state.groups = [
+		{ id: "g-1", state: "open", build: true, merge: true, conversation: "talk", feature: { title: "trip", branch: "trip" }, pieces: [{ title: "x", line: "x", order: "in" }] },
+		{ id: "g-2", state: "open", pieces: [{ title: "x", line: "x", order: "piece" }] },
+	] as never;
+	const names = (away: string[], context: Partial<Parameters<typeof line>[1]> = {}) => line(state, { live: new Set(["talk"]), busy: none, started: none, away: ({ id }) => away.includes(id), ...context }).map((p) => p.id);
+	assert.deepEqual(names([]), ["away", "piece", "g-1", "tiles"]);
+	assert.deepEqual(names(["away"], { holder: "away" }), ["piece", "g-1", "tiles", "away"], "also the one that held the line");
+	assert.deepEqual(names(["away", "piece", "g-1"], { holder: "g-1" }), ["tiles", "away", "piece", "g-1"], "a group's piece and a whole feature too, among themselves as before");
+	assert.deepEqual(names(["away", "piece"], { holder: "away", busy: new Set(["away"]) }), ["away", "g-1", "tiles", "piece"], "what is under way finishes first");
+});
+
 test("a whole large feature stands in the line as one Build does, from its last merge or the user's answer, once every piece is in or left out", () => {
 	const none = new Set<string>();
 	const names = (group: object = {}, pieces: object[] = [{}, {}], context: Partial<Parameters<typeof line>[1]> = {}) => {
@@ -329,11 +343,12 @@ async function harness(t: TestContext) {
 		assert.ok(done.ok, JSON.stringify(done));
 		idle(work.build.thread);
 	};
-	/** A commit on main that isn't Lokkit's. */
+	/** A commit on main that isn't Lokkit's. A look at the folder may fall in the middle of it, so then the user comes back to Lokkit's window. */
 	const advance = async (files: Record<string, string>) => {
 		put(project, files);
 		await raw(project, "add", "-A");
 		await raw(project, "commit", "-q", "-m", "by hand");
+		orders!.recheck(project);
 		return raw(project, "rev-parse", "HEAD");
 	};
 	const phase = (work: Work) => orders!.views(project, store.snapshot(project)).find((v) => v.id === orderOf(work).id);
@@ -399,6 +414,8 @@ test("Builds ordered ahead merge in the order they finished, each a fast-forward
 	assert.deepEqual(await l.lokkit.actions.mergeOrdered(OWNER, l.project, H, a.plan, { checked: lastRecorded(l.record(a)), tests: "passed", note: "" }), { ok: false, error: NOT_ITS_TURN });
 	const untouched = await l.raw(a.build.worktree, "rev-parse", "HEAD");
 
+	// The look at the project folder that Gamma's end began is over first (ADR-0051).
+	await new Promise((r) => setTimeout(r, 200));
 	const quiet = l.gits.length;
 	await new Promise((r) => setTimeout(r, 50));
 	assert.equal(l.gits.length, quiet, "no git while nothing changes");
@@ -672,7 +689,9 @@ test("an order never hangs: a turn that decides nothing, an update that fails an
 	l.control.opens = { ok: false, error: "Codex isn't installed." };
 	writeFileSync(join(c.build.worktree, "loose.txt"), "x\n");
 	l.idle(H);
-	assert.deepEqual([l.orderOf(a).state, l.orderOf(a).reason], ["stopped", UNDECIDED]);
+	assert.equal(l.orderOf(a).state, "open", "the project folder is looked at first");
+	await l.until(() => l.orderOf(a).state === "stopped", "it stops");
+	assert.equal(l.orderOf(a).reason, UNDECIDED);
 	await l.until(() => l.orderOf(c).state === "stopped", "both stop");
 	assert.deepEqual([l.orderOf(b).reason, l.orderOf(c).reason], ["Codex isn't installed.", "The Build has changes that aren't committed: loose.txt"]);
 	assert.deepEqual(l.record(b).pendingUpdate?.files, ["shared.txt"], "the conflict stays, for the user's Resume");

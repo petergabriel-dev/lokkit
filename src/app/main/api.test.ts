@@ -2277,6 +2277,31 @@ test("an order that comes due while its conversation is in a turn is asked about
 	assert.deepEqual([asks(), store.snapshot(path).orders![0]!.state, store.snapshot(path).orders![0]!.reason], [1, "open", undefined]);
 });
 
+test("an order given on main waits while the project is on another branch, and coming back to Lokkit's window alone makes it go on; a folder that isn't a project changes nothing", async (t) => {
+	const { electron, until, path, store, id, conversation, planner, call, works, status, saves, settle, git } = await telling(t);
+	assert.equal(await call("session:send", 1, { id, text: "Build it when it's planned" }, path), true);
+	status(conversation, "working");
+	await works(conversation, "take_order", { what: "build", planner: planner.input.session });
+	const order = () => store.snapshot(path).orders![0]!;
+	assert.equal(order().branch, "main");
+	status(conversation, "idle");
+	const asks = () => conversation.sent.filter((m) => m === ORDER_PLAN_READY).length;
+	const focus = async (project = path) => {
+		assert.deepEqual(await electron.request("last:set", { path: project }), { ok: true });
+		await settle();
+	};
+	await git(path, "checkout", "-q", "-b", "map-tiles");
+	await focus();
+	await saves("Quiet hours");
+	await settle();
+	await focus();
+	await focus("/only/read");
+	assert.deepEqual([asks(), order().state], [0, "open"]);
+	await git(path, "checkout", "-q", "main");
+	await focus();
+	await until(() => asks() === 1, "asked");
+});
+
 // --- Builds ordered ahead merge one at a time (ADR-0048) ----------------------------------------------
 
 test("the line, end to end: three Builds ordered in three messages finish together and change the same line; each reaches main in turn with its conflict fixed by its own agent, a wrong fix sent back and a quit in the middle, and no further message from the user", async (t) => {

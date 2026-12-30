@@ -6,7 +6,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { AMBIGUOUS, answerNotice, CANCELED_NOTICE, featureNotice, GROUP_CANCELED_NOTICE, groupNotice, leftOutNotice, mergedNotice, NOT_OWN, Orders, startedNotice, stoppedNotice, SPLIT_IS_NEW, takenNotice, UNDECIDED, workNotice, type Advanced, type SeveralInput } from "./orders.ts";
+import { AMBIGUOUS, answerNotice, CANCELED_NOTICE, featureNotice, GROUP_CANCELED_NOTICE, groupNotice, leftOutNotice, mergedNotice, NOT_OWN, Orders, startedNotice, stoppedNotice, SPLIT_IS_NEW, takenNotice, UNDECIDED, workNotice, type Advanced, type OrdersOptions, type SeveralInput } from "./orders.ts";
+import type { FolderTrouble } from "./builds.ts";
 import type { OrderMessage, SplitProposal, WorkKey } from "./sessions.ts";
 import { chatEvent, CHAT_LIMITS, ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PIECE_STUCK_NOTICE } from "./policy.ts";
 import { IN_GROUP, projectKey, Store, type PlanRecord, type ThreadRecord } from "./store.ts";
@@ -20,8 +21,8 @@ const plan = (title: string) => `# ${title}\n\n## Section 1 — Non-Functional R
 const thread = (id: string, extra: Partial<ThreadRecord> = {}): ThreadRecord =>
 	({ id, cli: "claude", mode: "home", createdAt: "2026-12-10T12:00:00.000Z", lastActiveAt: "2026-12-10T12:00:00.000Z", ...extra });
 
-/** Conversations H and G; H started planners P1 and P2, G started Q. `say` sets the message each conversation is in. */
-function fixture(t: TestContext) {
+/** Conversations H and G; H started planners P1 and P2, G started Q. `say` sets the message each conversation is in. `folder` answers each look at the project folder; without it nothing is looked at. */
+function fixture(t: TestContext, folder?: OrdersOptions["folder"]) {
 	const base = mkdtempSync(join(tmpdir(), "lokkit-orders-"));
 	t.after(() => rmSync(base, { recursive: true, force: true }));
 	const project = join(base, "work", "app");
@@ -82,7 +83,7 @@ function fixture(t: TestContext) {
 	const begun: string[] = [];
 	const begin: { with?: (project: string, group: string, piece: number) => Promise<string | undefined> } = {};
 	const pushed: string[] = [];
-	const make = () => new Orders({ store, sessions, now: () => clock, push: (p) => void pushed.push(p), notify: (...args) => void notified.push(args), startPiece: async (...args) => {
+	const make = () => new Orders({ store, sessions, ...(folder ? { folder } : {}), now: () => clock, push: (p) => void pushed.push(p), notify: (...args) => void notified.push(args), startPiece: async (...args) => {
 		if (!begin.with) return new Promise(() => {});
 		begun.push(`${args[1]}:${args[2]}`);
 		return begin.with(...args);
@@ -1613,4 +1614,263 @@ test("rule 1: take checks that the message is still the one the branch was read 
 	say(H, { userTurns: 4 });
 	const merge = orders.take(H, { what: "merge", plan: two.id }, { turn: 4, branch: "main" });
 	assert.ok(merge.ok && !("branch" in merge.order));
+});
+
+// ── A single order waits for its branch (ADR-0051) ──
+
+const AWAY: FolderTrouble = { reason: "The project is on map-tiles, not main. Check out main, then try again.", branch: true };
+const DIRTY: FolderTrouble = { reason: "The project folder has changes that aren't committed. Commit them, then try again." };
+
+/** The fixture with a project folder: `yard.why` is what is wrong with it for each branch, `yard.reads` each look at it. `yard.hold` keeps the answers back until `yard.answer`. */
+function yarded(t: TestContext) {
+	const yard = { why: {} as Record<string, FolderTrouble | undefined>, reads: [] as string[], hold: false, fails: false, waiting: [] as (() => void)[], answer: () => { for (const go of yard.waiting.splice(0)) go(); } };
+	const f = fixture(t, async (_project, branch) => {
+		yard.reads.push(branch);
+		const { fails } = yard;
+		const why = yard.why[branch];
+		if (yard.hold) await new Promise<void>((go) => yard.waiting.push(go));
+		if (fails) throw new Error("git is gone");
+		return why;
+	});
+	f.live.add(H);
+	const settle = () => new Promise((r) => setTimeout(r, 5));
+	/** The user is back at Lokkit's window, with the folder like this for main. */
+	const see = async (why?: FolderTrouble) => {
+		yard.why = { main: why };
+		f.orders.recheck(f.project);
+		await settle();
+	};
+	/** An order of the user's message, given on `branch`; that turn ends unless the planner is still at work. */
+	const order = (what: "build" | "merge" | "build_and_merge", target: { plan?: string; planner?: string }, branch: string | null = "main", by = H) => {
+		f.say(by, { named: target.plan !== undefined ? [{ kind: "plan", id: target.plan }] as OrderMessage["named"] : [] });
+		f.status.set(by, "working");
+		const taken = f.orders.take(by, { what, ...target }, { turn: 1, ...(branch !== null ? { branch } : {}) });
+		assert.ok(taken.ok, JSON.stringify(taken));
+		return taken.order.id;
+	};
+	const ends = async (id = H) => {
+		f.status.set(id, "idle");
+		f.orders.idle(f.project, id, id === H || id === G ? "home" : "plan");
+		await settle();
+	};
+	const state = (id: string) => f.store.snapshot(f.project).orders!.find((o) => o.id === id)!;
+	const phase = (id: string) => f.orders.views(f.project, f.store.snapshot(f.project)).find((v) => v.id === id)?.phase;
+	return { ...f, yard, settle, see, order, ends, state, phase };
+}
+
+test("waiting for the folder: on another branch nobody is asked about a saved plan or told of it; uncommitted files don't hold a plan back, and it is asked about once", async (t) => {
+	const f = yarded(t);
+	f.live.add(P1);
+	f.status.set(P1, "working");
+	const id = f.order("build_and_merge", { planner: P1 });
+	await f.ends();
+	await f.see(AWAY);
+	assert.deepEqual([f.notified, f.phase(id)], [[], "open"], "its planner is still at work, so nothing waits yet");
+	f.draft(P1, "Add search");
+	await f.ends(P1);
+	assert.deepEqual([f.wakes, f.told, f.notified], [[], [], [[f.project, "Add search", "orderFolder"]]]);
+	await f.ends();
+	await f.see(AWAY);
+	assert.deepEqual([f.state(id).state, f.wakes, f.told, f.notified.length], ["open", [], [], 1], "the conversation's own turn ends: nothing stops, and nothing is said twice");
+	await f.see(DIRTY);
+	assert.deepEqual(f.wakes, [{ id: H, message: ORDER_PLAN_READY, notice: ORDER_PLAN_NOTICE }]);
+	await f.see();
+	await f.see(DIRTY);
+	assert.deepEqual([f.wakes.length, f.told, f.notified.length], [1, [], 1]);
+});
+
+test("waiting for the folder: a finished Build waits for the branch and then for its files, as one wait with one notification; it is asked about again at the same commit after each wait", async (t) => {
+	const f = yarded(t);
+	const plan = f.draft(P1, "Add search");
+	const id = f.order("build_and_merge", { plan: plan.id });
+	f.build(plan, "b-000000000001", false);
+	await f.see(AWAY);
+	await f.ends();
+	assert.deepEqual([f.state(id).buildId, f.notified], ["b-000000000001", []]);
+	f.finish("b-000000000001");
+	await f.settle();
+	assert.deepEqual([f.wakes, f.told, f.notified], [[], [], [[f.project, "Add search", "orderFolder"]]]);
+	await f.see(DIRTY);
+	assert.deepEqual([f.wakes, f.notified.length], [[], 1], "the same wait");
+	await f.see();
+	assert.deepEqual(f.wakes, [{ id: H, message: ORDER_BUILD_READY, notice: ORDER_BUILD_NOTICE }]);
+	assert.equal(f.phase(id), "checks");
+	// The user leaves again, and the conversation's turn ends without a word: it was no one's to decide.
+	await f.see(DIRTY);
+	assert.deepEqual([f.phase(id), f.notified.length], ["checks", 1], "the conversation is still on it");
+	await f.ends();
+	assert.deepEqual([f.state(id).state, f.wakes.length, f.notified.length], ["open", 1, 2], "a new wait");
+	await f.see();
+	assert.deepEqual([f.wakes.length, f.phase(id)], [2, "checks"]);
+	assert.deepEqual(f.told, []);
+});
+
+test("waiting for the folder: the user leaves and comes back while the conversation checks: that check goes on, with no second message and no other's turn", async (t) => {
+	const f = yarded(t);
+	const [one, two] = [f.draft(P1, "Add search"), f.draft(P2, "Fix login")];
+	const [first, second] = [f.order("build_and_merge", { plan: one.id }), f.order("build_and_merge", { plan: two.id })];
+	f.build(one, "b-000000000001");
+	f.later();
+	f.build(two, "b-000000000002");
+	await f.ends();
+	assert.equal(f.phase(first), "checks");
+	for (const why of [AWAY, DIRTY, undefined]) {
+		await f.see(why);
+		assert.deepEqual([f.phase(first), f.orders.turn(f.project, first), f.wakes.length], ["checks", undefined, 1], why?.reason ?? "back");
+		assert.ok(f.orders.turn(f.project, second), "the other one still has to wait");
+	}
+	assert.deepEqual(f.notified.map((n) => n[1]), ["Fix login"], "only the one nobody checks waited");
+	// Its check over, what waits lets go of the line: nobody holds it, and the first still goes first.
+	await f.see(AWAY);
+	await f.ends();
+	assert.deepEqual([f.orders.turn(f.project, first), f.wakes.length, f.orders.turn(f.project, second) !== undefined], [undefined, 1, true]);
+	await f.see();
+	assert.deepEqual([f.wakes.length, f.phase(first), f.phase(second)], [2, "checks", "line"]);
+});
+
+test("waiting for the folder: a turn that decides nothing stops an order only once the folder is seen to be ready; without a branch of its own at once", async (t) => {
+	const f = yarded(t);
+	const plan = f.draft(P1, "Add search");
+	const first = f.order("build", { plan: plan.id });
+	await f.settle();
+	// On another branch, though nobody has looked since.
+	f.yard.why = { main: AWAY };
+	f.status.set(H, "idle");
+	f.orders.idle(f.project, H, "home");
+	assert.equal(f.state(first).state, "open");
+	await f.settle();
+	assert.deepEqual([f.state(first).state, f.notified], ["open", [[f.project, "Add search", "orderFolder"]]]);
+	await f.see();
+	assert.equal(f.wakes.length, 1, "back: it is asked about");
+	// A look that fails decides nothing; the next one does.
+	f.yard.fails = true;
+	await f.ends();
+	assert.equal(f.state(first).state, "open");
+	f.yard.fails = false;
+	await f.see();
+	assert.deepEqual([f.state(first).state, f.state(first).reason, f.wakes.length], ["stopped", UNDECIDED, 1]);
+
+	// Decided while the folder was being read: it isn't stopped.
+	const second = f.order("build", { plan: plan.id });
+	await f.settle();
+	f.yard.hold = true;
+	f.status.set(H, "idle");
+	f.orders.idle(f.project, H, "home");
+	assert.ok(f.orders.fly(second));
+	f.orders.acted(second);
+	f.yard.hold = false;
+	f.yard.answer();
+	await f.settle();
+	assert.equal(f.state(second).state, "open");
+	f.orders.landed(second);
+
+	const bare = f.order("build", { plan: plan.id }, null);
+	assert.equal(f.state(bare).branch, undefined);
+	const reads = f.yard.reads.length;
+	f.status.set(H, "idle");
+	f.orders.idle(f.project, H, "home");
+	assert.deepEqual([f.state(bare).state, f.yard.reads.length], ["stopped", reads], "nothing to look at");
+});
+
+test("waiting for the folder: one read for each branch, one look at a time and once more after a change; none without an open order whose conversation is open; what changes nothing says nothing", async (t) => {
+	const f = yarded(t);
+	await f.see();
+	assert.deepEqual(f.yard.reads, [], "no order");
+	f.live.add(G);
+	const plans = [f.draft(P1, "Add search"), f.draft(P2, "Fix login")];
+	for (const plan of plans) f.order("build", { plan: plan.id });
+	const other = f.order("build", { plan: f.draft(Q, "Tiles").id }, "map-tiles", G);
+	await f.settle();
+	const fresh = async (act: () => unknown) => {
+		f.yard.reads.length = 0;
+		const [writes, pushes] = [f.read(), f.pushed.length];
+		await act();
+		await f.settle();
+		return [f.yard.reads.sort(), f.read() === writes && f.pushed.length === pushes];
+	};
+	assert.deepEqual(await fresh(() => f.see()), [["main", "map-tiles"], true], "one for each branch, however many orders");
+	f.yard.hold = true;
+	assert.deepEqual(await fresh(async () => {
+		for (let i = 0; i < 5; i++) f.orders.recheck(f.project);
+		await f.settle();
+		assert.equal(f.yard.reads.length, 2, "one look at a time");
+		f.yard.hold = false;
+		f.yard.answer();
+	}), [["main", "main", "map-tiles", "map-tiles"], true], "and one more for all that came meanwhile");
+	assert.deepEqual([f.wakes, f.notified], [[], []]);
+
+	// Only the order for that branch waits, and only its own words change.
+	await fresh(() => f.see(AWAY));
+	assert.deepEqual([(await fresh(() => f.see(AWAY)))[1], f.notified.length], [true, 0], "the same again changes nothing");
+	f.live.delete(H);
+	f.orders.exited(H);
+	assert.deepEqual((await fresh(() => f.see(AWAY)))[0], ["map-tiles"], "a closed conversation's orders aren't looked for");
+	await f.settle();
+	assert.ok(f.orders.cancel(f.project, other).ok);
+	await f.settle();
+	assert.deepEqual((await fresh(() => f.see(AWAY)))[0], []);
+	f.orders.recheck("/not/a/project");
+	f.orders.quit();
+	f.orders.recheck(f.project);
+});
+
+test("waiting for the folder: a mark an ordered merge sets while the folder is read is kept, and the folder is read again; a failed read changes nothing", async (t) => {
+	const f = yarded(t);
+	const plan = f.draft(P1, "Add search");
+	f.build(plan, "b-000000000001");
+	const id = f.order("merge", { plan: plan.id }, null);
+	assert.ok(f.state(id).head);
+	await f.settle();
+	const merging = () => f.store.snapshot(f.project).orders!.find((o) => o.id === id)!;
+	// The look began while the folder was ready; the merge then found it wasn't.
+	f.yard.hold = true;
+	f.orders.recheck(f.project);
+	f.yard.why = { main: DIRTY };
+	assert.ok(f.orders.fly(id));
+	f.orders.later(f.project, merging(), DIRTY);
+	f.orders.landed(id);
+	const reads = f.yard.reads.length;
+	f.yard.hold = false;
+	f.yard.answer();
+	await f.settle();
+	assert.equal(f.yard.reads.length, reads + 1, "read again");
+	await f.ends();
+	assert.deepEqual([f.state(id).state, f.wakes, f.notified.map((n) => n[2])], ["open", [], ["orderFolder"]]);
+	f.yard.fails = true;
+	await f.see();
+	assert.deepEqual(f.wakes, [], "unread, it stays as it was said");
+	f.yard.fails = false;
+	await f.see();
+	assert.equal(f.wakes.length, 1);
+	assert.equal(merging().head, f.store.snapshot(f.project).orders!.at(-1)!.head, "still bound to its commit");
+});
+
+test("waiting for the folder: a Build with a conflict isn't held back, and marks go with their order or its conversation", async (t) => {
+	const f = yarded(t);
+	const plan = f.draft(P1, "Add search");
+	const id = f.order("build_and_merge", { plan: plan.id });
+	const { thread: agent } = f.build(plan, "b-000000000001");
+	f.live.add(agent);
+	f.status.set(agent, "working");
+	f.store.startUpdate(f.project, "b-000000000001", "f".repeat(40));
+	f.store.setUpdateConflict(f.project, "b-000000000001", { files: ["a.ts"], with: [] });
+	await f.see(AWAY);
+	await f.ends();
+	assert.deepEqual([f.phase(id), f.notified], ["conflict", []], "its agent works in its own folder");
+
+	// Closed: nothing is said of the folder. Opened again, its first look comes before anyone is asked.
+	const two = f.draft(P2, "Fix login");
+	const second = f.order("build", { plan: two.id });
+	await f.ends();
+	assert.equal(f.phase(second), "open");
+	f.live.delete(H);
+	f.orders.exited(H);
+	assert.equal(f.phase(second), "waits");
+	f.live.add(H);
+	await f.ends();
+	await f.ends();
+	assert.deepEqual([f.wakes, f.state(second).state], [[], "open"]);
+	assert.ok(f.orders.cancel(f.project, second).ok);
+	await f.see();
+	assert.deepEqual([f.wakes, f.state(second).state], [[], "canceled"]);
 });
