@@ -3855,3 +3855,109 @@ ls "$HOME/Library/Application Support/Lokkit-live-42"   # after Check now
 | ID | Step | Expected | Result |
 |---|---|---|---|
 | GP15 | Last. Open one real project of yours that is on GitHub, and press Check now in the list. Send nothing. | "Checked GitHub just now": the Mac's own sign-in for git works from the app. `git status` in Terminal says the same about push and pull as the pane. If it says "Couldn't check GitHub", run `git fetch` there in Terminal and write down how you sign in: HTTPS or SSH, and with which helper or agent. | Not run. |
+
+## 43. Switching branches in Lokkit
+
+- **Purpose:** check on a Mac, with the real app and agents, what the Build of plan `p-4e3da30c771f` checked only with fake agents, real git and a browser on fixtures ([ADR-0053](../engineering/decisions/ADR-0053-lokkit-switches-the-project-folder-when-the-user-picks-a-branch.md)).
+- **When:** before that Build merges, from its worktree. Run §39.5 and §42 first: this part uses the same orders and the same pane. **Not run yet.**
+- **Written:** 2026-12-30.
+- **Rules:** §14's. SW14 to SW20 once with Claude Code and once with Codex. No step uses Gmail or another connector.
+- **Data:** never your own data folder or a real project: a throwaway folder with a local bare repository as its remote. Use the packaged app (`npm run package`), started from Terminal.app with `--user-data-dir="$HOME/Library/Application Support/Lokkit-live-43"` ([dev-workflow](../engineering/dev-workflow.md), "A separate test copy"). `state.json` becomes version 14 there, which an earlier Lokkit refuses. Quit it before you delete that folder.
+- **Cost:** SW14, SW15 and SW20 are each a planner, a Build and a few turns, on your plan with that agent. SW16 to SW19 are a few short messages.
+
+Make the throwaway folder in Terminal.app, then open `/tmp/gp43/project` in Lokkit:
+
+```sh
+mkdir /tmp/gp43 && cd /tmp/gp43
+git init -q --bare remote.git
+git init -q -b main project && cd project
+for f in a b c d; do echo one > $f.txt; done
+for n in 1 2 3; do echo one > $n.slow; done
+echo .env > .gitignore; echo '*.slow filter=slow' > .gitattributes
+git add -A && git commit -qm "First"
+git remote add origin /tmp/gp43/remote.git && git push -q -u origin main
+git switch -q -c map-tiles && mkdir .claude && echo '{}' > .claude/settings.json
+for f in a.txt b.txt c.txt new.txt .env; do echo tiles > $f; done
+git add -Af && git commit -qm "Tiles" && git switch -q main
+git switch -q -c tide-chart && echo tide > t.txt && git add t.txt && git commit -qm "Tide"
+git push -q origin tide-chart && git switch -q main && git branch -q -D tide-chart
+git switch -q -c slow && for n in 1 2 3; do echo two > $n.slow; done
+git commit -qam "Slow" && git switch -q main && git status
+```
+
+**To start a step clean,** in `project`. It deletes every uncommitted file there, so run it only in this folder:
+
+```sh
+git restore --staged --worktree . && git clean -fdq && rm -f .env && git switch -q main
+```
+
+### 43.1 The app's own checks
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| SW1 | In Terminal.app, outside any agent's session, in the worktree: `npm test`, then `npm run typecheck`. | 0 failures and nothing skipped. In the Build's own session five tests fail, because there is no process list there, and the five that write under the data-folder rule are skipped. | Not run. |
+
+### 43.2 Switch and create
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| SW2 | `echo mine > d.txt; echo x > scratch.txt`. In Lokkit, open the list and pick `map-tiles`. | No dialog. The pane says "map-tiles" and "2 uncommitted". Both files hold what you wrote. | Not run. |
+| SW3 | Open the list and type `Map-Tiles`. Then type `harbor notes`, and press Create. | First "There is already a branch named map-tiles." Then "Create “harbor-notes”" with "From map-tiles. Your uncommitted files come along." After it the pane says "harbor-notes", and both files are as they were. | Not run. |
+| SW4 | Pick `tide-chart` under "On origin only". | The pane says "tide-chart". `git status -sb` says `tide-chart...origin/tide-chart` and lists the same two files. | Not run. |
+
+### 43.3 Files in the way
+
+Start each step clean.
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| SW5 | An edited file: `echo mine > a.txt`. Pick `map-tiles`. Open the file's row, then press Cancel. | "Commit before you switch to map-tiles" with `a.txt` and your change. After Cancel you're on main, and `a.txt` holds "mine". | Not run. |
+| SW6 | As SW5, and leave the dialog open. In Terminal `echo more >> a.txt`. In Lokkit type a message and press Commit and switch. Look at the change, and press it again. | First "Nothing was committed: files changed since you opened this. …", with the new change and your message still there. Then the pane says "map-tiles". `git log -1 --stat main` has your message and only `a.txt`. | Not run. |
+| SW7 | Staged, deleted and new files: `echo mine > b.txt; git add b.txt; rm c.txt; echo mine > new.txt; echo mine > d.txt`. Pick `map-tiles`, then Cancel. | `b.txt`, `c.txt` and `new.txt` are listed, and "Your other uncommitted file doesn't clash and comes along." After Cancel `git status` is as before, and `c.txt` is still gone. | Not run. |
+| SW8 | An ignored file: `echo secret > .env`. Pick `map-tiles`. | "map-tiles has its own .env, which git ignores here, so switching would overwrite yours. Move or rename it first." No content of the file, no field, and only Close. `.env` holds "secret". | Not run. |
+| SW9 | An agent settings file: `mkdir .claude; echo '{"mine":1}' > .claude/settings.json`. Pick `map-tiles`. | "map-tiles has its own .claude/settings.json, which Lokkit never commits, so switching would overwrite yours. Commit or move it with git first." Only Close, and the file is unchanged. | Not run. |
+| SW10 | On no branch: `git switch -q --detach; echo again > a.txt`. Pick `map-tiles`. | The file, "You're on no branch, so Lokkit can't commit here. Create a branch first.", and only Close. | Not run. |
+| SW11 | A filter that fails on the other branch's files: run the first block below, and pick `slow`. | "Nothing was switched. git says: external filter 'grep -v two' failed 1", or git's words for it. `git status` is clean, on main. | Not run. |
+| SW12 | A filter that always fails: run the second block below, and pick `slow`. Then run the third. | "git stopped part-way, and Lokkit couldn't put everything back. Check these files with git status: 1.slow". `git status` in Terminal names the same file. After the third block it is clean. | Not run. |
+
+For SW11 and SW12, in `project`:
+
+```sh
+git config filter.slow.clean cat; git config filter.slow.required true
+git config filter.slow.smudge "grep -v two"
+```
+
+```sh
+git config filter.slow.smudge false
+```
+
+```sh
+git config --unset filter.slow.required; git config filter.slow.smudge cat; git restore .
+```
+
+### 43.4 A quit during a switch
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| SW13 | Start clean. `git config filter.slow.smudge "sleep 5; cat"`. Pick `slow`, and quit Lokkit with ⌘Q within 10 seconds. Wait 20 seconds, then run `git branch --show-current; git status --short; ls .git/index.lock`. Start Lokkit again. | Before the quit "Switching to slow…". git finishes by itself: `slow`, no changed file, and no `index.lock`. Lokkit opens on "slow". Afterwards `git config filter.slow.smudge cat`. | Not run. |
+
+### 43.5 Open work, a wait, and what agents hear
+
+Start each step clean. SW15 goes on from SW14.
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| SW14 | On main: "Plan a small text file, build it, and merge it when it's done." While its Build is at work, pick `map-tiles`. Press Stay on main, pick it again, and press Switch. | "Switch to map-tiles?" with the plan's title, its state, and "You asked to merge it when it's done. That waits until you're back." After Stay nothing changed. After Switch the pane says "map-tiles", the Build goes on, and it isn't told of the switch. | Not run. |
+| SW15 | Once that Build is finished, look at its order line, and press Switch to main there. | "Waits until you're back on main" until then. After the switch the conversation checks the Build, and it merges into main. | Not run. |
+| SW16 | Ask a conversation: "Claim the checkout, run `sleep 60`, then add a line to `d.txt`." While it works, pick `map-tiles`. Press Cancel, pick it again, and write nothing. | "Switching to map-tiles when ‹conversation› stops editing." with Cancel. After Cancel nothing changed. The second one switches by itself at the turn's end, with no dialog, and `d.txt` comes along. | Not run. |
+| SW17 | As SW16, with `a.txt` in place of `d.txt`, and no Cancel. | No dialog opens. The pane says "Nothing was switched: files on main are in the way of map-tiles." with Try again and Close. Try again opens the dialog with `a.txt`. | Not run. |
+| SW18 | In a conversation: "Which branch is the project folder on? Answer without running anything." Pick `map-tiles`, and ask the same again. | The chat says "You switched to map-tiles.", and no turn starts for it. The second answer is map-tiles. Your message in the chat holds only your words. | Not run. |
+| SW19 | In that conversation, `git switch main` in Terminal, click Lokkit's window, and ask again. Then quit Lokkit, switch to `map-tiles` in Terminal, start Lokkit, open the conversation, and ask once more. | "main", then "map-tiles". | Not run. |
+| SW20 | On `map-tiles`, in a conversation that has had a message there: pick `main`, then write as the very next message "Plan a second small text file, build it, and merge it when it's done." | The agent takes the order as yours. The order line quotes your words, without the line on the switch. It merges into main. | Not run. |
+
+### 43.6 How it looks and reads
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| SW21 | At 900×600 and 1440×900, in light and in dark, then with Reduce transparency and Reduce motion: look at the dialogs of SW7 and SW14, the wait of SW16 and the alert of SW17. | As in [SwitchDialog](../design/components/SwitchDialog.md) and [GitPane](../design/components/GitPane.md). Nothing is cut, and the page doesn't scroll behind a dialog. | Not run. |
+| SW22 | With the keyboard only, then with VoiceOver: open the list, move with the arrow keys, type a new name, and create it. Then open the dialogs of SW7 and SW14, and close each with Escape. Then the wait of SW16 and the alert of SW17. | Every control can be reached and has a name. VoiceOver reads the row that Enter would take, a refused name, each dialog's title and words, that the switch waits and for whom, and the alert. After Escape the focus is on the branch button. | Not run. |

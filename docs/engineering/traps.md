@@ -815,6 +815,7 @@
 - **What goes wrong:** M8b writes `state.json` as version 3 the first time it saves a project. An older Lokkit refuses a version it doesn't know and stops writing that project's state, so a pinned older copy (the packaged app) can't use any project the dev build has opened.
 - **What to do:** move the pinned copy forward with M8b before using both on the same projects. A dev run shares `~/Library/Application Support/Lokkit` with the packaged app ([dev-workflow](dev-workflow.md)), so even `npm start` upgrades the user's real state.
 - **Again at version 13** (2026-12-30, [ADR-0052](decisions/ADR-0052-single-orders-wait-for-their-branch.md)): the first save writes 13, and a packaged Lokkit from before that refuses it. Move the packaged copy forward first.
+- **And at version 14** (2026-12-30, [ADR-0053](decisions/ADR-0053-lokkit-switches-the-project-folder-when-the-user-picks-a-branch.md)): a thread keeps the branch of its last message.
 - **Source:** `STATE_VERSION` in `src/app/main/store.ts`; [ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md) (M8b amendment).
 
 ### Uncommitted Code edits block a Build's merge
@@ -1422,6 +1423,36 @@
 
 ### `git status` and `git add` run a filter program outside the data-folder rule
 
-- **What goes wrong:** with `filter.<name>.clean` in `.git/config` and a matching line in `.gitattributes`, `git status` runs that program on a changed file, and so does `git add`. An agent can write both files, and Lokkit's own git runs outside the rule. **This is open:** it is older than the Git pane, which reads the status more often.
+- **What goes wrong:** with `filter.<name>.clean` in `.git/config` and a matching line in `.gitattributes`, `git status` runs that program on a changed file, and so does `git add`. An agent can write both files, and Lokkit's own git runs outside the rule. A merge and a switch run `filter.<name>.smudge` the same way, for each file they write. **This is open:** it is older than the Git pane, which reads the status more often and, since [ADR-0053](decisions/ADR-0053-lokkit-switches-the-project-folder-when-the-user-picks-a-branch.md), switches.
 - **What to do:** don't take a git call for harmless because it only reads. Closing this needs a decision of its own: turning filters off would break Git LFS, and running every git call under the rule hasn't been tried.
 - **Source:** tried in a scratch repository on git 2.51.1 with hooks and fsmonitor off, 2026-12-30.
+
+### `git switch` brings back a file the user deleted
+
+- **What goes wrong:** with a deletion that isn't committed, and another version of that file on the other branch, git switches without a word and writes the file. The deletion is lost. git also takes a staged file whose content is already the other branch's.
+- **What to do:** never rely on git's refusal alone. Ask `Git.inTheWay` first: it counts every uncommitted path that the other branch would write, change or remove.
+- **Source:** tried on git 2.51.1, 2026-12-30; `src/app/main/git.test.ts` ("in the way, invariant 4: edited, staged, new, deleted and ignored files the other branch would touch, also with its own content; the others come along").
+
+### `git switch` overwrites an ignored file
+
+- **What goes wrong:** git counts a file that `.gitignore` names as one it may replace. If the other branch has a `.env`, a plain `git switch` writes it over the user's.
+- **What to do:** pass `--no-overwrite-ignore`, and look for ignored files before git runs, as `Git.switchTo` and `Git.inTheWay` do. git's manual lists that option for `checkout`, not for `switch`; only git 2.51.1 was tried, so the look is what protects the file.
+- **Source:** tried on git 2.51.1, 2026-12-30; `src/app/main/git.test.ts` ("in the way, invariant 4: …").
+
+### A switch can stop part-way
+
+- **What goes wrong:** when a required filter fails, such as Git LFS offline, or git runs out of time, files of both branches are left while HEAD still names the old one. The answer is an error, as it is for a refusal that changed nothing.
+- **What to do:** when git's words end in "Aborting" it wrote nothing. Else compare `git status` with what it was. Put back with `git restore --source=<old commit> --staged --worktree` for the paths the old branch has, and remove only the files that nothing stood in the place of before. Compare again, and name the files if it doesn't match. Never say "nothing changed" without that look.
+- **Source:** `Git.switchTo` in `src/app/main/git.ts`; `src/app/main/git.test.ts` ("switch, invariant 4: a required filter that fails stops git part-way, …", "switch: a put-back that can't work says so and names the files, and never that nothing changed", "switch: git gets a time limit of its own; …").
+
+### Names that differ only in upper and lower case
+
+- **What goes wrong:** a Mac's disk usually holds `Notes.md` and `notes.md` as one file, and git keeps them apart. The path a branch adds can then be a file that is already there, so "nothing has that name in git" doesn't mean that nothing is there. Branches too: with packed refs git makes `OTHER` beside `other`, which the disk can't hold as two files.
+- **What to do:** ask the disk whether something stands at a path (`lstat`) before calling it new or removing it. Refuse a new branch whose name differs from another only in case.
+- **Source:** `src/app/main/git.test.ts` ("in the way: not a leftover submodule folder, nor a name that differs only in case; an uncommitted one that does is", "branches: whether the typed name can be created, and why not, with packed refs"), 2026-12-30.
+
+### A line that starts with "Lokkit:" stands in front of the user's message
+
+- **What goes wrong:** `home.md` says that a message starting with "Lokkit:" is Lokkit's, not the user's. After a switch, the first line of the user's own message is "Lokkit: the project folder is now on ‹branch›. …". Without more, an agent could take "build it and merge it" below that line for Lokkit's words and not follow it.
+- **What to do:** keep the paragraph in `src/app/prompts/home.md` that names this one line, and change it together with `branchLine` in `src/app/main/policy.ts`. Any other line put in front of a user's message needs its own words there. Whether an order counts is decided by who sent the message, never by its text.
+- **Source:** `src/app/main/policy.test.ts` checks the sentence; `src/app/main/api.test.ts` ("ADR-0053, invariant 1: a switch starts no turn, shows one line in the chat, and goes with the next message, whose order still works"). With real agents: §43 of the [live-session checklist](../checklists/live-sessions.md), not run yet.
