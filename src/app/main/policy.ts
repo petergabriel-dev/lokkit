@@ -12,8 +12,8 @@ import { basename, delimiter, isAbsolute, join, normalize, sep } from "node:path
 import type { BuildReview, MergePreflight, RevisionPreflight, StartPreflight, TaskNames } from "./builds.ts";
 import type { PlanTask, SectionDiff } from "./plans.ts";
 import type { CommandInfo } from "./commands.ts";
-import type { BranchList, BranchRow, BranchTarget, WayChange } from "./git.ts";
-import type { KeptFiles, OpenWork, SwitchAsk, SwitchRequest, SwitchResult, Switching } from "./gitActions.ts";
+import type { BranchList, BranchRow, BranchTarget, CommitList, Pushable, Said, Uncommitted, WayChange } from "./git.ts";
+import type { CommitRequest, CommitResult, KeptFiles, OpenWork, PullRequest, PullResult, PushRequest, PushResult, SwitchAsk, SwitchRequest, SwitchResult, Switching, WayFiles, Working } from "./gitActions.ts";
 import type { GitState } from "./repos.ts";
 import type { SkillHit } from "./skills.ts";
 import type { SnippetList, SnippetRead, SnippetRemoved, SnippetSaved } from "./snippets.ts";
@@ -833,7 +833,19 @@ export type GitDoneResult = StoreResult<object>;
  * What it answers: done, what the user decides on first, or a refusal. Names, paths, changes and titles are untrusted text (rule 10).
  */
 export type GitSwitchRequest = SwitchRequest & { conversation?: string };
-export type { BranchTarget, KeptFiles, OpenWork, SwitchAsk, SwitchResult, Switching, WayChange };
+export type { BranchTarget, CommitRequest, CommitResult, KeptFiles, OpenWork, PullRequest, PullResult, PushRequest, PushResult, Said, SwitchAsk, SwitchResult, Switching, WayChange, WayFiles, Working };
+
+/**
+ * ADR-0054: what the Git pane's two panels ask. Of `git:commit`, `git:pull` and `git:push` the answers are gitActions.ts's.
+ * Paths, changes, titles, conversations' names and git's words are untrusted text (rule 10).
+ */
+/** A listed file. `by`: the names of the conversations that changed it, as far as Lokkit knows. `editing`: the one that edits it now. */
+export type GitFile = Uncommitted["files"][number] & { by?: string[]; editing?: string };
+export type GitFilesResult = StoreResult<Omit<Uncommitted, "files"> & { files: GitFile[] }>;
+/** Whether the commits are those to push or to pull. */
+export type GitWay = "push" | "pull";
+/** `head`: the branch's own commit, which `git:push` names. `isNew`: the remote has no such branch. `ours`: for a pull, how many commits the remote lacks. */
+export type GitCommitsResult = StoreResult<Pick<CommitList, "commits" | "total"> & Pushable & { branch: string; head: string; isNew?: true; ours?: number }>;
 
 /** M10c: what offer:commit and offer:decline answer. `canceled`: the user canceled the commit's wait. */
 export type OfferResult = { ok: true } | { ok: false; error: string; canceled?: true };
@@ -953,6 +965,8 @@ export const WINDOW_METHODS = [
 	"git:view", "git:branches", "git:fetch", "git:cancel",
 	// ADR-0053: the user switches the project folder to another branch, or makes one. No tool reaches it.
 	"git:switch",
+	// ADR-0054: what there is to commit, push and pull, and the user's commit, pull and push. No tool reaches them.
+	"git:files", "git:commits", "git:commit", "git:pull", "git:push",
 	// M11a: a pasted image saved to the attachments cache, and the project's files for the @ list.
 	"attachment:save-image", "files:search",
 	// M11b: the skills the agent can be asked to use, for the / list; a Lokkit object as it is now, for the @ list.
@@ -3119,7 +3133,7 @@ export function parseGitSwitch(value: unknown): GitSwitchRequest | null {
 	}
 	if (given.includes("commit")) {
 		const commit = record(r.commit, ["message", "print"]);
-		if (!commit || !isText(commit.message) || typeof commit.print !== "string" || !/^[0-9a-f]{64}$/.test(commit.print)) return null;
+		if (!commit || !isText(commit.message) || !isPrint(commit.print)) return null;
 		request.commit = { message: commit.message, print: commit.print };
 	}
 	if (given.includes("conversation")) {
@@ -3127,6 +3141,49 @@ export function parseGitSwitch(value: unknown): GitSwitchRequest | null {
 		request.conversation = r.conversation;
 	}
 	return request;
+}
+
+const isPrint = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+const isCommitId = (value: unknown): value is string => typeof value === "string" && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
+/** A path as git lists it inside the project: a name may hold a line break. */
+const isListedPath = (value: unknown): value is string => typeof value === "string" && value !== "" && value.length <= 4096 && !value.includes("\0") && value.isWellFormed() && !value.split("/").some((part) => part === "" || part === "." || part === "..");
+/** The most files of one commit: what the files panel lists. */
+export const MAX_COMMIT_FILES = 200;
+
+/** `git:commits`: `{ way }`. */
+export function parseGitCommits(value: unknown): { way: GitWay } | null {
+	const r = record(value, ["way"]);
+	return r && (r.way === "push" || r.way === "pull") ? { way: r.way } : null;
+}
+
+/** `git:commit`: `{ branch, head, files, message }`, each file `{ path, print }`, and at most `push`. Never a command, a folder, a remote or an address. store.ts checks the message. */
+export function parseGitCommit(value: unknown): CommitRequest | null {
+	const push = typeof value === "object" && value !== null && Object.hasOwn(value, "push");
+	const r = record(value, ["branch", "head", "files", "message", ...(push ? ["push"] : [])]);
+	if (!r || !isBranchText(r.branch) || !isCommitId(r.head) || !isText(r.message) || (push && r.push !== true) || !Array.isArray(r.files) || r.files.length < 1 || r.files.length > MAX_COMMIT_FILES) return null;
+	const files: CommitRequest["files"] = [];
+	for (const entry of r.files) {
+		const file = record(entry, ["path", "print"]);
+		if (!file || !isListedPath(file.path) || !isPrint(file.print)) return null;
+		files.push({ path: file.path, print: file.print });
+	}
+	if (new Set(files.map((file) => file.path)).size !== files.length) return null;
+	return { branch: r.branch, head: r.head, files, message: r.message, ...(push ? { push: true } : {}) };
+}
+
+/** `git:pull`: `{ branch }`, and at most `commit`, as in `git:switch`. */
+export function parseGitPull(value: unknown): PullRequest | null {
+	const plain = record(value, ["branch"]), r = plain ?? record(value, ["branch", "commit"]);
+	if (!r || !isBranchText(r.branch)) return null;
+	if (plain) return { branch: r.branch };
+	const commit = record(r.commit, ["message", "print"]);
+	return commit && isText(commit.message) && isPrint(commit.print) ? { branch: r.branch, commit: { message: commit.message, print: commit.print } } : null;
+}
+
+/** `git:push`: `{ branch, head }`, as the page showed them. */
+export function parseGitPush(value: unknown): PushRequest | null {
+	const r = record(value, ["branch", "head"]);
+	return r && isBranchText(r.branch) && isCommitId(r.head) ? { branch: r.branch, head: r.head } : null;
 }
 
 /**

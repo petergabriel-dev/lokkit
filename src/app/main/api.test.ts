@@ -12,7 +12,7 @@ import { applyInit, planInit } from "../../docs/docs.ts";
 import { confirmOver, secretsOver, serve } from "./api.ts";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
-import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, FEATURE_READY, FEATURE_READY_TESTED, FEATURE_STUCK, FIRST_MESSAGES, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PLANNER_FIRST_MESSAGES, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WORK_CHANGED, WORK_TURN, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type GitBranchesResult, type GitState, type GroupView, type ProjectStateView, type SecretStorage, type SignInInput, type SwitchResult, type WindowMethod } from "./policy.ts";
+import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, FEATURE_READY, FEATURE_READY_TESTED, FEATURE_STUCK, FIRST_MESSAGES, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, PIECE_PLAN_READY, PIECE_READY, PIECE_READY_TESTED, PIECE_STUCK, PLANNER_FIRST_MESSAGES, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WORK_CHANGED, WORK_TURN, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type CommitResult, type GitCommitsResult, type GitFilesResult, type GitBranchesResult, type GitState, type GroupView, type ProjectStateView, type SecretStorage, type SignInInput, type SwitchResult, type WindowMethod } from "./policy.ts";
 import type { AgentSignIn } from "./signins.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
@@ -528,6 +528,112 @@ test("ADR-0051: git:fetch checks the remote once for two askers, git:cancel ends
 	await server.shutdown();
 	assert.equal(alive(second), false, "quitting ended it");
 	assert.doesNotMatch(JSON.stringify(events), /hush|host\.invalid/, "no address reaches the page");
+});
+
+/** `gitPane` after init, with a local bare repository as its remote, and someone else's clone of it. */
+async function gitRemote(t: TestContext) {
+	const s = await gitPane(t);
+	const [bare, other] = [join(s.dir, "origin.git"), join(s.dir, "other")];
+	const at = async (cwd: string, ...args: string[]) => (await run("git", args, { cwd, env: { PATH: process.env.PATH, HOME: s.home, GIT_CONFIG_NOSYSTEM: "1" } })).stdout.trim();
+	await at(s.dir, "init", "-q", "--bare", bare);
+	await s.git("remote", "add", "origin", bare);
+	await s.git("push", "-q", "-u", "origin", "main");
+	await at(s.dir, "clone", "-q", bare, other);
+	const theirs = async (path: string, text: string) => {
+		await at(other, "pull", "-q");
+		writeFileSync(join(other, path), text);
+		await at(other, "add", "-A");
+		await at(other, "commit", "-qm", `their ${path}`);
+		await at(other, "push", "-q", "origin", "HEAD:main");
+	};
+	await s.electron.request("init", { userData: s.userData });
+	await s.view();
+	const heads = () => at(bare, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)");
+	return { ...s, bare, other, at, theirs, heads, pane: () => s.shown().at(-1) as GitState };
+}
+
+test("ADR-0054: the two panels' five requests answer only after init, for the tab's own project, with their exact payload", async (t) => {
+	const { userData, electron, call, dir, path, git } = await gitPane(t);
+	const head = await git("rev-parse", "HEAD"), print = "a".repeat(64);
+	const good = [["git:files", undefined], ["git:commits", { way: "push" }], ["git:commit", { branch: "main", head, files: [{ path: "a.txt", print }], message: "m" }], ["git:pull", { branch: "main" }], ["git:push", { branch: "main", head }]] as const;
+	for (const [method, payload] of good) assert.deepEqual(await call(method, 1, payload, path), refused(method), `${method} before init`);
+	await electron.request("init", { userData });
+	for (const [method, payload] of good) {
+		assert.deepEqual(await call(method, 1, payload, null), { ok: false, error: "Open a project first." }, method);
+		assert.deepEqual(await call(method, 1, { ...payload, project: dir }, path), refused(method), method);
+	}
+	assert.deepEqual(await call("git:files", 1, undefined, path), { ok: true, branch: "main", head, files: [], total: 0 });
+	const says = async (method: (typeof good)[number][0], payload: unknown, where = path) => (await call(method, 1, payload, where) as { error: string }).error;
+	assert.equal(await says("git:commits", { way: "push" }), "Couldn't read the commits.", "no remote");
+	assert.equal(await says("git:push", good[4][1]), "Nothing was sent: this project has no remote to push to.");
+	assert.equal(await says("git:pull", good[3][1]), "Nothing was changed: this project has no remote to pull from.");
+	assert.equal(await says("git:commit", good[2][1]), "Nothing was committed: files changed since you opened this. Check them, then press Commit again.");
+	assert.deepEqual([await says("git:files", undefined, dir), await says("git:commits", { way: "pull" }, dir)], ["Couldn't read the files.", "Couldn't read the commits."]);
+	assert.equal(await git("rev-parse", "HEAD"), head);
+});
+
+test("ADR-0054: files and commits listed, Commit and push, a push that finds new commits, the pull, and a push again; the pane follows each", async (t) => {
+	const s = await gitRemote(t);
+	const { call, path, git } = s;
+	const files = async () => await call("git:files", 1, undefined, path) as Extract<GitFilesResult, { ok: true }>;
+	const commits = async (way: "push" | "pull") => await call("git:commits", 1, { way }, path) as Extract<GitCommitsResult, { ok: true }>;
+	writeFileSync(join(path, "a.txt"), "mine\n");
+	const list = await files();
+	assert.deepEqual([list.branch, list.total, list.files.map((file) => [file.path, file.diff, file.by, file.editing])], ["main", 1, [["a.txt", "@@ -0,0 +1 @@\n+mine", undefined, undefined]]]);
+	const both = await call("git:commit", 1, { branch: "main", head: list.head, files: list.files.map(({ path, print }) => ({ path, print })), message: "Mine", push: true }, path);
+	assert.deepEqual(both, { ok: true, committed: 1, push: { ok: true, pushed: 1 } });
+	const head = await git("rev-parse", "HEAD");
+	assert.equal(await s.heads(), `main ${head}`);
+	await s.until(() => s.pane().head === head && s.pane().ahead === 0 && s.pane().files === 0 && !s.pane().working, "the pane has it");
+
+	await s.theirs("b.txt", "theirs\n");
+	await git("commit", "-q", "--allow-empty", "-m", "Second");
+	const second = await git("rev-parse", "HEAD");
+	const push = await commits("push");
+	assert.deepEqual({ ...push, commits: push.commits.map((commit) => commit.title) }, { ok: true, branch: "main", head: second, commits: ["Second"], total: 1 });
+	assert.deepEqual(await call("git:push", 1, { branch: "main", head: push.head }, path), { ok: false, behind: true });
+	const pull = await commits("pull");
+	assert.deepEqual({ ...pull, commits: pull.commits.map((commit) => commit.title) }, { ok: true, branch: "main", head: second, commits: ["their b.txt"], total: 1, ours: 1 });
+	assert.deepEqual(await call("git:pull", 1, { branch: "main" }, path), { ok: true, pulled: 1 });
+	assert.deepEqual([await git("log", "-1", "--format=%s"), readFileSync(join(path, "b.txt"), "utf8")], ["Merge main from origin", "theirs\n"]);
+	const merged = await git("rev-parse", "HEAD");
+	assert.deepEqual(await call("git:push", 1, { branch: "main", head: merged }, path), { ok: true, pushed: 2 });
+	assert.equal(await s.heads(), `main ${merged}`);
+	const working = s.shown().flatMap((git) => git && "working" in git && git.working ? [`${git.working.doing} ${git.working.count ?? "-"} ${git.working.waits}`] : []);
+	for (const what of ["commit 1 false", "push - false", "pull - false"]) assert.ok(working.includes(what), `${what}: ${working.join()}`);
+	await git("switch", "-qc", "tide");
+	assert.equal((await commits("push")).isNew, true);
+	assert.doesNotMatch(JSON.stringify(s.events), new RegExp(s.bare), "no address reaches the page");
+});
+
+test("ADR-0054, invariant 2: git:cancel ends a push, and so does quitting, with all it started", async (t) => {
+	const s = await gitRemote(t);
+	const { call, path, git } = s;
+	const file = join(s.dir, "hook.pid");
+	mkdirSync(join(s.bare, "hooks"), { recursive: true });
+	writeFileSync(join(s.bare, "hooks", "pre-receive"), `#!/bin/sh\necho $$ > '${file}.new'; mv '${file}.new' '${file}'\nwhile :; do sleep 0.1; done\n`);
+	chmodSync(join(s.bare, "hooks", "pre-receive"), 0o755);
+	const hook = async () => {
+		await s.until(() => existsSync(file), "the remote's hook");
+		const id = Number(readFileSync(file, "utf8"));
+		rmSync(file);
+		return id;
+	};
+	await git("commit", "-q", "--allow-empty", "-m", "Mine");
+	const heads = await s.heads();
+	const push = () => call("git:push", 1, { branch: "main", head: head }, path);
+	const head = await git("rev-parse", "HEAD");
+	const first = push();
+	const one = await hook();
+	assert.deepEqual(s.pane().working, { doing: "push", waits: false });
+	assert.deepEqual(await call("git:cancel", 1, undefined, path), { ok: true });
+	assert.deepEqual(await first, { ok: false, error: "The push didn't go through. Nothing was sent." });
+	assert.equal(alive(one), false);
+	void push();
+	const two = await hook();
+	await s.server.shutdown();
+	assert.equal(alive(two), false, "quitting ended it");
+	assert.equal(await s.heads(), heads);
 });
 
 /** A setup with no agent on its PATH, and a login shell that logs each run and prints what `says` holds. */
@@ -2594,6 +2700,99 @@ test("ADR-0053, invariant 5: a switch waits while a conversation edits, says so 
 	const late = await third;
 	assert.ok(!late.ok && late.waited && "ask" in late && "files" in late.ask && late.ask.files[0]!.path === "tiles.txt", JSON.stringify(late));
 	assert.deepEqual([await s.on(), readFileSync(join(path, "tiles.txt"), "utf8")], ["map-tiles", "edited\n"]);
+});
+
+/** `switching`, with the files panel and Commit as its window uses them. */
+async function committing(t: TestContext) {
+	const s = await switching(t);
+	const files = async () => await s.now().call("git:files", 1, undefined, s.path) as Extract<GitFilesResult, { ok: true }>;
+	const commits = async (paths: string[], message = "Mine", owner = 1) => {
+		const { branch, head, files: listed } = await files();
+		return () => s.now().call("git:commit", owner, { branch, head, message, files: listed.filter((file) => paths.includes(file.path)).map(({ path, print }) => ({ path, print })) }, s.path) as Promise<CommitResult>;
+	};
+	return { ...s, files, commits };
+}
+
+test("ADR-0054, invariants 4 and 5: a commit waits while a conversation edits, by name in the list, then happens; the offer for the file retires, and Cancel and a closed tab end a wait", async (t) => {
+	const s = await committing(t);
+	const { path, git, main } = s;
+	const agent = s.conversation();
+	s.status(agent, "working");
+	await s.works(agent, "claim_checkout", {});
+	writeFileSync(join(path, "offered.txt"), "offered\n");
+	s.store.addOffer(path, s.id, ["offered.txt"], "Offered");
+	s.status(agent, "idle");
+	await s.until(() => s.pane().files === 1, "the pane counts it");
+	const name = "Plan search";
+	assert.deepEqual((await s.files()).files.map((file) => [file.path, file.by, file.editing]), [["offered.txt", [name], undefined]]);
+	assert.doesNotMatch(JSON.stringify(await s.files()), new RegExp(s.id), "a name, never an id");
+
+	s.status(agent, "working");
+	await s.works(agent, "claim_checkout", {});
+	writeFileSync(join(path, "edited.txt"), "edited\n");
+	assert.deepEqual((await s.files()).files.map((file) => [file.path, file.editing]), [["edited.txt", name], ["offered.txt", undefined]]);
+	assert.deepEqual(await (await s.commits(["edited.txt"]))(), { ok: false, error: "Nothing was committed: files changed since you opened this. Check them, then press Commit again.", moved: true });
+	const go = await s.commits(["offered.txt"], "From the pane");
+	const before = await s.tips();
+	const canceled = go();
+	await s.until(() => s.pane().working?.waits === true, "the wait");
+	assert.deepEqual(s.pane().working, { doing: "commit", count: 1, waits: true });
+	assert.equal(await s.now().call("checkout:cancel-wait", 1, { commit: true }, path), true);
+	assert.deepEqual(await canceled, { ok: false, error: "Canceled.", canceled: true });
+	assert.equal(s.pane().working, undefined);
+	const closed = (await s.commits(["offered.txt"], "Closed", 2))();
+	await s.until(() => s.pane().working?.waits === true, "the wait");
+	assert.equal(await s.now().electron.request("owner:closed", { owner: 2, final: true }), true);
+	assert.deepEqual([(await closed).ok, await s.tips()], [false, before]);
+
+	const third = go();
+	await s.until(() => s.pane().working?.waits === true, "the wait");
+	const states = s.now().events.length;
+	s.status(agent, "idle");
+	assert.deepEqual(await third, { ok: true, committed: 1, waited: true });
+	assert.equal(await git(path, "log", "-1", "--format=%B", main), "From the pane");
+	assert.equal(await git(path, "show", "--name-only", "--format=", main), "offered.txt");
+	await s.until(() => s.pane().files === 1 && s.pane().working === undefined, "the pane follows");
+	assert.ok(s.now().events.length > states);
+	const offer = () => s.store.snapshot(path).offers!.at(-1)!;
+	await s.until(() => offer().clean?.includes("offered.txt") === true || offer().state === "empty", "the offer is retired");
+});
+
+test("ADR-0054, invariants 1 and 4: an order that waited for uncommitted files goes on after the commit, and a Build ordered ahead is brought up to date after a pull", async (t) => {
+	const s = await committing(t);
+	const { path, git, main } = s;
+	const [bare, other] = [mkdtempSync(join(tmpdir(), "lokkit-remote-")), mkdtempSync(join(tmpdir(), "lokkit-other-"))];
+	t.after(() => { for (const dir of [bare, other]) rmSync(dir, { recursive: true, force: true }); });
+	await git(bare, "init", "-q", "--bare");
+	await git(path, "remote", "add", "origin", bare);
+	await git(path, "push", "-q", "-u", "origin", main);
+	await git(other, "clone", "-q", "-b", main, bare, ".");
+	await s.view();
+	await s.orders("Build it when it's planned, and merge it when it's done", { what: "build_and_merge", planner: s.planner.input.session });
+	const plan = await s.saves("Quiet hours");
+	await s.until(() => s.asks().length === 1, "asked about the plan");
+	const { buildId, agent } = await s.approves(plan.id);
+
+	writeFileSync(join(other, "theirs.txt"), "theirs\n");
+	await git(other, "add", "-A");
+	await git(other, "commit", "-qm", "theirs");
+	await git(other, "push", "-q", "origin", `HEAD:${main}`);
+	const theirs = await git(other, "rev-parse", "HEAD");
+	assert.deepEqual(await s.now().call("git:pull", 1, { branch: main }, path), { ok: true, pulled: 1 });
+	writeFileSync(join(path, "tracked.txt"), "mine\n");
+	await s.finishes(buildId, agent);
+	s.status(agent, "idle");
+	await s.shows(`dirty ${main}`);
+	assert.equal(s.asks().length, 1);
+	assert.deepEqual(await (await s.commits(["tracked.txt"]))(), { ok: true, committed: 1 });
+	const mine = await git(path, "rev-parse", "HEAD");
+	await s.until(() => s.asks().length === 2, "asked about the Build, with nobody looking at the folder");
+	const { worktree } = s.build(buildId);
+	for (const commit of [theirs, mine]) assert.equal(await git(worktree, "merge-base", commit, "HEAD"), commit, "its branch has what the pull brought, and the commit");
+	const head = await s.merges(plan.id, buildId);
+	assert.equal(await git(path, "merge-base", theirs, "HEAD"), theirs);
+	assert.equal((await s.tips())[0], head);
+	assert.equal(await git(bare, "rev-parse", main), theirs, "nothing was pushed by itself");
 });
 
 test("ADR-0053: a switch before Lokkit is started again still goes with the next message", async (t) => {

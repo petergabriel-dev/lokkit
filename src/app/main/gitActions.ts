@@ -241,6 +241,7 @@ export class GitActions {
 		} finally {
 			// Before the release, which tells the page: by then the commit is over.
 			this.#running.delete(project);
+			this.#o.changed(project);
 			release?.();
 		}
 	}

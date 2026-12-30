@@ -3,7 +3,7 @@
 // claim or its own hold of the folder ends. One read at a time for each project, and nothing is sent when nothing
 // changed. All of it is in memory. Runs no git itself: git.ts does.
 import { GitError, type Git, type RepoSummary, type Said } from "./git.ts";
-import type { Switching } from "./gitActions.ts";
+import type { Switching, Working } from "./gitActions.ts";
 
 /** A check nobody asked for waits this long after the last one ended. */
 export const CHECK_FLOOR_MS = 60_000;
@@ -14,8 +14,9 @@ export interface GitState extends Omit<RepoSummary, "remote"> {
 	remote?: string;
 	/** With a remote: when a check last worked, whether the last one failed or was canceled, and whether one runs now. */
 	check?: { at?: string; failed?: true; running?: true };
-	/** The switch that waits for the folder or is at it (ADR-0053). api.ts adds it. */
+	/** The switch that waits for the folder or is at it (ADR-0053), or the commit, pull or push (ADR-0054). api.ts adds them. */
 	switching?: Switching;
+	working?: Working;
 }
 
 /** How a check of the remote ended. `said`: git's words, cleaned for the page, for the user's own pull or push only. */

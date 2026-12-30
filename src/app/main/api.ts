@@ -18,11 +18,11 @@ import { Git, GitError, type BranchGroup, type Where, type Wrap } from "./git.ts
 import { notificationBody, plannerBody, type NotifyEvent, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
-	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseGitBranches, parseGitFetch, parseGitSwitch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseCardId, parseEmailAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
+	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseGitBranches, parseGitFetch, parseGitCommit, parseGitCommits, parseGitPull, parseGitPush, parseGitSwitch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseCardId, parseEmailAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
 	KEY_NOT_SAVED, KEY_UNREADABLE, showsEmail, parseCancelWait, parseOfferCommit, parseOfferDecline, parseGroupAnswer, parseGroupRetry, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseSignIn, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, sandboxProfile, worktreesRoot, wrapCommand,
 	type AppSettingsResult, type AppSettingsView, type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
-	type FileSearchResult, type BranchViews, type GitBranchesResult, type GitCheckResult, type GitDoneResult, type ConnectionCardResult, type ConnectionResult, type ConnectorsResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SplitResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
+	type FileSearchResult, type BranchViews, type GitBranchesResult, type GitCheckResult, type CommitResult, type GitCommitsResult, type GitFilesResult, type PullResult, type PushResult, type GitDoneResult, type ConnectionCardResult, type ConnectionResult, type ConnectorsResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SplitResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
 	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type GroupResult, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SignInResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type SwitchResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Repos } from "./repos.ts";
@@ -114,6 +114,8 @@ const NOT_RUNNING = "This conversation isn't running.";
 const NOT_SAVED = "Lokkit no longer has that project saved.";
 const OPEN_FIRST = "Open a project first.";
 const BRANCHES_FAILED = "Couldn't list the branches.";
+const FILES_FAILED = "Couldn't read the files.";
+const COMMITS_FAILED = "Couldn't read the commits.";
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -239,10 +241,10 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const orders = ready.orders.views(project, state);
 			const groups = ready.orders.groups(project, state, orders);
 			const folder = ready.repos.view(project);
-			const work = ready.gitActions.view(project), switching = work && "to" in work ? work : undefined;
+			const work = ready.gitActions.view(project);
 			return {
 				checkout: ready.sessions.checkout(project), threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(defaults !== undefined ? { defaults } : {}), ...(docsMissing ? { docsMissing } : {}),
-				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}), ...(orders.length ? { orders } : {}), ...(groups.length ? { groups } : {}), ...(folder ? { git: switching && !("unread" in folder) ? { ...folder, switching } : folder } : {}),
+				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}), ...(orders.length ? { orders } : {}), ...(groups.length ? { groups } : {}), ...(folder ? { git: work && !("unread" in folder) ? { ...folder, ...("to" in work ? { switching: work } : { working: work }) } : folder } : {}),
 			};
 		} catch (error) {
 			return { ...EMPTY_PROJECT_STATE, error: errorText(error) };
@@ -648,11 +650,64 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		return { ok: true };
 	}));
 
-	window("git:cancel", ({ repos }, { project, payload }) => guard<GitDoneResult>((error) => ({ ok: false, error }), () => {
+	window("git:cancel", ({ repos, gitActions }, { project, payload }) => guard<GitDoneResult>((error) => ({ ok: false, error }), () => {
 		if (payload !== undefined) return refused("git:cancel") as GitDoneResult;
 		if (project === undefined) return { ok: false, error: OPEN_FIRST };
 		repos.cancel(project);
+		gitActions.cancel(project);
 		return { ok: true };
+	}));
+
+	// ADR-0054: what the two panels list, and the commit, the pull and the push. Only the tab's own project is ever read or changed.
+	window("git:files", ({ git, offers, sessions, store }, { project, payload }) => guard<GitFilesResult>((error) => ({ ok: false, error }), async () => {
+		if (payload !== undefined) return refused("git:files") as GitFilesResult;
+		if (project === undefined) return { ok: false, error: OPEN_FIRST };
+		const found = await git.uncommitted(project).catch(() => undefined);
+		if (!found) return { ok: false, error: FILES_FAILED };
+		const { changed, editing } = await offers.whose(project, found.files.map((file) => file.path));
+		const { threads } = store.snapshot(project), { holder } = sessions.checkout(project);
+		return {
+			ok: true, ...found,
+			files: found.files.map((file) => {
+				const by = threads.filter((thread) => changed.get(file.path)?.includes(thread.id)).map(conversationName);
+				return { ...file, ...(by.length ? { by } : {}), ...(editing?.files.has(file.path) && holder && "name" in holder ? { editing: holder.name } : {}) };
+			}),
+		};
+	}));
+
+	window("git:commits", ({ git }, { project, payload }) => guard<GitCommitsResult>((error) => ({ ok: false, error }), async () => {
+		const request = parseGitCommits(payload);
+		if (!request) return refused("git:commits") as GitCommitsResult;
+		if (project === undefined) return { ok: false, error: OPEN_FIRST };
+		try {
+			const now = await git.summary(project);
+			if (!now?.remote || now.branch === null || now.head === null) return { ok: false, error: COMMITS_FAILED };
+			const { branch, head, remote, ahead } = now;
+			const { commits, total } = await git.commitList(project, branch, request.way) ?? { commits: [], total: 0 };
+			const more = request.way === "push" ? await git.pushable(project, remote.name, branch, head) : { ours: ahead ?? 0 };
+			return { ok: true, branch, head, commits, total, ...(ahead === undefined ? { isNew: true as const } : {}), ...more };
+		} catch {
+			// Not even the reason: git's words can hold what neither the page nor the log may.
+			return { ok: false, error: COMMITS_FAILED };
+		}
+	}));
+
+	window("git:commit", ({ gitActions }, { owner, project, payload }) => guard<CommitResult>((error) => ({ ok: false, error }), () => {
+		const request = parseGitCommit(payload);
+		if (!request) return refused("git:commit") as CommitResult;
+		return project === undefined ? { ok: false, error: OPEN_FIRST } : gitActions.commit(owner, project, request);
+	}));
+
+	window("git:pull", ({ gitActions }, { owner, project, payload }) => guard<PullResult>((error) => ({ ok: false, error }), () => {
+		const request = parseGitPull(payload);
+		if (!request) return refused("git:pull") as PullResult;
+		return project === undefined ? { ok: false, error: OPEN_FIRST } : gitActions.pull(owner, project, request);
+	}));
+
+	window("git:push", ({ gitActions }, { project, payload }) => guard<PushResult>((error) => ({ ok: false, error }), () => {
+		const request = parseGitPush(payload);
+		if (!request) return refused("git:push") as PushResult;
+		return project === undefined ? { ok: false, error: OPEN_FIRST } : gitActions.push(project, request);
 	}));
 
 	// ADR-0053: the user picked a branch, or typed a new one's name. What the folder and the orders do next follows from the read after it.
