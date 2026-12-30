@@ -260,7 +260,9 @@ Frozen in the plan "Git pane, piece 4" (`p-b18624a0c75c`), task 2 (2026-12-30), 
 
 ### The alert
 
-Also what a commit, a push or a pull came to when its panel was closed. The words and the buttons, "Show files" or "Try again", are in [GitPanels](GitPanels.md#after-a-wait-or-with-the-panel-closed). It goes when a new git action starts.
+Also what a commit, a push or a pull came to when its panel was closed. The words and the buttons, "Show files", "Try again" or "Show", are in [GitPanels](GitPanels.md#after-a-wait-or-with-the-panel-closed). It goes when a new git action starts.
+
+**A pull that clashed** (2026-12-30, piece 5) has "Show" and Close in place of Close alone. "Show" opens the push and pull panel with the same clash, where the button is ["Ask the conversation"](GitPanels.md#ask-the-conversation-2026-12-30). The focus goes to that button.
 
 ### States
 

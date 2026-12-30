@@ -81,7 +81,7 @@ After "Commit and push" every variant begins with "Committed 3 files on main."
 |---|---|---|
 | Commits to pull | "Pull into main", "New on GitHub", the commits | Cancel, "Pull 3 commits" |
 | Both sides have new commits | Also "You also have 2 commits that GitHub doesn't. Lokkit merges the two. If they clash, nothing changes and you see which files." | as above |
-| They clash | The same title. In the box: "Pull stopped. Nothing was changed.", then "You and GitHub both changed src/alerts/copy.ts." Under it "To merge the two versions yourself, run git pull in Terminal." | Close |
+| They clash | The same title. In the box: "Pull stopped. Nothing was changed.", then "You and GitHub both changed src/alerts/copy.ts." Under it "The conversation can merge the two versions and show you the result before it commits." ([Ask the conversation](#ask-the-conversation-2026-12-30)) | Close, "Ask the conversation" |
 | Refused, or it failed | The [refusal](#a-refusal) | Close, Try again |
 
 - **A clash in several files:** "You and GitHub both changed these files:", then at most 10 and "and 3 more".
@@ -129,8 +129,40 @@ No panel and no dialog opens. The result is the [pane's alert](GitPane.md#the-se
 | A refused or failed push | Try again, which opens the push panel |
 | Something to pull, found by a push | "Nothing was sent: GitHub has new commits." with Try again, which opens the pull |
 | A pull with files in the way: "Nothing was pulled: files on main are in the way." | Try again, which pulls again |
-| A pull that clashes: "Pull stopped. Nothing was changed. You and GitHub both changed src/alerts/copy.ts.", or "… and 3 more files." | Close only |
+| A pull that clashes: "Pull stopped. Nothing was changed. You and GitHub both changed src/alerts/copy.ts.", or "… and 3 more files." | Show, which opens the panel with the clash |
 | Any other refused pull | Try again, which pulls again |
+
+## Ask the conversation (2026-12-30)
+
+Frozen in the plan "Git, piece 5" (`p-3456ba0023a7`), task 2 (2026-12-30), for the task that adds it to a pull that clashes. From section 8.2 of the handoff and picture [`11`](../reference/git/images/11-pull-clash.png). It puts a request in the message box. The user sends it.
+
+- **File path:** `src/app/renderer/GitPanels.tsx` (the clash part of `SyncPanel`), the alert in `GitPane.tsx`, words in `labels.ts`, the field in `SessionPanel.tsx` and `Chat.tsx` (`FieldHandle`), wired in `App.tsx`.
+- **Base component:** reuse `SyncPanel`, the pane's alert and Button.
+- **Design delta (redesign):** the clash's last line "To merge the two versions yourself, run git pull in Terminal." → "The conversation can merge the two versions and show you the result before it commits."; Close alone → Close and "Ask the conversation" (primary). The pane's alert: Close only → "Show" and Close. The rest is unchanged, because piece 4 drew it from `11`.
+- **Props/types:** `SyncPanel` gains `onAsk?(text: string): void`, and `asking?: true` while a fix is open; `FieldHandle` gains `append(text: string): void`.
+
+**The request,** by the files that clash:
+
+| Files | Words |
+|---|---|
+| One | Pull main and merge the two versions of src/alerts/copy.ts. Show me the result before you commit. |
+| Two or three | "… of a.ts and b.ts. …", "… of a.ts, b.ts and c.ts. …" |
+| More | "… of a.ts, b.ts, c.ts and 4 more files. …" |
+
+**Where it goes:**
+
+- The panel closes, and the message box of the conversation in view holds the request, with the cursor at its end. Nothing is sent.
+- A box that already holds text or attachments keeps them, and the request goes after them on a line of its own. Undo takes only the request back.
+- With no conversation in view, the box that starts a new one gets it.
+- Paths go in as plain text, never as a mention or a command.
+
+**An agent settings file in the clash** (not drawn): Lokkit can't merge it, so the last line is "To merge the two versions yourself, run git pull in Terminal." and there is no button.
+
+**States:** default, hover, focus-visible and active are Button's own. **Disabled** (not drawn) while a fix is open: `aria-disabled`, with "A conversation is merging this already." in place of the last line. **Loading, empty, error:** not applicable, because nothing is asked of the server; the agent answers in the chat.
+
+**Layout per breakpoint:** the two buttons at the panel's end, as in `11`, at every window size. **Motion:** none. **Tokens:** those of `SyncPanel` and Button.
+
+**Accessibility:** the panel's focus on opening goes to "Ask the conversation". After it the focus is in the message box, whose value is announced. Escape still closes the panel and gives the focus back.
 
 ## Look
 
@@ -141,7 +173,7 @@ No panel and no dialog opens. The result is the [pane's alert](GitPane.md#the-se
 - **Field and buttons:** under a `--glass-stroke` hairline, padded `--space-3` and `--space-4`. The field is `.dialog-input` in `--type-body`, at least `--size-button-large` high, `--control-stroke`, `--radius-sm`; its label is `.dialog-field`'s.
 - **Buttons:** at the end, `--space-2` apart, `--size-button` high. In the push and pull panel Cancel and Close are quiet.
 - **Commits:** the id in `--font-mono` at `--type-caption`'s size, `--ink-muted`; the title in `--type-body`, `--ink`, cut to one line. "New on GitHub" and "and 14 more" are `--type-caption`, `--ink-muted`.
-- **Explanations** ("You also have…", "This project has a check…", "To merge the two versions…"): `--type-body`, `--ink-muted`. What a variant says first ("This project keeps…", "tide-chart isn't on GitHub yet…"): `--type-body`, `--ink`.
+- **Explanations** ("You also have…", "This project has a check…", "The conversation can merge…"): `--type-body`, `--ink-muted`. What a variant says first ("This project keeps…", "tide-chart isn't on GitHub yet…"): `--type-body`, `--ink`.
 - **A refusal's box:** 1 px `--danger`, `--radius-md`, padded `--space-3` and `--space-4`, no fill. Its first line is `--type-body-strong`, `--danger`; the rest `--type-body`, `--ink`; git's words `--font-mono` at `--type-caption`'s size, `--ink-muted`. Paths, names and git's words break anywhere.
 - **Reduce transparency:** the panes → `--surface-solid-raised`; the field → `--surface-solid`.
 
@@ -171,7 +203,7 @@ No panel and no dialog opens. The result is the [pane's alert](GitPane.md#the-se
 ## Where this differs from the drawing
 
 - **`08`** shows a file being edited while other conversations are idle. In the app it appears only while a conversation holds the checkout, and Commit then waits for it.
-- **`11`** says "in the same lines" and offers "Ask the conversation". Here it says only which files both sides changed, since a clash can also be a deleted file. The button comes with piece 5.
+- **`11`** says "in the same lines" and offers "Ask the conversation". Here it says only which files both sides changed, since a clash can also be a deleted file. The button is [above](#ask-the-conversation-2026-12-30).
 - **Not drawn:** the settings line, the pre-push hook's line, what else sends the user to Terminal, and the loading and empty states.
 - **The project, branches, files, commits and names** in the pictures are samples.
 

@@ -1,8 +1,8 @@
 # ApprovalCards
 
-Three cards in a conversation that wait for one click, and two lines beside them: an email the agent wants to send, a change it proposes to the user's connections, a large feature it proposes to split, a change Lokkit refused, and a server that needs a sign-in. Frozen in the Settings plan (`p-e5c8ea570120`), task 2 (2026-12-28), from the approved handoff in [`reference/settings/`](../reference/settings/README.md): `images/11`–`14`, `24`, `30`, `31`, `43`–`45`, `48`, `52` and `boards/App.dc.html` (`isMail`, `isAsk`, `isStop`, `isAuth`).
+Five cards in a conversation that wait for one click, and two lines beside them: an email the agent wants to send, a change it proposes to the user's connections, a large feature it proposes to split, a switch to another branch that leaves open work waiting, and the merge of a pull that clashed; then a change Lokkit refused, and a server that needs a sign-in. Frozen in the Settings plan (`p-e5c8ea570120`), task 2 (2026-12-28), from the approved handoff in [`reference/settings/`](../reference/settings/README.md): `images/11`–`14`, `24`, `30`, `31`, `43`–`45`, `48`, `52` and `boards/App.dc.html` (`isMail`, `isAsk`, `isStop`, `isAuth`).
 
-- **Lokkit builds each card** from the exact message, change or split it holds. The click names only the card's id. There is no second dialog ([invariant 10](../../engineering/invariants.md)).
+- **Lokkit builds each card** from the exact message, change, split, switch or merge it holds. The click names only the card's id. There is no second dialog ([invariant 10](../../engineering/invariants.md)).
 - **Agent text is plain text:** names, commands, addresses, email fields and messages. Never markup, never a link. Every other word is Lokkit's, below.
 - **"Not drawn"** marks a state no picture shows. Its words are frozen here.
 
@@ -134,6 +134,129 @@ A `section` named "Split to approve", badge "Split", in the shell above. The ema
 - **Agent text** (invariant 10): the title, the pieces, their lines and the branch are plain React text.
 - **Verification viewports:** 900×600, 1280×800 and 1440×900 (a desktop window, no phone layout), in light, dark and Reduce transparency. Stress: eight pieces with 80-character titles and 200-character lines.
 
+## SwitchCard (2026-12-30)
+
+The user asked the conversation for another branch, and open work goes into the one being left. Frozen in the plan "Git, piece 5" (`p-3456ba0023a7`), task 2 (2026-12-30), for the task "Draw the switch card". From sections 5.3 and 8.1 of the approved handoff in [`reference/git/`](../reference/git/README.md) and its picture [`15`](../reference/git/images/15-warning-in-chat.png). No new token and no new icon.
+
+A `section` named "Branch switch to approve", badge "Git", in the shell above.
+
+- **File path:** `src/app/renderer/ApprovalCards.tsx` (`SwitchCard`), drawn by `Transcript` in `Chat.tsx`; its events in `chat.ts`; words in `labels.ts`; rules in `app.css`; the click in `App.tsx`, beside the split's.
+- **Base component:** reuse the `ApprovalCard` shell, and the work rows and words of [SwitchDialog](SwitchDialog.md#open-work).
+- **Design delta (redesign):** in the transcript: nothing → the card. The shell and the dialog are unchanged, because the drawing uses them as they are.
+- **Props/types:** `{ id: string; from: string; to: string; isNew: boolean; work: OpenWork; state: "waiting" | "switching" | "switched" | "notSwitched"; error?: string; onAnswer(id: string, yes: boolean): void }`, with `OpenWork` as the switch dialog gets it: the rows, and how many files come along.
+- **Title:** "Switch to map-tiles?", or for a new branch "Create map-tiles and switch to it?". Once ended: "Switch to map-tiles", or "Create map-tiles and switch to it".
+- **The words** under it are the dialog's: "These go into main, so they can't merge until you're back on it. Builds that are running keep going." With planners only, the dialog's other sentence.
+- **The rows** are a `ul`, one for each piece of work, with the dialog's title, state and line. All are shown: the transcript scrolls.
+- **Under them** (not drawn), as in the dialog: "New plans and Builds start from map-tiles while you're on it. Your 3 uncommitted files come along." Only while it waits.
+- **Buttons:** "Switch" (primary), then "Stay on main" (quiet). On no branch, "Stay here" (not drawn).
+- **States:**
+
+| `state` | Beside the title | Buttons |
+|---|---|---|
+| `waiting` | none | Switch, Stay on main |
+| `switching` (not drawn) | Switching… | both `aria-disabled` |
+| `waiting` with `error` (not drawn) | none | both work again, the reason under them |
+| `switched` (not drawn) | Switched | none |
+| `notSwitched` (not drawn) | Not switched | none |
+
+  - **Default:** `waiting`. **Hover, focus-visible, active:** the shell's buttons. **Disabled and loading:** `switching`, also while the switch waits for the checkout: the [Git pane](GitPane.md#the-second-row-while-a-switch-waits-or-runs) says what it waits for, and has Cancel. **Empty:** not applicable, because the card exists only with open work. **Error:** the reason under the buttons, `--danger`, `role="alert"`.
+- **Why a click switched nothing** (not drawn). The card takes a click again:
+
+| What happened | Words |
+|---|---|
+| Files are in the way | "Nothing was switched: files on main are in the way of map-tiles." |
+| Other open work than the card showed | "Nothing was switched: the open work has changed. Look at it again.", and the rows are the new ones |
+| Anything else, such as another branch in the folder | The server's own words, which say that nothing was switched |
+
+- **What ends it as "Not switched":** Stay, any new message of the user, a new switch card, a switch of agent, closing the conversation, and quitting. A click that is being carried out is finished first. A second click does nothing.
+- **Needs you:** a waiting card counts as the split card does.
+- **Tokens (by name):** `--attention`, `--attention-tint`, `--glass-stroke`, `--ink`, `--ink-muted`, `--danger`, `--action`, `--on-action`, `--focus`, `--type-body`, `--type-body-strong`, `--type-caption`, `--type-detail`, `--radius-lg`, `--radius-pill`, `--space-1` to `--space-3`, `--size-button`.
+- **Look:** the words in `--type-body`, `--ink`; a hairline (`--glass-stroke`) above each row, `--space-2` above and below it. A row's title is `--type-body-strong`, `--ink`; its state `--type-caption`, `--ink-muted`; its line `--type-detail`, `--ink-muted`. What follows the rows is `--type-body`, `--ink-muted`.
+- **Layout per breakpoint:** one column, as wide as the transcript. A row's state stays at the right of its title's first line and goes under it when the title is long. Names and titles wrap anywhere. The same at 900×600, where the transcript scrolls.
+- **Motion:** none, so nothing changes under `prefers-reduced-motion`.
+- **Accessibility:** the rows are a list named "Open work". Its arrival is announced as the split card's is, and the focus isn't taken. When the buttons go, the focus moves to the card's head.
+- **Agent text** (invariant 10): branch names and titles are plain React text.
+
+## MergeCard (2026-12-30)
+
+A pull clashed, the user asked the conversation to merge the two versions, and it has. Frozen in the same plan and task, for the task "Draw the card of a merged clash". **Not drawn:** section 8.2 of the [handoff](../reference/git/README.md) describes it, "made like the commit offer". Its words are frozen here. No new token and no new icon.
+
+A `section` named "Merge to commit", badge "Git", in the shell above.
+
+- **File path:** `src/app/renderer/ApprovalCards.tsx` (`MergeCard`), drawn by `Transcript` in `Chat.tsx` from the project's state, as a commit offer is; words in `labels.ts`; rules in `app.css`.
+- **Base component:** reuse the `ApprovalCard` shell, the chat's [preview row](Chat.md) (`ToolPreview`) for a file's changes, and the file row of [SwitchDialog](SwitchDialog.md#a-files-row).
+- **Design delta (redesign):** in the transcript: nothing → the card. The commit offer and the shell are unchanged.
+- **Props/types:** `{ fix: PullFixView; current: boolean; files?: GitFixResult; pending?: "commit" | "throwAway"; error?: string; onAnswer(id: string, yes: boolean): void; onRead(id: string): void }`, with both types from `policy.ts`. `current` is false for an earlier card of the same fix. The page never gets the fix's folder.
+- **Title:** "Merge main from GitHub", with the [remote's word](GitPane.md#the-words-github-and-main).
+- **The line** under it: "Both versions are merged. Nothing is on main until you press Commit." Only while it waits.
+- **The files** are a `ul`: those that clashed first, then what else the conversation changed. At most 200, then "and 48 more files".
+
+| File | Row |
+|---|---|
+| Merged by hand | the preview row with the hand-made changes, closed at first |
+| Taken whole from the user's side | `file`, the path, "Kept yours" |
+| Taken whole from the other side | the same, "Took GitHub's" |
+| Deleted | the same, "Deleted" |
+| Changes it can't show | the same, "Binary", "Empty" or "Too long to show" |
+| Outside the clash | its row, with "Also changed" under it |
+
+- **Buttons:** "Commit" (primary), then "Throw away" (quiet).
+- **States:**
+
+| State | Beside the title | Buttons |
+|---|---|---|
+| waiting | none | Commit, Throw away |
+| waiting, the files not read yet | none, and "Reading the files…" in their place | both |
+| the files couldn't be read | none, and "Couldn't read the files." with Try again in their place | both |
+| committing | Committing… | both `aria-disabled` |
+| committing, while the checkout is held | "Commits when Launch 2.4 stops editing." | both `aria-disabled` |
+| throwing away | Throwing away… | both `aria-disabled` |
+| waiting, with an error | none | both work again, the reason under them |
+| an earlier card of the same fix | "A newer version is below." | none |
+| committed | Committed | none |
+| thrown away | Thrown away | none |
+
+  - **Default:** waiting. **Hover, focus-visible, active:** the shell's buttons, and the file row's own. **Empty:** not applicable, because a clash has a file.
+  - **Ended,** and an earlier card: the names of the files that clashed stay, without their changes.
+  - **While it waits for the checkout,** the Git pane shows the same wait, with Cancel.
+- **Why a click committed nothing.** The card takes a click again:
+
+| What happened | Words |
+|---|---|
+| The branch moved | "main has moved since. Throw this away and pull again." |
+| Another branch is checked out | "Switch back to main first." |
+| Files in the way | "Commit src/alerts/copy.ts first. This merge has its own version of it." With several: "Commit src/alerts/copy.ts and 2 more files first. This merge has its own versions of them." |
+| Files in the way that Lokkit never commits, or that git ignores | "Move or rename .env first. This merge has its own version of it." |
+| Anything else | The server's own words, which say that nothing was changed |
+
+- **No longer kept** (Lokkit keeps the last 20 ended ones): the muted line "This merge is no longer kept."
+- **Needs you:** a waiting card counts as the split card does.
+- **Tokens (by name):** those of SwitchCard, and `--type-code`, `--font-mono`, `--radius-md`, `--size-icon-line`, `--duration-fade` and `--ease-out`.
+- **Look:** the files are `--space-1` apart. "Also changed" is `--type-detail`, `--ink-muted`, under the path. The line and the words are the shell's.
+- **Layout per breakpoint:** one column, as wide as the transcript. A path is cut to one line in its row and whole when open. The buttons are under the files, and wrap at 900×600 before they are cut.
+- **Motion:** the row's hover fill over `--duration-fade` with `--ease-out`; none under `prefers-reduced-motion`.
+- **Accessibility:** the files are a list named "Merged files", and each that opens has a button with `aria-expanded`. Its arrival is announced, and the focus isn't taken. When the buttons go, the focus moves to the card's head. The wait is `role="status"`, and the error `role="alert"`.
+- **Agent text** (invariant 10): paths and changes are plain React text.
+- **From a saved transcript** it works like a live one, because the project's state answers for it.
+
+## What the conversation did with git (2026-12-30)
+
+Picture [`14`](../reference/git/images/14-asked-in-chat.png). Lokkit's own muted line, a `notice` as the [order's](OrderLine.md) is, one for each action that worked, in the order they happened. The user's words come after it, on one line of at most 200 characters, cut with "…": `From your message: “Push main, then switch to map-tiles.”`
+
+| Action | Words |
+|---|---|
+| push | Pushed 2 commits from main to GitHub. |
+| push, a new branch with no commits of its own | Pushed tide-chart to GitHub. |
+| switch, also after a click on its card | Switched to map-tiles. Your 3 uncommitted changes came along. |
+| create | Created tide-chart and switched to it. Your uncommitted change came along. |
+| commit | Committed 3 files on main. |
+| pull | Pulled 3 commits from GitHub into main. |
+
+- **No line** when nothing had to be done (nothing to push or to pull, already on the branch), and none for a refusal that the agent got in time.
+- **After "still at it"** (not drawn) the end is a line in any case. A refusal has the server's words: "GitHub refused the push. Nothing was sent. From your message: “…”"
+- **A fix** has no line of its own: its card says it. One that Lokkit's restart cut off (not drawn): "Lokkit closed before the two versions were merged. Nothing was changed on main. Ask again to start over."
+- Plain text, `--type-caption`, `--ink-muted`, wrapping anywhere. No button.
+
 ## The refusal line (step 6)
 
 The [order line](OrderLine.md)'s stopped style: `circle-alert`, "Settings not changed" in `--attention`, 600, then its text in `--ink`, wrapping. A `status`, with no button.
@@ -160,4 +283,4 @@ New (2026-12-28): `--size-mail-label`, `--type-detail`. Reused: `--attention`, `
 
 ## Verification viewports
 
-900×600, 1280×800 and 1680×1050, in light, dark and Reduce transparency, and the WorkerModal's width for the line. Stress: an email of 50,000 characters, 40 recipients, one 400-character word, right-to-left text and HTML source; one, two and eight changes, and a 500-character command.
+900×600, 1280×800 and 1680×1050, in light, dark and Reduce transparency, and the WorkerModal's width for the line. Stress: an email of 50,000 characters, 40 recipients, one 400-character word, right-to-left text and HTML source; one, two and eight changes, and a 500-character command. The two Git cards: 900×600, 1280×800 and 1440×900 (a desktop app, at least 900×600). Stress: twelve rows with 80-character titles, a branch of 200 characters, 200 files and a path of 300 characters.

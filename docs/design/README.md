@@ -216,7 +216,7 @@ Every pair passes with Clear Glass's own values; none was changed. Signal's pair
 - [PlansPane](components/PlansPane.md): saved plans, their tasks and lineage, and discussion notes: the right column, a read-only library since M10b, one list hidden at the start since 2026-12-27.
 - [BuildReview](components/BuildReview.md): a Build's commits, task by task, with Merge and Request changes: the WorkerModal's Review tab since M10b.
 - [Settings](components/Settings.md): the one page for every setting: General, Notifications, Agents, Connections, Defaults, Builds and Snippets (2026-12-28). It replaced four dialogs: the setup command, MCP servers, the defaults and the snippets.
-- [ApprovalCards](components/ApprovalCards.md): an email to send, a change to the connections, a refused change and a server's sign-in, in the chat (2026-12-28).
+- [ApprovalCards](components/ApprovalCards.md): an email to send, a change to the connections, a refused change and a server's sign-in, in the chat (2026-12-28); a large feature's split, a switch that leaves open work waiting (SwitchCard), the merge of a pull that clashed (MergeCard), and the lines for what a conversation did with git (2026-12-30).
 - [WorkerModal](components/WorkerModal.md): a planner or Build opened over the window, with its tabs, header actions and the "others need you" bubble (M10b); one header with "…", the plan beside its tasks, and a bar at the foot since 2026-12-27.
 - [DiffView](components/DiffView.md): one file of a git diff, with numbers, signs, tints, changed words and Copy, shared by Review and later the chat (2026-12-27).
 - [Icon](components/Icon.md): the icons, the icon button and its tooltip, and which controls have one (2026-12-27).
