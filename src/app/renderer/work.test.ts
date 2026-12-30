@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import type { BuildView, ChatEvent, ChatRow, GroupView, PieceView, ProjectStateView } from "../main/policy.ts";
+import type { BuildView, ChatEvent, ChatRow, GroupView, PieceView, ProjectStateView, PullFixView } from "../main/policy.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { applyChatEvent, chatFrom, EMPTY_CHAT, withHistory, type ChatState } from "./chat.ts";
 import { buildWords, when } from "./labels.ts";
@@ -948,6 +948,10 @@ test("a conversation's own cards that wait for a click count on its row, beside 
 	assert.deepEqual(withCards({}, { a: chatFrom([change("c1"), change("c2"), { type: "connectionsEnded", id: "c2", state: "approved" }]) }), { a: 1 });
 	const split = (id: string): ChatEvent => ({ type: "split", id, title: "trip planner", branch: "trip-planner", base: "main", build: true, merge: true, pieces: [{ title: "a", line: "b", after: [] }, { title: "c", line: "d", after: [1] }] });
 	assert.deepEqual(withCards({}, { a: chatFrom([split("s1"), { type: "splitEnded", id: "s1", state: "notStarted" }, split("s2")]) }), { a: 1 });
+	// A merged clash's card, from the state, whether or not its chat is read.
+	const fix = (state: PullFixView["state"], conversation: string): PullFixView => ({ id: "pull-00000000000a", conversation, branch: "main", remote: "GitHub", state, files: ["a.ts"], total: 1 });
+	assert.deepEqual(withCards({ a: 1 }, {}, [fix("committed", "a"), fix("thrownAway", "a"), fix("ready", "a")]), { a: 2 });
+	assert.deepEqual(withCards({}, chats, [fix("merging", "b")]), { a: 1 });
 });
 
 test("tab report: a conversation with a card that waits counts once, idle or waiting", () => {

@@ -595,10 +595,21 @@ function fixture() {
 			lk.emit(HEADER, { type: "splitEnded", id: card, state: "approved" });
 			return { ok: true };
 		},
-		// The switch that a card holds: the folder is on another branch then, and the card's end comes before the answer.
+		// The switch that a card holds, or the merged clash in the state: its end comes before the answer.
 		answerGit: (card: string, yes: boolean) => {
+			const fix = state.fixes?.find((one) => one.card === card);
+			if (fix) {
+				fix.state = yes ? "committed" : "thrownAway";
+				lk.push();
+				return { ok: true };
+			}
 			lk.emit(HEADER, { type: "switchEnded", id: card, state: yes ? "switched" : "notSwitched" });
 			return { ok: true };
+		},
+		// The files on a merged clash's card. A script gives the changes with lk.answers.
+		gitFix: (card: string) => {
+			const fix = state.fixes?.find((one) => one.card === card);
+			return fix ? { ok: true, files: fix.files.map((path) => ({ path, diff: "@@ -1,2 +1 @@\n-mine\n-theirs\n+both" })), total: fix.total } : { ok: false, error: "This merge is no longer kept." };
 		},
 		listSkills: () => ({ ok: true, skills: [] }),
 		// The same as Lokkit's, on store.ts.

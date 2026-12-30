@@ -4,6 +4,7 @@ import type { AgentStatus, AppSettingsView, AuthStatus, BuildView, ChatEvent, Cl
 import type { RecentProjects } from "../main/opening.ts";
 import type { CommandName } from "../main/copy.ts";
 import { Agents, type AgentStatuses } from "./Agents.tsx";
+import type { MergeProps } from "./ApprovalCards.tsx";
 import type { OfferProps } from "./Offer.tsx";
 import { droppedFolder, OpenProject, PICKING } from "./OpenProject.tsx";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
@@ -18,7 +19,7 @@ import { focusPlans, PlansPane, PLANS_WIDE, plansVisible, type BuildChoice, type
 import { isSuggestion, planAlone, type GitView } from "./SessionPanel.tsx";
 import { lastSection, rememberSection, Settings, type SettingsHold, type SnippetsApi } from "./Settings.tsx";
 import type { AskedSignIn } from "./SettingsConnections.tsx";
-import { checkoutWait, CLI_LABELS, CLIS, conversationName, MODE_LIMITS, threadLabel } from "./labels.ts";
+import { checkoutWait, CLI_LABELS, CLIS, commitWait, conversationName, MODE_LIMITS, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
 import { GitPane, useGitReads } from "./GitPane.tsx";
@@ -461,11 +462,12 @@ export function App() {
 		const result = await window.lokkit.approveSplit(card).catch(() => ({ ok: false as const, error: "Lokkit couldn't take your answer. Try again." }));
 		return result.ok ? undefined : result.error;
 	});
-	/** The one click on a card about git: a switch, or a merged clash's commit. Its card's id, and yes or no. */
-	const answerGit = (id: string, card: string, yes: boolean) => answerCard(id, card, async () => {
+	/** The one click on a card about git, a switch or a merged clash: its id, and yes or no. */
+	const clickGit = async (card: string, yes: boolean): Promise<string | undefined> => {
 		const result = await window.lokkit.answerGit(card, yes).catch(() => ({ ok: false as const, error: "Lokkit couldn't take your answer. Try again." }));
 		return result.ok ? undefined : result.error;
-	});
+	};
+	const answerGit = (id: string, card: string, yes: boolean) => answerCard(id, card, () => clickGit(card, yes));
 	const replySplit = async (id: string, text: string): Promise<string | undefined> => {
 		const sent = sentResult(await window.lokkit.send(id, text).catch(() => false as const), "Lokkit couldn't send your reply: the session isn't running.");
 		return sent.ok ? undefined : sent.error;
@@ -564,6 +566,11 @@ export function App() {
 		onCommit: (id, message) => void commitOffer(id, message), onDecline: (id) => void declineOffer(id),
 		onCancelWait: (id) => void window.lokkit.cancelOfferWait(id),
 	}), [state.offers, state.checkout, offerBusy, offerErrors]);
+
+	const mergeWaits = state.git && !("unread" in state.git) && state.git.working?.doing === "pull" && state.git.working.waits ? commitWait(state.checkout?.holder) : undefined;
+	const mergeProps = useMemo((): MergeProps => ({
+		fixes: state.fixes ?? [], ...(mergeWaits !== undefined ? { waits: mergeWaits } : {}), onAnswer: clickGit, onRead: (card) => window.lokkit.gitFix(card),
+	}), [state.fixes, mergeWaits]);
 
 	/**
 	 * A click on a proposal card (M8c): checked again by proposalAction, then the same handler as the
@@ -1379,7 +1386,7 @@ export function App() {
 	// Project tabs: this page's tab state, sent once each time it changes, from this effect: never from a timer or a frame,
 	// which a hidden page slows or stops.
 	const [welcome, setWelcome] = useState(false);
-	const carded = Object.keys(withCards({}, chats)).join();
+	const carded = Object.keys(withCards({}, chats, state.fixes)).join();
 	const report = useMemo(() => tabReport(sessions, needs, state.builds, welcome, settings !== undefined, state.orders, carded.split(","), state.groups), [sessions, needs, state.builds, welcome, settings !== undefined, state.orders, carded, state.groups]);
 	const tabReported = useRef("");
 	useEffect(() => {
@@ -1550,7 +1557,7 @@ export function App() {
 		onOpen={() => void openProject()} onOpenRecent={(key, conversation) => void openProject(conversation ?? key, () => window.lokkit.openRecent(key), conversation)}
 		onLocate={(key) => void openProject(key, () => window.lokkit.locateProject(key))} onDrop={dropProject} onWelcome={setWelcome} /></>;
 
-	const rows = threadRows(sessions, state, started.current, withCards(needs, chats));
+	const rows = threadRows(sessions, state, started.current, withCards(needs, chats, state.fixes));
 	const activeRow = rows.find((row) => row.id === activeKey);
 	const past = activeRow && !activeRow.live ? activeRow : undefined;
 	// What the Usage panel counts one model's limits for: the conversation in view, or the new one's choice.
@@ -1650,7 +1657,7 @@ export function App() {
 				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)} onEmail={answerEmail} onConnections={answerConnections} onOpenConnections={() => openSettings("connections")} onSignInServer={signInServer} onApproveSplit={approveSplit} onReplySplit={replySplit} onGit={answerGit}
 				onSetModel={(key, model, effort) => void setModel(key, model, effort)}
 				savedModels={state.models} connected={connected} missing={missing} {...(session.id && !build ? resumeFor(session, session.id) : {})} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
-				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps} plans={renderPlan}
+				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps} merges={mergeProps} plans={renderPlan}
 				onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}
 				build={build}
 				login={logins[session.cli]} checking={checking} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
@@ -1826,7 +1833,7 @@ export function App() {
 				{/* M10b: the centre shows conversations only, live or ended; a worker's panel is the WorkerModal's Chat tab. */}
 				{past && (
 					<PastThreadPanel key={past.id} thread={past} label={conversationName(past)} busy={resuming[past.id]?.busy ?? false}
-						groups={groupsOf(past.id, past.id)}
+						groups={groupsOf(past.id, past.id)} merges={mergeProps}
 						log={pastLog} {...(homeWork ? { work: homeWork } : {})} offers={offerProps} thumbs={window.lokkit.thumb} plans={renderPlan}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
 						error={resuming[past.id]?.error} onResume={(id) => void resumeThread(id)} />

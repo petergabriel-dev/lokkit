@@ -104,16 +104,16 @@ export function OpenWorkList({ work, to, from }: { work: readonly OpenWork[]; to
 
 const WORDS = { binary: "Binary", empty: "Empty", long: "Too long to show" } as const;
 
-/** A file with its changes is the chat's preview row. Without them it is its path, and why. */
-export function FileRow({ file: { path, diff, word } }: { file: WayChange }) {
+/** A file with its changes is the chat's preview row. Without them it is its path, and why: `said`, or what git can't show. */
+export function FileRow({ file: { path, diff, word }, said = word && WORDS[word] }: { file: WayChange; said?: string }) {
 	if (diff !== undefined) return <ToolPreview row={{ kind: "tool", id: path, name: "Edit", summary: path, state: "ok", diff }} ran={false} />;
 	return (
 		<div className="preview">
 			<div className="preview-head">
 				<div className="preview-line">
 					<Icon name="file" size="line" />
-					<span className="preview-text">{path}</span>
-					{word && <span className="preview-meta">{WORDS[word]}</span>}
+					<span className="preview-text" title={path}>{path}</span>
+					{said && <span className="preview-meta">{said}</span>}
 				</div>
 			</div>
 		</div>

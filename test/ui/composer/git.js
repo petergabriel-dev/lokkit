@@ -753,6 +753,83 @@ async page => {
     ["not-switched", [first, asked2(), ended2("notSwitched")]],
   ]);
 
+  // The card of a clash that the conversation merged (MergeCard), by keyboard alone. The project's state says what is on it.
+  const merged = centre.getByRole("region", { name: "Merge to commit" });
+  const FIX = { id: "pull-00000000000a", conversation: HEADER, branch: "main", remote: "GitHub", state: "ready", card: "fix-1", files: ["src/alerts/copy.ts", "src/map/tiles.ts", "src/map/zoom.ts", "src/old.ts", "logo.png"], total: 5 };
+  const HAND = "@@ -4,9 +4,5 @@\n import { tide } from \"./tide\";\n-<<<<<<< HEAD\n-export const high = \"Tide is high\";\n-=======\n-export const high = \"High tide\";\n->>>>>>> GitHub\n+export const high = \"High tide now\";\n export const low = \"Low tide\";";
+  const READ = { ok: true, files: [{ path: "src/alerts/copy.ts", diff: HAND }, { path: "src/map/tiles.ts", side: "yours" }, { path: "src/map/zoom.ts", side: "theirs" }, { path: "src/old.ts", side: "deleted" }, { path: "logo.png", word: "binary" }, { path: "src/help.ts", diff: "@@ -1 +1 @@\n-Tide\n+High tide", also: true }], total: 6 };
+  const setFix = async (fix, read = READ) => { await page.evaluate(([fix, read]) => { const { lk } = window; lk.state.fixes = fix ? [fix] : undefined; if (read) lk.answers.gitFix = read; lk.push(); }, [fix, read]); await wait(60); };
+  const fixCard = (n) => ({ type: "pullFix", id: `fix-${n}`, fix: FIX.id });
+  const PULL = said("Pull main and merge the two versions of src/alerts/copy.ts and 4 more files. Show me the result before you commit.");
+  const merges = async (fix = FIX, read = READ, ...more) => { await converse(); await setFix(fix, read); await emit(PULL, fixCard(1), ...more, idle); await wait(); };
+  const press2 = (name) => merged.getByRole("button", { name, exact: true });
+  const refuses = (error) => page.evaluate((error) => { window.lk.answers.answerGit = { ok: false, error }; }, error);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await converse(); await setFix(FIX);
+  const [was3, had3] = [await at2(), await needs()];
+  await emit(PULL, fixCard(1), idle); await wait();
+  check("a merge's card: no focus taken, said once, and counted", [await at2() === was3, await centre.locator("[role=status]").evaluateAll((all) => all.filter((el) => el.textContent === "A merge is waiting for you").length), had3, await counts2()], [true, 1, 1, true]);
+  check("  its files, each with what became of it", await merged.getByRole("listitem").evaluateAll((all) => all.map((el) => el.innerText.replace(/\s*\n+\s*/g, " "))), ["Edit src/alerts/copy.ts +1 −5", "src/map/tiles.ts Kept yours", "src/map/zoom.ts Took GitHub's", "src/old.ts Deleted", "logo.png Binary", "Edit src/help.ts +1 −1 Also changed"]);
+  await merged.locator(".preview-line[aria-expanded]").first().focus();
+  await key("Enter");
+  check("  Enter opens a file and it keeps the focus", [await merged.locator("[aria-expanded=true]").count(), await merged.locator(".preview-body").count() > 0, await at2()], [1, true, "preview-line"]);
+  await key("Space"); check("  Space closes it", await merged.locator("[aria-expanded=true]").count(), 0);
+  // Each error, and the click again.
+  const REASONS = ["main has moved since. Throw this away and pull again.", "Switch back to main first.", "Commit src/alerts/copy.ts and 2 more files first. This merge has its own versions of them.", "Move or rename .env first. This merge has its own version of it."];
+  await press2("Commit").focus();
+  const told = [];
+  for (const reason of REASONS) { await refuses(reason); await key("Enter"); told.push([await merged.getByRole("alert").textContent() === reason, await endOf(merged), await off(merged), await at2()]); }
+  check("  each refusal says why, and Commit works again with the focus kept", told, REASONS.map(() => [true, "", [null, null], "button button-primary"]));
+  // The wait for the checkout, with its Cancel in the pane.
+  await page.evaluate(() => { const { lk } = window; lk.answers.answerGit = () => new Promise((resolve) => { lk.commitDone = resolve; }); });
+  await key("Enter"); await key("Enter");
+  check("  Commit: said, busy, both off, the old reason gone", [await endOf(merged), await merged.getAttribute("aria-busy"), await off(merged), await merged.getByRole("alert").count()], ["Committing…", "true", ["true", "true"], 0]);
+  await page.evaluate(() => { const { lk } = window; lk.state.checkout = { holder: { thread: "t", name: "Launch 2.4" }, waiting: [], merges: [] }; lk.state.git.working = { doing: "pull", count: 3, waits: true }; lk.push(); }); await wait();
+  check("  it waits for the checkout, on the card and in the pane", [await endOf(merged), await page.locator(".git-pane").innerText().then((text) => /Pulling 3 commits\s+when Launch 2\.4 stops editing\./.test(text))], ["Commits when Launch 2.4 stops editing.", true]);
+  await page.screenshot({ path: "shots/merge-card-wait-pane.png" });
+  await page.locator(".git-pane").getByRole("button", { name: "Cancel" }).focus(); await calls(); await key("Enter");
+  check("  Cancel in the pane asks for its end", await calls("cancelGitWait"), [["cancelGitWait", "pull"]]);
+  await page.evaluate(() => { const { lk } = window; delete lk.state.checkout; delete lk.state.git.working; lk.push(); lk.commitDone({ ok: false, error: "Canceled. Nothing was changed." }); }); await wait();
+  check("  canceled: it says so and takes a click again", [await merged.getByRole("alert").textContent(), await off(merged)], ["Canceled. Nothing was changed.", [null, null]]);
+  await page.evaluate(() => { delete window.lk.answers.answerGit; });
+  await press2("Commit").focus(); await key("Enter");
+  check("  committed: the names stay, no buttons, the focus on the head, nothing counted, the card's id alone each time", [await endOf(merged), await merged.getByRole("button").count(), await merged.getByRole("listitem").allTextContents(), await at2(), await counts2(), [...new Set((await answers()).map(String))]], ["Committed", 0, FIX.files, "approval-head", false, ["fix-1,true"]]);
+  await merges(); await press2("Throw away").focus(); await key("Enter");
+  check("  thrown away: the same", [await endOf(merged), await merged.getByRole("button").count(), await at2(), await answers()], ["Thrown away", 0, "approval-head", [["fix-1", false]]]);
+  // Files that can't be read, and Try again.
+  await merges(FIX, { ok: false, error: "No git." });
+  check("  not read: says so, and both buttons work", [await merged.getByRole("alert").textContent(), await merged.getByRole("button").allTextContents(), await off(merged)], ["Couldn't read the files.", ["Try again", "Commit", "Throw away"], [null, null]]);
+  await setFix(FIX); await press2("Try again").focus(); await key("Enter"); await wait();
+  check("  Try again reads them, and the focus stays on the files", [await merged.getByRole("listitem").count(), await at2()], [6, "merge-files"]);
+  // A correction, live, and then in a page that was loaded again: the state answers for the card.
+  await setFix({ ...FIX, card: "fix-2" }); await emit(fixCard(2), idle); await wait();
+  check("  a newer version: only its card has buttons", [await merged.locator(".approval-end").allTextContents(), await merged.evaluateAll((all) => all.map((el) => el.querySelectorAll(".approval-actions button").length))], [["A newer version is below.", ""], [0, 2]]);
+  await page.goto("about:blank"); await page.goto(`${index}?app&pane`);
+  await page.evaluate(([h, events]) => { window.lk.logs[h].push(...events); }, [HEADER, [PULL, fixCard(1), fixCard(2)]]);
+  await setFix({ ...FIX, card: "fix-2" });
+  await page.getByRole("button", { name: /Fix the header/ }).first().click(); await wait(200);
+  check("  after a reload, in the saved chat: the same, and counted", [await merged.locator(".approval-end").allTextContents(), await merged.last().getByRole("listitem").count(), await counts2()], [["A newer version is below.", ""], 6, true]);
+  await merged.last().getByRole("button", { name: "Commit", exact: true }).focus(); await key("Enter");
+  check("  and its click works", [await merged.locator(".approval-end").allTextContents(), await answers(), await at2()], [["A newer version is below.", "Committed"], [["fix-2", true]], "approval-head"]);
+  await setFix(undefined);
+  check("  no longer kept: a line", [await merged.count(), await centre.getByText("This merge is no longer kept.").count()], [0, 2]);
+
+  // Its pictures.
+  const PATHS = Array.from({ length: 200 }, (_, i) => `${"a-folder-with-a-long-name/".repeat(i % 7)}file-${i}.ts`);
+  const fixed = (more = {}, read = READ) => async () => { await setFix({ ...FIX, ...more }, read); await wait(); };
+  await pictures("merge-card", merged.last(), [
+    ["ask", [PULL, fixCard(1)], fixed()],
+    ["open", [PULL, fixCard(1)], async () => { await fixed()(); await merged.locator(".preview-line[aria-expanded]").first().click(); }],
+    ["reading", [PULL, fixCard(1)], async () => { await page.evaluate(() => { window.lk.answers.gitFix = () => new Promise(() => {}); }); await fixed({}, null)(); }],
+    ["unread", [PULL, fixCard(1)], fixed({}, { ok: false, error: "" })],
+    ["refused", [PULL, fixCard(1)], async () => { await refuses(REASONS[2]); await fixed()(); await press2("Commit").click(); }],
+    ["waits", [PULL, fixCard(1)], async () => { await never(); await fixed()(); await press2("Commit").click(); await page.evaluate(() => { const { lk } = window; lk.state.checkout = { holder: { thread: "t", name: "Launch 2.4" }, waiting: [], merges: [] }; lk.state.git.working = { doing: "pull", count: 3, waits: true }; lk.push(); }); }],
+    ["newer", [PULL, fixCard(1), fixCard(2)], fixed({ card: "fix-2" })],
+    ["committed", [PULL, fixCard(1)], fixed({ state: "committed" })],
+    ["many", [PULL, fixCard(1)], fixed({ files: PATHS, total: 248 }, { ok: true, files: PATHS.map((path, i) => i % 3 ? { path, side: ["yours", "theirs"][i % 2] } : { path, diff: HAND }), total: 248 })],
+    ["long-path", [PULL, fixCard(1)], async () => { await fixed({}, { ok: true, files: [{ path: PATHS[195], diff: HAND }, { path: PATHS[194], side: "yours" }], total: 2 })(); await merged.locator(".preview-line[aria-expanded]").first().click(); }],
+  ]);
+
   // The clock, last: it stays installed.
   await page.clock.install();
   await load("pane");

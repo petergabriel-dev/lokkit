@@ -2621,6 +2621,8 @@ export type ChatRow =
 	| { kind: "split"; id: string; split: Split; state: "waiting" | "approved" | "notStarted" }
 	/** A switch that needs the user's click, and how its card ended (ADR-0055). */
 	| ({ kind: "switch"; id: string; state: "waiting" | "switched" | "notSwitched" } & AskedSwitch)
+	/** The card of a merged clash (ADR-0055): the project's state says what is on it and whether it still takes a click. */
+	| { kind: "pullFix"; id: string; fix: string }
 	| { kind: "signIn"; id: string; name: string; state: "needed" | "signedIn"; replayed?: true }
 	| { kind: "notice"; id: string; level: "info" | "error"; text: string; plan?: string }
 	/** M11c: an agent command Lokkit ran: Lokkit's row, never the user's message. */

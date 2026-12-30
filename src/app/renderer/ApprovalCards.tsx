@@ -1,11 +1,11 @@
 // The cards in a conversation that wait for one click (docs/design/components/ApprovalCards.md). Lokkit builds each from
 // the exact message it holds, and the click names only the card (invariant 10). Every value here is agent-written: plain
 // text through React's escaping, never markup and never a link.
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { ChatRow, Mode } from "../main/policy.ts";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { ChatRow, GitFixResult, Mode, PullFixView } from "../main/policy.ts";
 import { Icon } from "./Icon.tsx";
-import { list, switchMoves, workIntro } from "./labels.ts";
-import { OpenWorkList } from "./SwitchDialog.tsx";
+import { counted, list, switchMoves, workIntro } from "./labels.ts";
+import { FileRow, OpenWorkList } from "./SwitchDialog.tsx";
 import { ReplyBox } from "./Work.tsx";
 
 export type EmailRow = Extract<ChatRow, { kind: "email" }>;
@@ -244,6 +244,105 @@ export function SwitchCard({ row: { id, from, to, isNew, work, along, state }, o
 			{waiting && <p className="switch-along">{switchMoves(to, along)}</p>}
 		</ApprovalCard>
 	);
+}
+
+/** What the cards of merged clashes need: the project's state, and App's requests. */
+export interface MergeProps {
+	fixes: readonly PullFixView[];
+	/** Until when a commit that was clicked waits, while it does. */
+	waits?: string;
+	/** Commit, or Throw away. Settles with why nothing was changed, or nothing. */
+	onAnswer(id: string, yes: boolean): Promise<string | undefined>;
+	onRead(id: string): Promise<GitFixResult>;
+}
+
+export interface MergeCardProps {
+	/** Without `card` it takes no click. */
+	fix: PullFixView;
+	/** False for an earlier card of the same merge. */
+	current: boolean;
+	files?: GitFixResult;
+	pending?: "commit" | "throwAway";
+	waits?: string;
+	error?: string;
+	onAnswer(id: string, yes: boolean): void;
+	onRead(id: string): void;
+}
+
+const MERGE_ENDS: Readonly<Record<PullFixView["state"], string>> = { merging: "", ready: "", committed: "Committed", thrownAway: "Thrown away" };
+
+/** Both versions of a pull that clashed, merged by the conversation (ADR-0055): what it did to each file, and the one click that commits exactly that. */
+export function MergeCard({ fix: { branch, remote, state, card, ...fix }, current, files, pending, waits, error, onAnswer, onRead }: MergeCardProps) {
+	const box = useRef<HTMLDivElement>(null);
+	const live = current && state === "ready" && card !== undefined;
+	const off = pending !== undefined || undefined;
+	const answer = (yes: boolean) => { if (live && !off) onAnswer(card, yes); };
+	const sides = { yours: "Kept yours", theirs: `Took ${remote}'s`, deleted: "Deleted" };
+	const more = (n: number) => n > 0 && <li className="switch-more">and {counted(n, "more file")}</li>;
+	return (
+		<ApprovalCard label="Merge to commit" badge="Git" title={`Merge ${branch} from ${remote}`} end={!current ? "A newer version is below." : !live ? MERGE_ENDS[state] : pending === "commit" ? waits ?? "Committing…" : pending ? "Throwing away…" : ""} live={live} busy={live && off === true} {...(error && live && !off ? { error } : {})}
+			actions={live && <>
+				<button type="button" className="button button-primary" aria-disabled={off} onClick={() => answer(true)}>Commit</button>
+				<button type="button" className="button button-quiet" aria-disabled={off} onClick={() => answer(false)}>Throw away</button>
+			</>}>
+			{live && <p className="switch-intro">Both versions are merged. Nothing is on {branch} until you press Commit.</p>}
+			<div ref={box} className="merge-files" tabIndex={-1}>
+				{live && !files ? <p role="status">Reading the files…</p>
+					: live && !files!.ok ? (
+						<>
+							<p className="approval-error" role="alert">Couldn't read the files.</p>
+							<button type="button" className="button" onClick={() => {
+								// The button goes with the press: what it reads comes here.
+								box.current?.focus({ preventScroll: true });
+								onRead(card);
+							}}>Try again</button>
+						</>
+					) : (
+						<ul className="switch-list" aria-label="Merged files">
+							{live && files?.ok ? <>
+								{files.files.map((file) => (
+									<li key={file.path}>
+										<FileRow file={file} {...(file.side ? { said: sides[file.side] } : {})} />
+										{file.also && <p className="merge-also">Also changed</p>}
+									</li>
+								))}
+								{more(files.total - files.files.length)}
+							</> : <>
+								{fix.files.map((path) => <li key={path}><FileRow file={{ path }} /></li>)}
+								{more(fix.total - fix.files.length)}
+							</>}
+						</ul>
+					)}
+			</div>
+		</ApprovalCard>
+	);
+}
+
+/** A card of a merged clash, drawn from the project's state, so one from a saved transcript works as a live one does. `last`: the chat has no later card of the same merge. */
+export function MergeSlot({ id, fix: of, last, merges: { fixes, waits, onAnswer, onRead } }: { id: string; fix: string; last: boolean; merges: MergeProps }) {
+	const [files, setFiles] = useState<GitFixResult>();
+	const [pending, setPending] = useState<MergeCardProps["pending"]>();
+	const [error, setError] = useState<string>();
+	const fix = fixes.find((one) => one.id === of);
+	const own = fix?.card === id;
+	const live = own && fix.state === "ready";
+	const read = () => {
+		setFiles(undefined);
+		void onRead(id).catch((): GitFixResult => ({ ok: false, error: "" })).then(setFiles);
+	};
+	useEffect(() => { if (live) read(); }, [live]);
+	if (!fix) return <p className="chat-notice chat-muted">This merge is no longer kept.</p>;
+	const answer = async (_: string, yes: boolean) => {
+		setError(undefined);
+		setPending(yes ? "commit" : "throwAway");
+		const refused = await onAnswer(id, yes);
+		// It worked: the state says how it ended, and until then nothing takes a second click.
+		if (refused === undefined) return;
+		setPending(undefined);
+		setError(refused);
+	};
+	const { card: _, ...seen } = fix;
+	return <MergeCard fix={own ? fix : seen} current={own || last} {...(files ? { files } : {})} {...(pending ? { pending } : {})} {...(waits !== undefined ? { waits } : {})} {...(error !== undefined ? { error } : {})} onAnswer={(card, yes) => void answer(card, yes)} onRead={read} />;
 }
 
 const TRIED = { add: "add", turn_on: "turn on", turn_off: "turn off", remove: "remove" } as const;

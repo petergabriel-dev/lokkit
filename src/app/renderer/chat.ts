@@ -109,6 +109,8 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 			const at = find(state.rows, "switch", event.id);
 			return at === -1 ? state : replace(state, at, { ...(state.rows[at] as Extract<ChatRow, { kind: "switch" }>), state: event.state });
 		}
+		case "pullFix":
+			return append(state, { kind: "pullFix", id: event.id, fix: event.fix });
 		case "signIn": {
 			const at = find(state.rows, "signIn", event.id);
 			const next: ChatRow = { kind: "signIn", id: event.id, name: event.name, state: event.state };

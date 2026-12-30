@@ -345,6 +345,9 @@ function whenFree(holder: CheckoutView["holder"]): string {
 	return `when Lokkit has ${{ merge: "merged a Build", docs: "set up the docs", commit: "committed", switch: "switched branches", pull: "pulled" }[holder.lokkit]}.`;
 }
 
+/** On the card of a merged clash: its commit waits for the checkout. */
+export const commitWait = (holder: CheckoutView["holder"]): string => `Commits ${whenFree(holder)}`;
+
 /** What the pane says when files or open work turned up while a switch waited: no dialog opens then. */
 export function turnedUp(ask: SwitchAsk, from: string | null): string {
 	const before = ask.committed ? `Committed ${countOf(ask.committed)} file${ask.committed === 1 ? "" : "s"} on ${from}. ` : "";

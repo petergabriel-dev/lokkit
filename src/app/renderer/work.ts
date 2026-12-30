@@ -436,9 +436,10 @@ export function pruneAnswered(answered: Answered, items: Iterable<WorkItem>): An
 	return next ?? answered;
 }
 
-/** Each conversation's count with its own cards that wait for the user's click, for the list: the tab counts such a conversation by its status. */
-export const withCards = (needs: Readonly<Record<string, number>>, chats: Readonly<Record<string, ChatState>>): Record<string, number> => {
+/** Each conversation's count with its own cards that wait for the user's click, a merged clash's from the state, for the list: the tab counts such a conversation by its status. */
+export const withCards = (needs: Readonly<Record<string, number>>, chats: Readonly<Record<string, ChatState>>, fixes: ProjectStateView["fixes"] = []): Record<string, number> => {
 	const all = { ...needs };
+	for (const { state, conversation } of fixes) if (state === "ready") all[conversation] = (all[conversation] ?? 0) + 1;
 	for (const [id, chat] of Object.entries(chats)) {
 		const cards = chat.rows.filter(isWaitingCard).length;
 		if (cards) all[id] = (all[id] ?? 0) + cards;

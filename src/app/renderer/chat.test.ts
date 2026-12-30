@@ -562,6 +562,28 @@ test("SwitchCard: the events: one waits, a second ends the first, the same id ag
 	assert.doesNotMatch(show(savedChat(events).rows, { onGit: undefined }), /<button|data-waiting/);
 });
 
+test("MergeCard: two cards of one merge: the state's own takes the click, the earlier one points to it, live and saved alike; one it no longer has says so", () => {
+	const card = (n: number, fix = "pull-00000000000a"): ChatEvent => ({ type: "pullFix", id: `fix-${n}`, fix });
+	const fix = { id: "pull-00000000000a", conversation: "c", branch: "main", remote: "GitHub", state: "ready" as const, card: "fix-2", files: ["a.ts"], total: 1 };
+	const show = (rows: readonly ChatRow[], fixes: object[] = [fix]) => render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, merges: { fixes: fixes as never, onAnswer: async () => undefined, onRead: async () => ({ ok: true as const, files: [], total: 0 }) } });
+	const ends = (html: string) => [...html.matchAll(/class="approval-end" role="status">([^<]*)<|>(This merge is no longer kept\.)</g)].map((m) => m[2] ?? m[1]);
+	const buttons = (html: string) => html.split(">Commit</button>").length - 1;
+	const events = [card(1), card(2)];
+	for (const rows of [chatFrom(events).rows, savedChat(events).rows, withHistory(chatFrom(events), chatFrom([])).rows]) {
+		const html = show(rows);
+		assert.deepEqual([ends(html), buttons(html)], [["A newer version is below.", ""], 1]);
+		assert.ok(html.lastIndexOf('data-waiting="true"') > html.indexOf("A newer version"));
+	}
+	const rows = chatFrom(events).rows;
+	assert.deepEqual(ends(show(rows, [{ ...fix, state: "committed" }])), ["A newer version is below.", "Committed"]);
+	// The new card comes just before the state that has it, or a crash came between: the one the state has keeps its buttons.
+	const early = show(rows, [{ ...fix, card: "fix-1" }]);
+	assert.deepEqual([ends(early), buttons(early), early.indexOf(">Commit</button>") < early.lastIndexOf("<section")], [["", ""], 1, true]);
+	assert.deepEqual([ends(show(rows, [])), buttons(show(rows, []))], [["This merge is no longer kept.", "This merge is no longer kept."], 0]);
+	assert.deepEqual(ends(show(chatFrom([card(1, "pull-00000000000b"), card(2)]).rows)), ["This merge is no longer kept.", ""]);
+	assert.deepEqual(chatFrom(events).rows.filter(isWaitingCard), [], "the state counts it, not the chat");
+});
+
 test("ConnectionCard: approved, it asks for each sign-in its servers need, until the user has signed in; from the log it only says so", () => {
 	const end = (...signIn: string[]): ChatEvent => ({ type: "connectionsEnded", id: "c", state: "approved", needs: ["KEY"], ...(signIn.length ? { signIn } : {}) });
 	const show = (rows: readonly ChatRow[]) => render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, connections: actions });

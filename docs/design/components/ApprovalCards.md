@@ -186,7 +186,7 @@ A `section` named "Merge to commit", badge "Git", in the shell above.
 - **File path:** `src/app/renderer/ApprovalCards.tsx` (`MergeCard`), drawn by `Transcript` in `Chat.tsx` from the project's state, as a commit offer is; words in `labels.ts`; rules in `app.css`.
 - **Base component:** reuse the `ApprovalCard` shell, the chat's [preview row](Chat.md) (`ToolPreview`) for a file's changes, and the file row of [SwitchDialog](SwitchDialog.md#a-files-row).
 - **Design delta (redesign):** in the transcript: nothing → the card. The commit offer and the shell are unchanged.
-- **Props/types:** `{ fix: PullFixView; current: boolean; files?: GitFixResult; pending?: "commit" | "throwAway"; error?: string; onAnswer(id: string, yes: boolean): void; onRead(id: string): void }`, with both types from `policy.ts`. `current` is false for an earlier card of the same fix. The page never gets the fix's folder.
+- **Props/types:** `{ fix: PullFixView; current: boolean; files?: GitFixResult; pending?: "commit" | "throwAway"; waits?: string; error?: string; onAnswer(id: string, yes: boolean): void; onRead(id: string): void }`, with both types from `policy.ts`. `current` is false for an earlier card of the same fix, and `waits` is the line below while a commit waits for the checkout. The page never gets the fix's folder.
 - **Title:** "Merge main from GitHub", with the [remote's word](GitPane.md#the-words-github-and-main).
 - **The line** under it: "Both versions are merged. Nothing is on main until you press Commit." Only while it waits.
 - **The files** are a `ul`: those that clashed first, then what else the conversation changed. At most 200, then "and 48 more files".

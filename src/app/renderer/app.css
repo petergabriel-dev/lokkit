@@ -5979,6 +5979,59 @@ button.preview-line:active {
 	margin: 0;
 }
 
+/* A merged clash's files: the preview row for one merged by hand, the dialog's file row for the rest. */
+.merge-files {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	justify-items: start;
+	gap: var(--space-2);
+	border-radius: var(--radius-sm);
+}
+
+.merge-files:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.merge-files > p:not(.approval-error),
+.merge-also {
+	color: var(--ink-muted);
+}
+
+.merge-files > p,
+.merge-also {
+	margin: 0;
+}
+
+.merge-files > .switch-list {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	justify-self: stretch;
+	gap: var(--space-1);
+}
+
+/* Open, a long path is whole, its icon and counts on its first line. */
+.merge-files .preview[data-open="true"] > .preview-head .preview-line {
+	align-items: flex-start;
+	padding-block: calc((var(--size-button) - 1lh) / 2);
+}
+
+.merge-files .preview[data-open="true"] > .preview-head .preview-text {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.merge-files .preview[data-open="true"] > .preview-head :is(.preview-line > .icon, .preview-meta) {
+	min-height: 1lh;
+}
+
+.merge-also {
+	/* Under the path, past its icon. */
+	padding: var(--space-half) 0 0 calc(var(--space-half) + 2 * var(--space-2) + var(--size-icon-line));
+	font: var(--type-detail);
+}
+
+.merge-files ~ .approval-actions,
 .approval-card .switch-list ~ .approval-actions {
 	padding-top: var(--space-1);
 	border-top: 0;

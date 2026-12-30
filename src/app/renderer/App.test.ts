@@ -738,7 +738,7 @@ test("M10b T11: Reply sends to a running worker's own session, else resumes it w
 test("M10b T11: counts come from every conversation into the list and the modal's others; an ended conversation shows its log and its live rows", () => {
 	assert.ok(app.includes("const allWork = useMemo(() => (allWorkRef.current = workByConversation(sessions, chats, state, allWorkRef.current)), [sessions, chats, state]);"));
 	assert.ok(app.includes("const needs = useMemo(() => Object.fromEntries(Object.entries(allWork).map(([c, list]) => [c, needsCount(list, answered)])), [allWork, answered]);"));
-	assert.ok(app.includes("const rows = threadRows(sessions, state, started.current, withCards(needs, chats));"));
+	assert.ok(app.includes("const rows = threadRows(sessions, state, started.current, withCards(needs, chats, state.fixes));"));
 	assert.ok(app.includes("othersNeedingYou(allWork, answered, openKey)"));
 	// ADR-0050: a question about a whole feature has the card's badge as its kind, so a piece without a planner is a "Piece". Its answer names no piece.
 	assert.ok(app.includes('kind: !item ? (needing.kind === "piece" && needing.number === 0 ? "Feature" : "Piece") :'));
