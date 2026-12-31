@@ -1,18 +1,18 @@
 ---
 id: ADR-0020
-title: Lokkit ships locally as an ad-hoc signed app zip and a CLI tarball, with its fuses set and the login shell's PATH read at start
+title: Lokkit ships as an ad-hoc signed app in a DMG and a ZIP, and a CLI tarball, with its fuses set and the login shell's PATH read at start
 status: Active
 date: 2026-12-12
-readWhen: changing packaging, the fuses, the bundle id, where the plugin ships, or how the packaged app finds the CLIs
+readWhen: changing packaging, the DMG, what a release holds, the fuses, the bundle id, where the plugin ships, or how the packaged app finds the CLIs
 ---
 
-# ADR-0020: Lokkit ships locally as an ad-hoc signed app zip and a CLI tarball, with its fuses set and the login shell's PATH read at start
+# ADR-0020: Lokkit ships as an ad-hoc signed app in a DMG and a ZIP, and a CLI tarball, with its fuses set and the login shell's PATH read at start
 
 ## Decision
 
 From the M6 decisions of 2026-12-12 (roadmap, M6 section) and probes 2a–2e ([live-session checklist](../../checklists/live-sessions.md) §13.1). Built in the M6 plan, tasks 10 to 12.
 
-- **Two local artifacts, nothing published** (rows 36 and 45). `npm run package` runs `scripts/package.ts` from Terminal.app and writes both to `dist/`, which git ignores. Nothing is published, pushed, notarized or signed with a certificate, and there's no dmg, icon or version bump.
+- **Two local artifacts** (rows 36 and 45), and since 2026-12-31 a third, the DMG, with releases on GitHub (amended below). `npm run package` runs `scripts/package.ts` from Terminal.app and writes them to `dist/`, which git ignores. The script publishes and pushes nothing, and nothing is notarized or signed with a certificate.
   - `Lokkit-darwin-arm64.zip`: the app for darwin/arm64, made with `@electron/packager` from the installed Electron (45.6.2) and Electron's local cache, checked offline with the installed `electron` package's `checksums.json`. Zipped with `ditto -c -k --keepParent`.
   - `lokkit-<version>.tgz`: the CLI as built JavaScript (probe 2a). `tsc --ignoreConfig --rewriteRelativeImportExtensions` emits `src/cli/lokkit.ts` and `src/docs/*.ts` with relative imports rewritten to `.js` and the shebang kept. A generated `package.json` (name `lokkit`, `type: module`, `bin.lokkit` → `cli/lokkit.js`, `engines.node >=22.18`, no dependencies) goes beside them, then `npm pack`.
 - **`asar: false`.** The app holds only `out/`, `src/app/plugin/`, `package.json` and production `node_modules` (`ignorePath`; prune drops dev dependencies and `electron`). The plugin folder ships at the same place relative to `out/main/` as in a dev run, as real files, so `main.ts`'s `PLUGIN_DIR` is unchanged. Claude Code reads it as `--plugin-dir`, and node-pty runs its `spawn-helper`, kept executable. Neither works from inside an archive without more unpacking rules.
@@ -41,11 +41,21 @@ From the M6 decisions of 2026-12-12 (roadmap, M6 section) and probes 2a–2e ([l
 
 **Amended for first launch (2026-12-26; [ADR-0037](ADR-0037-first-launch-sets-up-agents.md)):**
 
-- **The app has an icon**, the Keystone. `packagerOptions` passes both files in `ICONS` (`scripts/package.ts`): `assets/icon/Lokkit.icon`, with the light, dark and tinted versions, which packager compiles into `Assets.car`; and `assets/icon/Lokkit-legacy.icns`, the light one for older macOS. Their names stay different, because packager also picks up a same-named sibling ([traps](../traps.md)). `npm start` keeps Electron's icon. There's still no dmg or version bump.
+- **The app has an icon**, the Keystone. `packagerOptions` passes both files in `ICONS` (`scripts/package.ts`): `assets/icon/Lokkit.icon`, with the light, dark and tinted versions, which packager compiles into `Assets.car`; and `assets/icon/Lokkit-legacy.icns`, the light one for older macOS. Their names stay different, because packager also picks up a same-named sibling ([traps](../traps.md)). `npm start` keeps Electron's icon.
 - **Packaging needs macOS 26 and Xcode 26**, selected with `xcode-select`: the `.icon` is compiled with Xcode's `actool`. Without them, taking the `.icon` out of `ICONS` leaves the light `.icns` and needs no Xcode.
 - **The login shell's PATH isn't read only once.** Check again on an agent that isn't found (`auth:status` with `again: true`, packaged app only) makes the server read it again (`readPathAgain` in `src/app/main/api.ts`), so an agent installed while Lokkit is open is found without a restart. The read at start is as before. If the new read fails, the old PATH stays and `pathNote` gives the new reason. Git, Builds, Sessions, skills and the setup command share the one environment object it changes; a running session keeps its own.
 - **The PATH Lokkit searches always ends with `~/.local/bin`** (`searchPath` in `src/app/main/policy.ts`), in `npm start` too, unless it's already on it: Claude Code's installer puts `claude` there and doesn't change PATH.
 - **To verify, added:** the icon in the Dock, and an agent installed while the packaged app is open ([live-session checklist](../../checklists/live-sessions.md) §31, FL1 and FL13). In the Build, `npm run package` finished, `Assets.car` was there, `CFBundleIconName` read `Icon`, `codesign -v --deep` passed and the fuses read as before.
+
+**Amended for GitHub releases and the DMG (2026-12-31):**
+
+- **Lokkit is published on GitHub Releases**, first as v0.1.0 on 2026-12-31. From v0.1.1 a release has three downloads: the DMG (recommended), the ZIP (fallback) and the CLI tarball. A release is published only on the user's word, by the "Releasing" steps in [dev-workflow](../dev-workflow.md); `npm run package` still only writes to `dist/`.
+- **`Lokkit-darwin-arm64.dmg`** opens in Finder with Lokkit, an arrow and Applications ([DmgWindow](../../design/components/DmgWindow.md)). `scripts/package.ts` fills `dist/dmg-stage` with the signed app, a link to `/Applications`, `assets/dmg/background.tiff` and `assets/dmg/DS_Store`, and macOS's own `hdiutil` makes the image (`dmgArgs`).
+- **The Finder layout is a saved file**, made by hand with `dmgbuild` 1.6.7 from `assets/dmg/layout.py`. It finds its picture by the volume's name, `Lokkit`, and the picture's path, `/.background.tiff`, so both are fixed in code and tested.
+- **Not `create-dmg`, `appdmg` or Finder scripting:** the first two are extra dependencies, and scripting Finder needs an Automation permission and opens a window while packaging.
+- **`ULFO`, not `ULMO`:** 9 s against 43 s to make, for 32 MB more (138 MB against 106 MB), measured with the real app.
+- **Still no certificate and no notarization.** macOS can block the first launch from the DMG as from the ZIP. The way through is System Settings → Privacy & Security → Open Anyway ([Apple](https://support.apple.com/en-us/102445)), which the window and the README both give. Control-click → Open is no longer given.
+- **To verify, added:** the window in light and dark, installing, the first launch of a downloaded DMG, and replacing v0.1.0 ([live-session checklist](../../checklists/live-sessions.md) §46). In the Build, the app's signature verified inside the mounted image and the fuses read as before.
 
 ## To verify
 
@@ -55,7 +65,7 @@ From the M6 decisions of 2026-12-12 (roadmap, M6 section) and probes 2a–2e ([l
 
 ## Why
 
-- Lokkit is for the user's own Mac first. A local zip and tarball are enough to switch over, with no developer certificate and no publishing.
+- Lokkit is for the user's own Mac first. A local zip and tarball are enough to switch over, with no developer certificate. *Since 2026-12-31 the same files are also published on GitHub Releases.*
 - Built JavaScript is what `npm install -g` can run on any Node ≥ 22.18; the `.ts` files need type stripping, which an installed package doesn't get (probe 2a).
 - With asar off, every path the app, Claude Code and node-pty read is a real file at the place the code already expects.
 - RunAsNode can't be turned off without moving the relay to a separate Node, which the user doesn't have to install; the risk is recorded instead.
@@ -69,7 +79,8 @@ Docs:
 - `docs/engineering/architecture.md`
 - `docs/engineering/dev-workflow.md`
 - `docs/engineering/traps.md`
-- `docs/checklists/live-sessions.md` (§13)
+- `docs/checklists/live-sessions.md` (§13, §46)
+- `docs/design/components/DmgWindow.md`
 
 Code:
 
@@ -83,18 +94,19 @@ Code:
 - `src/app/main/server.ts`: `PLUGIN_DIR`, the inspector guard (M8a)
 - `electron.vite.config.ts`: the `server` entry (M8a)
 - `assets/icon/`; `scripts/package.ts`: `ICONS`; `src/app/main/api.ts`: `readPathAgain`; `src/app/main/policy.ts`: `searchPath` (first launch)
+- `assets/dmg/`; `scripts/package.ts`: `APP_DMG`, `dmgArgs` (the DMG)
 
 ## Consequences
 
-- Good: one command makes both files; the app starts from a double-click and finds the CLIs.
+- Good: one command makes all three files; the app starts from a double-click and finds the CLIs.
 - Good: no debugging port from the command line, even in the packaged app.
 - Bad/risk: RunAsNode lets any local process run code as the Lokkit binary.
-- Bad/risk: an ad-hoc signed app needs Control-click → Open, or Privacy & Security's Open Anyway, the first time.
+- Bad/risk: an ad-hoc signed app may be blocked the first time, and then needs Open Anyway in System Settings → Privacy & Security.
 - Bad/risk: a login shell that prints a stray marked line or changes PATH oddly decides what Lokkit searches; the user can set `LOKKIT_<CLI>_BIN`.
 
 ## Read when
 
-- changing `scripts/package.ts`, the fuses or the bundle id
+- changing `scripts/package.ts`, the DMG, the fuses or the bundle id, or publishing a release
 - moving the plugin folder or the relay
 - changing how the packaged app finds `claude` or `codex`
 
