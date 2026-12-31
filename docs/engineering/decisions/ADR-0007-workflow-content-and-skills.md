@@ -50,6 +50,13 @@ readWhen: changing a mode prompt, the plan template, docs-tag or frontend design
   - `readSkills` in `src/app/main/policy.ts` reads the skills' front matter once at app start. A missing or invalid SKILL.md refuses every launch with a message that names the file.
   - Run from source until M6, so `main.ts` finds the plugin folder at `../../src/app/plugin` from `out/main/`. M6's packaging must ship it unpacked.
 
+**Amended 2026-12-31 (decided with the user): a rule for when a test is written.**
+
+- **Skill:** Lokkit ships a 24th skill, `writing-tests`, adapted from tests-diet (`https://github.com/arthurfiorette/tests-diet`, MIT, commit `b9c0226`) and not from `pi-extensions`. Its notice is in `THIRD_PARTY_NOTICES.md`. Where this ADR says 23, it means the `pi-extensions` skills.
+- **Prompts:** `build.md` has a Build read the skill before it adds, changes or deletes a test. `plan-template.md` asks for the costly, silent behaviors and the one test that guards each, never a coverage percentage, and accepts "None", with the reason, as a complete tests step.
+- **Verification:** non-trivial logic is still verified before `task_done`. An existing test or check that runs it counts, and so does a check run once and not kept. When it gets no new test, the task's summary says why in one line.
+- **Why:** agents wrote tests that only repeated the code, because the template asked for coverage and nothing said when not to write a test. The change applies in every project Lokkit is used on.
+
 ## To verify
 
 Milestones are in the [roadmap](../../roadmap.md).
