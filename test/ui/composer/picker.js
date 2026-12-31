@@ -143,6 +143,14 @@ async page => {
   check("nor does another agent, which has no switch line here", (await handoffs()).length, 1);
   await plan();
   check("Plan sends what it shows", await handoffs(), [[HEADER, "claude", "opus", "low"], [HEADER, "codex", null, null]]);
+  check("refused: the reason under the card, which can still be pressed", [await suggestion.getByRole("alert").allTextContents(), await suggestion.getByRole("button", { name: "Plan", exact: true }).isEnabled()], [["Not now."], true]);
+  await page.evaluate((id) => { window.lk.delay = 300; window.lk.answers.planHandoff = { ok: true, session: { id, cli: "codex", mode: "plan" } }; }, "123e4567-e89b-42d3-a456-426614174002");
+  await suggestion.getByRole("button", { name: "Plan", exact: true }).dblclick(); await wait(700);
+  check("it works: a double click plans once, and the card is a record", [(await handoffs()).slice(2), await suggestion.getByRole("button").count(), await suggestion.getByRole("alert").count()], [[[HEADER, "codex", null, null]], 0, 0]);
+  await page.evaluate((id) => { window.lk.delay = 30; window.lk.emit(id, { type: "proposal", id: "p2", ui: 'root = ProposalCard("Or plan it now.", [PlanHandoff("claude", "opus", "high")])', summary: "Suggestion: Plan with Claude Code" }); }, HEADER); await wait();
+  const next = suggestion.last(), sent = await page.evaluate(() => window.lk.calls.length), offered = await next.getByRole("button").count();
+  await next.getByRole("button", { name: "Dismiss" }).click(); await wait(200);
+  check("Dismiss sends nothing, and that card is a record too", [offered, await next.getByRole("button").count(), await page.evaluate((n) => window.lk.calls.slice(n).map((c) => c.name), sent)], [3, 0, []]);
 
   // In the composer during a turn: Escape and Return are the pane's.
   await load();

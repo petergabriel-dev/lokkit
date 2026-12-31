@@ -189,6 +189,28 @@ async page => {
   await menu("new-conversation");
   check("none in a project with conversations", await page.locator(".suggestion").count(), 0);
 
+  // ── The first message, with a file ──
+  await load("empty");
+  await answer("pickAttachments", [{ path: "/project/tides.csv", kind: "file" }]);
+  await button("Attach files").click(); await wait();
+  await field.click(); await page.keyboard.type("Read the tides");
+  const files = () => page.locator(".start-conversation .attachment-name").allTextContents();
+  const listed = () => page.locator(".threads .thread").count();
+  const sent = () => page.evaluate(() => window.lk.calls.filter((c) => c.name === "startSession" || c.name === "startParts").map((c) => [c.name, c.args[1], c.args[3]]));
+  const first = ["startSession", "Read the tides", ["/project/tides.csv"]];
+  // Two presses before the page can draw between them, then one after it has.
+  await page.evaluate(() => { window.lk.delay = 300; window.lk.answers.startSession = { ok: false, error: "No room for another agent." }; });
+  await field.evaluate((el) => { for (let i = 0; i < 2; i++) el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true })); });
+  await page.keyboard.press("Enter"); await wait();
+  check("the first message, Return pressed again and again: one start; the text and the file stay while it's asked", [await sent(), await typed(), await files()], [[first], "Read the tides", ["tides.csv"]]);
+  await page.evaluate(() => { window.lk.delay = 30; }); await wait(500);
+  check("refused: the reason, the text and the file, and no conversation", [await page.locator(".start-conversation").getByRole("alert").allTextContents(), await typed(), await files(), await listed()], [["No room for another agent."], "Read the tides", ["tides.csv"], 0]);
+  await answer("startSession", { ok: true, session: { id: "123e4567-e89b-42d3-a456-426614174009", cli: "claude", mode: "home", version: "1.0", expectedVersion: "1.0" } });
+  await field.click(); await page.keyboard.press("Enter"); await wait(300);
+  check("sent again: both go, and one conversation is listed", [await sent(), await listed()], [[first, first], 1]);
+  await menu("new-conversation");
+  check("and the first message's field and file are gone", [await typed(), await files()], ["", []]);
+
   // ── The git notes ──
   const git = () => page.evaluate(() => { const el = document.querySelector(".git-note"); return el && [el.querySelector("h3").textContent, el.querySelector("code")?.textContent ?? "", [...el.querySelectorAll(".git-note-actions button")].map((b) => b.textContent).join("|")]; });
   const notes = {

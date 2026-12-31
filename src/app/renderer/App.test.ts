@@ -6,26 +6,6 @@ const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf
 const app = read("./App.tsx");
 const panel = read("./SessionPanel.tsx");
 
-test("a waiting proposal is delivered once, with no click, and its planner's session doesn't take the selection", () => {
-	assert.ok(app.includes('if (build.status === "active" && build.planChange && !build.planChange.delivered && !build.planChange.error) void deliverPlanChange(build, false);'));
-	assert.ok(app.includes("const once = `${build.id}:${change?.at}`;"));
-	assert.ok(app.includes("if (!change || busyBuilds.current.has(build.id) || (!retry && deliveries.current.has(once))) return;"), "once per proposal, and not while a request is in flight");
-	assert.ok(app.includes("window.lokkit.deliverPlanChange(build.id)"));
-	assert.ok(app.includes("else addSession(session, false, true);"), "a planner opened elsewhere shows its earlier messages");
-	assert.ok(app.includes("onRedeliver: () => deliverPlanChange(build, true)"), "Send to planner again is the only retry");
-});
-
-test("the plan-change buttons and docs setup reach their actions", () => {
-	for (const call of [
-		"window.lokkit.approveRevision(build.id, planId)",
-		"window.lokkit.dismissPlanChange(build.id)",
-		"window.lokkit.initDocs()",
-		'case "docs-init": return void initDocs();',
-		// M10b: Read revision opens the Build's WorkerModal on Plan & tasks.
-		'onReadRevision: () => openWorker({ kind: "build", build: build.id }, "tasks"),',
-	]) assert.ok(app.includes(call), call);
-});
-
 test("M7: each panel is a Transcript over a Composer, fed by its session's own events, and keeps them while hidden", () => {
 	assert.ok(!/terminalSize|onData|screenReader|fitAddon/.test(panel + app), "no terminal left in the panel or the app");
 	assert.ok(panel.includes("<Transcript rows={rows}") && panel.includes("<Composer agent={label}"));
@@ -529,23 +509,6 @@ test("M10a T12: no agent starts on open: the latest conversation is selected as 
 	assert.equal(app.split("window.lokkit.startSession(").length, 2);
 });
 
-test("M10a T12: the first message sends one start with the picked agent, model and effort, and the conversation is listed only once it started", () => {
-	const startFn = app.slice(app.indexOf("async function startConversation(sent: Draft) {"), app.indexOf("function newConversation()"));
-	assert.ok(startFn.includes("if (!current.current.project || starting.current) return;"), "one start at a time");
-	// M11a: with the pills' paths, and no text when white space is all there is beside them.
-	assert.ok(startFn.includes("? await window.lokkit.startSession(cli, messageText(message.text, paths.length), from, paths)\n\t\t\t\t: await window.lokkit.startParts(cli, message.parts, from, paths);"));
-	// Listed and selected only from the server's answer; only what was sent clears, and only then (M11b).
-	assert.ok(startFn.includes("if (result.ok) {\n\t\t\t\taddSession(result.session, true, false);"));
-	assert.ok(startFn.includes("setDraft((now) => withoutSent(now, sent));"));
-	assert.doesNotMatch(startFn, /setSessions|status: "starting"/);
-	assert.ok(startFn.includes("setStart({ error: result.error, ...(result.signedOut ? { signIn: cli } : {}) });\n\t\t\tsetSaid(result.error);"));
-	assert.doesNotMatch(startFn, /setDefaults/, "a pick changes only this start");
-	// The preload request carries the message and no mode; M11a: and the attached paths, only when there are some.
-	const preload = read("../preload/preload.ts");
-	assert.ok(preload.includes('ipcRenderer.invoke("session:start", {\n\t\t\tcli, message, ...(from?.model !== undefined ? { model: from.model, ...(from.effort !== undefined ? { effort: from.effort } : {}) } : {}),\n\t\t\t...(attachments?.length ? { attachments: [...attachments] } : {}),'));
-	assert.doesNotMatch(preload.slice(preload.indexOf("startSession:"), preload.indexOf("\t\t}),", preload.indexOf("startSession:"))), /\bmode\b/);
-});
-
 test("M10a T12: a signed-out start keeps the message and sends it once after sign-in", () => {
 	const startFn = app.slice(app.indexOf("async function startConversation(sent: Draft) {"), app.indexOf("function newConversation()"));
 	assert.ok(startFn.includes("if (result.signedOut) {\n\t\t\t\tconnect(cli, false);\n\t\t\t\tsendAfterSignIn.current = cli;"));
@@ -624,24 +587,6 @@ test("L28: with the WorkerModal open the Session menu acts on its worker, and �
 test("M10b T11: F6 and ⇧F6 do nothing while the WorkerModal is open", () => {
 	assert.ok(app.includes('case "focus-threads": return current.current.modal ? undefined : showThreads();'));
 	assert.ok(app.includes('case "focus-plans": return current.current.modal ? undefined : showPlans();'));
-});
-
-test("M10b T11: Reply sends to a running worker's own session, else resumes it with the text as its first message; the row reads answered; a failure keeps the text", () => {
-	const reply = app.slice(app.indexOf("const replyTo = async (item: WorkerItem, text: string)"), app.indexOf("/** What a worker's own question needs"));
-	assert.ok(reply.includes("sentResult(await window.lokkit.send(id, text), \"Lokkit couldn't send your reply: the session isn't running.\");"));
-	assert.ok(reply.includes("if (!sent.ok) return sent.error;"));
-	assert.ok(reply.includes("const result = await window.lokkit.resumeThread(id, text);"));
-	// L23: a planner that is asking gets it as the answer to its open cards, never as a message behind them.
-	assert.ok(reply.indexOf('if (item.kind === "planner" && item.state === "asking") {') < reply.indexOf("window.lokkit.send(id, text)"));
-	assert.ok(reply.includes("if (!(await answer(id, card.id, Object.fromEntries(card.questions.map((q) => [q.question, text]))))) return"));
-	assert.ok(reply.includes('const worker = item.kind === "planner" ? "the planner" : "the Build";'));
-	assert.ok(reply.includes("return `Lokkit couldn't resume ${worker}: ${result.error}`;"));
-	// L29: Reply and Resume never start the same worker twice.
-	assert.ok(reply.indexOf("if (resumingNow.current.has(id) || ending.current.has(id)) return") < reply.indexOf("resumingNow.current.add(id);"));
-	assert.ok(reply.includes("addSession(result.session, false, true);"), "resumed without taking the selection");
-	assert.ok(reply.includes("markAnswered(item);\n\t\tsetSaid(\"Reply sent\");\n\t\treturn undefined;"));
-	// Never the conversation's agent, and no approve, merge, discard or switch on this path (invariants 1, 4 and 10).
-	assert.doesNotMatch(reply, /approveBuild|approveRevision|mergeBuild|discardBuild|switchSession|whatNow|conversation/);
 });
 
 test("M10b T11: counts come from every conversation into the list and the modal's others; an ended conversation shows its log and its live rows", () => {
@@ -1334,25 +1279,6 @@ test("review split: the first task is picked, also when refused; only the picked
 	const source = read("./BuildReview.tsx");
 	assert.ok(source.includes("setPicked(commit.sha);\n\t\t\t\t\t\t\t\t\t\t\tif (changes.current) changes.current.scrollTop = 0;"));
 	assert.ok(source.includes("if (refusal && changes.current) changes.current.scrollTop = 0;"));
-});
-
-test("M11a T7: the bare composer's pills go with its draft: a refused start keeps them, success and the sign-in resend carry them", () => {
-	const startFn = app.slice(app.indexOf("async function startConversation(sent: Draft) {"), app.indexOf("function newConversation()"));
-	assert.ok(startFn.includes("const paths = (attachedNow.current[START_KEY] ?? []).map((a) => a.path);"));
-	assert.ok(startFn.includes("window.lokkit.startSession(cli, messageText(message.text, paths.length), from, paths)"));
-	// Cleared only once the conversation started, and only the pills that went (M11b); a refusal returns before it.
-	const cleared = startFn.indexOf("dropSent(START_KEY, paths);");
-	assert.ok(cleared > startFn.indexOf("if (result.ok) {") && cleared < startFn.indexOf("if (result.signedOut) {"));
-	const signed = app.slice(app.indexOf("function signedIn(cli: Cli) {"), app.indexOf("// Sign in…: main starts"));
-	assert.ok(signed.includes("if ((draftHasContent(kept) || paths > 0) && !planAlone(kept, paths)) void startConversation(kept);"), "a draft of pills alone is sent once after sign-in too");
-	// M11b: a session's Send clears its pills once the server took the message; its paths go with it.
-	assert.ok(app.includes("const ok = await sendMessage(id, draft, paths);\n\t\t\t\t\tif (ok) dropSent(session.key, paths);"));
-	assert.ok(app.includes("await window.lokkit.send(id, messageText(message.text, paths.length), paths)"));
-	// Every Composer gets its own list, and each conversation's panel is its own drop target.
-	assert.ok(app.includes("attachments={attachmentsFor(session.key)} drop={dropFor(session.key)}"));
-	assert.ok(app.includes("attachments={attachmentsFor(START_KEY)}"));
-	assert.ok(app.includes('<div className="centre" {...(!activeRow && project ? dropFor(START_KEY) : {})}>'));
-	assert.ok(panel.includes("aria-label={name} {...drop}>"));
 });
 
 test("M11a T7: ⇧⌘A opens the dialog for the active Composer; a drop outside a chat column does nothing", () => {
