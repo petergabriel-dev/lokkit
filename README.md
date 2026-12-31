@@ -2,10 +2,13 @@
 
 Lokkit is a Mac app for Discuss, Plan and Build with your own Claude Code and Codex. It also ships a small CLI, `lokkit`, that sets up, updates and checks a project's engineering docs.
 
-Download the app or CLI from [GitHub Releases](https://github.com/petergabriel-dev/lokkit/releases) or build both locally with `npm run package` (below):
+Download the app or CLI from [GitHub Releases](https://github.com/petergabriel-dev/lokkit/releases), or build them locally with `npm run package` (below):
 
-- `Lokkit-darwin-arm64.zip`: the app, ad-hoc signed, not notarized.
-- `lokkit-0.1.0.tgz`: the CLI.
+- `Lokkit-darwin-arm64.dmg`: the app, recommended. It opens a window where you drag Lokkit to Applications.
+- `Lokkit-darwin-arm64.zip`: the same app, as a fallback.
+- `lokkit-0.1.1.tgz`: the CLI.
+
+The app is ad-hoc signed, not notarized: Apple hasn't checked it, so macOS may block its first launch (see Install the app, below).
 
 ## Before you start
 
@@ -16,13 +19,24 @@ Download the app or CLI from [GitHub Releases](https://github.com/petergabriel-d
 
 ## Install the app
 
-1. Unzip `Lokkit-darwin-arm64.zip` and move `Lokkit.app` to Applications.
-2. The first time, Control-click `Lokkit.app` and choose Open, then Open again. The app is ad-hoc signed, not by an identified developer, so a double-click alone may be refused the first time. If macOS still refuses, open System Settings → Privacy & Security and choose Open Anyway for Lokkit.
+1. Open `Lokkit-darwin-arm64.dmg`.
+2. In the window that opens, drag Lokkit to Applications. Don't run it from this window.
+3. Eject the Lokkit disk, then open Lokkit from Applications.
+
+**If macOS blocks the first launch:** the app isn't from an identified developer, so macOS may refuse to open it. Only if you trust the download:
+
+1. Try to open Lokkit once, and close the message.
+2. Open System Settings → Privacy & Security, scroll down to Security, and click Open Anyway for Lokkit.
+3. Confirm with Open Anyway, and your password if macOS asks for it.
+
+**From the ZIP instead:** unzip `Lokkit-darwin-arm64.zip`, move `Lokkit.app` to Applications, and open it from there.
+
+**To update:** quit Lokkit first (⌘Q), then drag the new one to Applications and choose Replace.
 
 ## Install the CLI
 
 ```sh
-npm install -g ./lokkit-0.1.0.tgz
+npm install -g ./lokkit-0.1.1.tgz
 cd <your project>
 lokkit docs check
 ```
@@ -50,7 +64,7 @@ lokkit docs check
 - `~/.lokkit/worktrees/`: each Build's git worktree. Older versions also kept Discuss and Plan scratch worktrees here; see [docs/engineering/dev-workflow.md](docs/engineering/dev-workflow.md) to remove any that are left.
 - Conversations stay in Claude Code's and Codex's own history; Lokkit reads them back when you resume.
 
-## Build the two files yourself
+## Build the three files yourself
 
 From Terminal.app, in this repository:
 
@@ -63,4 +77,4 @@ Packaging needs macOS 26 and Xcode 26, selected with `xcode-select`, to make the
 
 The two variables stop a dependency, OpenUI's `@openuidev/lang-core`, from reporting the install to its makers ([dev-workflow](docs/engineering/dev-workflow.md)).
 
-Both files land in `dist/`. See [docs/engineering/dev-workflow.md](docs/engineering/dev-workflow.md) for how to check them.
+All three land in `dist/`: the DMG, the ZIP and the CLI. See [docs/engineering/dev-workflow.md](docs/engineering/dev-workflow.md) for how to check them.
