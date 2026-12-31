@@ -163,6 +163,29 @@ async page => {
   await page.keyboard.press("Escape");
   await wait();
 
+  // L28: with the worker window open, Session → Stop is for that worker.
+  await row.getByRole("button", { name: "Open" }).click();
+  await wait();
+  await lk(() => window.lk.menu({ type: "stop" }));
+  await wait();
+  check("Session → Stop with the worker window open: that worker's turn, never the conversation's", await lk(() => window.lk.calls.filter((c) => c.name === "stop").map((c) => c.args[0])), [PLANNER]);
+  await page.keyboard.press("Escape");
+  await wait();
+  // Behind another open dialog, ⌘W ends nothing: the conversation in view runs.
+  await lk(() => { window.lk.state.git = structuredClone(window.lk.gitCases.main); window.lk.push(); window.lk.answers.gitSwitch = { ok: false, ask: { to: "map-tiles", how: "here", work: [{ kind: "build", title: "Quiet hours", state: "", done: 2, total: 5 }], along: 3 } }; });
+  await wait();
+  await page.locator(".git-branch").click();
+  await page.locator(".branch-row", { hasText: "map-tiles" }).click();
+  await wait(250);
+  const ask = page.locator("dialog.switch-dialog[open]"), closed = await count("close");
+  const asking = await ask.count();
+  await lk(() => window.lk.menu({ type: "close-session" }));
+  await wait();
+  check("⌘W behind another dialog ends nothing, and the dialog stays", [asking, await ask.count(), await count("close") - closed, await lk((id) => window.lk.open.has(id), HEADER)], [1, 1, 0, true]);
+  await page.keyboard.press("Escape");
+  await lk(() => { delete window.lk.state.git; window.lk.push(); });
+  await wait();
+
   // The other conversation shows only its own planner.
   await page.getByText("Fix the login", { exact: true }).first().click();
   await wait(250);

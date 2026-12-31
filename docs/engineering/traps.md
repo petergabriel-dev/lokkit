@@ -978,7 +978,7 @@
 
 - **What goes wrong:** the modal traps focus (native `showModal`). An F6 that moved focus to the list behind it would land on an inert element, and ⇧F6 would open Plans and notes under the modal.
 - **What to do:** keep the early returns on `current.current.modal` in the `focus-threads` and `focus-plans` commands. Focus goes back to the opener on Esc or Close.
-- **Source:** `src/app/renderer/App.tsx`, `WorkerModal.tsx`; `App.test.ts` ("M10b T11: F6 and ⇧F6 do nothing while the WorkerModal is open").
+- **Source:** `src/app/renderer/App.tsx`, `WorkerModal.tsx`; `test/ui/composer/library.js` ("F6 and ⇧F6 with the worker window open show neither column").
 
 ### Hooks in `App` go above its early return
 
@@ -1020,7 +1020,7 @@
 
 - **What goes wrong:** the WorkerModal's `<dialog>` has the classes `dialog worker-modal`. `.dialog` comes later in `app.css` with the same specificity, so from M10b to M10c its width (520 px), padding and fill overrode the modal's own: the modal was drawn 520 px wide, not inset on every side. Found and fixed in M10d task 10.
 - **What to do:** the modal's layout rule is `.dialog.worker-modal`. Put what every dialog shares (modal glass, its motion) in `.dialog`, and only the modal's layout in `.dialog.worker-modal`.
-- **Source:** `src/app/renderer/app.css` (`.dialog`, `.dialog.worker-modal`), `WorkerModal.tsx`; `WorkerModal.test.ts` ("M10b T9: one native modal: …").
+- **Source:** `src/app/renderer/app.css` (`.dialog`, `.dialog.worker-modal`), `WorkerModal.tsx`. No test checks the width: look at the screenshots of `test/ui/composer/window.js`.
 
 ### A dropped file's path comes from `webUtils.getPathForFile`, not `File.path`
 

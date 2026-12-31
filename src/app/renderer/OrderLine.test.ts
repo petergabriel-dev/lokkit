@@ -103,10 +103,3 @@ test("Orders T13: the line is a status with the whole message in its title and d
 	assert.match(attention, /<button type="button" class="button button-quiet">Open conversation<\/button><button type="button" class="button button-quiet">Cancel order<\/button>/);
 });
 
-test("Switch to ‹branch›: a refusal shows under the line, a second press does nothing, and the focus moves on once the button is gone", () => {
-	// The page's own clicks are in test/ui/composer/orders.js.
-	const source = readFileSync(new URL("./OrderLine.tsx", import.meta.url), "utf8");
-	assert.match(source, /if \(pending\) return;\s*setPending\(what\);\s*setError\(undefined\);\s*const refused = await request\(\);\s*setPending\(undefined\);\s*if \(refused !== undefined\) setError\(refused\);\s*else if \(what === "cancel"\) focusAfter\(\);/);
-	assert.match(source, /\{error !== undefined && <p className="order-error" role="alert">\{error\}<\/p>\}/);
-	assert.match(source, /if \(document\.activeElement === button\) after\.current\(\);/);
-});

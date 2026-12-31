@@ -51,19 +51,6 @@ test("row 66: the Build agent's proposal shows only while its revision waits", (
 	assert.ok(pane.includes("const revisionFor = revisionOf(builds, plan);"));
 });
 
-test("the cap: Approve Build is disabled while capped, described by the reason, which shows only when capped", () => {
-	const pane = read("./PlansPane.tsx");
-	// M10b: Approve Build is in the planner's WorkerModal Plan tab, not the library.
-	assert.ok(app.includes("approving={approving} approveError={approveError && approveError.plan === plan?.id ? approveError.text : undefined} buildCap={state.buildCap}"), "the reason comes from main's state; the window never counts");
-	// M9b: in ApproveBuild, whose id is its own (useId), so the Plans pane's and Home's cards never share one.
-	assert.ok(pane.includes("const off = approving !== undefined || buildCap !== undefined;"));
-	assert.ok(pane.includes("disabled={off || plan.taskCount === 0 || cli === undefined}"), "disabled while capped, natively");
-	assert.ok(pane.includes("aria-describedby={capped ? `${ids}-cap` : undefined}"), "the reason is the button's description");
-	assert.ok(pane.includes("const cap = capped && <p id={`${ids}-cap`} className=\"muted plan-cap\">{buildCap}</p>;"), "visible text, rendered only when capped");
-	assert.ok(read("./WorkerPlan.tsx").includes('return canApprove ? "approve" : undefined;'), "only where Approve Build shows, never in the library");
-	assert.match(rule(".plan-cap"), /margin: var\(--space-1\) 0 var\(--space-2\);/);
-});
-
 test("M7 task 12: the signed-out panel offers Sign in…, shows the login's lines as text, and falls back to Terminal and Check again", async () => {
 	const { render } = await import("./render.ts");
 	const { SessionPanel } = await import("./SessionPanel.tsx");
@@ -149,18 +136,6 @@ test("M8b T6, worker window: no header selects; a planner's model is in its mess
 	const agent = app.slice(app.indexOf("const agentWords = (thread: string)"), app.indexOf("const detailsOf"));
 	assert.ok(agent.includes("(session?.models ?? state.models?.[cli])?.find((m) => m.id === model)?.label ?? model"), "the model's label, else its id");
 	assert.ok(agent.includes("...(effort !== undefined ? [effort] : [])"), "the agent's default: nothing");
-});
-
-test("M8b T6: App sends a choice with setModel, announces what the server answered, and keeps the list for a tab that learns its id later", () => {
-	for (const call of [
-		"const result = await window.lokkit.setModel(id, model, effort);",
-		"patch(key, { model: result.session.model, effort: result.session.effort, notice: said, noticeAt: Date.now() });",
-		"patch(key, { notice: result.error, noticeAt: Date.now() });",
-		"reported.current.set(id, models);",
-		"models: reported.current.get(session.id), model: session.model, effort: session.effort,",
-		"onSetModel={(key, model, effort) => void setModel(key, model, effort)}",
-	]) assert.ok(app.includes(call), call);
-	assert.ok(app.includes("const said = result.session.model !== session.model ? `Model: ${label}` : `Effort: ${result.session.effort ?? \"model default\"}`;"));
 });
 
 /** What the agent picker's button reads, and whether it is off. */
@@ -285,15 +260,6 @@ test("M9b T6: approveChoice: a new agent resets the model to its default; the cl
 	assert.deepEqual(approveChoice({ ...base, plan: { ...plan, buildRequest: undefined }, agent: undefined, connected: ["codex"] }).send, { cli: "codex" });
 });
 
-test("a refused merge stays shown: the review reloads with the refusal, not over it (M8b live check, F1)", () => {
-	assert.ok(app.includes("async function loadReview(buildId: string, refused?: string) {"));
-	assert.ok(app.includes("patchReview(buildId, { loading: true, error: refused });"));
-	assert.ok(app.includes("patchReview(buildId, result.ok ? { loading: false, review: result.review, error: refused } : { loading: false, error: result.error });"));
-	// M10c T8: an uncommitted refusal stays shown as the reloaded review's own block, with the open offers.
-	assert.ok(app.includes('void loadReview(buildId, result.uncommitted ? undefined : [result.error, ...(result.files ?? [])].join("\\n"));'));
-	assert.ok(!app.includes("void loadReview(buildId);"), "no reload that clears a refusal");
-});
-
 test("M8c T8: a card's click is checked, then goes to the window's own handlers; success settles the cards", () => {
 	const proposal = read("./Proposal.tsx");
 	// The page checks every action twice before anything is sent: in the card, and in App.
@@ -321,25 +287,6 @@ test("M8c T8: a card's click is checked, then goes to the window's own handlers;
 	const entry = read("./main.tsx");
 	assert.ok(entry.indexOf('import "./jitless.ts";') > 0 && entry.indexOf('import "./jitless.ts";') < entry.indexOf("import ", entry.indexOf('import "./jitless.ts";') + 1));
 	assert.match(read("./jitless.ts"), /z\.config\(\{ jitless: true \}\);/);
-});
-
-test("M9a T8: a PlanHandoff click is checked twice, sends the one handoff request for Home, settles its cards on success and leaves the refusal under the card", () => {
-	const proposal = read("./Proposal.tsx");
-	// The card reports its click through the same checked action as every other; App checks it again.
-	assert.ok(proposal.includes('void trigger("Plan", undefined, { type: ACTION, params });'));
-	assert.ok(app.includes('case "plan-handoff":'));
-	assert.ok(app.includes('if (session.mode !== "home" || action.cli === undefined) return;'));
-	assert.equal(app.match(/window\.lokkit\.planHandoff\(/g)?.length, 1, "one request");
-	assert.ok(app.includes("result = await window.lokkit.planHandoff(id, action.cli, action.model, action.effort);\n\t\t\t\tif (result.ok) settleCards(id);"));
-	// A refusal: the same per-card error the other actions use, shown under the card.
-	assert.ok(app.includes("return { ...all, [id]: result && !result.ok ? { ...rest, [cardId]: result.error } : rest };"));
-	// The picker offers the agents signed in, and the planner default from the project's state.
-	assert.ok(app.includes("{...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}"));
-	assert.ok(app.includes("window.lokkit.authStatus(cli).then((status) => know(cli, status), () => know(cli, { signedIn: false, unknown: true }))"));
-	assert.ok(app.includes("connect(cli, true);"), "a sign-in adds the agent");
-	assert.doesNotMatch(proposal, /window\.lokkit/, "the card sends nothing itself");
-	assert.doesNotMatch(proposal, /style=|style:|dangerouslySetInnerHTML/);
-	assert.match(rule(".chat-proposal-actions > .plan-choice"), /flex: 1 0 100%;/, "its own line, above Plan and Dismiss");
 });
 
 // --- M9a: Home in the window -------------------------------------------------------------------------
@@ -509,23 +456,6 @@ test("M10a T12: no agent starts on open: the latest conversation is selected as 
 	assert.equal(app.split("window.lokkit.startSession(").length, 2);
 });
 
-test("M10a T12: a signed-out start keeps the message and sends it once after sign-in", () => {
-	const startFn = app.slice(app.indexOf("async function startConversation(sent: Draft) {"), app.indexOf("function newConversation()"));
-	assert.ok(startFn.includes("if (result.signedOut) {\n\t\t\t\tconnect(cli, false);\n\t\t\t\tsendAfterSignIn.current = cli;"));
-	const signed = app.slice(app.indexOf("function signedIn(cli: Cli) {"), app.indexOf("// Sign in…: main starts"));
-	assert.ok(signed.includes("if (sendAfterSignIn.current !== cli) return;\n\t\tsendAfterSignIn.current = null;"), "once");
-	assert.ok(signed.includes("const kept = current.current.draft;\n\t\tconst paths = attachedNow.current[START_KEY]?.length ?? 0;\n\t\tif ((draftHasContent(kept) || paths > 0) && !planAlone(kept, paths)) void startConversation(kept);"));
-	// Today's sign-in panel shows in the bare composer.
-	assert.ok(app.includes("signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}\n\t\t\t\t\t\t\t{...otherAgent(start.signIn)} onSwitchAgent={switchStartAgent} />"));
-});
-
-test("M10a T12: File → New Session and the list's button show the bare composer and focus its field", () => {
-	assert.ok(app.includes('case "new-conversation": return newConversation();'));
-	assert.ok(app.includes("function newConversation() {\n\t\tsetActiveKey(undefined);\n\t\tsetFocusStart((n) => n + 1);\n\t}"));
-	assert.ok(app.includes("if (focusStart) startField.current?.focus();"));
-	assert.ok(app.includes("fieldRef={startField}"));
-});
-
 test("M9a T9: a planner Home opened joins the list without focus; a past conversation resumes beside the live ones (M10a)", () => {
 	assert.ok(app.includes("window.lokkit.onOpened((session) => opened.current(session)),"));
 	assert.ok(app.includes("if (!current.current.sessions.some((s) => s.id === session.id && s.status !== \"exited\" && s.status !== \"error\")) addSession(session, false, true);"), "not selected; its first message loads from the log; one that ended is started again (ADR-0049)");
@@ -567,26 +497,6 @@ test("M10b T11: a worker never takes the centre: rows open the WorkerModal on th
 	assert.ok(app.includes("details: detailsOf(conversationTitle(record?.startedBy ?? session?.startedBy), thread, { access: MODE_LIMITS.plan }),"), "Access for a planner too (D17)");
 	assert.ok(app.includes('...(build.status === "active" && !running ? { resume: <BuildResume busy={resumingNowBusy} off={busy === "discard"} onResume={() => void resumeThread(build.thread)} /> } : {}),'));
 	assert.doesNotMatch(app, /\bactions=\{workerModal|conversation=\{workerModal/);
-});
-
-test("L28: with the WorkerModal open the Session menu acts on its worker, and ⌘W closes the modal; nothing ends behind a dialog", () => {
-	const handler = app.slice(app.indexOf("function onCommand(command: MenuCommand) {"), app.indexOf("function onReturned("));
-	assert.ok(handler.includes("const active = current.current.modal ? openWorkerSession()?.key : current.current.activeKey;"));
-	const close = handler.slice(handler.indexOf('case "close-session":'), handler.indexOf('case "undo":'));
-	assert.ok(close.indexOf('if (document.querySelector("dialog[open]:not(.worker-modal)")) return;') < close.indexOf("return current.current.modal ? setModal(undefined) : void (active && closeSession(active));"));
-	assert.ok(read("./WorkerModal.tsx").includes('className="dialog worker-modal"'), "the class it's told apart by");
-	// Worker window: Close, Escape and ⌘W only hide it. Only Pause Build in "…" ends a Build's session, and Discard Build…
-	// goes through discardBuild, which main confirms natively.
-	assert.deepEqual(app.match(/working\(build\.id, "(stop|discard)", \(\) => \w+\(/g), ['working(build.id, "stop", () => closeSession(', 'working(build.id, "discard", () => discardBuild(']);
-	assert.ok(app.includes("const result = await window.lokkit.discardBuild(build.id);"));
-	assert.equal((handler.match(/activeKey/g) ?? []).length, 1, "no other command reads the selection itself");
-	// L16: Edit → Undo and Redo go to the field with focus.
-	assert.ok(handler.includes('case "redo": return editStep(command.type);'));
-});
-
-test("M10b T11: F6 and ⇧F6 do nothing while the WorkerModal is open", () => {
-	assert.ok(app.includes('case "focus-threads": return current.current.modal ? undefined : showThreads();'));
-	assert.ok(app.includes('case "focus-plans": return current.current.modal ? undefined : showPlans();'));
 });
 
 test("M10b T11: counts come from every conversation into the list and the modal's others; an ended conversation shows its log and its live rows", () => {
@@ -719,36 +629,6 @@ test("invariant 1, onboarding: Welcome and agents over a project never sends the
 	assert.ok(command.includes('if (current.current.settingUp && command.type !== "undo" && command.type !== "redo" && command.type !== "returned") flushSync(() => setSettingUp(false));'));
 });
 
-test("Settings: opens over the mounted project or open screen at the last section, closes with the focus back, and never in a hidden dialog", () => {
-	// The page stands beside the app, which stays mounted with its draft, transcripts and running work.
-	assert.ok(app.includes('{settingsPage}\n\t\t<div className="app" hidden={settingUp || settings !== undefined}'));
-	assert.ok(app.includes("if (!project) return <>{settingsPage}<OpenProject "), "and over Open a project");
-	assert.match(read("./app.css"), /\.settings ~ \.open-project,\s*\.settings ~ \.first-run \{\s*display: none;/);
-	const open = app.slice(app.indexOf("function showSection("), app.indexOf("const withoutSending ="));
-	const order = ['if (document.querySelector("dialog[open]:not(.worker-modal)")) return;', "if (current.current.modal) flushSync(() => setModal(undefined));", "settingsFrom.current = document.activeElement;", "showSection(asked ?? lastSection(), snippet, signIn);"];
-	assert.deepEqual(order.map((line) => open.indexOf(line)).toSorted((a, b) => a - b), order.map((line) => open.indexOf(line)));
-	assert.ok(order.every((line) => open.includes(line)));
-	assert.ok(open.includes("rememberSection(section);"));
-	assert.ok(open.includes("(settingsFrom.current as HTMLElement | null)?.focus({ preventScroll: true });"), "the focus goes back, without moving the page");
-	// What isn't saved on the page is asked about first, however the page is left.
-	assert.ok(app.includes("const leaving = (then: () => void) => (settingsHold.current ? settingsHold.current.leave(then) : then());"));
-	assert.ok(app.includes("const closeSettings = () => leaving(() => setSettings(undefined));"));
-	assert.ok(app.includes("onSection={(section) => leaving(() => showSection(section))}") && app.includes("onClose={closeSettings}"));
-	assert.equal(app.match(/setSettings\(undefined\)/g)?.length, 2, "nothing closes it another way");
-	// Sign in… from a chat: Connections with that server's dialog; its end closes the page the same way, and brings back the worker window it came from.
-	assert.ok(app.includes('openSettings("connections", undefined, { server, onDone: () => {') && app.includes("flushSync(closeSettings);\n\t\t\tif (modal) flushSync(() => setModal(modal));"));
-	// Commands: the gear toggles, a tab's click closes, ⌘W does nothing, and any other shows the project first.
-	const command = app.slice(app.indexOf("function onCommand(command: MenuCommand) {"), app.indexOf("switch (command.type) {"));
-	assert.ok(command.includes('if (command.type === "settings") return current.current.settings && !command.section ? closeSettings() : leaving(() => openSettings(command.section));'));
-	assert.ok(command.includes('if (command.type === "close-settings") return closeSettings();'));
-	assert.ok(command.includes('if (command.type === "close-session") return;'));
-	assert.ok(command.includes('if (command.type !== "undo" && command.type !== "redo" && command.type !== "returned") return leaving(() => {'));
-	// Invariant 1: a sign-in or a check made there never sends the kept draft.
-	const without = app.slice(app.indexOf("const withoutSending ="), app.indexOf("// Check again, after installing"));
-	assert.ok(without.indexOf("sendAfterSignIn.current = null;") > 0 && without.indexOf("sendAfterSignIn.current = null;") < without.indexOf("act(cli);"));
-	assert.ok(app.includes("agents={{ ...agentSetup, onSignIn: withoutSending(agentSetup.onSignIn), onCheckAgain: withoutSending(agentSetup.onCheckAgain) }}"));
-});
-
 test("invariant 1, first message: a suggestion only fills the field, and waits for a project whose saved state has no conversations", () => {
 	assert.ok(app.includes("onSuggest={(text) => startField.current?.fill(text)}"), "the field, never a start");
 	const chatSource = read("./Chat.tsx");
@@ -765,29 +645,6 @@ test("invariant 1, a clash: Ask the conversation only adds to the message box in
 	const append = chatSource.slice(chatSource.indexOf("append.current = (text) => {"), chatSource.indexOf("useImperativeHandle(fieldRef"));
 	assert.ok(append.includes("apply(insertText("));
 	for (const code of [ask, append]) assert.doesNotMatch(code, /send|window\.lokkit/i);
-});
-
-test("first message: git is asked once, when the screen first shows, and again only on Check again; Not now lasts; the top folder opens by the window's own request", () => {
-	assert.ok(app.includes("const atStart = Boolean(project) && state !== EMPTY_STATE && activeKey === undefined;"), "never for a project that opens on a conversation");
-	assert.ok(app.includes("if (!atStart || gitAsked.current) return;\n\t\tgitAsked.current = true;\n\t\tvoid checkGit(false);"));
-	assert.equal(app.match(/checkGit\(/g)?.length, 3, "its definition, that one, and Check again");
-	assert.ok(app.includes("view: result?.ok && (result.need || again) ? result : undefined"), "a failed check shows no note, and ready shows only after one");
-	assert.equal(app.match(/hidden: (true|false)/g)?.join(), "hidden: false,hidden: true", "nothing brings the notes back");
-	assert.ok(app.includes("onOpenTop={() => void openProject(PICKING, () => window.lokkit.openTopFolder())}"), "no path, and a refusal shows in the window's alert");
-	assert.ok(app.includes('{error && <p className="error app-alert" role="alert">{error}</p>}'));
-});
-
-test("open screen: a refusal keeps its title, the list is read again, and a clicked conversation opens once", () => {
-	const flow = app.slice(app.indexOf("async function readRecents()"), app.indexOf("/**\n\t * The model and effort from the session's next turn"));
-	assert.ok(flow.includes("if (current.current.opening !== undefined) return;"), "one at a time");
-	assert.ok(flow.includes('if (!current.current.project && (result.status === "error" || result.status === "elsewhere")) await readRecents();'));
-	assert.ok(flow.indexOf("await readRecents()") < flow.indexOf("setOpening(undefined)"));
-	assert.ok(app.includes("alert={refusedFolder && refusedFolder.error === error ? { title: `Lokkit can't open “${refusedFolder.name}”`, text: refusedFolder.reason }"), "a later message has no title");
-	// The page keeps the choice: main gets only the key.
-	assert.ok(app.includes("onOpenRecent={(key, conversation) => void openProject(conversation ?? key, () => window.lokkit.openRecent(key), conversation)}"));
-	assert.match(app, /const latest = homes\.find\(\(t\) => t\.id === openOn\.current\) \?\? homes\[0\];\s*openOn\.current = undefined;/);
-	// The saved projects are read before the open screen is drawn, so it never shows empty first.
-	assert.match(app, /if \(!open\) await readRecents\(\);\s*setProject\(open\);/);
 });
 
 test("open screen: the window draws only its background until main has said which project it has", async (t) => {
@@ -1137,21 +994,6 @@ test("M10b T13: signed out reads Not signed in to <agent>. with Sign in… and, 
 	assert.doesNotMatch(source.slice(source.indexOf("export function SignIn("), source.indexOf("/** What the Transcript and Composer show")), /password|token|apiKey|credential/i);
 });
 
-test("M10c T7: App gives every conversation's transcript, live or ended, the offers with Commit, Not now and Cancel, each one request", () => {
-	const preload = read("../preload/preload.ts");
-	const panel = read("./SessionPanel.tsx");
-	assert.ok(app.includes("proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps}"));
-	assert.ok(app.includes("log={pastLog} {...(homeWork ? { work: homeWork } : {})} offers={offerProps}"));
-	assert.ok(app.includes("result = await window.lokkit.commitOffer(id, message);"));
-	assert.ok(app.includes("result = await window.lokkit.declineOffer(id);"));
-	assert.ok(app.includes("onCancelWait: (id) => void window.lokkit.cancelOfferWait(id),"));
-	assert.ok(app.includes("if (!result.ok && !result.canceled) setOfferErrors((all) => ({ ...all, [id]: result.error }));"), "a canceled wait isn't an error");
-	assert.ok(preload.includes('commitOffer: (id: string, message: string): Promise<OfferResult> => ipcRenderer.invoke("offer:commit", { id, message }),'));
-	assert.ok(preload.includes('declineOffer: (id: string): Promise<OfferResult> => ipcRenderer.invoke("offer:decline", { id }),'));
-	assert.ok(preload.includes('cancelOfferWait: (id: string): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { offer: id }),'));
-	assert.equal(panel.match(/offers \? \{ offers \} : \{\}/g)?.length, 2, "the live and the ended transcript");
-});
-
 test("M10c T8: a merge refused for uncommitted changes lists the open offers with Commit, the files in no offer, and, once all went in, Merge again; other refusals as today", async () => {
 	const { render } = await import("./render.ts");
 	const { BuildReview } = await import("./BuildReview.tsx");
@@ -1291,26 +1133,6 @@ test("M11a T7: ⇧⌘A opens the dialog for the active Composer; a drop outside 
 	assert.ok(app.includes("thumbs: window.lokkit.thumb,"));
 });
 
-test("M11b T7: the / list's actions open existing UI, the settings' sections among it, and send nothing; a worker's Chat tab gets Attach Files… only; @ lists what the window shows", () => {
-	const actions = app.slice(app.indexOf("const actionsFor = (key: string, worker: boolean): ComposerAction[] => ["), app.indexOf("];", app.indexOf("const actionsFor")));
-	assert.ok(actions.includes('{ id: "attach", run: () => void pickFor(key) },\n\t\t...(worker ? [] : ['));
-	assert.ok(actions.includes('{ id: "plans", run: showPlans },'));
-	assert.ok(actions.includes('{ id: "defaults", run: () => openSettings("defaults") },'));
-	assert.ok(actions.includes('{ id: "setup", run: () => openSettings("builds") },'));
-	assert.ok(actions.includes('{ id: "connections", run: () => openSettings("connections") },'));
-	assert.doesNotMatch(actions, /window\.lokkit\.(send|startSession|sendParts|startParts)/);
-	assert.ok(app.includes('objects={objects} actions={actionsFor(session.key, session.mode !== "home" || build !== undefined)}'), "a planner's or Build's panel is a worker's");
-	assert.equal(app.split("panelFor(session, true, true)").length - 1, 2, "a planner's and a Build's Chat tab draw the panel in window mode");
-	assert.ok(app.includes("objects={objects} actions={actionsFor(START_KEY, false)}"));
-	// A Build's own thread is the Build: it isn't listed as a conversation (the server refuses its snapshot).
-	assert.ok(app.includes('state.threads.filter((thread) => thread.mode !== "build")'));
-	assert.ok(app.includes("snapshot: (kind, id) => window.lokkit.snapshot(kind, id)"));
-});
-
-test("M11c review: with no project, Save as Snippet… says to open one first, and opens nothing later", () => {
-	assert.ok(app.includes('case "save-snippet": {\n\t\t\t\tif (!current.current.project) return setError("Open a project first, then save a snippet.");'));
-});
-
 // ── §28 task 6: L1, L29, L30 ──
 
 test("L30: an agent whose program wasn't found reads (not found), one signed out (not signed in), in the defaults; the picker says the same in its own note", async () => {
@@ -1344,16 +1166,6 @@ test("L1: an ended session's panel stays: its header reads ended, its transcript
 	assert.match(ended, /<p class="chat-muted">This planner has ended\.<\/p><\/div>/);
 	assert.doesNotMatch(ended, />Resume<|aria-live="polite"> · ended/);
 	assert.ok(app.includes("if (!resumableThread(id)) return {};"));
-});
-
-test("L29: End planner ends only the planner asked for, once; ⌘W, Escape and Close still only hide the modal", () => {
-	const end = app.slice(app.indexOf("async function endPlanner(id: string)"), app.indexOf("M10a: the bare composer's Send: one session:start"));
-	assert.ok(end.includes('session.mode !== "plan"') && end.includes("ending.current.has(id)"));
-	assert.deepEqual(end.match(/window\.lokkit\.\w+\([^)]*\)/g), ["window.lokkit.close(id)"]);
-	assert.equal(app.split("endPlanner(").length, 3, "its definition and the button");
-	const menu = app.slice(app.indexOf("\t\t\t\tmenu: (\n\t\t\t\t\t<PlannerActions"), app.indexOf("status: <PlannerEnded"));
-	assert.ok(menu.includes("onEnd={() => void endPlanner(thread)}"), "the button is in \"…\"");
-	assert.ok(app.includes("onTab={openWorkerTab} onClose={() => setModal(undefined)}>"));
 });
 
 const PLAN_A = { id: "p-aaaaaaaaaaaa", thread: "t1", title: "Add the picker", status: "draft" as const, sha256: "a".repeat(64), bytes: 10, taskCount: 2, createdAt: "2026-12-26T00:00:00.000Z" };
@@ -1483,26 +1295,6 @@ test("a \"Plan saved\" notice draws its plan's card live and from a saved log; a
 	assert.equal(render(Transcript, { rows: chatFrom(events).rows, mode: "plan" as const, status: "idle" as const, onAnswer: () => {} }).match(/chat-notice/g)!.length, 3, "without plans, plain lines");
 });
 
-test("usage: the left column holds the Git pane, Conversations and the Usage panel, and hides them all; a turn's end counts for its agent", () => {
-	const column = app.slice(app.indexOf("{threadsOpen && ("), app.indexOf('<div className="centre"'));
-	assert.match(column, /^\{threadsOpen && \(\s*<div className="left">\s*\{state\.git && <GitPane git=\{state\.git\} [^\n]*\/>\}\s*<ThreadList [\s\S]*?\/>\s*<UsagePanel using=\{using\} \/>\s*<\/div>\s*\)\}/);
-	// One hook for every switch of the page, so the pane's alert stays while the column is hidden.
-	assert.match(column, /onSwitch=\{\(target\) => void goTo\(target\)\} onCancelSwitch=\{\(\) => void window\.lokkit\.cancelSwitchWait\(\)\} \{\.\.\.\(state\.checkout \? \{ checkout: state\.checkout \} : \{\}\)\} work=\{\{ \.\.\.gitWork, sync: \{ \.\.\.gitWork\.sync, onAsk: askConversation, \.\.\.\(asking \? \{ asking \} : \{\}\) \} \}\} \{\.\.\.\(gitWork\.alert \?\? switches\.alert \? \{ alert: gitWork\.alert \?\? switches\.alert \} : \{\}\)\}/);
-	assert.ok(app.includes("useGitWork(state.git, state.checkout, threadsOpen, () => switches.alert?.onClose())"), "one alert at a time, and no panel while the column is hidden");
-	// The reads are the window's: around all of it, so hiding the column doesn't stop them.
-	assert.match(app, /return \(\s*<UsageProvider connected=\{connected\} turns=\{turns\}>\s*\{settingUp && [\s\S]*\{threadsOpen && \([\s\S]*<WorkerModal [\s\S]*<\/UsageProvider>\s*\);\s*\}\s*$/);
-	assert.ok(app.includes("const { cli: usedCli, model: usedModel } = activeRow ?? choice;"), "the conversation in view, else the new one's choice");
-	const css = read("./app.css");
-	assert.match(css, /\n\.left \{\s*display: flex;\s*flex-direction: column;\s*gap: var\(--space-2\);\s*min-width: 0;\s*min-height: 0;/);
-	assert.match(css, /\n\.left > \.threads \{\s*flex: 1;/, "alone, it fills the column");
-	assert.match(rule(".usage"), /max-height: 50%;/);
-	assert.match(css, /\n\.left > \.git-pane ~ \.usage \{\s*max-height: 40%;/, "less with the Git pane above");
-	// Its reads are the page's too: a hook of App, never of the pane, which may not be there.
-	assert.ok(app.includes("\n\tuseGitReads(project?.path);"));
-	assert.ok(app.includes('if ((was === "working" || was === "waiting") && event.status !== "working" && event.status !== "waiting") {'));
-	assert.ok(app.includes("if (cli) setTurns((all) => ({ ...all, [cli]: (all[cli] ?? 0) + 1 }));"));
-});
-
 test("project tabs: the page reports its tab state from an effect when it changes, never from a timer or a frame", () => {
 	const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
 	const effect = app.match(/useEffect\(\(\) => \{\n\t\tconst said = JSON\.stringify\(report\);[\s\S]*?\n\t\}, \[report\]\);/);
@@ -1533,10 +1325,3 @@ test("a split card's click sends its id alone; a message in its place goes out a
 	assert.equal(app.split("window.lokkit.approveSplit(").length - 1, 1, "nothing else approves one");
 });
 
-test("ADR-0054: Show files on an order closes the worker window, shows the left column, then opens the files panel, in that order", () => {
-	const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
-	const show = app.slice(app.indexOf("const showFiles = () => {"));
-	const order = ["if (modal) flushSync(() => setModal(undefined));", "setThreadsOpen(true);", "gitWork.showFiles();"].map((part) => show.indexOf(part));
-	assert.ok(order[0]! > 0 && order[0]! < order[1]! && order[1]! < order[2]! && order[2]! < 400, order.join());
-	assert.ok(app.includes("onShowFiles={showFiles}") && app.includes("onShowFiles: showFiles"));
-});

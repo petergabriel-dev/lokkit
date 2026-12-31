@@ -228,8 +228,11 @@ async page => {
   await switchTo(row("build")).focus(); await page.keyboard.press("Enter"); await wait(300);
   check("row, Switch to main: the folder switches, the line changes, and the focus is on the row's Open", [await asked(), await line(row("build")), (await where()).slice(0, 2)], [[["main", "here", "map-tiles", false]], ["git-merge", `${C} checks it next`, null, ["Cancel order"]], ROW.slice(0, 2)]);
   await orders("away"); await answers({ ok: false, error: "A merge is in progress in the project folder. Finish it first." }); await wait();
-  await switchTo(row("build")).focus(); await page.keyboard.press("Enter"); await wait(300);
-  check("row: a refusal is under the line, not in the pane, and the button keeps the focus", [await row("build").locator('.order-error[role="alert"]').textContent(), await page.locator(".git-alert").count(), (await where())[1]], ["A merge is in progress in the project folder. Finish it first.", 0, "Switch to main"]);
+  // Twice, before the answer: one request.
+  await asked(); await page.evaluate(() => { window.lk.delay = 300; });
+  await switchTo(row("build")).focus(); await page.keyboard.press("Enter"); await page.keyboard.press("Enter"); await wait(700);
+  await page.evaluate(() => { window.lk.delay = 30; });
+  check("row: a refusal is under the line, not in the pane, and the button keeps the focus; Return twice asked once", [(await asked()).length, await row("build").locator('.order-error[role="alert"]').allTextContents(), await page.locator(".git-alert").count(), (await where())[1]], [1, ["A merge is in progress in the project folder. Finish it first."], 0, "Switch to main"]);
   await answers(WORK, "ok"); await asked(); await page.keyboard.press("Enter"); await wait(300);
   check("row: open work asks in the dialog, and the refusal is gone", [await ask.locator(".dialog-title").textContent(), await row("build").locator(".order-error").count(), (await where())[1]], ["Switch to main?", 0, "Stay on map-tiles"]);
   await page.keyboard.press("Tab"); await page.keyboard.press("Enter"); await wait(300);

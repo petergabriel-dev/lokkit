@@ -212,6 +212,14 @@ async page => {
   }
   await media("light", "no-preference");
 
+  // A merge the server refused: the commit that was reviewed, asked for once; the review is read again once, and the reason stays over it.
+  await open("Build", "Ship the review split", "Review");
+  const readBefore = await count("reviewBuild");
+  await lk(() => { window.lk.answers.mergeBuild = { ok: false, error: "Merge refused. The branch moved after this review.", files: ["src/a.ts"] }; });
+  await modal.getByRole("button", { name: "Merge…" }).click(); await wait(300);
+  check("a refused merge: the reviewed commit, the review read again once, and the reason still shown", [await lk(() => window.lk.calls.filter((c) => c.name === "mergeBuild").map((c) => c.args)), await count("reviewBuild") - readBefore, await modal.locator(".review-error").allTextContents(), await modal.locator(".review-list").count()], [[["b-00000000000a", "a".repeat(40)]], 1, ["Merge refused. The branch moved after this review.\nsrc/a.ts"], 1]);
+  await close();
+
   // A card in a Build's chat is only a record: nothing to press, and a click on it sends nothing.
   const asked = (name) => lk((n) => window.lk.calls.filter((c) => c.name === n).map((c) => c.args), name);
   await open("Build", "Add the search box", "Chat");

@@ -63,6 +63,11 @@ async page => {
   check("cleared by the next attempt", await page.getByRole("alert").count(), 0);
   await page.evaluate(() => window.lk.menu({ type: "attach" })); await wait();
   check("a message that isn't a refusal has no title", await page.getByRole("alert").locator("p").allTextContents(), ["Open a project first, then attach files."]);
+  await page.evaluate(() => window.lk.menu({ type: "save-snippet" })); await wait();
+  const told = [await page.getByRole("alert").locator("p").allTextContents(), await page.locator(".settings").count()];
+  await answer("openProject", { status: "opened", project: { path: "/project", name: "project" } });
+  await page.evaluate(() => window.lk.menu({ type: "open-project" })); await wait(200);
+  check("Save as Snippet… with no project says so, and nothing opens once a project does", [...told, await opened(), await page.locator(".settings, dialog[open]").count()], [["Open a project first, then save a snippet."], 0, 1, 0]);
 
   // A missing folder.
   await load("missing");
