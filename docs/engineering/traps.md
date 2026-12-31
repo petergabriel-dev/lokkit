@@ -1187,6 +1187,29 @@
 - **What to do:** keep the names different (`Lokkit.icon`, `Lokkit-legacy.icns`) and pass both.
 - **Source:** `node_modules/@electron/packager/dist/platform.js` (`normalizeIconExtension`), 20.3.1; `scripts/package.ts` (`ICONS`); `test/package.test.ts`.
 
+### A `pBBk` bookmark in the DMG's layout file can hide its picture
+
+- **What goes wrong** (reported by other projects, not seen here): since macOS 26.2, Finder may show no background picture when the DMG's `.DS_Store` holds a `pBBk` bookmark.
+- **What to do:** make `assets/dmg/DS_Store` with `dmgbuild` 1.6.7, which writes none. A test refuses a file that has one.
+- **Source:** `assets/dmg/layout.py`; `test/package.test.ts` ("… has no pBBk bookmark"), 2026-12-31.
+
+### The DMG's layout file knows its picture by name
+
+- **What goes wrong:** the saved layout file finds the picture through the volume's name, `Lokkit`, and its path, `/.background.tiff`, and it places the icons by their names. Both names are in the file's bytes. After a rename in `scripts/package.ts` alone, nothing fails while packaging, but Finder has no picture or place to match.
+- **What to do:** change a name in `scripts/package.ts` and `assets/dmg/layout.py` together, and make the layout file again ([dev-workflow](dev-workflow.md#packaging-m6)). Tests hold both sides.
+- **Source:** the bytes of `assets/dmg/DS_Store`; `dmgArgs` in `scripts/package.ts`; `test/package.test.ts`, 2026-12-31.
+
+### `sips` and `tiffutil` can spoil the DMG's Retina picture
+
+All seen here on macOS 26.6.2 (2026-12-31).
+
+- **Blurred:** `sips --resampleWidth 1280` draws the SVG at 640 and stretches it. Render a copy of the SVG whose `width` and `height` are doubled, with the same `viewBox`.
+- **Oversized:** `tiffutil -cathidpicheck` left the 1280 px picture at 72 dpi, also when it was set to 144 before. It then counts as a picture twice the size, not as the Retina one. Set 144 dpi with `sips`, and join with `tiffutil -cat`.
+- **The wrong font:** `sips` draws `system-ui` and `-apple-system` as Helvetica. Name the font `.SF NS`.
+- **Too heavy:** with `.SF NS`, `sips` draws `font-weight` 600 as macOS's Heavy. 510 to 530 come out as Semibold, so the SVG says 520.
+- **No picture:** `sips` refuses an SVG with `--` inside a comment, so token names there have no dashes in front.
+- **Source:** `assets/dmg/background.svg`; [dev-workflow](dev-workflow.md#packaging-m6).
+
 ### Codex's app-server answers nothing before `initialize`
 
 - **What goes wrong:** a request sent first, such as `account/rateLimits/read`, gets no useful answer, so a read waits for its time limit.
@@ -1311,7 +1334,7 @@
 ### `safeStorage` ties keys to the app's signature
 
 - **What goes wrong** (expected, not seen yet): Electron's `safeStorage` keeps its encryption key in the login keychain, and macOS ties access to the app's signature. Lokkit's builds are ad-hoc signed, and an ad-hoc signature changes with every build, so after an update macOS may ask for the password, or Lokkit may not be able to read what it encrypted before. `npm start` runs as Electron, not as Lokkit, so its keys are apart.
-- **What was checked:** Lokkit's side, with a fake `safeStorage`: not available, unreadable and working (2026-12-28). **Not checked:** the keychain prompt, `npm start` and the packaged app before and after an update. They are in checklist §37.
+- **What was checked:** Lokkit's side, with a fake `safeStorage`: not available, unreadable and working (2026-12-28). **Not checked:** the keychain prompt, `npm start` and the packaged app before and after an update. They are in checklist §37, and replacing an installed v0.1.0 is DM5 in §46.
 - **What to do:** never treat a key that can't be read as a crash or as empty: the server stays out, and its row asks for the key again (`KEY_UNREADABLE`). Use only the async calls; the older ones block the main process, and Electron plans to remove them in 46.
 - **Source:** `src/app/main/policy.ts` (`encryptSecret`, `decryptSecret`); `src/app/main/api.test.ts` ("rule 6: …"); `scripts/package.ts`; [ADR-0045](decisions/ADR-0045-servers-are-on-per-project-or-for-all-and-their-keys-are-encrypted.md).
 

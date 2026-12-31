@@ -148,13 +148,52 @@ From M5, Lokkit builds itself. It runs from a separate copy of this repository, 
 
 ### Packaging (M6)
 
-The two local artifacts, nothing published ([ADR-0020](decisions/ADR-0020-local-distribution-fuses-and-start-up-path.md)). Install and first start are in the [README](../../README.md).
+The three local artifacts: the DMG, the ZIP and the CLI tarball ([ADR-0020](decisions/ADR-0020-local-distribution-fuses-and-start-up-path.md)). `npm run package` publishes nothing; that is Releasing, below. Install and first start are in the [README](../../README.md).
 
 - **Making them:** from Terminal.app in a checkout, after `npm ci`: `npm run package` (`scripts/package.ts`). It needs Electron's cached zip in `~/Library/Caches/electron`, which `npm ci` leaves there; the zip is checked offline against `node_modules/electron/checksums.json`. `npm pack` writes npm's cache in `~/.npm`, which a Build's sandbox blocked until M7: run it from Terminal.app.
 - **What it needs:** macOS 26 and Xcode 26, selected with `xcode-select` (`xcode-select -p` names the Xcode app, not `/Library/Developer/CommandLineTools`): Xcode's `actool` compiles `assets/icon/Lokkit.icon`. Without them packager stops with an error. To package anyway, take the `.icon` out of `ICONS` in `scripts/package.ts` and its test; the app then has only the light `.icns`.
 - **What's in the app:** the Agent SDK's JavaScript ships in `node_modules`; its per-platform Claude Code binaries (`@anthropic-ai/claude-agent-sdk-<platform>`, about 320 MB) are left out, because Lokkit always runs your own `claude` (M7). Their folders stay, empty.
-- **Where they land, in `dist/`** (git ignores it): `Lokkit-darwin-arm64.zip` and the unzipped `Lokkit-darwin-arm64/Lokkit.app`; `lokkit-<version>.tgz`; and `cli-stage/`, the CLI's built files. Each run replaces them.
+- **Where they land, in `dist/`** (git ignores it): `Lokkit-darwin-arm64.dmg`, `Lokkit-darwin-arm64.zip` and the unpacked `Lokkit-darwin-arm64/Lokkit.app`; `lokkit-<version>.tgz`; and `cli-stage/`, the CLI's built files. Each run replaces them, but a tarball of another version stays. `dmg-stage/` is there only while the DMG is made, or after that failed.
 - **Checking the app:** `codesign -v --deep dist/Lokkit-darwin-arm64/Lokkit.app` prints nothing and exits 0. `node node_modules/@electron/fuses/dist/bin.js read --app dist/Lokkit-darwin-arm64/Lokkit.app` lists `RunAsNode is Enabled` and `EnableNodeCliInspectArguments is Disabled`, the rest at Electron's defaults. Both passed on a package built in the M6 Build.
+- **Checking the DMG:** this mounts it without a Finder window, checks it, and unmounts it. It should print "signature ok", the fuses as above, `/Applications`, "layout ok", "picture ok" and "not mounted".
+
+  ```sh
+  M="$(mktemp -d)" && hdiutil attach -readonly -nobrowse -mountpoint "$M" dist/Lokkit-darwin-arm64.dmg >/dev/null
+  codesign --verify --deep --strict "$M/Lokkit.app" && echo "signature ok"
+  node node_modules/@electron/fuses/dist/bin.js read --app "$M/Lokkit.app"
+  readlink "$M/Applications"
+  cmp "$M/.DS_Store" assets/dmg/DS_Store && echo "layout ok"
+  cmp "$M/.background.tiff" assets/dmg/background.tiff && echo "picture ok"
+  hdiutil detach "$M" >/dev/null; hdiutil info | grep -q Lokkit-darwin-arm64.dmg || echo "not mounted"
+  ```
+
+  How the window looks needs your eyes: §46 of the [live-session checklist](../checklists/live-sessions.md).
+- **What the DMG costs** (2026-12-31, macOS 26.6.2): 13 s of a 31 s `npm run package`, and 137.9 MB against the ZIP's 144.1 MB.
+- **Making the DMG's picture again:** edit `assets/dmg/background.svg` by its spec ([DmgWindow](../design/components/DmgWindow.md)), then, from the repository's root:
+
+  ```sh
+  T="$(mktemp -d)"
+  sed 's/width="640" height="480" viewBox/width="1280" height="960" viewBox/' assets/dmg/background.svg > "$T/2x.svg"
+  sips -s format tiff -s formatOptions lzw assets/dmg/background.svg --out "$T/1x.tiff"
+  sips -s format tiff -s formatOptions lzw "$T/2x.svg" --out "$T/2x.tiff"
+  sips -s dpiWidth 144 -s dpiHeight 144 "$T/2x.tiff"
+  tiffutil -cat "$T/1x.tiff" "$T/2x.tiff" -out assets/dmg/background.tiff
+  tiffutil -info assets/dmg/background.tiff
+  ```
+
+  The last line should show 640 wide at 72 dpi and 1280 wide at 144 dpi. Open the picture and read its words. Other ways to make it go wrong ([traps](traps.md)).
+- **Making the DMG's layout file again,** only when an icon's place, the window or a name changes: edit `assets/dmg/layout.py`, then run this. It needs the network once, for `dmgbuild`, and keeps it in a temporary folder.
+
+  ```sh
+  T="$(mktemp -d)" && mkdir -p "$T/app/Lokkit.app/Contents" "$T/mnt"
+  python3 -m venv "$T/venv" && "$T/venv/bin/pip" install dmgbuild==1.6.7
+  "$T/venv/bin/dmgbuild" -s assets/dmg/layout.py -D app="$T/app/Lokkit.app" Lokkit "$T/layout.dmg"
+  hdiutil attach -readonly -nobrowse -mountpoint "$T/mnt" "$T/layout.dmg"
+  cp "$T/mnt/.DS_Store" assets/dmg/DS_Store
+  hdiutil detach "$T/mnt"
+  ```
+
+  Then run `node --test test/package.test.ts`, which refuses a layout file with the wrong names or a `pBBk` bookmark.
 - **Checking the icon:** `ls dist/Lokkit-darwin-arm64/Lokkit.app/Contents/Resources/Assets.car` finds the file, and `plutil -extract CFBundleIconName raw dist/Lokkit-darwin-arm64/Lokkit.app/Contents/Info.plist` prints `Icon`. The Dock may still show a cached icon: move the app to another folder, or restart the Mac, before looking for a bug.
 - **Checking the fuse (M6 merge gate, step 7):** quit every other Lokkit, then check three starts.
   - `dist/Lokkit-darwin-arm64/Lokkit.app/Contents/MacOS/Lokkit --inspect=9229`: with the fuse off, Node ignores the flag, so no inspector opens, Lokkit's guard (`inspector.url()`) has nothing to refuse, and the app runs normally. The guard's exit 1 applies only to a run without the fuse.
@@ -162,7 +201,34 @@ The two local artifacts, nothing published ([ADR-0020](decisions/ADR-0020-local-
   - A normal start, then `kill -USR1 "$(pgrep -o -f Lokkit.app/Contents/MacOS/Lokkit)"` (the oldest match is the Electron process), and the same for the server (M8a, below).
   - After each, the AP6 command should print only `(end lsof)`: no listener of Lokkit's. A Claude Code session's own `127.0.0.1` port is not Lokkit's ([traps](traps.md)). All three passed at the M6 merge gate (checklist §13.3).
 - **Starting the packaged app:** quit the pinned copy first. Both share `~/Library/Application Support/Lokkit` and the single-instance lock, so a second start only brings the first one's window forward and exits 0: a false pass. Check that the window is the packaged app's. A packaged start, by double-click, `open` or its binary, reads the login shell's PATH; `npm start` doesn't.
-- **Checking the CLI tarball:** `npm install -g --prefix "$TMPDIR/lokkit-cli" dist/lokkit-0.0.0.tgz`, then from this repository `"$TMPDIR/lokkit-cli/bin/lokkit" docs check` reports 0 errors. Checked in the M6 Build with a temp npm cache (`--cache "$TMPDIR/npm-cache"`).
+- **Checking the CLI tarball:** `npm install -g --prefix "$TMPDIR/lokkit-cli" dist/lokkit-<version>.tgz`, then from this repository `"$TMPDIR/lokkit-cli/bin/lokkit" docs check` reports 0 errors. Checked in the M6 Build with a temp npm cache (`--cache "$TMPDIR/npm-cache"`).
+
+### Releasing
+
+How a version gets onto [GitHub Releases](https://github.com/petergabriel-dev/lokkit/releases). An agent pushes, makes the draft and publishes only on the user's word, each time. The version is already set, in `package.json` and both of Lokkit's entries in `package-lock.json`, and the README names the new tarball.
+
+1. On `main`, clean and pushed: `git status --short` prints nothing, and after `git fetch origin`, `git rev-parse HEAD origin/main` prints the same commit twice.
+2. From Terminal.app: `npm ci`, `npm test`, `npm run typecheck` and `npm run package`. Check the app and the DMG as above, and run §46's DM1 to DM3 on this DMG.
+3. Make a draft at that exact commit, with the three files. Write the notes first. They say that the app is ad-hoc signed and not notarized, and how to open it.
+
+   ```sh
+   V="$(node -p 'require("./package.json").version')"
+   gh release create "v$V" --draft --target "$(git rev-parse HEAD)" --title "Lokkit v$V" --notes-file <notes.md> \
+     dist/Lokkit-darwin-arm64.dmg dist/Lokkit-darwin-arm64.zip "dist/lokkit-$V.tgz"
+   ```
+
+4. Compare what GitHub has with the local files. Each size and SHA-256 must be the same:
+
+   ```sh
+   gh release view "v$V" --json assets --jq '.assets[] | "\(.digest) \(.size) \(.name)"'
+   shasum -a 256 dist/Lokkit-darwin-arm64.dmg dist/Lokkit-darwin-arm64.zip "dist/lokkit-$V.tgz"
+   stat -f '%z %N' dist/Lokkit-darwin-arm64.dmg dist/Lokkit-darwin-arm64.zip "dist/lokkit-$V.tgz"
+   ```
+
+5. Download the DMG from the draft in a browser, and run DM4 and DM5.
+6. On the user's word: `gh release edit "v$V" --draft=false`. This also makes the tag.
+
+These steps haven't been run as a whole yet. The `view` command in step 4 was run on v0.1.0 (2026-12-31).
 
 ### After a Claude Code or Codex update
 

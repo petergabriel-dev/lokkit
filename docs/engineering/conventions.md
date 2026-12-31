@@ -74,6 +74,7 @@ Verified from the code on 2026-12-11: the docs module and CLI (M1), the Electron
 - `src/app/renderer/AgentPicker.tsx`: the one control for agent, model and effort, in the composer, the new conversation, "Plan with" and "Build with" ([AgentPicker](../design/components/AgentPicker.md)). `AgentPane` only draws; `pickerAgents`, `pickLabel` and `pickNotes` are pure. Names, models, effort levels and limits come from what the agent reports, never from code. Settings → Defaults and a planner's header keep their selects.
 - `src/app/prompts/`: the conversation (`home.md`), Plan and Build prompts, and the plan template; the Discuss and Code prompts went in M10a. `server.ts` bundles them at build time (`?raw` imports); they're never read from disk at run time.
 - `assets/icon/`: the app's icon, for `scripts/package.ts`: `Lokkit.icon` (light, dark and tinted, compiled by Xcode) and `Lokkit-legacy.icns`. The two names stay different ([traps](traps.md)).
+- `assets/dmg/`: the DMG window's picture and Finder layout, for `scripts/package.ts`: `background.tiff` and `DS_Store` ship; `background.svg` and `layout.py` are what they're made from, by hand ([dev-workflow](dev-workflow.md#packaging-m6)).
 - `scripts/`: dev-only scripts, run by hand. They aren't shipped and aren't type-checked.
 - Nothing in `src/docs/` starts processes, opens network connections or runs git.
 

@@ -4186,3 +4186,19 @@ Quit with ⌘Q, start Lokkit again with the same data folder, and open the same 
 | CG26 | With VoiceOver and the keyboard only: CG8, CG13 with Stay on main, CG15, and CG19 to CG21. | Each line and each card is announced when it comes, and the focus stays where it was. The rows of open work are a list named "Open work". Every button and file row can be reached and has a name. Ask the conversation puts the focus in the message box. After a click the focus isn't lost. | Not run. |
 
 GitHub itself isn't in this section: §44's CP25 is the first push there.
+
+## 46. The DMG
+
+- **Purpose:** check on a Mac what the Build of plan `p-636740dc1aad` couldn't see: the DMG's Finder window, installing from it, and the first launch of a download ([DmgWindow](../design/components/DmgWindow.md), [ADR-0020](../engineering/decisions/ADR-0020-local-distribution-fuses-and-start-up-path.md)). The Build checked the DMG's contents, signature and fuses without opening a window.
+- **When:** DM1 to DM3 on the DMG made from `main`, before the v0.1.1 draft. DM4 and DM5 on the DMG downloaded from the draft, before it is published ([dev-workflow](../engineering/dev-workflow.md#releasing), "Releasing"). **Not run yet.**
+- **Written:** 2026-12-31.
+- **Data:** DM3 to DM5 use your own Lokkit and its data folder. Quit Lokkit (⌘Q) first, and copy `~/Library/Application Support/Lokkit` before DM5. In DM3, Replace an installed Lokkit only after that copy.
+- **Cost:** no agent turns.
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| DM1 | In light appearance, open `dist/Lokkit-darwin-arm64.dmg`. | A window with "Drag Lokkit to Applications", Lokkit on the left of the arrow and Applications on the right, and the line about Open Anyway. The picture is sharp, nothing is cut off, and nothing scrolls. No toolbar, sidebar, path bar or status bar. | Not run. |
+| DM2 | Eject it, switch to dark appearance, and open it again. | The same light picture. The labels "Lokkit" and "Applications" can be read. | Not run. |
+| DM3 | Drag Lokkit onto Applications, eject the disk, and open Lokkit from Applications. Look at Lokkit → About Lokkit. | It copies, and Lokkit starts and shows 0.1.1. | Not run. |
+| DM4 | Download the DMG from GitHub in a browser, install from it, and open Lokkit. Then System Settings → Privacy & Security → Open Anyway. | macOS blocks the first launch, as the window and the README say. Open Anyway is there for Lokkit, and it then starts. Note any step that reads differently. | Not run. |
+| DM5 | With v0.1.0 installed and used, with a project, a conversation and a server that has a key: quit it, drag 0.1.1 to Applications, and choose Replace. Open it. | The projects and conversations are still there. Note whether macOS asks for the keychain password, and whether the server's key has to be entered again. If either happens, the release notes say so. | Not run. |
