@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { APP_ZIP, BUNDLE_ID, cliPackageJson, fuseConfig, ICONS, ignorePath, packagerOptions } from "../scripts/package.ts";
+import { APP_DMG, APP_ZIP, BUNDLE_ID, cliPackageJson, dmgArgs, fuseConfig, ICONS, ignorePath, packagerOptions } from "../scripts/package.ts";
 
 test("packaging: asar off, the bundle id, darwin/arm64, the installed Electron, pruned, and no PTY helper step", () => {
 	const options = packagerOptions("/repo", "45.6.2", { "electron-v45.6.2-darwin-arm64.zip": "abc" });
@@ -33,7 +33,7 @@ test("packaging: the ignore keeps out/, the plugin, package.json and node_module
 		assert.equal(ignorePath(kept), false, kept);
 	}
 	for (const dropped of ["/src/app/main/main.ts", "/src/app/renderer/App.tsx", "/src/docs/docs.ts", "/src/cli/lokkit.ts", "/src/app/plugins", "/docs", "/docs/engineering/invariants.md",
-		"/spike/m0/x.mjs", "/test/golden.test.ts", "/scripts/package.ts", "/assets/icon/Lokkit-legacy.icns", "/dist", "/package-lock.json", "/.git", "/node_modules/.bin/tsc", "/node_modules/electron/index.js", "/outer",
+		"/spike/m0/x.mjs", "/test/golden.test.ts", "/scripts/package.ts", "/assets/icon/Lokkit-legacy.icns", "/assets/dmg/background.tiff", "/dist", "/package-lock.json", "/.git", "/node_modules/.bin/tsc", "/node_modules/electron/index.js", "/outer",
 		"/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64", "/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude", "/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/package.json"]) {
 		assert.equal(ignorePath(dropped), true, dropped);
 	}
@@ -58,6 +58,12 @@ test("packaging: the CLI's package.json has no dependencies, is a module, and it
 	const root = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 	assert.equal(root.scripts.package, "node scripts/package.ts");
 	assert.ok(readFileSync(new URL("../.gitignore", import.meta.url), "utf8").split("\n").includes("dist/"));
+});
+
+test("packaging: the DMG is an HFS+ volume named Lokkit, compressed with ULFO", () => {
+	assert.equal(APP_DMG, "Lokkit-darwin-arm64.dmg");
+	assert.deepEqual(dmgArgs("/repo/dist/dmg-stage", "/repo/dist/x.dmg"),
+		["create", "-volname", "Lokkit", "-srcfolder", "/repo/dist/dmg-stage", "-fs", "HFS+", "-format", "ULFO", "/repo/dist/x.dmg"]);
 });
 
 /** What's wrong with a Finder layout file for the DMG window, or [] when it's fine. */

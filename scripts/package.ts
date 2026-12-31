@@ -1,15 +1,16 @@
 // Dev-only, run by hand from Terminal.app (`npm run package`); never by `npm test` or the app.
 //
-// Builds Lokkit's two local artifacts into dist/ (ADR-0020). Nothing is published, pushed or signed
+// Builds Lokkit's three local artifacts into dist/ (ADR-0020). Nothing is published, pushed or signed
 // with a certificate:
 //   dist/Lokkit-darwin-arm64.zip   the app, ad-hoc signed, asar off, with its fuses flipped
+//   dist/Lokkit-darwin-arm64.dmg   the same app, in a window to drag it to Applications from
 //   dist/lokkit-<version>.tgz      the CLI as built JavaScript, for `npm install -g`
 //
 // The packaging libraries are imported inside main(), so test/package.test.ts imports the option
 // builders below without running anything.
 
 import { execFile } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -21,6 +22,7 @@ const ROOT = join(import.meta.dirname, "..");
 export const DIST = "dist";
 export const BUNDLE_ID = "dev.lokkit.app";
 export const APP_ZIP = "Lokkit-darwin-arm64.zip";
+export const APP_DMG = "Lokkit-darwin-arm64.dmg";
 // The app icon. The .icon has the light and dark versions, for macOS 26 and newer; packager compiles
 // it with Xcode's actool, so packaging needs macOS 26 and Xcode 26 or newer. The .icns is the light
 // icon for older macOS. Their names differ on purpose: packager also picks up a same-named sibling.
@@ -83,6 +85,14 @@ export function fuseConfig(FuseVersion: typeof FuseVersions, FuseV1Options: type
 	} as const;
 }
 
+/**
+ * `hdiutil`'s arguments for the DMG. The volume's name is part of the saved Finder layout
+ * (assets/dmg/DS_Store), which finds its picture by it: change both or neither.
+ */
+export function dmgArgs(source: string, dmg: string): string[] {
+	return ["create", "-volname", "Lokkit", "-srcfolder", source, "-fs", "HFS+", "-format", "ULFO", dmg];
+}
+
 /** The CLI's package.json: the built `lokkit` command and the docs module, with no dependencies. */
 export function cliPackageJson(version: string): Record<string, unknown> {
 	return {
@@ -116,6 +126,18 @@ async function main(): Promise<void> {
 	await rm(join(dist, APP_ZIP), { force: true });
 	await run("/usr/bin/ditto", ["-c", "-k", "--keepParent", app, join(dist, APP_ZIP)]);
 	console.error(`lokkit: ${join(DIST, APP_ZIP)}`);
+
+	const dmgStage = join(dist, "dmg-stage");
+	await rm(join(dist, APP_DMG), { force: true });
+	await rm(dmgStage, { recursive: true, force: true });
+	await mkdir(dmgStage);
+	await run("/usr/bin/ditto", [app, join(dmgStage, "Lokkit.app")]);
+	await symlink("/Applications", join(dmgStage, "Applications"));
+	await copyFile(join(ROOT, "assets", "dmg", "background.tiff"), join(dmgStage, ".background.tiff"));
+	await copyFile(join(ROOT, "assets", "dmg", "DS_Store"), join(dmgStage, ".DS_Store"));
+	await run("/usr/bin/hdiutil", dmgArgs(dmgStage, join(dist, APP_DMG)));
+	await rm(dmgStage, { recursive: true, force: true });
+	console.error(`lokkit: ${join(DIST, APP_DMG)}`);
 
 	console.error("lokkit: building the CLI");
 	const stage = join(dist, "cli-stage");
