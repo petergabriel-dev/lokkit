@@ -7,7 +7,7 @@ The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron 
 - **Node:** the first `node` on PATH must be 22.18 or newer. Homebrew's Node 25.8.2 (`/opt/homebrew/bin/node`) works; `/usr/local/bin/node` 22.17.0 doesn't ([traps](traps.md)). `node -p process.features.typescript` prints `strip` on a Node that can run the code.
 - **Setup:** `npm install`. There's no native module and no `postinstall` step of Lokkit's own since M7, when `node-pty` went.
   - **Turn OpenUI's install telemetry off first (M8c):** `@openuidev/lang-core` has a `postinstall` script that reports each install to its makers (a random id, a salted hash of the git origin, versions, OS, CI) unless `OPENUI_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` is set. Set them in your shell profile, or run `OPENUI_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 npm ci`. Every process Lokkit itself starts already has both set, a Build's setup command included (`withoutTelemetry` in `policy.ts`). Probe O2 in `spike/openui/CHECKLIST.md`.
-- **Tests:** `npm test` runs `src/**/*.test.ts`, `test/**/*.test.ts` and the spike's tests. None of them starts an agent or reads Pi. The Build tests (`git.test.ts`, `builds.test.ts`, `actions.test.ts`) run the real `git` on repositories in temp folders, so `git` must be on PATH.
+- **Tests:** `npm test` runs `src/**/*.test.ts` and `test/**/*.test.ts`, two files at a time so that the Mac stays usable. None of them starts an agent or reads Pi. The Build tests (`git.test.ts`, `builds.test.ts`, `actions.test.ts`) run the real `git` on repositories in temp folders, so `git` must be on PATH.
 - **Typecheck:** `npm run typecheck` (`tsc`, no output files).
 - **Running the CLI from source**, from the folder of the repository you want to work on:
   - `node <path-to-lokkit>/src/cli/lokkit.ts docs <init [--dry-run]|check|update>`;
@@ -266,5 +266,5 @@ A dev-only launcher, not shipped. It's kept for the fixture the live-session che
   - `node spike/m0/launch.mjs setup --reset` deletes `~/.lokkit-spike`, and nothing else, then creates it again.
   - `node spike/m0/launch.mjs check` runs the checks that need no model session: `claude auth status`, `codex features list`, `codex mcp list` and `codex sandbox`, including the `lokkit_ro` profile rows.
 - **`print` and `run` are the M0 record, not Lokkit's launch,** which since M7 goes through the drivers. Unlike the terminal-era `buildLaunch`, they passed no `--system-prompt-snapshot off` and no `--disable multi_agent`, allow `mcp__lokkit` rather than `Bash` in Discuss and Plan, and add `--disable memories` only as a fallback (`spike/m0/launch.mjs:207-256`). Test Lokkit's limits through Lokkit, with the live-session checklist. The fallbacks are listed in §6 of `spike/m0/CHECKLIST.md`.
-- **Tests:** `node --test 'spike/m0/**/*.test.mjs'`, also part of `npm test`. They need no model session.
+- **Tests:** `node --test 'spike/m0/**/*.test.mjs'`, by hand after a change to the launcher; `npm test` leaves them out. They need no model session.
 - **Evidence** for M0 is in `spike/m0/CHECKLIST.md`.
