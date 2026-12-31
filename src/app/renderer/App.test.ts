@@ -4,8 +4,6 @@ import { test } from "node:test";
 
 const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
 const app = read("./App.tsx");
-const panel = read("./SessionPanel.tsx");
-
 
 /** The body of the first app.css rule whose selector list is exactly `selector`. */
 function rule(selector: string): string {
@@ -224,35 +222,6 @@ test("M9b T6: approveChoice: a new agent resets the model to its default; the cl
 	assert.deepEqual(approveChoice({ ...base, plan: { ...plan, buildRequest: undefined }, agent: undefined, connected: ["codex"] }).send, { cli: "codex" });
 });
 
-test("M8c T8: a card's click is checked, then goes to the window's own handlers; success settles the cards", () => {
-	const proposal = read("./Proposal.tsx");
-	// The page checks every action twice before anything is sent: in the card, and in App.
-	assert.ok(proposal.includes("const checked = proposalAction(event.params);\n\t\tif (!checked) return;"));
-	assert.ok(app.includes("const action = proposalAction(raw);"));
-	assert.ok(app.includes('if (!action || !session?.id || session.mode === "build") return;'));
-	for (const call of [
-		"result = await switchSession(key, { cli: action.cli,",
-		"result = await setModel(key, action.model, action.effort);",
-	]) assert.ok(app.includes(call), call);
-	// Each handler settles the session's cards only once the server said yes; Dismiss settles them locally, unlogged.
-	assert.equal(app.match(/if \(result\.ok\) settleCards\(id\);/g)?.length, 2, "switchSession and (M9a) the Plan handoff");
-	assert.ok(app.includes("patch(key, { model: result.session.model, effort: result.session.effort, notice: said, noticeAt: Date.now() });\n\t\t\tsettleCards(id);"));
-	assert.ok(app.includes("onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}"));
-	assert.doesNotMatch(proposal, /window\.lokkit/, "the card sends nothing itself");
-	// No style attribute, no raw HTML, no colour outside tokens.css; zod's eval test is off before anything loads.
-	assert.doesNotMatch(proposal, /style=|style:/);
-	const css = [".chat-proposal", ".chat-question-header,\n.chat-proposal-label,\n.offer-chip", ".chat-proposal-reason", ".chat-proposal-actions", ".chat-proposal-note", ".chat-proposal-error"].map(rule).join("\n");
-	assert.doesNotMatch(css, /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i);
-	// M10d: every transcript card is inset glass, still at most 88ch.
-	const card = rule(".chat-question,\n.work-card,\n.chat-proposal,\n.offer-card,\n.plan-card");
-	assert.match(card, /max-width: 88ch;/);
-	assert.match(card, /background: none;\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-lg\);/);
-	assert.match(rule(".chat-proposal-actions"), /flex-wrap: wrap;/);
-	const entry = read("./main.tsx");
-	assert.ok(entry.indexOf('import "./jitless.ts";') > 0 && entry.indexOf('import "./jitless.ts";') < entry.indexOf("import ", entry.indexOf('import "./jitless.ts";') + 1));
-	assert.match(read("./jitless.ts"), /z\.config\(\{ jitless: true \}\);/);
-});
-
 // --- M9a: Home in the window -------------------------------------------------------------------------
 
 // M10a T13: two conversations, each with a planner and a Build; old Discuss, Code and unadopted Plan threads.
@@ -409,17 +378,6 @@ test("M10a T12: StartConversation: its title, field, picker on the project's def
 	assert.ok(app.includes('<p className="visually-hidden" role="status">{said}</p>'));
 });
 
-test("M10a T12: no agent starts on open: the latest conversation is selected as past, and with none the bare composer shows", () => {
-	const list = read("./ThreadList.tsx");
-	assert.doesNotMatch(app, /startHome|homeStart|homeTried|StartHome|authStatus\(home\.cli\)/);
-	assert.ok(app.includes("if (opened && selectedOnOpen.current !== opened) {"));
-	assert.ok(app.includes('const homes = next.threads.filter((t) => t.mode === "home").sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt));'));
-	assert.ok(app.includes("const latest = homes.find((t) => t.id === openOn.current) ?? homes[0];"), "or the one clicked on the open screen");
-	assert.ok(app.includes("if (latest && current.current.activeKey === undefined) setActiveKey(latest.id);"));
-	// The only start is the bare composer's: no window path starts an agent without a message.
-	assert.equal(app.split("window.lokkit.startSession(").length, 2);
-});
-
 test("M10b T11: an ended conversation in the centre: its header, the saved transcript read-only with its rows, and the Resume bar", async () => {
 	const { render } = await import("./render.ts");
 	const { PastThreadPanel } = await import("./SessionPanel.tsx");
@@ -512,44 +470,6 @@ test("onboarding: no agent ready: the note shows with Set up an agent and Send i
 	// Only once every agent was checked, and a check that couldn't run counts as neither.
 	assert.ok(app.includes("const noAgent = CLIS.every((cli) => agents[cli] && !agents[cli].signedIn && !agents[cli].unknown);"));
 	assert.ok(app.includes("noAgent={noAgent} onSetUp={openSetup}"));
-});
-
-test("invariant 1, onboarding: Welcome and agents over a project never sends the draft and never unmounts the app", () => {
-	const open = app.slice(app.indexOf("function openSetup() {"), app.indexOf("// Check again, after installing"));
-	const lines = open.split("\n").slice(1).map((l) => l.trim()).filter((l) => l && !l.startsWith("//"));
-	assert.equal(lines[0], "sendAfterSignIn.current = null;", "before anything else");
-	assert.equal(lines[1], "setStart({});", "and the last refusal");
-	assert.equal(lines[2], "setSettingUp(true);");
-	assert.ok(open.includes("if (!current.current.agents[cli]?.signedIn) void checkSignIn(cli, true);"), "those that aren't ready are checked again");
-	// The one way from a sign-in to a start needs sendAfterSignIn, which only a refused Send sets.
-	const signed = app.slice(app.indexOf("function signedIn(cli: Cli) {"), app.indexOf("// Sign in…: main starts"));
-	assert.ok(signed.indexOf("if (sendAfterSignIn.current !== cli) return;") < signed.indexOf("startConversation("));
-	assert.deepEqual(app.match(/sendAfterSignIn\.current = \w+;/g), ["sendAfterSignIn.current = null;", "sendAfterSignIn.current = null;", "sendAfterSignIn.current = null;", "sendAfterSignIn.current = cli;", "sendAfterSignIn.current = null;"]);
-	assert.equal(app.match(/startConversation\(/g)?.length, 3, "its definition, that one, and the Composer's Send");
-	// The app stays mounted, hidden; Continue only closes the screen and puts the caret back.
-	assert.ok(app.includes('<div className="app" hidden={settingUp || settings !== undefined} data-threads='));
-	assert.ok(app.includes("{settingUp && <Agents {...agentSetup} overProject onContinue={() => {\n\t\t\tsetSettingUp(false);\n\t\t\tsetFocusStart((n) => n + 1);\n\t\t}} />}"));
-	// A menu command leaves it first, in the page too, so no dialog opens in the hidden app.
-	const command = app.slice(app.indexOf("function onCommand(command: MenuCommand) {"), app.indexOf("switch (command.type) {"));
-	assert.ok(command.includes('if (current.current.settingUp && command.type !== "undo" && command.type !== "redo" && command.type !== "returned") flushSync(() => setSettingUp(false));'));
-});
-
-test("invariant 1, first message: a suggestion only fills the field, and waits for a project whose saved state has no conversations", () => {
-	assert.ok(app.includes("onSuggest={(text) => startField.current?.fill(text)}"), "the field, never a start");
-	const chatSource = read("./Chat.tsx");
-	const fill = chatSource.slice(chatSource.indexOf("fill.current = (text) => {"), chatSource.indexOf("useImperativeHandle(fieldRef"));
-	assert.ok(fill.includes("if (closed) return;") && fill.includes('apply({ draft: [...textDraft(text)], caret: text.length }, "other", lastCaret.current);'));
-	assert.doesNotMatch(fill, /send|onSend/i);
-	assert.ok(app.includes("suggestions={state !== EMPTY_STATE && !state.error && rows.length === 0 && isSuggestion(draft) && !attached[START_KEY]?.length}"));
-});
-
-test("invariant 1, a clash: Ask the conversation only adds to the message box in view, else to the one that starts a conversation", () => {
-	const ask = app.slice(app.indexOf("const askConversation ="), app.indexOf("const asking ="));
-	assert.ok(ask.includes("fieldOf(inView ? activeKey! : START_KEY)?.append(text);"));
-	const chatSource = read("./Chat.tsx");
-	const append = chatSource.slice(chatSource.indexOf("append.current = (text) => {"), chatSource.indexOf("useImperativeHandle(fieldRef"));
-	assert.ok(append.includes("apply(insertText("));
-	for (const code of [ask, append]) assert.doesNotMatch(code, /send|window\.lokkit/i);
 });
 
 test("open screen: the window draws only its background until main has said which project it has", async (t) => {
@@ -1188,13 +1108,5 @@ test("a \"Plan saved\" notice draws its plan's card live and from a saved log; a
 		assert.match(html, /<p class="chat-row chat-notice chat-muted">Plan saved: just words<\/p>/);
 	}
 	assert.equal(render(Transcript, { rows: chatFrom(events).rows, mode: "plan" as const, status: "idle" as const, onAnswer: () => {} }).match(/chat-notice/g)!.length, 3, "without plans, plain lines");
-});
-
-test("a split card's click sends its id alone; a message in its place goes out as the user's own, and a refusal comes back to the card (ADR-0050)", () => {
-	const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
-	assert.ok(app.includes("const approveSplit = (id: string, card: string) => answerCard(id, card, async () => {") && app.includes("await window.lokkit.approveSplit(card)"));
-	const reply = app.slice(app.indexOf("const replySplit ="), app.indexOf("/** Reads the open screen's list"));
-	assert.ok(reply.includes("await window.lokkit.send(id, text)") && reply.includes("return sent.ok ? undefined : sent.error;"));
-	assert.equal(app.split("window.lokkit.approveSplit(").length - 1, 1, "nothing else approves one");
 });
 

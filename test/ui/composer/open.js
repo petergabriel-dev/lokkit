@@ -29,6 +29,9 @@ async page => {
   await page.keyboard.press("Enter"); await wait(200);
   check("Return opens the row's project, by its key", [await opened(), await page.evaluate(() => window.lk.calls.filter((c) => c.name === "openRecent").map((c) => c.args))], [1, [["1".padStart(32, "0")]]]);
   check("on its newest conversation", await page.locator('.threads [aria-current="true"] .thread-label').textContent(), "Fix the header");
+  // Invariant 1: only the user's own message or Resume starts an agent.
+  const started = () => page.evaluate(() => window.lk.calls.map((c) => c.name).filter((name) => ["startSession", "startParts", "resumeThread", "send", "sendParts"].includes(name)));
+  check("opening a project starts no agent and sends nothing", await started(), []);
 
   await load("saved");
   await row("field-notes").click(); await wait();

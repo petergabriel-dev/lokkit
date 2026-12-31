@@ -865,7 +865,7 @@
 ### zod's `eval` test is a CSP violation unless it's turned off first
 
 - **What goes wrong:** zod tests whether `eval` works (`Function("")` inside a `try`) while OpenUI's imports are evaluated. Under Lokkit's CSP that's reported as a violation. Calling `z.config({ jitless: true })` in the page's own code is too late (probe O3).
-- **What to do:** keep `import "./jitless.ts";` the first import of `src/app/renderer/main.tsx`; `App.test.ts` checks it.
+- **What to do:** keep `import "./jitless.ts";` the first import of `src/app/renderer/main.tsx`. No test checks it, so after changing the imports of `main.tsx`, look for a CSP report in the window's console.
 - **Source:** `spike/openui/CHECKLIST.md`, O3; [ADR-0027](decisions/ADR-0027-lokkit-draws-agent-proposals-with-openui.md).
 
 ### Installing OpenUI reports to PostHog unless telemetry is off

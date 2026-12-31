@@ -1,7 +1,6 @@
 // Orders T13 (OrderLine.md): every phase's icon, words and buttons; the message in the title and description;
 // plain text only; and its CSS in both blocks.
 import { strict as assert } from "node:assert";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { OrderView } from "../main/policy.ts";
 import { iconWords, render as draw } from "./render.ts";

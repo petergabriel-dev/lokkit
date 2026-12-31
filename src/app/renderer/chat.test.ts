@@ -8,7 +8,7 @@ import { CONNECTIONS_STALE, type ChatEvent, type ChatRow } from "../main/policy.
 import type { SkillHit } from "../main/skills.ts";
 import type { GitView } from "./SessionPanel.tsx";
 import { textDraft } from "./draft.ts";
-import { atGroups, slashGroups, type ComposerAction } from "./attach.ts";
+import { atGroups, slashGroups } from "./attach.ts";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, endsStopped, isWaitingCard, MAX_ROWS, savedChat, settleProposals, STOPPED_NOTICE, withHistory } from "./chat.ts";
 
 /** Drawn with each icon as its name in brackets. */
@@ -346,7 +346,7 @@ test("row 77: Lokkit's Stopped. notice withdraws the turn's unanswered questions
 });
 
 test("L19: a question that ended without its options says how, by its own id, with nothing picked and no Submit; a saved transcript never claims an end it has no record of", async () => {
-	const { savedChat, isWaitingCard } = await import("./chat.ts");
+	const { savedChat } = await import("./chat.ts");
 	const base = { id: "q", questions: [COLOUR], onAnswer: noop };
 	for (const [ended, line] of [["chat", "Answered in chat"], ["withdrawn", "Not answered"], ["unknown", "How this ended isn&#x27;t on record."]] as const) {
 		const html = render(QuestionCard, { ...base, ended });

@@ -166,9 +166,10 @@ How M9a added Home, `start_plan` and the defaults, and M10a `claim_checkout`; fo
 - **When to write one:** follow the `writing-tests` skill (`src/app/plugin/skills/writing-tests/SKILL.md`). Start from no new test. Add one only if it passes that skill's bar and no other test catches the same mistake. A task that adds no test says why in one line. Non-trivial logic is still verified, by an existing test or check that runs it or by one you run once.
 - **What is costly in Lokkit:** changing the user's files, branches or commits; merging, pushing, sending or approving anything without the user's click or order; losing a draft, a log or saved state; showing a key; and an agent reaching what its role may not.
 - **Never check Lokkit's own code or CSS as text.** To prove what a page does, use a check in `test/ui/composer/`. To prove what a function does, call it. How a page looks is checked against its screenshots.
+- **Run the browser check yourself:** `npm test` doesn't. When you change what the page does, run the check for that part before `task_done` (`ONLY=<name>`; [dev-workflow](dev-workflow.md)), not all of them. Some of them are the only guard of a rule in `invariants.md`.
 - **Text checks that are allowed:** a ban over whole files, such as "`sessions.ts` imports no Electron" or "`src/app` never renders raw HTML"; the colour and motion rules in `styles.test.ts`; and which tools each prompt names. One test per ban. The wording of prompts and labels is not tested.
 - **One layer per behavior.** Test a rule where it lives (`policy`, `store`, `git`, `builds`, `orders`). `api.test.ts` covers only what crosses the server: who may ask, and the whole way of an order. Don't repeat the same cases in both.
-- **Guards in `invariants.md`** name a test that fails when the rule is broken. When you move or replace such a test, change its name there in the same commit. The rule itself changes only with the user's approval.
+- **Guards in `invariants.md`** name a test or a browser check that fails when the rule is broken. When you move or replace one, change its name there in the same commit. The rule itself changes only with the user's approval.
 - `node:test` with `node:assert/strict`.
 - Unit tests sit next to the code as `*.test.ts`. `test/` holds the golden tests and their frozen `test/fixtures/`.
 - **App tests:**
