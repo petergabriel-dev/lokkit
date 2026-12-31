@@ -2,10 +2,10 @@
 
 Lokkit is a Mac app for Discuss, Plan and Build with your own Claude Code and Codex. It also ships a small CLI, `lokkit`, that sets up, updates and checks a project's engineering docs.
 
-This build is local only: nothing is published to an app store or to npm. You get two files from `npm run package` (below):
+Download the app or CLI from [GitHub Releases](https://github.com/petergabriel-dev/lokkit/releases) or build both locally with `npm run package` (below):
 
 - `Lokkit-darwin-arm64.zip`: the app, ad-hoc signed, not notarized.
-- `lokkit-0.0.0.tgz`: the CLI.
+- `lokkit-0.1.0.tgz`: the CLI.
 
 ## Before you start
 
@@ -22,7 +22,7 @@ This build is local only: nothing is published to an app store or to npm. You ge
 ## Install the CLI
 
 ```sh
-npm install -g ./lokkit-0.0.0.tgz
+npm install -g ./lokkit-0.1.0.tgz
 cd <your project>
 lokkit docs check
 ```
