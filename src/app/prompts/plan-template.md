@@ -24,7 +24,7 @@ How success will be measured after implementation:
 
 - **Functional:** Feature works end-to-end without errors
 - **Performance:** NFR benchmarks met under expected load
-- **Quality:** Test coverage targets (e.g., 100% pass rate on critical paths)
+- **Quality:** The behaviors that would be costly and silent if broken, each with the one test that guards it. Never a coverage percentage
 - **Business:** User-facing outcomes tied to the feature
 
 ---
@@ -56,7 +56,7 @@ Unchecked top-level task checkboxes become Lokkit's task tracker when the plan i
 1. Database migrations
 2. Backend service and handler
 3. Frontend components and API integration
-4. Tests
+4. Tests, only those that pass the bar in the `writing-tests` skill. Name the mistake each one catches. "None", with the reason, is a complete answer
 
 ### Task Format
 

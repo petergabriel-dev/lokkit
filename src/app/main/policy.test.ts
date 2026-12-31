@@ -162,12 +162,12 @@ test("ADR-0007: Claude and Codex prompts carry their skill section in every mode
 	assert.ok(claude.includes("`lokkit:<name>`") && claude.includes(join(PLUGIN_DIR, "skills", "<name>", "SKILL.md")));
 });
 
-test("ADR-0007: the Codex index lists all 23 skills by absolute path, and each path exists", () => {
+test("ADR-0007: the Codex index lists all 24 skills by absolute path, and each path exists", () => {
 	const skills = readSkills(PLUGIN_DIR);
-	assert.equal(skills.length, 23);
+	assert.equal(skills.length, 24);
 	const section = skillsSection("codex", PLUGIN_DIR, skills);
 	const paths = [...section.matchAll(/Path: `([^`]+)`/g)].map((m) => m[1]!);
-	assert.equal(paths.length, 23);
+	assert.equal(paths.length, 24);
 	for (const [i, path] of paths.entries()) {
 		assert.equal(path, join(PLUGIN_DIR, "skills", skills[i]!.name, "SKILL.md"));
 		assert.ok(isAbsolute(path) && existsSync(path), path);
