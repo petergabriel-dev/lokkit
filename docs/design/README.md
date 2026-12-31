@@ -224,6 +224,7 @@ Every pair passes with Clear Glass's own values; none was changed. Signal's pair
 - [ProjectTabs](components/ProjectTabs.md): the strip, its tabs, the + button, the Projects button, the list of projects and the note after closing (2026-12-27).
 - [OrderLine](components/OrderLine.md): what the user ordered a conversation to do with a plan or Build, under the worker window's header and on its row in the chat, with Cancel order (2026-12-27).
 - [GroupCard](components/GroupCard.md): one order for several features, above the message box: each piece's state, its question, and Cancel order (2026-12-29).
+- [DmgWindow](components/DmgWindow.md): the Finder window the download opens in, with Lokkit, an arrow and Applications (2026-12-31). It's a picture and a Finder layout file, not part of the app.
 
 ## Accessibility (non-negotiable)
 
