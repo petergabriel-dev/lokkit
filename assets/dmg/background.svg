@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480" viewBox="0 0 640 480">
+  <!-- The DMG window's picture (docs/design/components/DmgWindow.md). Colours are the light values of tokens.css:
+       ambient-base #E4E9EF, ambient-pool-cool #D3DBE5, ambient-pool-glow #F7F9FB, ink #0E1621, ink-muted #4A5768.
+       The font is named ".SF NS" because sips draws system-ui and -apple-system as Helvetica.
+       The title is weight 600: sips draws 510 to 530 as Semibold, and 600 as Heavy. -->
+  <defs>
+    <radialGradient id="cool" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(64 0) scale(448 432)">
+      <stop offset="0" stop-color="#D3DBE5"/>
+      <stop offset="1" stop-color="#D3DBE5" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(640 428) scale(448 384)">
+      <stop offset="0" stop-color="#F7F9FB"/>
+      <stop offset="1" stop-color="#F7F9FB" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="640" height="480" fill="#E4E9EF"/>
+  <rect width="640" height="480" fill="url(#glow)"/>
+  <rect width="640" height="480" fill="url(#cool)"/>
+  <text x="320" y="58" text-anchor="middle" font-family=".SF NS" font-size="20" font-weight="520" fill="#0E1621">Drag Lokkit to Applications</text>
+  <path d="M277 200H363M340 177L363 200L340 223" fill="none" stroke="#4A5768" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="320" y="352" text-anchor="middle" font-family=".SF NS" font-size="13" font-weight="400" fill="#4A5768">If macOS blocks the first launch: System Settings, Privacy &amp; Security, Open Anyway.</text>
+</svg>

@@ -59,3 +59,32 @@ test("packaging: the CLI's package.json has no dependencies, is a module, and it
 	assert.equal(root.scripts.package, "node scripts/package.ts");
 	assert.ok(readFileSync(new URL("../.gitignore", import.meta.url), "utf8").split("\n").includes("dist/"));
 });
+
+/** What's wrong with a Finder layout file for the DMG window, or [] when it's fine. */
+function layoutProblems(bytes: Buffer): string[] {
+	// Finder writes the icons' names as UTF-16BE, and the picture's in an alias as plain bytes.
+	const utf16 = (text: string) => Buffer.from(text, "utf16le").swap16();
+	const problems: string[] = [];
+	for (const name of ["Lokkit.app", "Applications"]) if (!bytes.includes(utf16(name))) problems.push(`no ${name}`);
+	if (!bytes.includes("Lokkit:.background.tiff\0")) problems.push("no .background.tiff on a volume named Lokkit");
+	if (bytes.includes("pBBk")) problems.push("a pBBk bookmark");
+	return problems;
+}
+
+test("packaging: the DMG's layout file places Lokkit.app and Applications, names the picture, and has no pBBk bookmark", () => {
+	const bytes = readFileSync(new URL("../assets/dmg/DS_Store", import.meta.url));
+	assert.deepEqual(layoutProblems(bytes), []);
+	// Since macOS 26.2 a pBBk bookmark is reported to hide the picture (docs/engineering/traps.md).
+	assert.deepEqual(layoutProblems(Buffer.concat([bytes, Buffer.from("pBBk")])), ["a pBBk bookmark"]);
+});
+
+test("packaging: the DMG's picture is a TIFF of at most 1.5 MB, and its source uses only colours from tokens.css", () => {
+	const tiff = readFileSync(new URL("../assets/dmg/background.tiff", import.meta.url));
+	assert.ok(["II*\0", "MM\0*"].includes(tiff.subarray(0, 4).toString("latin1")), "a TIFF header");
+	assert.ok(tiff.length <= 1_500_000, `${tiff.length} bytes`);
+	const svg = readFileSync(new URL("../assets/dmg/background.svg", import.meta.url), "utf8");
+	const tokens = readFileSync(new URL("../src/app/renderer/tokens.css", import.meta.url), "utf8");
+	const colours = [...svg.matchAll(/(?:fill|stroke|stop-color)="([^"]+)"/g)].map(([, colour]) => colour).filter((colour) => colour !== "none" && !colour.startsWith("url("));
+	assert.ok(colours.length > 0);
+	for (const colour of colours) assert.ok(/^#[0-9A-F]{6}$/.test(colour) && tokens.includes(`: ${colour};`), colour);
+});
