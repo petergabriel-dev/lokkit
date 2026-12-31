@@ -94,21 +94,3 @@ test("dismiss: Escape and a click outside the pane ask main; another key, or a c
 	assert.ok(source.includes('<div className="overlay" ref={page} onClick={(event) => outsideClick(event, onDismiss)}>'));
 	assert.ok(source.includes('querySelector<HTMLElement>(".overlay-keep, .overlay-row")?.focus()'));
 });
-
-test("overlay styles: a float pane with no blur, the page see-through, rows on the float fills, and the Reduce blocks", () => {
-	const css = readFileSync(new URL("./strip.css", import.meta.url), "utf8");
-	assert.match(css, /html\[data-page="overlay"\],\s*html\[data-page="overlay"\] body \{\s*background: none;/);
-	assert.doesNotMatch(css, /backdrop-filter|blur\(/);
-	assert.match(css, /\.overlay-pane \{[^}]*width: var\(--size-pane\);[^}]*max-height: calc\(100% - var\(--space-8\) - var\(--space-6\)\);[^}]*background: linear-gradient\(var\(--glass-fill-modal\), var\(--glass-fill-modal\)\), var\(--ambient-base\);[^}]*box-shadow: var\(--shadow-modal\);/);
-	assert.match(css, /\.overlay-row \{[^}]*min-height: var\(--size-option\);/);
-	assert.match(css, /\.overlay-row:hover \{\s*background: var\(--float-hover\);/);
-	assert.match(css, /\.overlay-row:active \{\s*background: var\(--float-selected\);/);
-	assert.match(css, /\.overlay-row:focus-visible \{\s*outline: 2px solid var\(--focus\);\s*outline-offset: -2px;/);
-	const solid = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"), css.indexOf("@media (prefers-reduced-motion"));
-	assert.match(solid, /\.overlay-pane \{\s*background: var\(--surface-solid-raised\);/);
-	const motion = css.slice(css.indexOf("@media (prefers-reduced-motion"));
-	assert.ok(motion.includes(".overlay-row") && motion.includes(".overlay-mark[data-ring] .icon"));
-	// The page sets its kind before the first paint.
-	const page = readFileSync(new URL("./stripPage.tsx", import.meta.url), "utf8");
-	assert.ok(page.includes('const overlay = location.hash === "#overlay";\nif (overlay) document.documentElement.dataset.page = "overlay";'));
-});

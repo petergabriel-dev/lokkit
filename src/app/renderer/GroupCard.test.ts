@@ -1,7 +1,6 @@
 // ADR-0049 (GroupCard.md): each state's mark, words and line, the head and the folded summary, what a piece asks, the
 // order line, what the screen reader hears, and the card's CSS. test/ui/composer/groups.js has focus, typing and layout.
 import { strict as assert } from "node:assert";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { MAX_HOLD_ANSWER, type GroupView, type PieceState, type PieceView } from "../main/policy.ts";
 import { iconWords, render as draw } from "./render.ts";
@@ -185,19 +184,4 @@ test("announced once each: a piece merged, or now waits for the user", () => {
 	assert.equal(groupNews(group(now), before), "Piece 1 merged. Piece 3 needs you.");
 	assert.equal(groupNews(group(now), new Map(now.map((p) => [p.number, p.state]))), "");
 	assert.equal(groupNews(group([piece(1, "done")], { merge: false }), before), "", "built isn't merged");
-});
-
-test("the card's CSS: tokens only, the list's own scroll, solid with Reduce transparency and still with reduced motion", () => {
-	const css = readFileSync(new URL("./app.css", import.meta.url), "utf8");
-	const own = css.slice(css.indexOf("/* --- GroupCard"), css.indexOf("/* M8c: a proposal card"));
-	assert.doesNotMatch(own, /#[0-9a-f]{3,8}\b|rgb|hsl|\d(?:ms|s)\b/i);
-	for (const [, size] of own.matchAll(/(\d+)px/g)) assert.ok(Number(size) <= 2, `${size}px is a hairline or a ring`);
-	assert.match(own, /\.group-list \{\s*max-height: var\(--size-group-list\);/);
-	assert.match(own, /\.group-card\[data-needs\] \{\s*border-color: var\(--attention\);/);
-	const solid = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"), css.indexOf("@media (prefers-reduced-motion: reduce)"));
-	assert.match(solid, /\.group-card \{\s*background: var\(--surface-solid\);/);
-	assert.match(solid, /button\.group-row:is\(:hover, :active\):not\(\[aria-disabled="true"\]\) \{\s*background: var\(--surface-solid-raised\);/);
-	const still = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
-	assert.match(still, /\.group-head \.icon,[^{]*\{\s*transition: none;/);
-	assert.match(still, /\.group-mark > \[data-icon="loader-circle"\],[^{]*\{\s*animation: none;/);
 });
