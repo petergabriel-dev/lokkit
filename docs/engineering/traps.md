@@ -990,7 +990,7 @@
 
 - **What goes wrong:** Lokkit fingerprints the checkout when it grants a fresh claim, and `claim_checkout` answers only after that. An agent that calls `claim_checkout` alongside an edit in the same message may write the file before the fingerprint is read. The file then looks as it did before the claim, so the CommitOffer drops it ("it didn't change during your claim of the checkout").
 - **What to do:** keep the prompt's rule: call `claim_checkout` on its own and wait for its answer before any edit. Don't move the fingerprint after the answer.
-- **Source:** `src/app/main/offers.ts` (`claimed`), `api.ts` (the claim sink), `src/app/prompts/home.md`; `tools.test.ts` ("M10c T5: claim_checkout answers only once its sink's fresh claim has fingerprinted the checkout"), `policy.test.ts` ("M10c T9: the conversation's prompt claims the checkout alone and waits for the answer, offers one CommitOffer after a turn that changed files, offers a late one from that edit's files, and never commits itself").
+- **Source:** `src/app/main/offers.ts` (`claimed`), `api.ts` (the claim sink), `src/app/prompts/home.md`; `tools.test.ts` ("M10c T5: claim_checkout answers only once its sink's fresh claim has fingerprinted the checkout").
 
 ### Snapshots and last-claim changes are memory only
 
