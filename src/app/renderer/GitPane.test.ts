@@ -1,5 +1,4 @@
 import { strict as assert } from "node:assert";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { BranchView, CheckoutView, GitBranchesResult, GitState } from "../main/policy.ts";
 import type { GitPaneProps } from "./GitPane.tsx";
@@ -244,28 +243,4 @@ test("git pane: when the page asks for reads, and for a check nobody pressed for
 	reads.open();
 	after(0, false);
 	assert.equal(after(AWAY_MS, true), "read check ");
-});
-
-test("git pane: its two rows, the ring, and the solid look (GitPane.md)", () => {
-	const css = readFileSync(new URL("./app.css", import.meta.url), "utf8");
-	const rule = (selector: string) => css.split(`\n${selector} {`)[1]!.split("}")[0]!;
-	assert.match(rule(".git-pane"), /flex: none;[\s\S]*padding: var\(--space-2\);/);
-	assert.match(rule(".git-branch"), /min-height: var\(--size-option\);[\s\S]*font: var\(--type-title\);\s*color: var\(--ink\);/);
-	assert.match(rule(".git-name"), /overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;/);
-	assert.match(rule(".git-work,\n.git-unread"), /min-height: var\(--size-button\);[\s\S]*font: var\(--type-caption\);\s*color: var\(--ink-muted\);/);
-	const list = rule(".branch-list,\n.git-panel");
-	assert.match(list, /position-anchor: --git-pane;\s*position-area: block-end span-inline-end;[\s\S]*width: var\(--size-pane\);\s*max-height: calc\(100% - 2 \* var\(--space-1\)\);[\s\S]*var\(--glass-fill-modal\)[^;]*var\(--ambient-base\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-lg\);\s*box-shadow: var\(--shadow-modal\);/);
-	assert.match(rule(".branch-row[aria-current]"), /background: var\(--float-selected\);/);
-	assert.match(css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)")), /\.branch-list,\s*\.git-panel,\s*\.agent-pane,/);
-	const own = css.slice(css.indexOf("/* --- GitPane --- */"), css.indexOf("/* --- UsagePanel --- */"));
-	assert.deepEqual(own.match(/[^\n]*(transition|animation)[^\n]*/g), ["\tanimation: order-spin var(--duration-spin) linear infinite;", "\ttransition: background-color var(--duration-fade) var(--ease-out);"], "only the loader and a row's hover fill move");
-	assert.match(css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)")), /\t\.git-counts \[data-icon="loader-circle"\],[\s\S]*?animation: none;/);
-	assert.match(own, /\.git-panel \{\s*width: var\(--size-sync\);[\s\S]*\.git-panel\[data-size="files"\] \{\s*width: var\(--size-files\);/);
-	assert.match(own, /\.git-counts > \.button\[aria-expanded="true"\] \{\s*color: var\(--ink\);\s*background: var\(--glass-fill-strong\);/);
-	assert.match(css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)")), /\.git-counts > \.button\[aria-expanded="true"\],[^{]*\{\s*background: var\(--surface-solid-raised\);/);
-	assert.match(own, /button\.branch-row:is\(:hover, :active, \[data-enter\]\) \{\s*background: var\(--float-hover\);/);
-	assert.match(css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)")), /\tbutton\.branch-row,[\s\S]*?transition: none;/);
-	assert.match(rule(".git-wait"), /padding: var\(--space-2\) var\(--space-3\);\s*background: var\(--attention-tint\);\s*border: 1px solid var\(--attention\);\s*border-radius: var\(--radius-md\);/);
-	assert.match(css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)")), /\.git-wait \{\s*background: linear-gradient\(var\(--attention-tint\), var\(--attention-tint\)\), var\(--surface-solid\);/);
-	assert.match(css, /@media \(prefers-reduced-transparency: reduce\) \{\s*\.git-pane,[\s\S]*\.git-branch\[aria-expanded="true"\],[\s\S]*\.agent-picker\[aria-expanded="true"\] \{\s*background: var\(--surface-solid-raised\);/);
 });

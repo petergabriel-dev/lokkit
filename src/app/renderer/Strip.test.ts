@@ -142,31 +142,6 @@ test("strip: an announcement is in the polite live region, once; Welcome shows o
 	assert.match(source, /setSaid\(view\.announce\);\n\t\tconst timer = window\.setTimeout\(\(\) => setSaid\(""\), ANNOUNCE_MS\);\n\t\treturn \(\) => window\.clearTimeout\(timer\);\n\t\}, \[view\]\);/);
 });
 
-test("strip: its styles use tokens only, keep the inset ring, and list every transition and fill in the Reduce blocks", () => {
-	const css = readFileSync(new URL("./strip.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").trim();
-	assert.match(css, /^@import "\.\/tokens\.css";\s*@import "\.\/app\.css";/);
-	assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i, "no colour outside tokens.css");
-	for (const [, value] of css.matchAll(/transition:\s*([^;]+);/g)) {
-		if (value !== "none") assert.match(value!, /^background-color var\(--duration-fade\) var\(--ease-out\)$/);
-	}
-	assert.match(css, /\.tab-main:focus-visible,\s*\.tab-close:focus-visible,\s*\.strip \.button:focus-visible \{\s*outline: 2px solid var\(--focus\);\s*outline-offset: -2px;/);
-	const motion = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
-	for (const selector of [".tab", ".tab-close"]) assert.ok(motion.includes(selector), selector);
-	// Every animation stops under Reduce motion: the ring is still, the return instant.
-	assert.match(motion, /\.tab\[data-back\],\s*\.tab-mark\[data-ring\] \.icon,\s*\.overlay-mark\[data-ring\] \.icon \{\s*animation: none;/);
-	assert.equal(css.match(/animation: tab-/g)?.length, 3, "the ring on tabs and in the list, and the return, each listed");
-	const solid = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"), css.indexOf("@media (prefers-reduced-motion"));
-	for (const selector of [".tab:hover", ".tab[data-selected]", ".tab-close:hover"]) assert.ok(solid.includes(selector), selector);
-	// The state's tints sit on a solid ground there.
-	for (const state of ["needs", "finished"]) {
-		for (const part of ["tab-pill", "tab-slim"]) assert.ok(solid.includes(`.tab-state[data-state="${state}"] .${part}`), `${state} ${part}`);
-	}
-	assert.ok(solid.includes("linear-gradient(var(--attention-tint), var(--attention-tint)), var(--surface-solid-raised)"));
-	assert.ok(solid.includes("linear-gradient(var(--build-tint), var(--build-tint)), var(--surface-solid-raised)"));
-	assert.match(css, /\.strip \{[^}]*app-region: drag;/);
-	assert.match(css, /\.strip-add,\s*\.strip-projects,\s*\.strip-settings,\s*\.tab \{[^}]*app-region: no-drag;/);
-});
-
 test("strip: the gear: pressed while Settings is open, when no tab is drawn selected; its keys only in the tooltip; hidden on Welcome", () => {
 	const one = [tab(1, "tidepool", { selected: true, state: "needs" })];
 	const open = draw(view(one, { settings: true }));

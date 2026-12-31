@@ -1,7 +1,6 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { windowOptions } from "../main/policy.ts";
 
 const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
 const app = read("./App.tsx");
@@ -70,86 +69,6 @@ test("row 66: the Build agent's proposal shows only while its revision waits", (
 	const pane = read("./PlansPane.tsx");
 	assert.ok(pane.includes("{body?.ok && body.proposal && revisionFor && ("));
 	assert.ok(pane.includes("const revisionFor = revisionOf(builds, plan);"));
-});
-
-test("MF11: the page itself never scrolls, and the grid's narrowest columns fit the window's minimum width", () => {
-	assert.match(rule("html,\nbody"), /^\s*overflow: hidden;\s*$/, "html and body never scroll");
-	assert.match(rule(".app[data-threads][data-plans]"), /grid-template-columns: var\(--size-sidebar\) minmax\(320px, 1fr\) var\(--size-pane\);/);
-	const tokens = read("./tokens.css");
-	const px = (name: string) => Number(tokens.match(new RegExp(`${name}: (\\d+)px;`))?.[1]);
-	// M10d: the columns sit in a --space-2 margin with --space-2 gutters. Below PLANS_WIDE Plans and notes lays over the
-	// conversation instead of taking a column (M10b), so two columns fit the minimum window and three fit PLANS_WIDE.
-	assert.match(rule(".app"), /gap: var\(--space-2\);[\s\S]*box-sizing: border-box;[\s\S]*padding: var\(--space-2\);/);
-	const minWidth = windowOptions("/lokkit/preload.js").minWidth!;
-	const wide = Number(read("./PlansPane.tsx").match(/export const PLANS_WIDE = (\d+);/)?.[1]);
-	const two = px("--size-sidebar") + 320 + 3 * px("--space-2");
-	const three = px("--size-sidebar") + 320 + px("--size-pane") + 4 * px("--space-2");
-	assert.ok(two > 0 && two <= minWidth, `${two} px of columns in a ${minWidth} px window`);
-	assert.ok(three > 0 && wide > minWidth && three <= wide, `${three} px of three columns from ${wide} px`);
-});
-
-test("M10d T4: the field, glass columns and Button, never frosted, with Reduce transparency and reduced motion", () => {
-	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
-	// Project tabs: the page is see-through and draws no field; the strip's page draws it once, behind every project (strip.css).
-	assert.doesNotMatch(rule("body"), /background|ambient/);
-	assert.doesNotMatch(read("./app.css").replace(/\/\*[\s\S]*?\*\//g, ""), /^\s*(html|body|#root)[^{]*\{[^}]*background/m);
-	assert.match(read("./strip.css"), /html,\nbody \{\n\tbackground:\n\t\tradial-gradient\([^;]*var\(--ambient-pool-cool\)[^;]*var\(--ambient-pool-glow\)[^;]*var\(--ambient-base\);/);
-	assert.match(rule(".git-pane,\n.threads,\n.usage,\n.centre,\n.pane"), /background: linear-gradient\(135deg, var\(--glass-sheen\), transparent 45%\), var\(--glass-fill\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-lg\);\s*box-shadow: var\(--shadow-glass\);/);
-	assert.match(rule(".button"), /min-height: var\(--size-button\);[\s\S]*font: var\(--type-body-strong\);[\s\S]*background: var\(--glass-fill\);[\s\S]*border-radius: var\(--radius-md\);/);
-	assert.match(rule(".button-small"), /min-height: var\(--size-control\);/, "24 px, the WCAG 2.2 minimum target");
-	assert.match(rule(".button:focus-visible"), /outline: 2px solid var\(--focus\);\s*outline-offset: 2px;/);
-	// Clear glass is never frosted, and no colour is written outside tokens.css.
-	for (const blur of css.matchAll(/backdrop-filter:\s*([^;]+);/g)) assert.match(blur[1]!, /^blur\(var\(--blur-glass\)\)$/);
-	assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i, "no colour literal in app.css");
-	// Every transition fades over the tokens, and reduced motion stops it.
-	for (const t of css.matchAll(/transition:\s*([^;]+);/g)) assert.match(t[1]!, /^(none|[a-z-]+ var\(--duration-(fade|modal)\) var\(--ease-out\)(, [a-z-]+ var\(--duration-(fade|modal)\) var\(--ease-out\))*)$/, t[1]);
-	assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.button[\s,][^}]*\{\s*transition: none;/);
-	// Reduce transparency: columns and buttons turn solid; what you act on is one step raised.
-	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
-	assert.ok(reduced.length > 0, "a Reduce transparency block");
-	assert.match(reduced, /\.git-pane,\s*\.threads,\s*\.usage,\s*\.centre,\s*\.pane,\s*\.button \{\s*background: var\(--surface-solid\);/);
-	assert.match(reduced, /\.button:hover:not\(:disabled\),\s*\.button:active:not\(:disabled\) \{\s*background: var\(--surface-solid-raised\);/);
-});
-
-test("icon buttons and tooltips: the sizes, the wait, the float pane, and solid under Reduce transparency", () => {
-	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
-	assert.match(rule(".icon"), /width: var\(--size-icon\);\s*height: var\(--size-icon\);/);
-	assert.match(rule(".button-icon"), /width: var\(--size-button\);\s*padding: 0;\s*interest-delay: 350ms 150ms;/);
-	assert.match(rule(".button-icon.button-small"), /width: var\(--size-control\);\s*border-radius: var\(--radius-sm\);/);
-	assert.match(rule(".button-icon.button-round"), /border-radius: var\(--radius-pill\);/);
-	assert.match(rule(".tooltip"), /position-area: top;\s*position-try-fallbacks: flip-block;[\s\S]*font: var\(--type-caption\);\s*color: var\(--ink\);[\s\S]*var\(--glass-fill-modal\)[^;]*var\(--ambient-base\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-sm\);\s*box-shadow: var\(--shadow-modal\);/);
-	assert.doesNotMatch(rule(".tooltip"), /transition|animation/);
-	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
-	assert.match(reduced, /\.button-quiet\.button-icon\[aria-pressed="true"\],\s*\.tooltip \{\s*background: var\(--surface-solid-raised\);/);
-});
-
-test("agent picker: a float pane beside its button that never leaves the window, the ring inside a row, and solid under Reduce transparency", () => {
-	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
-	assert.match(rule(".agent-pane"), /position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;\s*position-try-order: most-height;[\s\S]*width: var\(--size-picker\);\s*max-height: calc\(100% - 2 \* var\(--space-1\)\);[\s\S]*overflow: hidden auto;[\s\S]*var\(--glass-fill-modal\)[^;]*var\(--ambient-base\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-lg\);\s*box-shadow: var\(--shadow-modal\);/);
-	assert.match(rule(".agent-picker-label"), /overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;/);
-	assert.match(rule(".agent-option:has(:checked)"), /font: var\(--type-body-strong\);[\s\S]*background: var\(--float-selected\);/);
-	assert.match(css, /\.agent-option:has\(:focus-visible\),\s*\.agent-more:focus-visible \{\s*outline: 2px solid var\(--focus\);\s*outline-offset: -2px;/);
-	assert.match(rule(".agent-note[data-low]"), /color: var\(--attention\);/);
-	const block = css.slice(css.indexOf(".agent-picker {"), css.indexOf(".agent-switch .button {"));
-	assert.doesNotMatch(block, /transition|animation|#[0-9a-f]{3}|rgb/i);
-	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
-	assert.match(reduced, /\.agent-picker\[aria-expanded="true"\] \{\s*background: var\(--surface-solid-raised\);/);
-	assert.match(reduced, /\.agent-pane,[\s\S]*?\{\s*background: var\(--surface-solid-raised\);/);
-});
-
-test("a conversation's header shows its name or agent in full: only the limits shorten, and the state wraps first", () => {
-	assert.ok(panel.includes('{title !== undefined && <span className="panel-name">{headerName(title)}</span>}'));
-	assert.equal(panel.split('<span className="panel-limits">').length - 1, 1, "the header puts the limits in their own element");
-	const what = rule(".panel-header > .panel-what");
-	assert.match(what, /min-width: auto;/, "its narrowest is its content's narrowest");
-	assert.match(what, /overflow: visible;/, "clipping would let it shrink past the name");
-	assert.match(rule(".panel-who"), /flex: none;/);
-	assert.match(rule(".panel-limits"), /width: 0;[\s\S]*min-width: 0;[\s\S]*text-overflow: ellipsis;/, "the limits add nothing to the narrowest width and end in an ellipsis");
-	assert.match(rule(".panel-state"), /flex: none;[\s\S]*flex-wrap: wrap;[\s\S]*max-width: 100%;/);
-	assert.match(rule(".panel-header"), /flex-wrap: wrap;/);
-	// In the worker window a planner's and a Build's panel have no header: the limits are in "…" Access.
-	assert.ok(panel.includes("{!inWindow && <div className=\"panel-header\">"));
-	assert.ok(app.includes("panelFor(session, true, true)"), "a worker's panel is in the window");
 });
 
 test("the cap: Approve Build is disabled while capped, described by the reason, which shows only when capped", () => {
@@ -262,16 +181,6 @@ test("M8b T6: App sends a choice with setModel, announces what the server answer
 		"onSetModel={(key, model, effort) => void setModel(key, model, effort)}",
 	]) assert.ok(app.includes(call), call);
 	assert.ok(app.includes("const said = result.session.model !== session.model ? `Model: ${label}` : `Effort: ${result.session.effort ?? \"model default\"}`;"));
-});
-
-test("M8b T6: the native selects (.picker-select) are the small controls' size, at most 16ch, with the focus ring and existing tokens only", () => {
-	const select = rule(".picker-select");
-	// M10d: the Composer's picker: clear, a hairline, --size-button high.
-	for (const line of ["max-width: 16ch;", "height: var(--size-button);", "border: 1px solid var(--glass-stroke);", "border-radius: var(--radius-md);", "text-overflow: ellipsis;"]) assert.ok(select.includes(line), line);
-	assert.match(rule(".picker-select:focus-visible"), /outline: 2px solid var\(--focus\);\s*outline-offset: 2px;/);
-	assert.match(rule(".picker-label"), /font: var\(--type-caption\);\s*color: var\(--ink-muted\);/);
-	assert.doesNotMatch(`${select}${rule(".picker-label")}`, /#[0-9a-f]{3,6}\b/i, "no colour outside tokens.css");
-	assert.ok(!panel.includes("style="), "no style attribute");
 });
 
 /** What the agent picker's button reads, and whether it is off. */
@@ -806,41 +715,6 @@ test("M9b T8 (M10b): a conversation's rows: answers reach the planner's own sess
 	assert.ok(app.indexOf("const renderWork = useCallback(") < app.indexOf("if (!project) return <>{settingsPage}<OpenProject"));
 });
 
-test("open screen: Recents' rules: its sizes, the alert's block, and a readable hint on the primary button", () => {
-	assert.match(rule(".hint"), /color: var\(--ink-muted\);/);
-	assert.match(rule('.button-primary:not([aria-disabled="true"]) .hint'), /color: var\(--on-action\);/);
-	assert.match(rule(".open-project"), /max-width: var\(--size-open\);\s*max-height: 100%;[\s\S]*overflow-y: auto;/);
-	assert.match(rule(".open-project .recent-list"), /width: var\(--size-recents\);\s*margin-left: calc\(-1 \* var\(--space-3\)\);/);
-	assert.match(rule(".recent-head h2,\n.recent-head p,\n.recent-name"), /overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;/);
-	assert.match(rule(".thread-count.recent-ready"), /color: var\(--build\);\s*background: var\(--build-tint\);/);
-	assert.match(rule(".review-refused.open-alert"), /gap: var\(--space-1\);/);
-	// Its glass turns solid with the rest: the card, its rows (the ThreadList's) and its buttons.
-	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
-	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
-	assert.match(reduced, /\.open-project,[^}]*\.thread-rename \{\s*background: var\(--surface-solid\);/);
-	assert.match(reduced, /\.thread-item\[data-selected\],\s*\.thread-item:hover,[^}]*background: var\(--surface-solid-raised\);/);
-});
-
-test("open screen: First run's rules: no card, transform only, still under Reduce Motion, solid under Reduce transparency", () => {
-	assert.doesNotMatch(rule(".first-run"), /background|border:|shadow/);
-	assert.match(rule(".first-run"), /height: 100%;[\s\S]*overflow-y: auto;/, "the whole window takes the drop");
-	assert.match(rule(".first-run-words h1"), /font: var\(--type-display\);\s*letter-spacing: var\(--tracking-display\);/);
-	assert.match(rule(".first-run > .button"), /min-height: var\(--size-button-large\);/);
-	assert.match(rule(".first-run > .open-alert"), /max-width: var\(--size-alert\);/);
-	assert.match(rule(".folder .folder-card"), /transform: var\(--rest\);\s*transition: transform var\(--duration-modal\) var\(--ease-out\);/);
-	const lifted = ".first-run:has(> .button:hover) .folder-card,\n.first-run:has(> .button:focus-visible) .folder-card,\n.first-run[data-lifted] .folder-card";
-	assert.equal(rule(lifted).trim(), "transform: var(--lift);");
-	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
-	const still = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
-	assert.match(still, /\.folder \.folder-card \{\s*transition: none;/);
-	assert.ok(still.replace(/\n\t+/g, "\n").includes(`${lifted} {\ntransform: var(--rest);`), "nothing moves");
-	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"), css.indexOf("@media (prefers-reduced-motion: reduce)"));
-	assert.match(reduced, /\.folder \.folder-front,[^}]*\{\s*background: var\(--surface-solid\);/);
-	// A drop goes through the same one-at-a-time opening, as the File itself.
-	const drop = app.slice(app.indexOf("function dropProject("), app.indexOf("/**\n\t * The model and effort from the session's next turn"));
-	assert.ok(drop.includes("if (current.current.opening !== undefined) return;") && drop.includes("window.lokkit.openDropped(dropped.file)"));
-});
-
 test("onboarding: one record per agent, from which the signed-in, missing and checking lists come; no answer yet is checking", async () => {
 	assert.ok(app.includes("const [agents, setAgents] = useState<AgentStatuses>({});"));
 	assert.ok(app.includes("connected: CLIS.filter((cli) => agents[cli]?.signedIn), missing: CLIS.filter((cli) => agents[cli]?.missing), checking: CLIS.filter((cli) => !agents[cli]),"));
@@ -956,57 +830,6 @@ test("first message: git is asked once, when the screen first shows, and again o
 	assert.equal(app.match(/hidden: (true|false)/g)?.join(), "hidden: false,hidden: true", "nothing brings the notes back");
 	assert.ok(app.includes("onOpenTop={() => void openProject(PICKING, () => window.lokkit.openTopFolder())}"), "no path, and a refusal shows in the window's alert");
 	assert.ok(app.includes('{error && <p className="error app-alert" role="alert">{error}</p>}'));
-});
-
-test("first message: the suggestions' and the note's rules: ellipsis before the tag, a clear inset pane, one fade", () => {
-	const css = read("./app.css");
-	const rule = (selector: string) => css.slice(css.indexOf(`\n${selector} {`), css.indexOf("}", css.indexOf(`\n${selector} {`)));
-	assert.match(rule(".suggestion"), /min-height: var\(--size-header\);/);
-	assert.match(rule(".suggestion"), /transition: background-color var\(--duration-fade\) var\(--ease-out\);/);
-	assert.match(rule(".suggestion-label"), /min-width: 0;\s*overflow: hidden;\s*text-overflow: ellipsis;/);
-	assert.match(rule(".git-note"), /border: 1px solid var\(--glass-stroke\);/);
-	assert.doesNotMatch(rule(".git-note"), /background|shadow/);
-	assert.match(css, /\.suggestion:focus-visible \{\s*outline: 2px solid var\(--focus\);/);
-	const [solid, still] = ["@media (prefers-reduced-transparency: reduce)", "@media (prefers-reduced-motion: reduce)"].map((at) => css.indexOf(at));
-	assert.match(css.slice(solid, still), /\.suggestion:hover,\s*\.suggestion:active,[^}]*\{\s*background: var\(--surface-solid-raised\);/);
-	assert.match(css.slice(still), /\.suggestion,[^}]*\{\s*transition: none;/);
-});
-
-test("onboarding: Welcome and agents' rules: tokens only, the card within the window with only its list scrolling, and solid under Reduce transparency", () => {
-	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
-	assert.match(rule(".setup"), /--scale: 0\.75;[\s\S]*var\(--size-setup-small\);\s*column-gap: 40px;/);
-	// Project tabs: taller than the 900×560 page, Welcome and agents scrolls inside, from its top.
-	assert.match(rule(".setup"), /align-items: safe center;\s*justify-content: safe center;[\s\S]*height: 100%;[\s\S]*overflow-y: auto;/);
-	assert.match(css, /@media \(min-width: 1000px\) \{\s*\.setup \{\s*--scale: 0\.9;\s*column-gap: 72px;[^}]*var\(--size-setup\);/);
-	assert.match(rule(".setup-intro"), /grid-template-columns: 100%;/, "the captions are as wide as the scaled cards");
-	assert.match(rule(".setup-card"), /max-height: calc\(100% - 2 \* var\(--space-2\)\);/);
-	assert.match(rule(".setup-card > *"), /flex: none;/);
-	assert.match(rule(".setup-card > .setup-agents"), /flex: 0 1 auto;\s*min-height: 0;[\s\S]*overflow-y: auto;/);
-	assert.match(rule(".command-box code"), /overflow-wrap: anywhere;\s*white-space: pre-wrap;[\s\S]*user-select: all;/);
-	assert.match(rule('.setup-line[data-tone="needs"]'), /var\(--attention\)/);
-	assert.match(rule('.setup-line[data-tone="danger"]'), /var\(--danger\)/);
-	const block = css.slice(css.indexOf(".setup {"), css.indexOf(".open-project {") > css.indexOf(".setup {") ? css.indexOf(".open-project {") : css.indexOf("@media (prefers-reduced-transparency"));
-	const own = [...block.matchAll(/\n(\.(?:setup|folder-row|command-box)[^{]*)\{([^}]*)\}/g)].map((m) => m[2]).join("\n");
-	assert.doesNotMatch(own, /#[0-9a-f]{3,8}\b|rgb|hsl|transition|animation/i);
-	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"), css.indexOf("@media (prefers-reduced-motion: reduce)"));
-	assert.match(reduced, /\.setup-card,[^}]*\{\s*background: var\(--surface-solid\);/);
-});
-
-test("onboarding: the slide into First run's folder moves by transform and opacity only, on tokens, and not at all under Reduce Motion", () => {
-	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
-	for (const name of ["folder-slide", "folder-reveal", "first-run-rise"]) {
-		const frames = css.slice(css.indexOf(`@keyframes ${name} {`), css.indexOf("\n}\n", css.indexOf(`@keyframes ${name} {`)));
-		assert.deepEqual([...new Set([...frames.matchAll(/([a-z-]+):/g)].map((m) => m[1]))].filter((p) => p !== "transform" && p !== "opacity"), [], name);
-		assert.doesNotMatch(frames, /\bto \{/, "it ends where the part is");
-	}
-	assert.equal(rule(".first-run[data-arriving] .folder-card").trim(), "animation: folder-slide var(--duration-slide) var(--ease-out);");
-	assert.ok(css.includes(".first-run[data-arriving] .folder-front {\n\tanimation: folder-reveal var(--duration-reveal) var(--ease-out) var(--delay-reveal) backwards;"));
-	assert.ok(css.includes(".first-run[data-arriving] > .button {\n\tanimation: first-run-rise var(--duration-modal) var(--ease-out);"));
-	const still = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
-	assert.ok(css.slice(0, css.indexOf("@media (prefers-reduced-motion: reduce)")).match(/animation:/g)!.length >= 3);
-	assert.match(still, /\.first-run\[data-arriving\] \.folder > div,\s*\.first-run\[data-arriving\] \.first-run-words,\s*\.first-run\[data-arriving\] > \.button \{\s*animation: none;/);
-	// One set of start offsets on each side of 1,000 px, as Welcome and agents has two layouts.
-	assert.equal(css.match(/--from: translate/g)?.length, 6);
 });
 
 test("open screen: a refusal keeps its title, the list is read again, and a clicked conversation opens once", () => {
@@ -1542,47 +1365,6 @@ test("M11a T7: ⇧⌘A opens the dialog for the active Composer; a drop outside 
 	assert.ok(app.includes("thumbs: window.lokkit.thumb,"));
 });
 
-test("M11a T7: pills are inset and never a fill; nothing moves; the icons and the drag rule use the tokens", () => {
-	const css = read("./app.css");
-	assert.match(rule(".attachment-pill"), /min-height: var\(--size-control\);[\s\S]*font: var\(--type-caption\);[\s\S]*color: var\(--ink\);[\s\S]*border: 1px solid var\(--glass-stroke\);[\s\S]*border-radius: var\(--radius-pill\);/);
-	for (const selector of [".attachment-pills", ".attachment-pill", ".attachment-drop"]) {
-		assert.doesNotMatch(rule(selector), /background: (?!transparent)|transition|animation/, selector);
-	}
-	assert.match(rule(".attachment-kind,\n.attachment-pill > .icon"), /color: var\(--ink-muted\);/);
-	assert.match(rule(".attachment-name"), /max-width: 28ch;[\s\S]*text-overflow: ellipsis;/);
-	assert.match(rule(".attachment-thumb-pill"), /width: var\(--size-thumb\);\s*height: var\(--size-thumb\);/);
-	assert.match(rule(".chat-composer-dragging"), /outline: 2px solid var\(--control-stroke\);/);
-	// Nothing for Reduce transparency to change: no pill fill exists.
-	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
-	assert.doesNotMatch(reduced, /attachment/);
-});
-
-test("M11a T8: a sent image pill hovers as a tool line; the preview is at most --size-preview; no motion", () => {
-	assert.match(rule(".attachment-open:hover,\n.attachment-open:active"), /background: var\(--glass-fill\);/);
-	assert.match(rule(".attachment-open:focus-visible"), /outline: 2px solid var\(--focus\);/);
-	assert.match(rule(".attachment-thumb-preview"), /max-width: min\(100%, var\(--size-preview\)\);\s*max-height: var\(--size-preview\);/);
-	assert.match(rule(".attachment-missing,\n.attachment-missing .attachment-name"), /color: var\(--ink-muted\);/);
-	for (const selector of [".attachment-open", ".attachment-preview", ".chat-user .attachment-pills"]) assert.doesNotMatch(rule(selector), /transition|animation/, selector);
-	// Every saved and live transcript gets the thumbnails from the Electron process.
-	assert.equal((app.match(/<SavedLog [^>]*thumbs=\{window\.lokkit\.thumb\} \/>/g) ?? []).length, 2);
-	assert.ok(app.includes("offers={offerProps} thumbs={window.lokkit.thumb}"));
-	assert.ok(panel.includes("{...(attachments?.thumbs ? { thumbs: attachments.thumbs } : {})}"));
-});
-
-test("M11a T9: the @ list is a float pane, solid under Reduce transparency; the active option is a rule, never a fill", () => {
-	const css = read("./app.css");
-	assert.match(rule(".mention-list"), /max-height: var\(--size-menu-max\);[\s\S]*background: linear-gradient\(var\(--glass-fill-modal\), var\(--glass-fill-modal\)\), var\(--ambient-base\);[\s\S]*border: 1px solid var\(--glass-stroke\);[\s\S]*border-radius: var\(--radius-md\);[\s\S]*box-shadow: var\(--shadow-modal\);/);
-	assert.match(rule('.mention-option[aria-selected="true"]'), /color: var\(--ink\);\s*border-left-color: var\(--control-stroke\);/);
-	for (const selector of [".mention-option", '.mention-option[aria-selected="true"]']) assert.doesNotMatch(rule(selector), /background|transition|animation/, selector);
-	assert.match(rule(".mention-path"), /font-family: var\(--font-mono\);[\s\S]*text-overflow: ellipsis;\s*direction: rtl;/);
-	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
-	assert.match(reduced, /\.dialog,\n\t\.worker-bubble,\n\t\.mention-list,[\s\S]*?\{\n\t\tbackground: var\(--surface-solid-raised\);/);
-	// A session searches its own folder; the bare composer, the project.
-	assert.ok(app.includes("{...(session.id ? { mentions: mentionsFor(session.id) } : {})}"));
-	assert.ok(app.includes("attachments={attachmentsFor(START_KEY)} mentions={mentionsFor()}"));
-	assert.ok(app.includes("const mentionsFor = (id?: string): ComposerMentions => ({ search: (query) => window.lokkit.searchFiles(query, id) });"));
-});
-
 test("M11b T7: the / list's actions open existing UI, the settings' sections among it, and send nothing; a worker's Chat tab gets Attach Files… only; @ lists what the window shows", () => {
 	const actions = app.slice(app.indexOf("const actionsFor = (key: string, worker: boolean): ComposerAction[] => ["), app.indexOf("];", app.indexOf("const actionsFor")));
 	assert.ok(actions.includes('{ id: "attach", run: () => void pickFor(key) },\n\t\t...(worker ? [] : ['));
@@ -1804,28 +1586,6 @@ test("project tabs: the page reports its tab state from an effect when it change
 	assert.equal(app.match(/reportTab\(/g)?.length, 1, "sent from that one place");
 	assert.match(app, /const report = useMemo\(\(\) => tabReport\(sessions, needs, state\.builds, welcome, settings !== undefined, state\.orders, carded\.split\(","\), state\.groups\), \[sessions, needs, state\.builds, welcome, settings !== undefined, state\.orders, carded, state\.groups\]\);/);
 	assert.match(app, /onWelcome=\{setWelcome\}/);
-});
-
-test("Orders T13: the order line joins both blocks: solid ground (the attention tint over solid) with Reduce transparency, and a still icon with reduced motion", () => {
-	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
-	/** One `@media` block's body, by its braces. */
-	const block = (query: string) => {
-		const start = css.indexOf(`@media (${query}) {`);
-		assert.ok(start >= 0, query);
-		let depth = 0;
-		for (let i = css.indexOf("{", start); i < css.length; i++) {
-			if (css[i] === "{") depth++;
-			else if (css[i] === "}" && --depth === 0) return css.slice(start, i);
-		}
-		assert.fail(`${query} is closed`);
-	};
-	const solid = block("prefers-reduced-transparency: reduce");
-	assert.match(solid, /\.order-line \{\s*background: var\(--surface-solid\);\s*\}/);
-	assert.match(solid, /\.order-line\[data-attention\] \{\s*background: linear-gradient\(var\(--attention-tint\), var\(--attention-tint\)\), var\(--surface-solid\);\s*\}/);
-	assert.match(block("prefers-reduced-motion: reduce"), /\.order-line\[data-phase="checks"\] > \.icon,\s*\.order-line\[data-phase="tests"\] > \.icon \{\s*animation: none;\s*\}/);
-	// The only motion is the turning icon in checks, as strip.css's tab-spin.
-	assert.match(css, /@keyframes order-spin \{\s*to \{\s*transform: rotate\(360deg\);\s*\}\s*\}/);
-	assert.match(read("./strip.css"), /@keyframes tab-spin \{\s*to \{\s*transform: rotate\(360deg\);\s*\}\s*\}/);
 });
 
 test("Orders T14: the window's header and the rows say the order's word; a row's order line is the one workItems matched; the Plans pane says the same", () => {

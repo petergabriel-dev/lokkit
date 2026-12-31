@@ -990,7 +990,7 @@
 
 - **What goes wrong:** Lokkit fingerprints the checkout when it grants a fresh claim, and `claim_checkout` answers only after that. An agent that calls `claim_checkout` alongside an edit in the same message may write the file before the fingerprint is read. The file then looks as it did before the claim, so the CommitOffer drops it ("it didn't change during your claim of the checkout").
 - **What to do:** keep the prompt's rule: call `claim_checkout` on its own and wait for its answer before any edit. Don't move the fingerprint after the answer.
-- **Source:** `src/app/main/offers.ts` (`claimed`), `api.ts` (the claim sink), `src/app/prompts/home.md`; `tools.test.ts` ("M10c T5: claim_checkout answers only once its sink's fresh claim has fingerprinted the checkout"), `policy.test.ts` ("M10c T9: the conversation's prompt claims the checkout alone and waits for the answer, offers one CommitOffer after a turn that changed files, offers a late one from that edit's files, and never commits itself").
+- **Source:** `src/app/main/offers.ts` (`claimed`), `api.ts` (the claim sink), `src/app/prompts/home.md`; `tools.test.ts` ("M10c T5: claim_checkout answers only once its sink's fresh claim has fingerprinted the checkout").
 
 ### Snapshots and last-claim changes are memory only
 
@@ -1012,9 +1012,9 @@
 
 ### Reduce transparency and reduced motion can't be emulated by the tests
 
-- **What goes wrong:** the tests read `app.css` as text and render static HTML. They check that the `prefers-reduced-transparency` and `prefers-reduced-motion` blocks exist and list selectors, but not that Chromium applies them, nor that a new glass rule was added to them. A rule left out stays translucent or keeps moving for a user who asked otherwise.
+- **What goes wrong:** the tests read `app.css` as text and render static HTML. `styles.test.ts` fails when something that moves isn't stopped in its stylesheet's `prefers-reduced-motion` block. Nothing in `npm test` notices a glass rule missing from the `prefers-reduced-transparency` block: it stays translucent for a user who asked otherwise. Neither shows that Chromium applies the blocks.
 - **What to do:** add each new glass or transitioning selector to the matching block at the end of `app.css` in the same change. Check them live: §24 GL2 and GL8 of the [live-session checklist](../checklists/live-sessions.md), with System Settings → Accessibility → Display.
-- **Source:** `src/app/renderer/app.css` (the M10d blocks at its end); `App.test.ts` ("M10d T4: the field, glass columns and Button, never frosted, with Reduce transparency and reduced motion").
+- **Source:** `src/app/renderer/app.css` (the M10d blocks at its end); `styles.test.ts`.
 
 ### The WorkerModal is a `.dialog` too, and must out-rank it
 

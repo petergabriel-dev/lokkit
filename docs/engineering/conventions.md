@@ -172,7 +172,7 @@ How M9a added Home, `start_plan` and the defaults, and M10a `claim_checkout`; fo
 - `node:test` with `node:assert/strict`.
 - Unit tests sit next to the code as `*.test.ts`. `test/` holds the golden tests and their frozen `test/fixtures/`.
 - **App tests:**
-  - `policy.test.ts` checks the launch options, the parsers, the chat-event caps, the window options and the CSP. `skills.test.ts` checks the plugin folder and its skills.
+  - `policy.test.ts` checks the launch options, the parsers, the chat-event caps, the window options and the CSP. The one exception to "the wording of prompts and labels is not tested" is there: "change no file" in the messages that send a conversation to check finished work. Nothing else protects that part of [rule 5](invariants.md). `skills.test.ts` checks the plugin folder and its skills.
   - `sessions.test.ts` runs `Sessions` with fake drivers: each builds the real `claudeOptions` or `codexLaunch` and starts a detached fake-agent shell script, so process ending, tokens and events are real. The fake `claude` and `codex` also answer `--version`, the sign-in status and the login.
   - `claude.test.ts` and `codex.test.ts` drive each driver against a fake SDK `query` or a fake app-server on pipes; no test starts the real SDK or a real agent.
   - `sandbox.test.ts` runs the data-folder rule for real with `/usr/bin/sandbox-exec` on temp folders. Sandboxes can't nest, so it skips, saying why, when `npm test` runs inside another sandbox ([traps](traps.md)).
