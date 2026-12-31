@@ -1263,7 +1263,7 @@ All seen here on macOS 26.6.2 (2026-12-31).
 
 - **What goes wrong:** in a hidden view, or a view in a hidden window, timers ran about once a second and `requestAnimationFrame` stopped. IPC to and from it still arrived.
 - **What to do:** a page reports its tab state from a React effect when the state changes, never from a timer or a frame (`tabReport` in `work.ts`, the report effect in `App.tsx`). Usage reads again when its page is shown (`whenShown` in `UsagePanel.tsx`).
-- **Source:** `docs/design/reference/project-tabs/README.md`, section 4; `src/app/renderer/App.test.ts`; `UsagePanel.test.ts`.
+- **Source:** `docs/design/reference/project-tabs/README.md`, section 4; the report effect in `src/app/renderer/App.tsx`, which no test checks; `UsagePanel.test.ts`.
 
 ### Hiding or loading a view leaves nothing focused
 

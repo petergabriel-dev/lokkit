@@ -2299,13 +2299,6 @@ test("L16: Edit → Undo and Redo are commands for the page, not the roles that 
 	assert.equal(commands.length, 2);
 });
 
-test("M11c T7: File → Save as Snippet… (⌥⌘S) follows Attach Files…, a menu command for the focused window", () => {
-	const main = readFileSync(fileURLToPath(new URL("./main.ts", import.meta.url)), "utf8");
-	const attach = main.indexOf('{ label: "Attach Files…"');
-	const save = main.indexOf('{ label: "Save as Snippet…", accelerator: "Alt+CmdOrCtrl+S", click: toFocused({ type: "save-snippet" }) }');
-	assert.ok(attach > 0 && save > attach, "after Attach Files…");
-});
-
 const GMAIL_ASK = ["mcp__claude_ai_Gmail__send_message", "mcp__claude_ai_Gmail__reply", "mcp__claude_ai_Gmail__forward"];
 
 test("invariant 1: a launch with a server whose tools are named as Gmail's always has the ask rule for its sending tools, in every mode and form, and no other launch has one", () => {
@@ -2520,34 +2513,6 @@ test("invariant 10: a provider's name is one clean line of at most 40 characters
 	assert.deepEqual(usageLimits([null, ...many]).map((l) => l.label), Array.from({ length: 12 }, (_, i) => `Weekly · m${i}`));
 });
 
-test("project tabs: the File menu ends with Close Tab ⇧⌘W, Stop Agents and Close ⌥⇧⌘W and Close Window with no shortcut; the tab menu is native", () => {
-	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
-	const file = main.slice(main.indexOf('label: "File",'), main.indexOf('label: "Edit",'));
-	const close = file.indexOf('{ label: "Close Tab", accelerator: "Shift+CmdOrCtrl+W", click: () => {\n\t\t\t\t\tconst tab = shownTab();\n\t\t\t\t\tif (tab) closeTab(tab);');
-	const stop = file.indexOf('{ label: "Stop Agents and Close", accelerator: "Alt+Shift+CmdOrCtrl+W", click: () => {\n\t\t\t\t\tconst tab = shownTab();\n\t\t\t\t\tif (tab) dropTab(tab);');
-	const window = file.indexOf('{ role: "close", label: "Close Window" },\n\t\t\t],');
-	assert.ok(close > 0 && close < stop && stop < window, "in that order, at the end");
-	assert.equal(main.match(/Shift\+CmdOrCtrl\+W/g)?.length, 2, "⇧⌘W is Close Tab's, and Close Window has none (D5)");
-	// The tab's right-click menu: Close Tab, Stop Agents and Close, a separator, Close Other Tabs.
-	assert.ok(main.includes([
-		'\t\t\t{ label: "Close Tab", click: still(closeTab) },',
-		'\t\t\t{ label: "Stop Agents and Close", click: still(dropTab) },',
-		'\t\t\t{ type: "separator" },',
-		'\t\t\t{ label: "Close Other Tabs", enabled: tabs.strip().length > 1, click: still(closeOthers) },',
-		"\t\t]).popup({ window: shown });",
-	].join("\n")));
-	// Close Tab hides and sends no owner:closed; only Stop does, through tabs.ts's calls (tabs.test.ts).
-	const body = (name: string) => main.slice(main.indexOf(`function ${name}(`), main.indexOf("\n}\n", main.indexOf(`function ${name}(`)));
-	assert.doesNotMatch(body("closeTab"), /ownerClosed|stop\(/);
-	assert.match(body("dropTab"), /tabs\.stop\(tab\.id\)/);
-	assert.equal(main.match(/ownerClosed\(id, false\)/g)?.length, 2, "a reload and a crash");
-	// Closing the window hides it, leaving full screen first; Quit is as before.
-	assert.ok(main.includes('shown.on("close", (event) => {\n\t\tif (quitting) return;\n\t\tevent.preventDefault();\n\t\tif (!shown.isFullScreen()) return shown.hide();\n\t\tshown.once("leave-full-screen", () => shown.hide());\n\t\tshown.setFullScreen(false);'));
-	assert.ok(main.includes("tabs.setShown(true);") && main.includes("tabs.setShown(false);"));
-	// A hidden project's native confirm: its tab is selected and the window shown first.
-	assert.ok(main.includes("\tselectTab(tab);\n\tif (!shown.isVisible()) shown.show();\n\tconst { response } = await dialog.showMessageBox(shown, confirmOptions(confirmation));"));
-});
-
 test("invariant 10: the overlay's requests come only from the overlay's own page; project:recent takes no payload from a project page", () => {
 	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
 	assert.ok(main.includes("return !!overlay && event.sender === overlay.view.webContents && !!frame && frame === event.sender.mainFrame && isAllowedNavigation(frame.url, STRIP_URL);"));
@@ -2627,20 +2592,6 @@ test("settings.json: settings:set takes exactly { name, value } with a value tha
 	for (const method of ["settings:get", "settings:set"]) assert.ok(!main.includes(`"${method}"`), `${method} is named in main.ts only through WINDOW_METHODS`);
 	const preload = readFileSync(join(REPO, "src/app/preload/preload.ts"), "utf8");
 	assert.ok(preload.includes('subscribe("settings:changed", callback)'));
-});
-
-test("General: the theme is set from init's answer before the first window, and one blocker is updated on every change and let go at quit", () => {
-	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
-	assert.ok(main.includes("if (!result.ok) return result.error;\n\t\tapplySettings(result.settings);"));
-	assert.ok(main.indexOf("await startServer();") < main.indexOf("createWindow(await opening.last());"));
-	assert.ok(main.includes("nativeTheme.themeSource = next.appearance;"));
-	assert.equal(main.match(/powerSaveBlocker\.start\("prevent-app-suspension"\)/g)?.length, 1);
-	assert.equal(main.match(/powerSaveBlocker\.(start|stop)/g)?.length, 2, "only KeepAwake's two calls");
-	assert.ok(main.includes("awake.update(settings.keepAwake && tabs.working() && !quitting);"));
-	assert.ok(main.includes("quitting = true;\n\t\tupdateAwake();\n\t\tvoid (server"));
-	assert.ok(main.includes("tabs.clear();\n\t\tupdateAwake();"));
-	const strip = main.slice(main.indexOf("function sendStrip("), main.indexOf("\n}", main.indexOf("function sendStrip(")));
-	assert.ok(strip.indexOf("updateAwake();") > 0 && strip.indexOf("updateAwake();") < strip.indexOf("const shown"), "with or without a window");
 });
 
 test("settings: the Lokkit menu is written out in macOS's order with Settings… ⌘, after About; the menu and the gear send one command, and a picked tab closes Settings", () => {

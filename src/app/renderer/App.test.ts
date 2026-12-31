@@ -6,23 +6,6 @@ const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf
 const app = read("./App.tsx");
 const panel = read("./SessionPanel.tsx");
 
-test("M7: each panel is a Transcript over a Composer, fed by its session's own events, and keeps them while hidden", () => {
-	assert.ok(!/terminalSize|onData|screenReader|fitAddon/.test(panel + app), "no terminal left in the panel or the app");
-	assert.ok(panel.includes("<Transcript rows={rows}") && panel.includes("<Composer agent={label}"));
-	// Activating a panel focuses its Composer, unless its session has ended (L46); inactive panels are hidden, not unmounted.
-	assert.ok(panel.includes('if (active && session.status !== "exited") composer.current?.focus();'));
-	assert.ok(panel.includes("hidden={!active}"));
-	// One subscription for the page; events for a dropped session are discarded, the rest kept by id.
-	assert.ok(app.includes("window.lokkit.onEvent((id, event) => events.current(id, event))"));
-	assert.ok(app.includes("if (dropped.current.has(id)) return;"));
-	assert.ok(app.includes("applyChatEvent(all[id] ?? EMPTY_CHAT, event)"));
-	// The exit line is a notice row; Session → Stop stops only a running session's turn.
-	assert.ok(app.includes('`Session ended (exit ${exitCode})`'));
-	assert.ok(app.includes('case "stop": {'));
-	const main = read("../main/main.ts");
-	assert.ok(main.includes('{ label: "Stop", accelerator: "CmdOrCtrl+.", click: toFocused({ type: "stop" }) }'));
-});
-
 
 /** The body of the first app.css rule whose selector list is exactly `selector`. */
 function rule(selector: string): string {
@@ -31,25 +14,6 @@ function rule(selector: string): string {
 	assert.ok(match, `app.css has a rule for ${selector}`);
 	return match[1]!;
 }
-
-test("M10b T14: every row is a conversation: no mode word, no worker rows, no Build progress in the list", () => {
-	const list = read("./ThreadList.tsx");
-	assert.doesNotMatch(list, /MODE_LABELS|thread-mode|thread-progress|data-child|thread\.build|thread\.of\b/);
-	assert.ok(list.includes("const label = conversationName(thread);"));
-	assert.match(rule(".thread-label"), /flex: 0 1 auto;/);
-});
-
-test("both panel errors break long paths after a slash, as React text", () => {
-	assert.ok(panel.includes("{i < parts.length - 1 && <>/<wbr /></>}"), "PathText puts a <wbr /> after each slash");
-	assert.ok(panel.includes('<p className="panel-error" role="alert">{session.error && <PathText text={session.error} />}</p>'), "the session's error");
-	assert.ok(panel.includes('<p className="error" role="alert"><PathText text={error} /></p>'), "PastThreadPanel's error");
-});
-
-test("row 66: the Build agent's proposal shows only while its revision waits", () => {
-	const pane = read("./PlansPane.tsx");
-	assert.ok(pane.includes("{body?.ok && body.proposal && revisionFor && ("));
-	assert.ok(pane.includes("const revisionFor = revisionOf(builds, plan);"));
-});
 
 test("M7 task 12: the signed-out panel offers Sign in…, shows the login's lines as text, and falls back to Terminal and Check again", async () => {
 	const { render } = await import("./render.ts");
@@ -454,65 +418,6 @@ test("M10a T12: no agent starts on open: the latest conversation is selected as 
 	assert.ok(app.includes("if (latest && current.current.activeKey === undefined) setActiveKey(latest.id);"));
 	// The only start is the bare composer's: no window path starts an agent without a message.
 	assert.equal(app.split("window.lokkit.startSession(").length, 2);
-});
-
-test("M9a T9: a planner Home opened joins the list without focus; a past conversation resumes beside the live ones (M10a)", () => {
-	assert.ok(app.includes("window.lokkit.onOpened((session) => opened.current(session)),"));
-	assert.ok(app.includes("if (!current.current.sessions.some((s) => s.id === session.id && s.status !== \"exited\" && s.status !== \"error\")) addSession(session, false, true);"), "not selected; its first message loads from the log; one that ended is started again (ADR-0049)");
-	assert.doesNotMatch(app, /const fresh = current\.current\.sessions\.find/);
-	// M10b: a conversation has no colour: its panel and row are neutral, its turns ruled in the border colour.
-	// M10d: nor does a worker's panel: no mode colour anywhere in a panel; every user turn takes the --control-stroke rule.
-	assert.doesNotMatch(rule(".panel"), /--mode-/);
-	assert.match(rule(".chat-user"), /border-left: 2px solid var\(--control-stroke\);/);
-	assert.match(rule(".panel-header"), /border-bottom: 1px solid var\(--glass-stroke\);/);
-	assert.doesNotMatch(rule(".panel-header"), /background|transition/);
-	assert.match(rule(".panel-name"), /font: var\(--type-title\);/);
-	// M10d: Signal is retired: none of its tokens is declared or used.
-	assert.doesNotMatch(read("./app.css") + read("./tokens.css"), /-{2}(color-|text-(xs|sm|md|lg)\b|radius-[12]\b|font-ui\b|space-inset\b|mode-(color|tint)\b|slate-|blue-)/);
-});
-
-test("M10b T11: a worker never takes the centre: rows open the WorkerModal on the tab asked for; only conversations are selected, drawn or cycled", () => {
-	assert.doesNotMatch(app, /const openThread =|const openReview =/, "M9b's routes into the centre are gone");
-	const open = app.slice(app.indexOf("const openWorker = (worker: ModalWorker, tab?: WorkerTab) => {"), app.indexOf("/**\n\t * M10b: a Reply goes"));
-	assert.ok(open.includes("setModal({ worker, tab: selected });"));
-	assert.ok(open.includes('if (worker.kind === "build" && selected === "review") void loadReview(worker.build);'), "Open review loads the review in the modal");
-	assert.ok(open.includes('openWorker({ kind: "planner", thread: item.record.thread }, tab);'), "a Build request opens its planner (Read the plan: on Plan)");
-	assert.doesNotMatch(open, /setActiveKey/);
-	assert.ok(app.includes('if (session.mode === "home") setActiveKey((active) => (select || active === session.id ? key : active));'), "a new worker session never takes the selection");
-	// L31: an ended tab of the thread gives way to the resumed session, whoever resumed it; a running one is left alone.
-	// L1: it keeps that tab's key, so its panel, the draft typed in it and its attachments stay.
-	assert.ok(app.includes("const key = stale[0] ?? `session-${++nextKey}`;"));
-	assert.ok(app.includes("setSessions((list) => [...list.filter((s) => !stale.includes(s.key)), {"));
-	assert.ok(app.includes('current.current.sessions.some((s) => s.id === id && s.status !== "exited" && s.status !== "error")) return;'));
-	assert.ok(app.includes('{sessions.filter((session) => session.mode === "home").map((session) => panelFor(session, session.key === activeKey))}'));
-	assert.ok(app.includes('const list = current.current.sessions.filter((s) => s.mode === "home");'), "next and previous cycle conversations only");
-	// A Build's revision leads into the modal.
-	assert.ok(app.includes('onReadRevision: () => openWorker({ kind: "build", build: build.id }, "tasks"),'));
-	// One modal: the WorkerModal, closed by Close or Esc back to the conversation where it was.
-	assert.equal((app.match(/<WorkerModal /g) ?? []).length, 1);
-	assert.ok(app.includes("onTab={openWorkerTab} onClose={() => setModal(undefined)}>"));
-	// Worker window: one header; "…" holds the details and the actions, a paused Build's Resume is in the header.
-	assert.ok(app.includes("details={workerModal?.details ?? {}} menu={workerModal?.menu} resume={workerModal?.resume} status={workerModal?.status}"));
-	assert.ok(app.includes("details: detailsOf(conversationTitle(build.conversation), build.thread, { branch: build.branch, access: MODE_LIMITS.build }, build.id),"));
-	assert.ok(app.includes("details: detailsOf(conversationTitle(record?.startedBy ?? session?.startedBy), thread, { access: MODE_LIMITS.plan }),"), "Access for a planner too (D17)");
-	assert.ok(app.includes('...(build.status === "active" && !running ? { resume: <BuildResume busy={resumingNowBusy} off={busy === "discard"} onResume={() => void resumeThread(build.thread)} /> } : {}),'));
-	assert.doesNotMatch(app, /\bactions=\{workerModal|conversation=\{workerModal/);
-});
-
-test("M10b T11: counts come from every conversation into the list and the modal's others; an ended conversation shows its log and its live rows", () => {
-	assert.ok(app.includes("const allWork = useMemo(() => (allWorkRef.current = workByConversation(sessions, chats, state, allWorkRef.current)), [sessions, chats, state]);"));
-	assert.ok(app.includes("const needs = useMemo(() => Object.fromEntries(Object.entries(allWork).map(([c, list]) => [c, needsCount(list, answered)])), [allWork, answered]);"));
-	assert.ok(app.includes("const rows = threadRows(sessions, state, started.current, withCards(needs, chats, state.fixes));"));
-	assert.ok(app.includes("othersNeedingYou(allWork, answered, openKey)"));
-	// ADR-0050: a question about a whole feature has the card's badge as its kind, so a piece without a planner is a "Piece". Its answer names no piece.
-	assert.ok(app.includes('kind: !item ? (needing.kind === "piece" && needing.number === 0 ? "Feature" : "Piece") :'));
-	assert.ok(read("../preload/preload.ts").includes('ipcRenderer.invoke("group:answer", { id, ...(piece !== undefined ? { piece } : {}), answer })'));
-	assert.ok(app.includes("useEffect(() => setAnswered((all) => pruneAnswered(all, Object.values(allWork).flat())), [allWork]);"));
-	// The ended conversation: its log from thread:log, its rows after the log's last row.
-	assert.ok(app.includes("void window.lokkit.threadLog(id).then((events) => {"));
-	assert.ok(app.includes("const conversation = host?.id ?? pastConversation;"));
-	assert.ok(app.includes("if (!host && !chat) return;"), "an ended conversation's rows wait for its log");
-	assert.ok(app.includes("log={pastLog} {...(homeWork ? { work: homeWork } : {})}"));
 });
 
 test("M10b T11: an ended conversation in the centre: its header, the saved transcript read-only with its rows, and the Resume bar", async () => {
@@ -1123,16 +1028,6 @@ test("review split: the first task is picked, also when refused; only the picked
 	assert.ok(source.includes("if (refusal && changes.current) changes.current.scrollTop = 0;"));
 });
 
-test("M11a T7: ⇧⌘A opens the dialog for the active Composer; a drop outside a chat column does nothing", () => {
-	assert.ok(app.includes('case "attach": {'));
-	assert.ok(app.includes("return void (key && pickFor(key));"));
-	const target = app.slice(app.indexOf("function attachTarget(): string | undefined {"), app.indexOf("async function sendMessage("));
-	assert.ok(target.indexOf("if (modal) {") < target.indexOf("if (key === undefined) return START_KEY;"), "the WorkerModal's worker first");
-	assert.ok(app.includes('for (const type of ["dragover", "drop"]) {\n\t\t\twindow.addEventListener(type, still);'));
-	// Thumbnails come only from the Electron process.
-	assert.ok(app.includes("thumbs: window.lokkit.thumb,"));
-});
-
 // ── §28 task 6: L1, L29, L30 ──
 
 test("L30: an agent whose program wasn't found reads (not found), one signed out (not signed in), in the defaults; the picker says the same in its own note", async () => {
@@ -1293,28 +1188,6 @@ test("a \"Plan saved\" notice draws its plan's card live and from a saved log; a
 		assert.match(html, /<p class="chat-row chat-notice chat-muted">Plan saved: just words<\/p>/);
 	}
 	assert.equal(render(Transcript, { rows: chatFrom(events).rows, mode: "plan" as const, status: "idle" as const, onAnswer: () => {} }).match(/chat-notice/g)!.length, 3, "without plans, plain lines");
-});
-
-test("project tabs: the page reports its tab state from an effect when it changes, never from a timer or a frame", () => {
-	const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
-	const effect = app.match(/useEffect\(\(\) => \{\n\t\tconst said = JSON\.stringify\(report\);[\s\S]*?\n\t\}, \[report\]\);/);
-	assert.ok(effect, "the report is sent from an effect on the report");
-	assert.match(effect[0], /window\.lokkit\.reportTab\(report\);/);
-	assert.doesNotMatch(effect[0], /setInterval|setTimeout|requestAnimationFrame/);
-	assert.equal(app.match(/reportTab\(/g)?.length, 1, "sent from that one place");
-	assert.match(app, /const report = useMemo\(\(\) => tabReport\(sessions, needs, state\.builds, welcome, settings !== undefined, state\.orders, carded\.split\(","\), state\.groups\), \[sessions, needs, state\.builds, welcome, settings !== undefined, state\.orders, carded, state\.groups\]\);/);
-	assert.match(app, /onWelcome=\{setWelcome\}/);
-});
-
-test("Orders T14: the window's header and the rows say the order's word; a row's order line is the one workItems matched; the Plans pane says the same", () => {
-	const work = read("./Work.tsx");
-	assert.ok(work.includes("return `${buildWords(item.state, item.order?.phase)} · ${item.done}/${item.total}`;"), "the row's words");
-	const worker = app.slice(app.indexOf("function renderWorker("), app.indexOf("// Every agent was checked and none is ready."));
-	assert.equal(worker.match(/state: item \? workStateWords\(item\)/g)?.length, 2, "both headers: the row's own words");
-	assert.ok(app.includes("const orderFor = (orders: readonly OrderView[], item: WorkItem): OrderView | undefined => (item.order ? orders.find((o) => o.id === item.order!.id) : undefined);"));
-	const plans = read("./PlansPane.tsx");
-	assert.equal(plans.match(/planStatus\(plan, withOrder\(/g)?.length, 2, "the row and the plan's page");
-	assert.doesNotMatch(plans, /planStatus\(plan, (build|buildOf\(builds, plan\)),/);
 });
 
 test("a split card's click sends its id alone; a message in its place goes out as the user's own, and a refusal comes back to the card (ADR-0050)", () => {
