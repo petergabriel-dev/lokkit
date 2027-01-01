@@ -6,7 +6,7 @@ Download the app or CLI from [GitHub Releases](https://github.com/petergabriel-d
 
 - `Lokkit-darwin-arm64.dmg`: the app, recommended. It opens a window where you drag Lokkit to Applications.
 - `Lokkit-darwin-arm64.zip`: the same app, as a fallback.
-- `lokkit-0.1.1.tgz`: the CLI.
+- `lokkit-0.1.2.tgz`: the CLI.
 
 The app is ad-hoc signed, not notarized: Apple hasn't checked it, so macOS may block its first launch (see Install the app, below).
 
@@ -36,7 +36,7 @@ The app is ad-hoc signed, not notarized: Apple hasn't checked it, so macOS may b
 ## Install the CLI
 
 ```sh
-npm install -g ./lokkit-0.1.1.tgz
+npm install -g ./lokkit-0.1.2.tgz
 cd <your project>
 lokkit docs check
 ```
