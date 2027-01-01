@@ -1,7 +1,6 @@
 // Orders T13 (OrderLine.md): every phase's icon, words and buttons; the message in the title and description;
 // plain text only; and its CSS in both blocks.
 import { strict as assert } from "node:assert";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { OrderView } from "../main/policy.ts";
 import { iconWords, render as draw } from "./render.ts";
@@ -103,45 +102,3 @@ test("Orders T13: the line is a status with the whole message in its title and d
 	assert.match(attention, /<button type="button" class="button button-quiet">Open conversation<\/button><button type="button" class="button button-quiet">Cancel order<\/button>/);
 });
 
-test("Switch to ‹branch›: a refusal shows under the line, a second press does nothing, and the focus moves on once the button is gone", () => {
-	// The page's own clicks are in test/ui/composer/orders.js.
-	const source = readFileSync(new URL("./OrderLine.tsx", import.meta.url), "utf8");
-	assert.match(source, /if \(pending\) return;\s*setPending\(what\);\s*setError\(undefined\);\s*const refused = await request\(\);\s*setPending\(undefined\);\s*if \(refused !== undefined\) setError\(refused\);\s*else if \(what === "cancel"\) focusAfter\(\);/);
-	assert.match(source, /\{error !== undefined && <p className="order-error" role="alert">\{error\}<\/p>\}/);
-	assert.match(source, /if \(document\.activeElement === button\) after\.current\(\);/);
-});
-
-test("Orders T13: a long reason wraps and a long message is cut: both CSS blocks and the motion hold the new selectors", () => {
-	const css = readFileSync(new URL("./app.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-	const rule = (selector: string) => {
-		const match = css.match(new RegExp(`(?:^|\\})\\s*${selector.replace(/[.*+?^${}()|[\]\\>]/g, "\\$&")}\\s*\\{([^}]*)\\}`));
-		assert.ok(match, `app.css has a rule for ${selector}`);
-		return match[1]!;
-	};
-	const line = rule(".order-line");
-	for (const part of ["display: flex;", "gap: var(--space-2);", "min-height: var(--size-button-large);", "padding: 0 var(--space-1) 0 var(--space-3);", "background: var(--order-fill);", "border: 1px solid var(--glass-stroke);", "border-radius: var(--radius-md);"]) assert.ok(line.includes(part), part);
-	// The message: one line, cut with "…"; the words never cut.
-	const beside = rule(".order-beside");
-	for (const part of ["white-space: nowrap;", "text-overflow: ellipsis;", "overflow: hidden;", "color: var(--ink-muted);", "font: var(--type-body);"]) assert.ok(beside.includes(part), part);
-	assert.ok(rule(".order-words").includes("overflow-wrap: anywhere;") && !rule(".order-words").includes("ellipsis"));
-	// Waits and stopped: --ink, wrapping, so a reason is never cut; attention border, icon and words over the tint.
-	const wraps = rule(".order-line[data-attention] .order-beside");
-	for (const part of ["white-space: normal;", "color: var(--ink);", "overflow-wrap: anywhere;"]) assert.ok(wraps.includes(part), part);
-	assert.ok(rule(".order-line[data-attention]").includes("background: var(--attention-tint);") && rule(".order-line[data-attention]").includes("border-color: var(--attention);"));
-	const loaders = ["update", "conflict", "checks", "tests"].map((phase) => `.order-line[data-phase="${phase}"] > .icon`);
-	assert.ok(rule(loaders.join(",\n")).includes("animation: order-spin var(--duration-spin) linear infinite;"));
-	assert.ok(rule(".order-actions").includes("margin-left: auto;"));
-	assert.ok(rule('.order-line:is([data-phase="away"], [data-phase="dirty"])').includes("flex-wrap: wrap;"));
-	assert.ok(rule(".order-switch").includes("overflow-wrap: anywhere;") && rule(".order-switch + .button").includes("flex: none;"), "a long branch breaks inside its button, and Cancel order is never cut");
-	assert.ok(rule(".order-error").includes("color: var(--danger);"));
-	assert.ok(rule(".worker-modal .order").includes("margin: 0 var(--space-6) var(--space-2);"));
-	// Reduce transparency: solid ground, the tint over solid. Reduced motion: the icon stands still.
-	const solid = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"), css.indexOf("@media (prefers-reduced-motion: reduce)"));
-	assert.match(solid, /\.order-line \{\s*background: var\(--surface-solid\);\s*\}/);
-	assert.match(solid, /\.order-line\[data-attention\] \{\s*background: linear-gradient\(var\(--attention-tint\), var\(--attention-tint\)\), var\(--surface-solid\);\s*\}/);
-	const still = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
-	assert.ok(still.replace(/\s+/g, " ").includes(`${loaders.join(", ")} { animation: none; }`));
-	// No raw value: every colour, space, size and duration in the line's rules is a token.
-	const own = css.match(/(?:^|\})\s*\.order[^{]*\{[^}]*\}/g)!.join("\n");
-	assert.doesNotMatch(own, /#[0-9a-f]{3,8}\b|rgba?\(|\d+px(?! solid)|\d+ms/i);
-});

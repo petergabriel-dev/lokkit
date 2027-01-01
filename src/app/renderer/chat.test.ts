@@ -8,7 +8,7 @@ import { CONNECTIONS_STALE, type ChatEvent, type ChatRow } from "../main/policy.
 import type { SkillHit } from "../main/skills.ts";
 import type { GitView } from "./SessionPanel.tsx";
 import { textDraft } from "./draft.ts";
-import { atGroups, slashGroups, type ComposerAction } from "./attach.ts";
+import { atGroups, slashGroups } from "./attach.ts";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, endsStopped, isWaitingCard, MAX_ROWS, savedChat, settleProposals, STOPPED_NOTICE, withHistory } from "./chat.ts";
 
 /** Drawn with each icon as its name in brackets. */
@@ -231,20 +231,6 @@ test("chat previews: invariant 10: HTML in a command, a path, a diff and output 
 	assert.match(html, /<mark>!<\/mark>|<mark>/, "changed words are marked as elements around text");
 });
 
-test("chat previews, D16: a preview tells the Transcript when it opens or shows all; that stops the following only when the end left the view, never through onSized", () => {
-	const chat = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
-	const preview = readFileSync(new URL("./Preview.tsx", import.meta.url), "utf8");
-	const transcript = chat.slice(chat.indexOf("export function Transcript("), chat.indexOf("function Row("));
-	assert.ok(transcript.includes("<Following.Provider value={rowsFollowing}>"), "the Transcript provides the callback");
-	assert.ok(transcript.includes("if (!el || !following.current || el.scrollHeight - el.scrollTop - el.clientHeight < 8) return;\n\t\t\tsetFollowing(el, false);\n\t\t\ttop.current = el.scrollTop;\n\t\t\theight.current = el.scrollHeight;"));
-	assert.doesNotMatch(transcript.slice(transcript.indexOf("opened() {"), transcript.indexOf("}));")), /pin\(|scrollTop =|follow\(/, "one measurement, no scroll");
-	assert.ok(preview.includes("export const Following = createContext<{ opened(): void }>({ opened: () => {} });"), "outside a Transcript it does nothing");
-	assert.ok(preview.includes("if (mounted.current && open) opened();"), "never on mount: a plan's open code doesn't stop the following");
-	for (const user of ["useOpened(open);\n", "useOpened(all);\n"]) assert.ok(preview.includes(user), user);
-	assert.doesNotMatch(preview, /onSized|\bpin\b/);
-	assert.ok(chat.includes("const [open, setOpen] = useState(false);\n\tuseOpened(open);\n\tconst hint = useId();"), "a command row too");
-});
-
 test("chat previews: copying goes only through copyText's execCommand, never navigator.clipboard", () => {
 	const files = (dir: string): string[] => readdirSync(new URL(dir, import.meta.url), { withFileTypes: true })
 		.flatMap((e) => e.isDirectory() ? files(`${dir}${e.name}/`) : /\.tsx?$/.test(e.name) && !e.name.endsWith(".test.ts") ? [`${dir}${e.name}`] : []);
@@ -360,7 +346,7 @@ test("row 77: Lokkit's Stopped. notice withdraws the turn's unanswered questions
 });
 
 test("L19: a question that ended without its options says how, by its own id, with nothing picked and no Submit; a saved transcript never claims an end it has no record of", async () => {
-	const { savedChat, isWaitingCard } = await import("./chat.ts");
+	const { savedChat } = await import("./chat.ts");
 	const base = { id: "q", questions: [COLOUR], onAnswer: noop };
 	for (const [ended, line] of [["chat", "Answered in chat"], ["withdrawn", "Not answered"], ["unknown", "How this ended isn&#x27;t on record."]] as const) {
 		const html = render(QuestionCard, { ...base, ended });

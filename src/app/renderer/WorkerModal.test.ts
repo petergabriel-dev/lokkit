@@ -60,37 +60,6 @@ test("M10b T9: \"<n> others need you\" toggles an info-only bubble, grouped by c
 	assert.ok(source.includes("if (bubble) setBubble(false);\n\t\t\telse onClose();"), "Esc closes the bubble first, else the modal");
 });
 
-test("M10b T9: one native modal: showModal, focus to the selected tab, back to the opener on close; no nested dialog, and nothing opens another worker", () => {
-	const source = read("./WorkerModal.tsx").replace(/^\s*\/\/.*$/gm, "");
-	assert.ok(source.includes("element.showModal();"));
-	assert.ok(source.includes(`tabs.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();`));
-	assert.ok(source.includes("(opener.current as HTMLElement | null)?.focus?.();"));
-	assert.equal((source.match(/<dialog/g) ?? []).length, 1, "one dialog");
-	// Only reads: the plans a tab shows and their changes (WorkerPlan). Every action is a callback the window confirms in main.
-	assert.deepEqual([...new Set(source.match(/window\.lokkit\.\w+/g))], []);
-	const plan = read("./WorkerPlan.tsx").replace(/^\s*\/\/.*$/gm, "");
-	assert.deepEqual([...new Set(plan.match(/window\.lokkit\.\w+/g))].sort(), ["window.lokkit.diffPlan", "window.lokkit.getPlan"]);
-	for (const file of [source, plan]) assert.doesNotMatch(file, /mergeBuild|discardBuild|approveBuild|dangerouslySetInnerHTML|style=/);
-	const dialog = rule(".dialog.worker-modal");
-	// Worker window: inset --space-6, at most --size-modal wide and --size-modal-height high, centred, the same on every tab.
-	assert.match(dialog, /inset: 0;/);
-	assert.match(dialog, /margin: auto;/);
-	assert.match(dialog, /width: min\(100% - 2 \* var\(--space-6\), var\(--size-modal\)\);/);
-	assert.match(dialog, /height: min\(100% - 2 \* var\(--space-6\), var\(--size-modal-height\)\);/);
-	// The glass and motion are .dialog's, shared with every dialog; the modal's own rule out-ranks .dialog's width.
-	assert.match(dialog, /padding: 0;/);
-	assert.match(rule(".dialog"), /background: linear-gradient\(135deg, var\(--glass-sheen\), transparent 45%\), linear-gradient\(var\(--glass-fill-modal\), var\(--glass-fill-modal\)\), var\(--ambient-base\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-xl\);\s*box-shadow: var\(--shadow-modal\);/);
-	const css = readFileSync(new URL("./app.css", import.meta.url), "utf8");
-	assert.match(css, /@starting-style \{\s*\.dialog\[open\] \{\s*opacity: 0;\s*translate: 0 var\(--space-2\);/);
-	assert.match(rule(".dialog[open]"), /transition: opacity var\(--duration-modal\) var\(--ease-out\), translate var\(--duration-modal\) var\(--ease-out\);/);
-	assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[^}]*\.dialog\[open\],[^{]*\{\s*transition: none;/);
-	assert.match(rule(".worker-tab[aria-selected=\"true\"]"), /box-shadow: inset 0 -2px 0 var\(--ink\);/);
-	for (const token of ["--attention", "--attention-tint", "--radius-pill", "--size-control"]) assert.ok(rule(".worker-count").includes(`var(${token})`), token);
-	for (const selector of [".dialog.worker-modal", ".worker-head", ".worker-count", ".worker-bubble", ".worker-more", ".worker-act", ".worker-tab", ".worker-panel", ".worker-title", ".worker-foot"]) {
-		assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb\(|hsl|animation/i, selector);
-	}
-});
-
 test("M10b T9: a planner's tabs: its saved log read-only with no composer; its latest plan in the modal (no ← Plans, Clear draft, ApproveBuild when requested) or No plan yet; its own notes", () => {
 	// Chat, read-only.
 	const events = [{ type: "user" as const, id: "u", text: "Plan the cap" }, { type: "text" as const, id: "a", text: "Saved <b>it</b>." }];

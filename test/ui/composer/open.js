@@ -29,6 +29,9 @@ async page => {
   await page.keyboard.press("Enter"); await wait(200);
   check("Return opens the row's project, by its key", [await opened(), await page.evaluate(() => window.lk.calls.filter((c) => c.name === "openRecent").map((c) => c.args))], [1, [["1".padStart(32, "0")]]]);
   check("on its newest conversation", await page.locator('.threads [aria-current="true"] .thread-label').textContent(), "Fix the header");
+  // Invariant 1: only the user's own message or Resume starts an agent.
+  const started = () => page.evaluate(() => window.lk.calls.map((c) => c.name).filter((name) => ["startSession", "startParts", "resumeThread", "send", "sendParts"].includes(name)));
+  check("opening a project starts no agent and sends nothing", await started(), []);
 
   await load("saved");
   await row("field-notes").click(); await wait();
@@ -63,6 +66,11 @@ async page => {
   check("cleared by the next attempt", await page.getByRole("alert").count(), 0);
   await page.evaluate(() => window.lk.menu({ type: "attach" })); await wait();
   check("a message that isn't a refusal has no title", await page.getByRole("alert").locator("p").allTextContents(), ["Open a project first, then attach files."]);
+  await page.evaluate(() => window.lk.menu({ type: "save-snippet" })); await wait();
+  const told = [await page.getByRole("alert").locator("p").allTextContents(), await page.locator(".settings").count()];
+  await answer("openProject", { status: "opened", project: { path: "/project", name: "project" } });
+  await page.evaluate(() => window.lk.menu({ type: "open-project" })); await wait(200);
+  check("Save as Snippet… with no project says so, and nothing opens once a project does", [...told, await opened(), await page.locator(".settings, dialog[open]").count()], [["Open a project first, then save a snippet."], 0, 1, 0]);
 
   // A missing folder.
   await load("missing");

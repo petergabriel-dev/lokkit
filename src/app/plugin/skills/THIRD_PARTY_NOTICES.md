@@ -3,7 +3,7 @@
 Bundled skills in `agent/skills/` may contain material adapted from third-party
 projects. This file records each upstream, with one section per project.
 
-Lokkit copied these 23 skills, with this file, from pi-extensions (MIT) at commit
+Lokkit copied 23 of these skills, with this file, from pi-extensions (MIT) at commit
 `5a5789d1f34e266597ffe26276a75233934a7447`, path `agent/skills/`, into
 `src/app/plugin/skills/`. The provenance below is pi-extensions' own and is kept
 whole; each section adds a "Modified by Lokkit" line. The skills with no section
@@ -563,6 +563,43 @@ SOFTWARE.
   - `find-animation-opportunities`, `improve-animations`: `SKILL.md` and `references/guide.md`.
   - `review-animations`: `SKILL.md`, `references/guide.md` and `references/standards.md`.
   - `prototype`: `SKILL.md` and `references/guide.md`; in Build, the stop for the user's pick is Lokkit's `needs_user`.
+
+## tests-diet — writing-tests skill
+
+Added by Lokkit, not part of the pi-extensions copy.
+
+- Repository URL: https://github.com/arthurfiorette/tests-diet
+- Pinned commit SHA: `b9c0226257f7968bee097e851c3ddc76f292da60`
+- Upstream paths:
+  - `skills/writing-tests/SKILL.md`
+- SPDX license: MIT
+- License text:
+
+```text
+MIT License
+
+Copyright (c) 2026 Arthur Fiorette
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+- Modified by Lokkit: `writing-tests`: rewritten and shortened for any project a Build works on; the bar of three in four and the kinds of weak test are upstream's.
 
 ## Skills without a third-party upstream
 

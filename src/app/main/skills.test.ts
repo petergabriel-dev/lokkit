@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { findSkills, ITEMS_END, ITEMS_HEADER, needsConsent, promptText, readableText, resolveSkills, sameSkills, SKILL_LIMITS, skillDigest, skillFront, skillHit, skillRoots, type SkillWhere } from "./skills.ts";
 
-// Lokkit's Claude plugin folder: the 23 skills copied from pi-extensions 5a5789d (ADR-0007).
+// Lokkit's Claude plugin folder: 23 skills copied from pi-extensions 5a5789d, and writing-tests (ADR-0007).
 const PLUGIN = fileURLToPath(new URL("../plugin/", import.meta.url));
 const SKILLS = join(PLUGIN, "skills");
 
@@ -19,9 +19,9 @@ const frontMatter = (text: string): string[] => {
 	return m[1].split("\n");
 };
 
-test("the plugin holds exactly 23 skills, each named for its folder with a one-line description", () => {
+test("the plugin holds exactly 24 skills, each named for its folder with a one-line description", () => {
 	const dirs = skillDirs();
-	assert.equal(dirs.length, 23);
+	assert.equal(dirs.length, 24);
 	for (const dir of dirs) {
 		const lines = frontMatter(readFileSync(join(SKILLS, dir, "SKILL.md"), "utf8"));
 		const field = (key: string) => lines.filter((l) => l.startsWith(`${key}:`)).map((l) => l.slice(key.length + 1).trim());

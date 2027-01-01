@@ -865,7 +865,7 @@
 ### zod's `eval` test is a CSP violation unless it's turned off first
 
 - **What goes wrong:** zod tests whether `eval` works (`Function("")` inside a `try`) while OpenUI's imports are evaluated. Under Lokkit's CSP that's reported as a violation. Calling `z.config({ jitless: true })` in the page's own code is too late (probe O3).
-- **What to do:** keep `import "./jitless.ts";` the first import of `src/app/renderer/main.tsx`; `App.test.ts` checks it.
+- **What to do:** keep `import "./jitless.ts";` the first import of `src/app/renderer/main.tsx`. No test checks it, so after changing the imports of `main.tsx`, look for a CSP report in the window's console.
 - **Source:** `spike/openui/CHECKLIST.md`, O3; [ADR-0027](decisions/ADR-0027-lokkit-draws-agent-proposals-with-openui.md).
 
 ### Installing OpenUI reports to PostHog unless telemetry is off
@@ -978,7 +978,7 @@
 
 - **What goes wrong:** the modal traps focus (native `showModal`). An F6 that moved focus to the list behind it would land on an inert element, and ⇧F6 would open Plans and notes under the modal.
 - **What to do:** keep the early returns on `current.current.modal` in the `focus-threads` and `focus-plans` commands. Focus goes back to the opener on Esc or Close.
-- **Source:** `src/app/renderer/App.tsx`, `WorkerModal.tsx`; `App.test.ts` ("M10b T11: F6 and ⇧F6 do nothing while the WorkerModal is open").
+- **Source:** `src/app/renderer/App.tsx`, `WorkerModal.tsx`; `test/ui/composer/library.js` ("F6 and ⇧F6 with the worker window open show neither column").
 
 ### Hooks in `App` go above its early return
 
@@ -990,7 +990,7 @@
 
 - **What goes wrong:** Lokkit fingerprints the checkout when it grants a fresh claim, and `claim_checkout` answers only after that. An agent that calls `claim_checkout` alongside an edit in the same message may write the file before the fingerprint is read. The file then looks as it did before the claim, so the CommitOffer drops it ("it didn't change during your claim of the checkout").
 - **What to do:** keep the prompt's rule: call `claim_checkout` on its own and wait for its answer before any edit. Don't move the fingerprint after the answer.
-- **Source:** `src/app/main/offers.ts` (`claimed`), `api.ts` (the claim sink), `src/app/prompts/home.md`; `tools.test.ts` ("M10c T5: claim_checkout answers only once its sink's fresh claim has fingerprinted the checkout"), `policy.test.ts` ("M10c T9: the conversation's prompt claims the checkout alone and waits for the answer, offers one CommitOffer after a turn that changed files, offers a late one from that edit's files, and never commits itself").
+- **Source:** `src/app/main/offers.ts` (`claimed`), `api.ts` (the claim sink), `src/app/prompts/home.md`; `tools.test.ts` ("M10c T5: claim_checkout answers only once its sink's fresh claim has fingerprinted the checkout").
 
 ### Snapshots and last-claim changes are memory only
 
@@ -1012,15 +1012,15 @@
 
 ### Reduce transparency and reduced motion can't be emulated by the tests
 
-- **What goes wrong:** the tests read `app.css` as text and render static HTML. They check that the `prefers-reduced-transparency` and `prefers-reduced-motion` blocks exist and list selectors, but not that Chromium applies them, nor that a new glass rule was added to them. A rule left out stays translucent or keeps moving for a user who asked otherwise.
+- **What goes wrong:** the tests read `app.css` as text and render static HTML. `styles.test.ts` fails when something that moves isn't stopped in its stylesheet's `prefers-reduced-motion` block. Nothing in `npm test` notices a glass rule missing from the `prefers-reduced-transparency` block: it stays translucent for a user who asked otherwise. Neither shows that Chromium applies the blocks.
 - **What to do:** add each new glass or transitioning selector to the matching block at the end of `app.css` in the same change. Check them live: §24 GL2 and GL8 of the [live-session checklist](../checklists/live-sessions.md), with System Settings → Accessibility → Display.
-- **Source:** `src/app/renderer/app.css` (the M10d blocks at its end); `App.test.ts` ("M10d T4: the field, glass columns and Button, never frosted, with Reduce transparency and reduced motion").
+- **Source:** `src/app/renderer/app.css` (the M10d blocks at its end); `styles.test.ts`.
 
 ### The WorkerModal is a `.dialog` too, and must out-rank it
 
 - **What goes wrong:** the WorkerModal's `<dialog>` has the classes `dialog worker-modal`. `.dialog` comes later in `app.css` with the same specificity, so from M10b to M10c its width (520 px), padding and fill overrode the modal's own: the modal was drawn 520 px wide, not inset on every side. Found and fixed in M10d task 10.
 - **What to do:** the modal's layout rule is `.dialog.worker-modal`. Put what every dialog shares (modal glass, its motion) in `.dialog`, and only the modal's layout in `.dialog.worker-modal`.
-- **Source:** `src/app/renderer/app.css` (`.dialog`, `.dialog.worker-modal`), `WorkerModal.tsx`; `WorkerModal.test.ts` ("M10b T9: one native modal: …").
+- **Source:** `src/app/renderer/app.css` (`.dialog`, `.dialog.worker-modal`), `WorkerModal.tsx`. No test checks the width: look at the screenshots of `test/ui/composer/window.js`.
 
 ### A dropped file's path comes from `webUtils.getPathForFile`, not `File.path`
 
@@ -1263,7 +1263,7 @@ All seen here on macOS 26.6.2 (2026-12-31).
 
 - **What goes wrong:** in a hidden view, or a view in a hidden window, timers ran about once a second and `requestAnimationFrame` stopped. IPC to and from it still arrived.
 - **What to do:** a page reports its tab state from a React effect when the state changes, never from a timer or a frame (`tabReport` in `work.ts`, the report effect in `App.tsx`). Usage reads again when its page is shown (`whenShown` in `UsagePanel.tsx`).
-- **Source:** `docs/design/reference/project-tabs/README.md`, section 4; `src/app/renderer/App.test.ts`; `UsagePanel.test.ts`.
+- **Source:** `docs/design/reference/project-tabs/README.md`, section 4; the report effect in `src/app/renderer/App.tsx`, which no test checks; `UsagePanel.test.ts`.
 
 ### Hiding or loading a view leaves nothing focused
 

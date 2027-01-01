@@ -88,6 +88,16 @@ async page => {
   await page.evaluate((HEADER) => { Object.assign(window.lk.state.plans.find((p) => p.id === "Quiet hours"), { conversation: HEADER, buildRequest: { cli: "claude", at: "2026-12-22T10:10:00.000Z" } }); window.lk.push(); }, HEADER); await wait();
   check("a requested Build needs the user, in both", [await count(), (await groups())[0]], [2, ["Needs you 2", "Map zoom", "Quiet hours"]]);
 
+  // With both columns hidden, F6 and ⇧F6 show neither behind the worker window; without it, F6 shows Conversations.
+  await load(); await fill();
+  await page.getByRole("group", { name: /^Planner: Plan the header/ }).getByRole("button", { name: "Open", exact: true }).click(); await wait(250);
+  await menu("toggle-threads");
+  const columns = async () => [await page.locator("dialog.worker-modal").evaluate((el) => el.open), await page.locator(".left").count(), await pane.count()];
+  const hidden = await columns();
+  await menu("focus-threads"); await menu("focus-plans"); const behind = await columns();
+  await page.keyboard.press("Escape"); await wait(200); await menu("focus-threads");
+  check("F6 and ⇧F6 with the worker window open show neither column", [hidden, behind, await columns()], [[true, 0, 0], [true, 0, 0], [false, 1, 0]]);
+
   // Over the chat at 900×600: Escape and the x close it and return the focus.
   await page.setViewportSize({ width: 900, height: 600 }); await load(); await fill();
   await toggle.focus(); await page.keyboard.press("Enter"); await wait();

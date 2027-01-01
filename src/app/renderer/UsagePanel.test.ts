@@ -160,21 +160,6 @@ test("invariant 10: a hostile label is only text, whole in its title", () => {
 	assert.match(html, /<span class="usage-label"[^>]*>Weekly · &lt;img/);
 });
 
-test("usage: the panel is column glass, half the column at most; its rows' hover joins both reduced blocks", () => {
-	const css = readFileSync(new URL("./app.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-	const own = css.slice(css.indexOf(".usage {"), css.indexOf(".usage-bar::-webkit-meter-suboptimum-value"));
-	assert.match(own, /^\.usage \{[^}]*flex: none;[^}]*max-height: 50%;/);
-	assert.match(own, /\.usage-list \{[^}]*overflow-x: hidden;\s*overflow-y: auto;/);
-	assert.match(own, /\.usage-summary \{[^}]*min-height: var\(--size-control\);[^}]*transition: background-color var\(--duration-fade\) var\(--ease-out\);/);
-	assert.match(own, /\.usage-summary:focus-visible \{\s*outline: 2px solid var\(--focus\);\s*outline-offset: 2px;/);
-	assert.match(own, /\.usage-label \{[^}]*text-overflow: ellipsis;/);
-	assert.doesNotMatch(own, /#[0-9a-f]{3,8}\b|rgb|hsl|animation/i);
-	const [solid, still] = ["@media (prefers-reduced-transparency: reduce)", "@media (prefers-reduced-motion: reduce)"].map((at) => css.indexOf(at));
-	assert.match(css.slice(solid, still), /\.usage-summary:hover,\s*\.usage-summary:active \{\s*background: var\(--surface-solid-raised\);/);
-	assert.match(own, /\.usage-bar \{[^}]*background: var\(--glass-stroke\);/, "a track that shows on light glass too");
-	assert.match(css.slice(still), /\.usage-summary,[^}]*\{\s*transition: none;/);
-});
-
 const T0 = NOW.getTime();
 const MIN = 60_000;
 

@@ -211,6 +211,45 @@ async page => {
     out.push(`FAIL screenshots: ${String(e.message).split("\n")[0]}, after ${taken}`);
   }
   await media("light", "no-preference");
+
+  // A merge the server refused: the commit that was reviewed, asked for once; the review is read again once, and the reason stays over it.
+  await open("Build", "Ship the review split", "Review");
+  const readBefore = await count("reviewBuild");
+  await lk(() => { window.lk.answers.mergeBuild = { ok: false, error: "Merge refused. The branch moved after this review.", files: ["src/a.ts"] }; });
+  await modal.getByRole("button", { name: "Merge…" }).click(); await wait(300);
+  check("a refused merge: the reviewed commit, the review read again once, and the reason still shown", [await lk(() => window.lk.calls.filter((c) => c.name === "mergeBuild").map((c) => c.args)), await count("reviewBuild") - readBefore, await modal.locator(".review-error").allTextContents(), await modal.locator(".review-list").count()], [[["b-00000000000a", "a".repeat(40)]], 1, ["Merge refused. The branch moved after this review.\nsrc/a.ts"], 1]);
+  await close();
+
+  // A card in a Build's chat is only a record: nothing to press, and a click on it sends nothing.
+  const asked = (name) => lk((n) => window.lk.calls.filter((c) => c.name === n).map((c) => c.args), name);
+  await open("Build", "Add the search box", "Chat");
+  await lk(() => window.lk.emit(window.lk.state.builds.find((b) => b.planChange).thread, { type: "proposal", id: "card", ui: 'root = ProposalCard("Another agent fits this.", [SetModel("opus", "high"), SwitchAgent("codex", "gpt"), PlanHandoff("claude", "opus", "high")])', summary: "Suggestion: another agent" })); await wait();
+  const record = modal.locator(".chat-proposal"), buttons = await record.getByRole("button").count();
+  for (const part of [record.locator(".chat-proposal-reason"), ...await record.locator(".chat-proposal-actions > *").all()]) await part.click({ timeout: 2000 }).catch(() => {});
+  await wait();
+  check("a card in a Build's chat: no button, and a click on it sends nothing", [await record.count(), buttons, await count("setModel"), await count("switchSession"), await count("planHandoff")], [1, 0, 0, 0, 0]);
+  await close();
+
+  // A new plan change goes to its planner by itself, once, however often the state comes, and the conversation stays in view.
+  const CHANGE = "b-00000000000f";
+  const inView = () => page.locator('.threads .thread[aria-current="true"]').evaluateAll((all) => all.map((el) => el.id));
+  const viewed = await inView();
+  const propose = (change) => lk(([id, change]) => { window.lk.state.builds.find((b) => b.id === id).planChange = change; window.lk.push(); window.lk.push(); }, [CHANGE, change]);
+  await lk((id) => { window.lk.answers.deliverPlanChange = { ok: true, session: { ok: true, session: { id: `th-p-${id.slice(2)}`, cli: "claude", mode: "plan", version: "1.0", expectedVersion: "1.0" } } }; }, CHANGE);
+  await propose({ reason: "Task 3 needs a new file.", at: "2026-12-22T10:01:00.000Z", delivered: false }); await wait(250);
+  await lk(() => window.lk.push()); await wait();
+  check("a plan change goes to its planner by itself, once, and the conversation stays selected", [await asked("deliverPlanChange"), await inView(), await modal.isVisible()], [[[CHANGE]], viewed, false]);
+  // One that failed waits for the user's click.
+  await propose({ reason: "Task 3 needs a new file.", at: "2026-12-22T10:02:00.000Z", delivered: false, error: "Not signed in." }); await wait(250);
+  const alone = await count("deliverPlanChange") - 1;
+  await open("Build", "Add the search box", "Chat");
+  await modal.getByRole("button", { name: "Send to planner again" }).click(); await wait(250);
+  check("a plan change that failed isn't sent again by itself; Send to planner again sends it once", [alone, (await asked("deliverPlanChange")).slice(1)], [0, [[CHANGE]]]);
+  // Dismiss, as main does it: the change goes, and the Build's session runs again. The first press takes the line away, so both come before the page draws again.
+  await lk((id) => { window.lk.answers.dismissPlanChange = () => { const build = window.lk.state.builds.find((b) => b.id === id); delete build.planChange; window.lk.push(); return { ok: true, session: { ok: true, session: { id: build.thread, cli: "claude", mode: "build", version: "1.0", expectedVersion: "1.0" } } }; }; }, CHANGE);
+  await modal.getByRole("button", { name: "Dismiss proposal" }).evaluate((el) => { el.click(); el.click(); }); await wait(250);
+  check("Dismiss proposal, pressed twice: one request, and its line is gone", [await asked("dismissPlanChange"), await modal.getByRole("button", { name: "Dismiss proposal" }).count()], [[[CHANGE]], 0]);
+  await close();
   } catch (e) {
     out.push(`FAIL ${String(e.message).split("\n")[0]}`);
   }

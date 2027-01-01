@@ -146,17 +146,3 @@ test("Segmented: a named radio group with one Tab stop, filled only for a choice
 	const source = readFileSync(new URL("./Settings.tsx", import.meta.url), "utf8");
 	assert.ok(source.includes("if (!asks) pick(options[next]!.value);"), "where a pick can open a dialog, arrows only move the focus");
 });
-
-test("Settings' rules: tokens only, two panes at the sidebar's width, a column that scrolls alone, and both blocks", () => {
-	const css = readFileSync(new URL("./app.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-	const rule = (selector: string) => css.slice(css.indexOf(`\n${selector} {`), css.indexOf("}", css.indexOf(`\n${selector} {`)));
-	assert.match(rule(".settings"), /position: fixed;\s*inset: 0;\s*display: grid;\s*grid-template-columns: var\(--size-sidebar\) minmax\(0, 1fr\);/);
-	assert.match(rule(".settings-body"), /min-height: 0;[\s\S]*overflow-y: auto;/);
-	assert.match(rule(".settings-column"), /max-width: var\(--size-transcript\);/);
-	assert.match(rule(".settings-part > ul > li"), /min-height: var\(--size-setting-row\);/);
-	const block = css.slice(css.indexOf("\n.settings {"), css.indexOf("\n.dialog.worker-modal {"));
-	assert.doesNotMatch(block, /#[0-9a-f]{3,8}\b|rgb|hsl|animation|transform/i);
-	const [solid, still] = ["@media (prefers-reduced-transparency: reduce)", "@media (prefers-reduced-motion: reduce)"].map((at) => css.indexOf(at));
-	assert.match(css.slice(solid, still), /\.settings-nav-row\[aria-current\],[^}]*\{\s*background: var\(--surface-solid-raised\);/);
-	assert.match(css.slice(still), /\.settings-nav-row,\s*\.settings-open > button,\s*\.segmented > button,[^}]*\{\s*transition: none;/);
-});

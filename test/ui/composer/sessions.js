@@ -94,6 +94,20 @@ async page => {
   await wait();
   check("a plain excerpt", await row.locator(".work-preview").textContent(), "Done\nTwo tests in the file");
 
+  // Reply to the planner, which runs now: to its own session alone, never the conversation's. Refused, the box keeps the text.
+  const since = await lk(() => window.lk.calls.length);
+  const went = () => lk((n) => window.lk.calls.slice(n).filter((c) => ["send", "sendParts", "resumeThread"].includes(c.name)).map((c) => [c.name, c.args[0], c.args[1]]), since);
+  await row.getByRole("button", { name: "Reply" }).click();
+  await page.keyboard.type("And the docs");
+  await lk(() => { window.lk.answers.send = { ok: false, error: "The planner is busy." }; });
+  await row.getByRole("button", { name: "Send to planner" }).click();
+  await wait();
+  check("Reply to a running planner, refused: the text stays, with the reason", [await row.locator("textarea").evaluateAll((all) => all.map((el) => el.value)), await row.getByRole("alert").allTextContents()], [["And the docs"], ["The planner is busy."]]);
+  const refusedOnce = (await went()).length;
+  await row.getByRole("button", { name: "Send to planner" }).click({ timeout: 2000 }).catch(() => {});
+  await wait();
+  check("sent again: one message, to the planner's session alone, and no resume", [refusedOnce, (await went()).slice(1), await row.locator("textarea").count()], [1, [["send", PLANNER, "And the docs"]], 0]);
+
   // ⌘W (the menu's close-session), Escape and Close hide the modal and end nothing.
   for (const how of ["menu", "Escape", "Close"]) {
     await row.getByRole("button", { name: "Open" }).click();
@@ -147,6 +161,29 @@ async page => {
   await wait(250);
   check("resumed on Notes", [await focus(), await header()], [MORE, ["End planner"]]);
   await page.keyboard.press("Escape");
+  await wait();
+
+  // L28: with the worker window open, Session → Stop is for that worker.
+  await row.getByRole("button", { name: "Open" }).click();
+  await wait();
+  await lk(() => window.lk.menu({ type: "stop" }));
+  await wait();
+  check("Session → Stop with the worker window open: that worker's turn, never the conversation's", await lk(() => window.lk.calls.filter((c) => c.name === "stop").map((c) => c.args[0])), [PLANNER]);
+  await page.keyboard.press("Escape");
+  await wait();
+  // Behind another open dialog, ⌘W ends nothing: the conversation in view runs.
+  await lk(() => { window.lk.state.git = structuredClone(window.lk.gitCases.main); window.lk.push(); window.lk.answers.gitSwitch = { ok: false, ask: { to: "map-tiles", how: "here", work: [{ kind: "build", title: "Quiet hours", state: "", done: 2, total: 5 }], along: 3 } }; });
+  await wait();
+  await page.locator(".git-branch").click();
+  await page.locator(".branch-row", { hasText: "map-tiles" }).click();
+  await wait(250);
+  const ask = page.locator("dialog.switch-dialog[open]"), closed = await count("close");
+  const asking = await ask.count();
+  await lk(() => window.lk.menu({ type: "close-session" }));
+  await wait();
+  check("⌘W behind another dialog ends nothing, and the dialog stays", [asking, await ask.count(), await count("close") - closed, await lk((id) => window.lk.open.has(id), HEADER)], [1, 1, 0, true]);
+  await page.keyboard.press("Escape");
+  await lk(() => { delete window.lk.state.git; window.lk.push(); });
   await wait();
 
   // The other conversation shows only its own planner.
